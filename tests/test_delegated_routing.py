@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shlex
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -218,21 +220,84 @@ class DelegatedRoutingTests(unittest.TestCase):
             "|---|---|---|---|---|---|---|\n"
             f"| E-01 | {invocation} | codex | economy+standard | Operator selects executor | Mateusz | approved |\n"
         )
+        spec = Path("run/codex-A.launch.json")
+        brief = self.root / "codex-A.launcher.md"
+        command = shlex.join(
+            [
+                sys.executable,
+                str(
+                    Path(__file__).resolve().parents[1]
+                    / "tools/workflow_codex.py"
+                ),
+                "launch",
+                "--spec",
+                str(spec),
+            ]
+        )
+        brief.write_text(command + "\n", encoding="utf-8")
         return {
             "runtime": "codex",
             "orchestrator_runtime": "claude",
             "executor_choice": "docs/cycle-state/decisions.md#E-01",
             "cycle_invocation": invocation,
+            "workflow_executor": str(spec),
+            "workflow_stages": [
+                {
+                    "role": "launcher",
+                    "prompt": "launch stage",
+                    "brief": str(brief),
+                }
+            ],
         }
 
-    def launch_record(self, name: str, session: str) -> Path:
-        """A Claude Workflow launch record, which names its parent session."""
+    def launch_record(
+        self, name: str, session: str, *, started: bool = False
+    ) -> Path:
+        """A Claude Workflow launch record, optionally carrying its wrapper start."""
         from tests.test_tier_honouring import native_records
 
         record = self.root / f"{name}.jsonl"
         rows = native_records(model="claude-haiku-5-5", effort="low")
         for row in rows:
             row["sessionId"] = session
+        if started:
+            final = rows[-1]
+            self.executor_act()
+            launch_command = (self.root / "codex-A.launcher.md").read_text().strip()
+            tool_id = "launch-wrapper"
+            rows[-1] = {
+                **final,
+                "message": {
+                    **final["message"],
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "name": "Bash",
+                            "id": tool_id,
+                            "input": {"command": launch_command},
+                        }
+                    ],
+                    "stop_reason": "tool_use",
+                },
+            }
+            rows.append(
+                {
+                    "type": "user",
+                    "sessionId": session,
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": tool_id,
+                                "content": "wrapper started\n",
+                                "is_error": False,
+                            }
+                        ],
+                    },
+                }
+            )
+            rows.append(final)
         record.write_text("\n".join(json.dumps(row) for row in rows))
         return record
 
@@ -349,7 +414,7 @@ class DelegatedRoutingTests(unittest.TestCase):
     ) -> None:
         call = self.executor_act()
         record = self.top_level_codex_record("executor")
-        self.launch_record("executor.launcher", SESSION)
+        self.launch_record("executor.launcher", SESSION, started=True)
         proof = executor_choice_proof(
             guide=self.guide, tier="standard", call=call, record=record
         )
@@ -371,7 +436,15 @@ class DelegatedRoutingTests(unittest.TestCase):
             "invocation needs a new operator act",
         )
         call = self.executor_act()
-        self.launch_record("executor.launcher", other)
+        self.launch_record("executor.launcher", other, started=False)
+        with self.assertRaisesRegex(
+            RoutingRefusal,
+            "EXECUTOR_SESSION_UNPROVEN: executor.launcher.jsonl reattached to a wrapper it did not start; retain the starting launcher's record",
+        ):
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=record
+            )
+        self.launch_record("executor.launcher", other, started=True)
         with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
             executor_choice_proof(
                 guide=self.guide, tier="standard", call=call, record=record
@@ -408,7 +481,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             "EXECUTOR_SESSION_UNREADABLE: executor.jsonl names no session and its "
             "launcher record executor.launcher.jsonl is absent",
         )
-        launcher = self.launch_record("executor.launcher", SESSION)
+        launcher = self.launch_record("executor.launcher", SESSION, started=True)
         rows = [json.loads(line) for line in launcher.read_text().splitlines()]
         for sessions, refusal in (
             (
@@ -422,10 +495,10 @@ class DelegatedRoutingTests(unittest.TestCase):
                 "single session",
             ),
         ):
-            for row, session in zip(rows, (*sessions, None, None), strict=False):
+            for row in rows:
                 row.pop("sessionId", None)
-                if session is not None:
-                    row["sessionId"] = session
+            for row, session in zip(rows, sessions):
+                row["sessionId"] = session
             launcher.write_text("\n".join(json.dumps(row) for row in rows))
             with (
                 self.subTest(sessions=sessions),

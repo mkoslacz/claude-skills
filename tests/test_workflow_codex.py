@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import signal
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -1481,28 +1482,84 @@ class WorkflowCodexTests(DelegatedRunFixture):
             # Each prompt exactly as the generated pipeline handed it to agent().
             tasks.extend(json.loads(result.stdout.splitlines()[-3]))
         events = []
+        stage_briefs = [
+            stage for agent in prepared["agents"] for stage in agent["stages"]
+        ]
         for index, task in enumerate(tasks):
             identity = f"stage-{index}"
             source = workflow / f"agent-{identity}.jsonl"
-            source.write_text(
-                json.dumps(
-                    {
-                        "type": "user",
-                        "message": {"content": fixtures.harness_task(task)},
-                    }
-                )
-                + "\n"
-                + json.dumps(
-                    {
-                        "type": "assistant",
-                        "message": {
-                            "content": [{"type": "text", "text": "returned"}],
-                            "stop_reason": "end_turn",
-                        },
-                    }
-                )
-                + "\n"
+            rows = [
+                {
+                    "type": "user",
+                    "message": {"content": fixtures.harness_task(task)},
+                }
+            ]
+            launcher_stage = next(
+                (
+                    stage
+                    for stage in stage_briefs
+                    if stage["role"] == "launcher"
+                    and wave_driver._launch_attempt(task, stage["prompt"]) == 1
+                ),
+                None,
             )
+            if launcher_stage is not None:
+                for line in Path(launcher_stage["brief"]).read_text(
+                    encoding="utf-8"
+                ).splitlines():
+                    try:
+                        argv = shlex.split(line.strip())
+                    except ValueError:
+                        continue
+                    if (
+                        len(argv) >= 5
+                        and Path(argv[-4]).name == "workflow_codex.py"
+                        and argv[-3] == "launch"
+                        and argv[-2] == "--spec"
+                    ):
+                        tool_id = f"launch-{identity}"
+                        rows.extend(
+                            [
+                                {
+                                    "type": "assistant",
+                                    "message": {
+                                        "content": [
+                                            {
+                                                "type": "tool_use",
+                                                "name": "Bash",
+                                                "id": tool_id,
+                                                "input": {"command": line.strip()},
+                                            }
+                                        ],
+                                        "stop_reason": "tool_use",
+                                    },
+                                },
+                                {
+                                    "type": "user",
+                                    "message": {
+                                        "content": [
+                                            {
+                                                "type": "tool_result",
+                                                "tool_use_id": tool_id,
+                                                "content": "wrapper started\n",
+                                                "is_error": False,
+                                            }
+                                        ]
+                                    },
+                                },
+                            ]
+                        )
+                        break
+            rows.append(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "text", "text": "returned"}],
+                        "stop_reason": "end_turn",
+                    },
+                }
+            )
+            source.write_text("".join(json.dumps(row) + "\n" for row in rows))
             source.with_suffix(".meta.json").write_text("{}")
             events.append(json.dumps({"type": "result", "agentId": identity}))
         (workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
@@ -1514,6 +1571,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             [(row["owner"], Path(row["source"]).name) for row in retained],
             [
                 ("Agent 1/launcher", "agent-stage-0.jsonl"),
+                ("Agent 1/launcher attempt 2", "agent-stage-1.jsonl"),
                 ("Agent 1/integrator", "agent-stage-2.jsonl"),
                 ("Agent 1/fix", "agent-stage-3.jsonl"),
                 ("Agent 2/launcher", "agent-stage-4.jsonl"),

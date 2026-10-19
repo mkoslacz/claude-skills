@@ -1938,16 +1938,86 @@ class NativeRecordRetentionTests(GitFixture):
         self.calls = json.loads(Path(self.launch["calls"]).read_text(encoding="utf-8"))
 
     def transcript(
-        self, identity: str, task: str, trailing: tuple[dict[str, Any], ...] = ()
+        self,
+        identity: str,
+        task: str,
+        trailing: tuple[dict[str, Any], ...] = (),
+        *,
+        workflow_dir: Path | None = None,
+        wrapper_result: str = "wrapper started",
     ) -> tuple[Path, bytes, bytes]:
         """One agent's Workflow transcript, its *task* framed as the harness does.
 
         *trailing* rows follow the final reply, as the harness appends them.
         """
 
-        path = self.workflow / f"agent-{identity}.jsonl"
-        rows = [
-            {"type": "user", "message": {"content": harness_task(task)}},
+        path = (workflow_dir or self.workflow) / f"agent-{identity}.jsonl"
+        rows = [{"type": "user", "message": {"content": harness_task(task)}}]
+        launch_command = None
+        for call in self.calls:
+            for stage in call.get("workflow_stages", []):
+                if (
+                    stage.get("role") != "launcher"
+                    or subject._launch_attempt(task, stage["prompt"]) != 1
+                ):
+                    continue
+                from tools.delegated_routing import stage_record
+
+                if stage_record(Path(call["record"]), "launcher").exists():
+                    break
+                try:
+                    brief_text = Path(stage["brief"]).read_text(encoding="utf-8")
+                except (KeyError, OSError):
+                    brief_text = ""
+                for line in brief_text.splitlines():
+                    try:
+                        argv = shlex.split(line.strip())
+                    except ValueError:
+                        continue
+                    if (
+                        len(argv) >= 5
+                        and Path(argv[-4]).name == "workflow_codex.py"
+                        and argv[-3] == "launch"
+                        and argv[-2] == "--spec"
+                    ):
+                        launch_command = line.strip()
+                        break
+                break
+        if launch_command is not None:
+            tool_id = f"launch-{identity}"
+            rows.extend(
+                [
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "name": "Bash",
+                                    "id": tool_id,
+                                    "input": {"command": launch_command},
+                                }
+                            ],
+                            "stop_reason": "tool_use",
+                        },
+                    },
+                    {
+                        "type": "user",
+                        "message": {
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": tool_id,
+                                    "content": wrapper_result + "\n",
+                                    "is_error": False,
+                                }
+                            ]
+                        },
+                    },
+                ]
+            )
+        rows.extend(
+            [
             {
                 "type": "assistant",
                 "message": {
@@ -1956,7 +2026,8 @@ class NativeRecordRetentionTests(GitFixture):
                 },
             },
             *trailing,
-        ]
+            ]
+        )
         raw = "".join(json.dumps(row) + "\n" for row in rows).encode()
         meta = json.dumps({"worktreePath": f"/fixture/wf_{identity}"}).encode()
         path.write_bytes(raw)
@@ -2090,11 +2161,53 @@ class NativeRecordRetentionTests(GitFixture):
         events.append(self.result_event("writer-2"))
 
         def write_launcher_return(returned: str) -> bytes:
+            launch_command = next(
+                line.strip()
+                for line in Path(launcher["brief"]).read_text().splitlines()
+                if "workflow_codex.py" in line
+                and len(shlex.split(line.strip())) >= 5
+                and Path(shlex.split(line.strip())[-4]).name == "workflow_codex.py"
+                and shlex.split(line.strip())[-3] == "launch"
+                and shlex.split(line.strip())[-2] == "--spec"
+            )
             raw = (
                 json.dumps(
                     {
                         "type": "user",
                         "message": {"content": harness_task(launcher["prompt"])},
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "name": "Bash",
+                                    "id": "launch-wrapper",
+                                    "input": {"command": launch_command},
+                                }
+                            ],
+                            "stop_reason": "tool_use",
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {
+                        "type": "user",
+                        "message": {
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": "launch-wrapper",
+                                    "content": "wrapper started\n",
+                                    "is_error": False,
+                                }
+                            ]
+                        },
                     }
                 )
                 + "\n"
@@ -2208,6 +2321,7 @@ class NativeRecordRetentionTests(GitFixture):
         self.assertEqual(
             [
                 ("Agent 1/launcher", "agent-launcher.jsonl"),
+                ("Agent 1/launcher attempt 2", "agent-reattach.jsonl"),
                 ("Agent 2/writer", "agent-writer-2.jsonl"),
             ],
             [(row["owner"], Path(row["source"]).name) for row in result["retained"]],
@@ -2459,6 +2573,107 @@ class NativeRecordRetentionTests(GitFixture):
             integrator_return, encoding="utf-8"
         )
         return call
+
+    def test_an_integrator_resume_uses_the_kept_launcher_and_replaces_its_stage_record(
+        self,
+    ) -> None:
+        from tools.delegated_routing import stage_record
+
+        call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
+        subject.retain_workflow_records(self.run_dir, self.workflow)
+        launcher = stage_record(Path(call["record"]), "launcher")
+        integrator = stage_record(Path(call["record"]), "integrator")
+        writer = Path(self.calls[1]["record"])
+        launcher_before = launcher.read_bytes()
+        integrator_before = integrator.read_bytes()
+        writer_before = writer.read_bytes()
+
+        resumed = self.directory / "workflow-integrator-resume"
+        resumed.mkdir()
+        integrator_prompt = next(
+            stage["prompt"]
+            for stage in call["workflow_stages"]
+            if stage["role"] == "integrator"
+        )
+        _source, resumed_bytes, _meta = self.transcript(
+            "integrator-resume",
+            stage_task(integrator_prompt, "launcher returned"),
+            workflow_dir=resumed,
+        )
+        (resumed / "journal.jsonl").write_text(
+            self.result_event("integrator-resume") + "\n"
+        )
+
+        result = subject.retain_workflow_records(
+            self.run_dir, [self.workflow, resumed]
+        )
+
+        history = Path(call["record"]).with_name(
+            f"{Path(call['record']).stem}.integrator.attempt-1.jsonl"
+        )
+        self.assertEqual(launcher_before, launcher.read_bytes())
+        self.assertEqual(writer_before, writer.read_bytes())
+        self.assertEqual(resumed_bytes, integrator.read_bytes())
+        self.assertEqual(integrator_before, history.read_bytes())
+        self.assertEqual(
+            {"Agent 1/launcher", "Agent 1/integrator", "Agent 2/writer"},
+            {row["owner"] for row in result["retained"] if "attempt" not in row["owner"]},
+        )
+
+    def test_a_launcher_resume_reads_both_workflow_dirs_and_keeps_its_starting_record(
+        self,
+    ) -> None:
+        from tools.delegated_routing import stage_record
+
+        call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
+        subject.retain_workflow_records(self.run_dir, self.workflow)
+        launcher = stage_record(Path(call["record"]), "launcher")
+        launcher_before = launcher.read_bytes()
+
+        resumed = self.directory / "workflow-launcher-resume"
+        resumed.mkdir()
+        launcher_prompt = call["workflow_stages"][0]["prompt"]
+        _source, resumed_bytes, _meta = self.transcript(
+            "launcher-resume",
+            launcher_prompt,
+            workflow_dir=resumed,
+            wrapper_result="wrapper already started or complete",
+        )
+        (resumed / "journal.jsonl").write_text(
+            self.result_event("launcher-resume") + "\n"
+        )
+
+        result = subject.retain_workflow_records(
+            self.run_dir, [self.workflow, resumed]
+        )
+
+        attempt_two = Path(call["record"]).with_name(
+            f"{Path(call['record']).stem}.launcher.attempt-2.jsonl"
+        )
+        self.assertEqual(launcher_before, launcher.read_bytes())
+        self.assertEqual(resumed_bytes, attempt_two.read_bytes())
+        self.assertIn("Agent 1/launcher", {row["owner"] for row in result["retained"]})
+        self.assertIn(
+            "Agent 1/launcher attempt 2",
+            {row["owner"] for row in result["retained"]},
+        )
+
+    def test_retain_commands_accept_workflow_directories_in_order(self) -> None:
+        for command, arguments in (
+            (
+                "retain",
+                ["run", "--workflow-dir", "first", "--workflow-dir", "second"],
+            ),
+            (
+                "close-round",
+                ["1", "run", "--workflow-dir", "first", "--workflow-dir", "second"],
+            ),
+        ):
+            with self.subTest(command=command):
+                parsed = subject._parser().parse_args([command, *arguments])
+                self.assertEqual(
+                    [Path("first"), Path("second")], parsed.workflow_dir
+                )
 
     def test_retain_records_a_fix_stage_a_passing_integrator_never_started(
         self,
@@ -2931,6 +3146,7 @@ class LauncherEndRetentionTests(unittest.TestCase):
         self.assertEqual(
             [
                 ("Agent 1/launcher", "agent-launcher-1.jsonl"),
+                ("Agent 1/launcher attempt 2", "agent-launcher-2.jsonl"),
                 ("Agent 2/writer", "agent-writer.jsonl"),
             ],
             [(row["owner"], Path(row["source"]).name) for row in result["retained"]],

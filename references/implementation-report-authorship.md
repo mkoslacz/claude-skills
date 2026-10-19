@@ -135,10 +135,17 @@ model-catalogue cache. If no fresh cache is available, capture refuses
 `record-probes` derives probe rows from native assistant transcript fields and emits JSONL; it does
 not infer model or effort from a brief. `wave_driver.py retain <run-id> --workflow-dir <dir>` binds
 each transcript using its first user record that carries a generated prompt, then matches the brief
-digest and retains the transcript; a missing or ambiguous completed match refuses retention. For a
-delegated pipeline, the end verdict comes from the launcher's last attempt transcript, including a
-reattach, read with the generated pipeline's own launcher checks, which `stage_due` reads too. When
-that attempt shows no delivery, each later stage without a transcript is listed in the returned
+digest and retains the transcript; a missing or ambiguous completed match refuses retention. Repeat
+`--workflow-dir` to include the original Workflow directory when a resume runs in another session.
+For a delegated pipeline, the starting launcher's transcript is the launcher record; a reattaching
+launcher transcript is kept beside it. A resumed stage transcript replaces that stage's kept record,
+preserving the earlier record as `<stem>.<role>.attempt-<n>.jsonl`; stages before the resumed stage
+keep their existing record without needing a transcript in the new Workflow directory. Different
+transcripts for one stage attempt still refuse. The end verdict comes from the launcher's starting
+attempt transcript, read with the generated pipeline's own launcher checks, which `stage_due` reads too. When
+The launcher's starting attempt proves which session started the wrapper; pipeline-end decisions
+still use its last attempt, with `stage_due` reading the kept starting launcher record. When that
+attempt shows no delivery, each later stage without a transcript is listed in the returned
 `not_run` field with reason `DELEGATED_NO_DELIVERY`, and a later stage that has one refuses
 retention; an attempt that ends the pipeline with `DELEGATED_EXECUTOR_FAILED` lists them with that
 reason the same way. Each such stage is judged by `stage_due` itself over the launcher record retain

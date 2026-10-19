@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -181,6 +182,18 @@ def delegated_round(
         "| Operator selects executor | Mateusz | approved |\n",
         encoding="utf-8",
     )
+    spec_path = root / "codex-A.launch.json"
+    launcher_brief = root / "codex-A.launcher.md"
+    launch_command = shlex.join(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[1] / "tools/workflow_codex.py"),
+            "launch",
+            "--spec",
+            str(spec_path.resolve()),
+        ]
+    )
+    launcher_brief.write_text(launch_command + "\n", encoding="utf-8")
     call = {
         "agent": "Agent 1",
         "record": str(records / "executor.jsonl"),
@@ -188,6 +201,14 @@ def delegated_round(
         "orchestrator_runtime": "claude",
         "executor_choice": "docs/cycle-state/decisions.md#E-01",
         "cycle_invocation": f"claude-code:{DELEGATED_SESSION}",
+        "workflow_executor": str(spec_path),
+        "workflow_stages": [
+            {
+                "role": "launcher",
+                "prompt": "launch stage",
+                "brief": str(launcher_brief),
+            }
+        ],
     }
     (records / TIER.LAUNCH_CALLS_FILENAME).write_text(json.dumps([call]))
     entry: dict[str, Any] = {
@@ -245,6 +266,7 @@ def write_launcher(
     model: str | None = "model-a",
     effort: str | None = "effort-1",
     returned: str = "answer",
+    started: bool = True,
 ) -> Path:
     """The launcher stage's own Workflow record, kept beside the executor's."""
 
@@ -252,7 +274,53 @@ def write_launcher(
     rows = native_records(model=model, effort=effort)
     for row in rows:
         row["sessionId"] = session
-    rows[-1]["message"]["content"] = [{"type": "text", "text": returned}]
+    final = rows[-1]
+    if started:
+        call = json.loads((records / TIER.LAUNCH_CALLS_FILENAME).read_text())[0]
+        command = Path(call["workflow_stages"][0]["brief"]).read_text().strip()
+        tool_id = "launch-wrapper"
+        rows[-1] = {
+            **final,
+            "message": {
+                **final["message"],
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "Bash",
+                        "id": tool_id,
+                        "input": {"command": command},
+                    }
+                ],
+                "stop_reason": "tool_use",
+            },
+        }
+        rows.append(
+            {
+                "type": "user",
+                "sessionId": session,
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_id,
+                            "content": "wrapper started\n",
+                            "is_error": False,
+                        }
+                    ],
+                },
+            }
+        )
+    rows.append(
+        {
+            **final,
+            "message": {
+                **final["message"],
+                "content": [{"type": "text", "text": returned}],
+                "stop_reason": "end_turn",
+            },
+        }
+    )
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     return path
 
@@ -1803,6 +1871,10 @@ class DelegatedPreflightTests(unittest.TestCase):
             )
             # The launcher record is read with the executor record it sits
             # beside, never as a launch of its own.
+            write_launcher(records, DELEGATED_SESSION, started=False)
+            status, rows = check()
+            self.assertEqual(status, TIER.EXIT_REFUSED)
+            self.assertIn("EXECUTOR_SESSION_UNPROVEN", rows[0][1][0])
             write_launcher(records, DELEGATED_SESSION)
             self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
             other = "99999999-8888-4777-8666-555555555555"

@@ -2066,13 +2066,24 @@ def _workflow_final_text(rows: Sequence[Mapping[str, Any]]) -> str:
 
 #: A Workflow transcript: its path, bytes, `.meta.json` bytes and rows, and the
 #: attempt at each generated prompt its first prompt-carrying user record starts.
-_WorkflowTranscript = tuple[Path, bytes, bytes, list[dict[str, Any]], dict[str, int]]
+_WorkflowTranscript = tuple[
+    Path, bytes, bytes, list[dict[str, Any]], dict[str, int], int, int
+]
 
 
-def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]:
+def retain_workflow_records(
+    run_dir: Path, workflow_dir: Path | Sequence[Path]
+) -> dict[str, Any]:
     """Retain exactly the completed Workflow transcript for each generated prompt."""
 
-    run_dir, workflow_dir = run_dir.resolve(), workflow_dir.resolve()
+    run_dir = run_dir.resolve()
+    workflow_dirs = (
+        (workflow_dir.resolve(),)
+        if isinstance(workflow_dir, Path)
+        else tuple(path.resolve() for path in workflow_dir)
+    )
+    if not workflow_dirs:
+        raise WaveDriverError("WAVE_DRIVER_RETAIN: at least one --workflow-dir is required")
     try:
         launch = json.loads((run_dir / LAUNCH_INPUT_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -2147,52 +2158,116 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         for _agent, _record, _executor, stages in expected_by_call
         for _role, _target, prompt in stages
     ]
-    journal = workflow_dir / "journal.jsonl"
-    results = _workflow_result_ids(journal)
-    transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
+    results = [
+        _workflow_result_ids(workflow_dir / "journal.jsonl")
+        for workflow_dir in workflow_dirs
+    ]
     transcripts: dict[str, list[_WorkflowTranscript]] = {}
-    # What every transcript launched, one without its .meta.json included.
-    launches: list[dict[str, int]] = []
-    for path in transcript_paths:
-        identity_match = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
-        if identity_match is None:
-            continue
-        identity = identity_match.group(1)
-        raw = path.read_bytes()
-        rows = _jsonl_rows(path)
-        # A transcript binds by its first user record that carries a generated
-        # prompt, never by a later one; one relayed before the task carries none.
-        launched: dict[str, int] = {}
-        for row in rows:
-            message = row.get("message") if row.get("type") == "user" else None
-            if not isinstance(message, Mapping):
-                continue
-            text = _workflow_text(message.get("content"))
-            for prompt in prompts:
-                attempt = _launch_attempt(text, prompt)
-                if attempt is not None:
-                    launched[prompt] = attempt
-            if launched:
-                break
-        launches.append(launched)
-        meta = path.with_suffix(".meta.json")
-        if not meta.is_file():
-            appended_meta = Path(str(path) + ".meta.json")
-            meta = appended_meta if appended_meta.is_file() else meta
-        if not meta.is_file():
-            continue
-        meta_bytes = meta.read_bytes()
-        transcripts.setdefault(identity, []).append(
-            (path, raw, meta_bytes, rows, launched)
+    # Each transcript carries its source directory and that directory's own result count.
+    launches: list[tuple[int, dict[str, int]]] = []
+    for directory_index, workflow_dir in enumerate(workflow_dirs):
+        transcript_paths = sorted(
+            workflow_dir.rglob("agent-*.jsonl"), key=str
         )
+        for path in transcript_paths:
+            identity_match = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
+            if identity_match is None:
+                continue
+            identity = identity_match.group(1)
+            raw = path.read_bytes()
+            rows = _jsonl_rows(path)
+            # A transcript binds by its first user record that carries a generated
+            # prompt, never by a later one; one relayed before the task carries none.
+            launched: dict[str, int] = {}
+            for row in rows:
+                message = row.get("message") if row.get("type") == "user" else None
+                if not isinstance(message, Mapping):
+                    continue
+                text = _workflow_text(message.get("content"))
+                for prompt in prompts:
+                    attempt = _launch_attempt(text, prompt)
+                    if attempt is not None:
+                        launched[prompt] = attempt
+                if launched:
+                    break
+            launches.append((directory_index, launched))
+            meta = path.with_suffix(".meta.json")
+            if not meta.is_file():
+                appended_meta = Path(str(path) + ".meta.json")
+                meta = appended_meta if appended_meta.is_file() else meta
+            if not meta.is_file():
+                continue
+            meta_bytes = meta.read_bytes()
+            transcripts.setdefault(identity, []).append(
+                (
+                    path,
+                    raw,
+                    meta_bytes,
+                    rows,
+                    launched,
+                    directory_index,
+                    results[directory_index].get(identity, 0),
+                )
+            )
 
     selected: list[tuple[Path, bytes, bytes, Path, str]] = []
+    overwrite_targets: set[Path] = set()
     not_run: list[dict[str, str]] = []
     owed: list[dict[str, str]] = []
     matched_digests: dict[str, str] = {}
 
+    def add_selected(
+        item: tuple[Path, bytes, bytes, Path, str], *, replace: bool = False
+    ) -> None:
+        target = item[3]
+        if replace:
+            overwrite_targets.add(target)
+            overwrite_targets.add(target.with_suffix(".meta.json"))
+        for index, existing in enumerate(selected):
+            if existing[3] != target:
+                continue
+            if existing[1:3] == item[1:3]:
+                return
+            if replace:
+                selected[index] = item
+                overwrite_targets.add(target)
+                overwrite_targets.add(target.with_suffix(".meta.json"))
+                return
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: different transcripts claim {target}"
+            )
+        selected.append(item)
+
+    def existing_record(
+        target: Path, owner: str
+    ) -> tuple[Path, bytes, bytes, Path, str] | None:
+        sidecar = target.with_suffix(".meta.json")
+        if not target.exists() and not sidecar.exists():
+            return None
+        if not target.is_file() or not sidecar.is_file():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: kept record pair is incomplete: {target}"
+            )
+        return target, target.read_bytes(), sidecar.read_bytes(), target, owner
+
+    def history_target(record: Path, role: str, attempt: int) -> Path:
+        return record.with_name(f"{record.stem}.{role}.attempt-{attempt}.jsonl")
+
+    def current_attempt(record: Path, role: str, target: Path) -> int:
+        numbers: list[int] = []
+        for path in record.parent.glob(f"{record.stem}.{role}.attempt-*.jsonl"):
+            match = re.fullmatch(
+                re.escape(f"{record.stem}.{role}.attempt-") + r"(\d+)\.jsonl",
+                path.name,
+            )
+            if match:
+                numbers.append(int(match.group(1)))
+        if target.exists():
+            return max(numbers, default=0) + 1
+        return max(numbers, default=0)
+
     def has_candidate(prompt: str) -> bool:
-        return any(prompt in launched for launched in launches)
+        return any(prompt in launched for _index, launched in launches)
 
     def due_over_kept_launcher(
         record: Path, run: object, launcher: bytes, role: str
@@ -2205,18 +2280,29 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             return stage_due(kept, run, role)
 
     def attempts_at(prompt: str) -> list[tuple[int, _WorkflowTranscript]]:
-        return [
-            (transcript[4][prompt], transcript)
-            for identity, copies in transcripts.items()
-            if results.get(identity) == 1
+        candidates = [
+            transcript
+            for copies in transcripts.values()
             for transcript in copies
-            if prompt in transcript[4] and _workflow_transcript_complete(transcript[3])
+            if transcript[6] == 1
+            and prompt in transcript[4]
+            and _workflow_transcript_complete(transcript[3])
         ]
-
-    def matches_for(prompt: str) -> list[_WorkflowTranscript]:
-        return [
-            transcript for attempt, transcript in attempts_at(prompt) if attempt == 1
-        ]
+        previous = 0
+        logical: list[tuple[int, _WorkflowTranscript]] = []
+        by_directory: dict[int, list[_WorkflowTranscript]] = {}
+        for transcript in candidates:
+            by_directory.setdefault(transcript[5], []).append(transcript)
+        for directory_index, copies in sorted(by_directory.items()):
+            current: list[tuple[int, _WorkflowTranscript]] = []
+            for transcript in copies:
+                attempt = transcript[4][prompt]
+                if directory_index > 0 and previous and attempt <= previous:
+                    attempt = previous + 1
+                current.append((attempt, transcript))
+            logical.extend(current)
+            previous = max((attempt for attempt, _copy in current), default=previous)
+        return logical
 
     def retain_match(
         agent: str,
@@ -2226,18 +2312,28 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
         matches: list[_WorkflowTranscript],
     ) -> tuple[Path, bytes, bytes, Path, str]:
         # A writer prompt says "SHA-256 is <digest>", a stage prompt "SHA-256 <digest>".
+        if len(matches) != 1:
+            digest_match = re.search(r"SHA-256 (?:is )?([0-9a-f]{64})", prompt)
+            if digest_match is None:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETAIN: generated prompt for {agent}/{role} has no brief digest"
+                )
+            digest = digest_match.group(1)
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETAIN: {agent}/{role} needs exactly one completed "
+                f"transcript for brief {digest}; found {len(matches)}"
+            )
+        source, raw, meta_bytes, _rows, _launched, _directory, _results = matches[0]
+        claim_digest(agent, role, prompt)
+        return source, raw, meta_bytes, target, f"{agent}/{role}"
+
+    def claim_digest(agent: str, role: str, prompt: str) -> None:
         digest_match = re.search(r"SHA-256 (?:is )?([0-9a-f]{64})", prompt)
         if digest_match is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: generated prompt for {agent}/{role} has no brief digest"
             )
         digest = digest_match.group(1)
-        if len(matches) != 1:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_RETAIN: {agent}/{role} needs exactly one completed "
-                f"transcript for brief {digest}; found {len(matches)}"
-            )
-        source, raw, meta_bytes, _rows, _launched = matches[0]
         prior = matched_digests.get(digest)
         owner = f"{agent}/{role}"
         if prior is not None:
@@ -2245,43 +2341,184 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
                 f"WAVE_DRIVER_RETAIN: brief digest {digest} matches both {prior} and {owner}"
             )
         matched_digests[digest] = owner
-        return source, raw, meta_bytes, target, owner
+
+    def unique_attempts(
+        agent: str, role: str, prompt: str
+    ) -> list[tuple[int, _WorkflowTranscript]]:
+        by_attempt: dict[int, list[_WorkflowTranscript]] = {}
+        for attempt, transcript in attempts_at(prompt):
+            by_attempt.setdefault(attempt, []).append(transcript)
+        unique: list[tuple[int, _WorkflowTranscript]] = []
+        for attempt, copies in sorted(by_attempt.items()):
+            first = copies[0]
+            if len(copies) > 1 and attempt == 1:
+                retain_match(agent, role, Path("."), prompt, copies)
+            if any(copy[1:3] != first[1:3] for copy in copies[1:]):
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETAIN: {agent}/{role} has conflicting transcripts "
+                    f"for stage attempt {attempt}"
+                )
+            unique.append((attempt, first))
+        return unique
+
+    def selected_transcript(
+        agent: str,
+        role: str,
+        target: Path,
+        prompt: str,
+        transcript: _WorkflowTranscript,
+    ) -> tuple[Path, bytes, bytes, Path, str]:
+        source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+        return source, raw, meta_bytes, target, f"{agent}/{role}"
+
+    def retain_role(
+        agent: str,
+        role: str,
+        record: Path,
+        target: Path,
+        prompt: str,
+        *,
+        launcher: bool = False,
+    ) -> tuple[Path, bytes, bytes, Path, str] | None:
+        attempts = unique_attempts(agent, role, prompt)
+        owner = f"{agent}/{role}"
+        kept = existing_record(target, owner)
+        if attempts:
+            claim_digest(agent, role, prompt)
+        if launcher:
+            starting = [item for item in attempts if item[0] == 1]
+            resumed_start = (
+                starting[0]
+                if starting
+                and kept is not None
+                and kept[1:3] != starting[0][1][1:3]
+                and kept[2] != starting[0][1][2]
+                else None
+            )
+            primary = (
+                kept
+                if resumed_start is not None
+                else selected_transcript(agent, role, target, prompt, starting[0][1])
+                if starting
+                else kept
+            )
+            if primary is None:
+                retain_match(agent, role, target, prompt, [])
+                return None
+            add_selected(primary)
+            if resumed_start is not None:
+                attempt_number = current_attempt(record, role, target) + 1
+                transcript = resumed_start[1]
+                source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+                add_selected(
+                    (
+                        source,
+                        raw,
+                        meta_bytes,
+                        history_target(record, role, attempt_number),
+                        f"{owner} attempt {attempt_number}",
+                    )
+                )
+            for attempt, transcript in attempts:
+                if attempt == 1 or (resumed_start is not None and transcript is resumed_start[1]):
+                    continue
+                history = history_target(record, role, attempt)
+                source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+                add_selected(
+                    (source, raw, meta_bytes, history, f"{owner} attempt {attempt}")
+                )
+            return primary
+        if not attempts:
+            if kept is not None:
+                add_selected(kept)
+            return kept
+
+        attempt, transcript = attempts[-1]
+        source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+        if (
+            attempt == 1
+            and kept is not None
+            and kept[1:3] != (raw, meta_bytes)
+            and kept[2] != meta_bytes
+            and len(attempts) == 1
+        ):
+            attempt = current_attempt(record, role, target) + 1
+        for earlier_attempt, earlier in attempts[:-1]:
+            if earlier_attempt >= attempt:
+                continue
+            history = history_target(record, role, earlier_attempt)
+            source, raw, meta_bytes, _rows, _launched, _directory, _results = earlier
+            add_selected(
+                (source, raw, meta_bytes, history, f"{owner} attempt {earlier_attempt}")
+            )
+        if attempt == 1:
+            chosen = selected_transcript(agent, role, target, prompt, transcript)
+            add_selected(chosen)
+            return chosen
+
+        source, raw, meta_bytes, _rows, _launched, _directory, _results = transcript
+        if kept is not None and kept[1:3] != (raw, meta_bytes):
+            previous_attempt = current_attempt(record, role, target)
+            history = history_target(record, role, previous_attempt)
+            add_selected(
+                (
+                    kept[0],
+                    kept[1],
+                    kept[2],
+                    history,
+                    f"{owner} attempt {previous_attempt}",
+                )
+            )
+        chosen = (source, raw, meta_bytes, target, owner)
+        add_selected(chosen, replace=kept is not None and kept[1:3] != (raw, meta_bytes))
+        return chosen
 
     for agent, record, executor, stages in expected_by_call:
         launcher = next((stage for stage in stages if stage[0] == "launcher"), None)
         if launcher is None:
             role, target, prompt = stages[0]
-            selected.append(
-                retain_match(agent, role, target, prompt, matches_for(prompt))
-            )
+            if retain_role(agent, role, record, target, prompt) is None:
+                retain_match(agent, role, target, prompt, [])
             continue
 
         launcher_role, launcher_target, launcher_prompt = launcher
-        launcher_match = retain_match(
+        launcher_match = retain_role(
             agent,
             launcher_role,
+            record,
             launcher_target,
             launcher_prompt,
-            matches_for(launcher_prompt),
+            launcher=True,
         )
-        selected.append(launcher_match)
+        assert launcher_match is not None
         # The pipeline decides on its launcher's last attempt, a reattach included,
         # with the launcher checks `stage_due` reads it by.
         attempts = attempts_at(launcher_prompt)
-        last = max(attempt for attempt, _transcript in attempts)
+        last = max((attempt for attempt, _transcript in attempts), default=0)
         finals = [transcript for attempt, transcript in attempts if attempt == last]
         ended: str | None = None
         if len(finals) == 1:
-            source, _raw, _meta, rows, _launched = finals[0]
+            source, _raw, _meta, rows, _launched, _directory, _results = finals[0]
+        elif not finals and launcher_match[0].is_file():
+            source = launcher_match[0]
+            rows = _jsonl_rows(source)
+        else:
+            source = None
+            rows = []
+        if rows:
             header = _launcher_header(_workflow_final_text(rows))
             # An incomplete return ends nothing: each later stage needs its match.
             with contextlib.suppress(ValueError):
-                ended = _launcher_end(header, source.name)
+                ended = _launcher_end(header, source.name if source is not None else "")
         for role, target, prompt in stages:
             if role == "launcher":
                 continue
+            attempts = unique_attempts(agent, role, prompt)
+            resumed = any(
+                attempt > 1 or transcript[5] > 0 for attempt, transcript in attempts
+            )
             if ended is None:
-                if role == "fix" and not has_candidate(prompt):
+                if role == "fix" and not has_candidate(prompt) and not target.exists():
                     # The fix stage starts only on the integrator's failing
                     # re-measurement, the predicate `stage_due` reads.
                     try:
@@ -2301,14 +2538,21 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
                             }
                         )
                         continue
-                selected.append(
-                    retain_match(agent, role, target, prompt, matches_for(prompt))
-                )
+                if retain_role(agent, role, record, target, prompt) is None:
+                    retain_match(agent, role, target, prompt, [])
             elif has_candidate(prompt):
-                raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: {agent}/{role} has a transcript after its "
-                    f"launcher returned {ended}"
-                )
+                if resumed:
+                    if retain_role(agent, role, record, target, prompt) is None:
+                        retain_match(agent, role, target, prompt, [])
+                else:
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_RETAIN: {agent}/{role} has a transcript after its "
+                        f"launcher returned {ended}"
+                    )
+            elif target.exists():
+                kept = existing_record(target, f"{agent}/{role}")
+                if kept is not None:
+                    add_selected(kept)
             else:
                 # Owed after a rebind or a rendered resume, else never run.
                 try:
@@ -2346,7 +2590,12 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
     conflicts: list[str] = []
     for path, wanted in expected_bytes.items():
         try:
-            if path.exists() and path.read_bytes() != wanted:
+            if (
+                path.exists()
+                and path.read_bytes() != wanted
+                and path not in overwrite_targets
+                and path.with_suffix(".meta.json") not in overwrite_targets
+            ):
                 conflicts.append(str(path))
         except OSError:
             conflicts.append(str(path))
@@ -2355,17 +2604,28 @@ def retain_workflow_records(run_dir: Path, workflow_dir: Path) -> dict[str, Any]
             "WAVE_DRIVER_RETAIN: refusing to overwrite declared records: "
             + ", ".join(conflicts)
         )
-    for _source, raw, meta_bytes, target, _owner in selected:
+    for _source, raw, meta_bytes, target, _owner in sorted(
+        selected, key=lambda item: item[3] in overwrite_targets
+    ):
         target.parent.mkdir(parents=True, exist_ok=True)
         sidecar = target.with_suffix(".meta.json")
-        if not target.exists():
+        if target not in overwrite_targets and not target.exists():
             target.write_bytes(raw)
-        if not sidecar.exists():
+        elif target in overwrite_targets:
+            target.write_bytes(raw)
+        if target not in overwrite_targets and not sidecar.exists():
             sidecar.write_bytes(meta_bytes)
+        elif target in overwrite_targets:
+            sidecar.write_bytes(meta_bytes)
+    workflow_value: str | list[str] = (
+        str(workflow_dirs[0])
+        if len(workflow_dirs) == 1
+        else [str(path) for path in workflow_dirs]
+    )
     return {
         "command": "retain",
         "run_dir": str(run_dir),
-        "workflow_dir": str(workflow_dir),
+        "workflow_dir": workflow_value,
         "retained": [
             {"owner": owner, "source": str(source), "record": str(target)}
             for source, _raw, _meta, target, owner in selected
@@ -4131,7 +4391,7 @@ def close_round(
     run_id: str,
     wave: int,
     inputs: CloseInputs,
-    workflow_dir: Path | None,
+    workflow_dir: Path | Sequence[Path] | None,
     trailers: Sequence[str] = (),
     invocation: Sequence[str] = (),
     toolkit: Path = TOOLKIT_ROOT,
@@ -4187,7 +4447,7 @@ def close_round(
                         skip_reason=skips["retain"],
                     )
                 )
-            elif workflow_dir is None:
+            elif not workflow_dir:
                 log.keep(
                     StepResult(
                         name,
@@ -6564,7 +6824,9 @@ def _parser() -> argparse.ArgumentParser:
         help="retain, commit every writer, close the wave and, with --final, run the official gates",
     )
     _add_close_options(closing_round)
-    closing_round.add_argument("--workflow-dir", type=Path)
+    closing_round.add_argument(
+        "--workflow-dir", action="append", type=Path, default=[]
+    )
     closing_round.add_argument(
         "--collection",
         action="append",
@@ -6666,7 +6928,9 @@ def _parser() -> argparse.ArgumentParser:
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path, default=_default_records_root())
-    retention.add_argument("--workflow-dir", type=Path, required=True)
+    retention.add_argument(
+        "--workflow-dir", action="append", type=Path, required=True
+    )
     return parser
 
 
