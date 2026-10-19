@@ -193,8 +193,8 @@ names (`checks_ledger`). A capability counts as unavailable only when that runne
 in the writer's own sandbox or a check met the refusal, never from a setting such as
 `network_access`. The runner starts no check needing a denied capability. After a family's
 first environment refusal it starts none of that family's checks or repetitions, while other
-families keep running. What it did not run stays pending for `pending_owner`, never a pass
-and never a product defect. The writer pastes the `pending` output into its report. Final
+families keep running. What it did not run stays pending for `pending_owner`, never a pass,
+never a product defect and never a card failure. The writer pastes the `pending` output into its report. Final
 integration treats each pending command as a claim: it runs the admitted ones on the
 integrated tree, outside the writer's sandbox, and records their exit status in the
 implementation report. That status is integration evidence, never a verification verdict.

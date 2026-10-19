@@ -290,11 +290,34 @@ class ExecutorOutcomeTests(unittest.TestCase):
                 launch.card_statuses,
             )
             self.assertEqual(metadata, record.with_suffix(".meta.json").read_bytes())
-
             Path(str(spec["prefix"]) + ".out").write_text("unreadable report")
             unreadable = tier_honouring.read_record(record, "codex")
             self.assertIsNone(unreadable.card_statuses)
 
+
+class FinalBlockTests(unittest.TestCase):
+    def test_final_block_lines_accepts_end_and_trailer_but_rejects_bad_framing(self):
+        cases = (
+            (
+                "CODEX-FINAL-BEGIN \t\nIMPL-8: OK\nTerminal state: complete\nCODEX-FINAL-END",
+                {"IMPL-8": "OK"},
+            ),
+            (
+                "CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete\nCODEX-FINAL-END\nWAIT-RC=0",
+                {"IMPL-8": "FAILED"},
+            ),
+            ("CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete", None),
+            (
+                "CODEX-FINAL-BEGIN\nIMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete\nCODEX-FINAL-END",
+                None,
+            ),
+        )
+        for relay, expected in cases:
+            with self.subTest(relay=relay):
+                result = workflow_codex.final_block_lines(
+                    relay, ["IMPL-8"], require_complete=True
+                )
+                self.assertEqual(None if result is None else result[0], expected)
 
 def _pipeline_script() -> str:
     evidence = model_evidence()
@@ -411,6 +434,15 @@ class GeneratedRouteTests(unittest.TestCase):
                     ["launcher", "integrator"],
                 )
 
+    def test_unreadable_executor_relay_starts_fix(self):
+        self.assertEqual(
+            _run_pipeline(
+                _pipeline_script(),
+                "IMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete",
+            ),
+            ["launcher", "integrator", "fix"],
+        )
+
 
 def _stage_due_case(root: Path, final: str, cards: list[str]) -> tuple[Path, str]:
     run_dir = root / "run"
@@ -512,6 +544,44 @@ class RetainedRouteTests(unittest.TestCase):
                 due = delegated_routing.stage_due(record, run, "fix")
                 self.assertEqual(due is not None, owed)
 
+    def test_stage_due_reads_each_final_block_shape_without_wrapper_output(self):
+        prefix = (
+            "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+            f'CODEX-OUT-SHA256={"b" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
+        )
+        cases = (
+            (
+                prefix
+                + "CODEX-FINAL-BEGIN \t\nIMPL-8: FAILED\nTerminal state: complete\nCODEX-FINAL-END",
+                True,
+            ),
+            (
+                prefix
+                + "CODEX-FINAL-BEGIN\nIMPL-8: OK\nTerminal state: complete\nCODEX-FINAL-END\nWAIT-RC=0",
+                False,
+            ),
+            (prefix + "CODEX-FINAL-BEGIN\nIMPL-8: FAILED\nTerminal state: complete", True),
+            (
+                prefix
+                + "CODEX-FINAL-BEGIN\nIMPL-8: OK\nCODEX-FINAL-BEGIN\nTerminal state: complete\nCODEX-FINAL-END",
+                True,
+            ),
+        )
+        for relay, expected in cases:
+            with self.subTest(relay=relay), tempfile.TemporaryDirectory() as directory:
+                record, run = _stage_due_case(
+                    Path(directory), "IMPL-8: OK\nTerminal state: complete", ["IMPL-8"]
+                )
+                run_path = Path(run)
+                Path(str(run_path)[: -len(".launch.json")] + ".out").unlink()
+                Path(str(run_path)[: -len(".launch.json")] + ".done").unlink()
+                launcher = Path(record).with_name("executor.launcher.jsonl")
+                entry = json.loads(launcher.read_text())
+                entry["message"]["content"][0]["text"] = relay
+                launcher.write_text(json.dumps(entry) + "\n")
+                due = delegated_routing.stage_due(record, run, "fix")
+                self.assertEqual(due is not None, expected)
+
 
 def _git(root: Path, *arguments: str) -> str:
     return subprocess.check_output(
@@ -526,6 +596,7 @@ def _close_fixture(
     cards: tuple[str, ...] = ("IMPL-8",),
     shared_executor_commit: bool = False,
     shared_fix_commit: bool = False,
+    base_control: bool = False,
 ) -> tuple[dict[str, object], str]:
     run_dir = root / "run"
     run_dir.mkdir()
@@ -627,6 +698,10 @@ def _close_fixture(
             rows.append(
                 f"| {card} | reading | shared fix | 0 | PASS | {fixed_commit} | {fixed_commit} |"
             )
+    if base_control:
+        rows.append(
+            f"| {cards[0]} | control | negative control | 1 | expected refusal | none | {base} |"
+        )
     table = (
         "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
         "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
@@ -645,6 +720,16 @@ def _close_fixture(
 
 
 class IntegrationTableAndCloseTests(unittest.TestCase):
+    def test_close_admits_a_negative_control_measured_at_base(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nTerminal state: complete",
+                base_control=True,
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(closed.refusals, [])
+        self.assertEqual(len(closed), 1)
     def test_fixed_by_cards_credits_shared_and_single_commits_only_for_failed_cards(
         self,
     ):
@@ -766,6 +851,7 @@ class StageBriefTests(unittest.TestCase):
                 workstream="A",
                 files=("src/alpha_owned.py", "tests/test_alpha_owned.py"),
                 plan=SimpleNamespace(
+                    name="Agent 1",
                     assigned_tier="standard",
                     start_profile="default",
                     cards=("IMPL-1",),
@@ -805,7 +891,16 @@ class StageBriefTests(unittest.TestCase):
                     for rule in rules:
                         self.assertIn(rule, text)
                     self.assertIn(pipe_rule, text)
+                    self.assertIn("| Card | control | <exact command>", text)
+                    self.assertIn("never fails remeasurement", text)
                     self.assertEqual(text.count(owned), 1)
+                    if stage["role"] == "integrator":
+                        self.assertIn("writer_checks.py", text)
+                        self.assertIn("pending`", text)
+                        self.assertIn("Re-run each listed check at its card's commit", text)
+                        self.assertIn("executor-declared `FAILED` card or `blocked` state", text)
+                    else:
+                        self.assertIn("You run when the executor declared", text)
                 else:
                     for rule in rules:
                         self.assertNotIn(rule, text)

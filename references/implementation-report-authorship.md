@@ -95,8 +95,8 @@ The launcher label is `impl:<workstream>:<tier>:codex-<model>-<effort>`; later W
 are `<role>:<workstream>:<tier>/<profile>`.
 
 Name durable briefs, logs, markers, and tables in launch input; never use temporary storage. Codex
-briefs omit Claude-only parameters. The pinned sandbox permits tests; report refusals verbatim and
-never skip them. The round record/report retain the four fields listed under
+briefs omit Claude-only parameters. The pinned sandbox may deny a capability a check needs; the
+Test scope runner leaves that check pending, and refusals are reported verbatim. The round record/report retain the four fields listed under
 `### Delegated workstream report fields`. Other orchestrators keep their native/CLI paths.
 
 ### Prepare and retain
@@ -185,12 +185,14 @@ card), or `none — record-only` for an explicit measure-only card. The executor
 that generated stage's `Fixed-by: <model> <effort> (delegated <stage> stage)` line, never both.
 One fix-stage `Fixed-by` commit may credit every executor-failed card whose integration rows name
 it, while shared executor `Executed-by` commits and failed cards without a `Fixed-by` row remain
-refused. Every card needs its own test and reading rows. An unchanged worktree result is
+refused. Every card needs its own test and reading rows. A `control` row records a negative control
+as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it satisfies neither row requirement and never makes remeasurement fail. An unchanged worktree result is
 `DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
 integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with
 an explicit effort and ends its return with `REMEASUREMENT=PASS` or `REMEASUREMENT=FAIL`. The fix
-stage, at that same pair, starts only after an exact `REMEASUREMENT=FAIL` line; a passing
-re-measurement ends the pipeline without it. `impl-verify` is the one review, and independent
+stage, at that same pair, starts after an exact `REMEASUREMENT=FAIL` line or an executor-declared
+`FAILED` card or `blocked` state; a passing re-measurement with no executor failure ends the
+pipeline without it. `impl-verify` is the one review, and independent
 verification owns closure.
 
 Wave close writes each admitted workstream's receipt into its run's `close.json`. Its `commits` rows

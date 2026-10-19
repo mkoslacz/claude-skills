@@ -97,7 +97,7 @@ def executor_text(text: str) -> str:
         text = text.replace(name, "the pinned executor sandbox")
     return text + (
         "\n## Codex execution interface\n"
-        "The pinned workspace-write sandbox already permits the project's assigned test commands. "
+        "The pinned workspace-write sandbox may deny a capability a check needs (process inspection, a path outside the worktree); the Test scope runner then leaves that check pending. "
         "Run them through the Test scope runner; report any refused command and its refusal verbatim, "
         "never silently skip it or request orchestrator-tool parameters. "
         "Do not commit, spawn agents, change sandbox settings or run whole-tree gates.\n"
@@ -547,6 +547,33 @@ def _executor_report_lines(
     return statuses, terminal_states[0] if terminal_states else None
 
 
+def final_block_lines(
+    text: str,
+    cards: Sequence[str] = (),
+    *,
+    require_complete: bool = False,
+) -> tuple[dict[str, str], str | None] | None:
+    """Read one relayed final block, ignoring launcher lines after its end marker."""
+    lines = _JS_LINE_TERMINATOR.split(text)
+    begins = [
+        index
+        for index, line in enumerate(lines)
+        if line.rstrip(" \t") == "CODEX-FINAL-BEGIN"
+    ]
+    ends = [
+        index
+        for index, line in enumerate(lines)
+        if line.rstrip(" \t") == "CODEX-FINAL-END"
+    ]
+    if len(begins) != 1 or len(ends) != 1 or ends[0] <= begins[0]:
+        return None
+    body = "\n".join(lines[begins[0] + 1 : ends[0]])
+    try:
+        return _executor_report_lines(body, cards, require_complete=require_complete)
+    except ValueError:
+        return None
+
+
 def _executor_result(
     text: str,
     cards: Sequence[str],
@@ -762,6 +789,21 @@ def stages(
             "A record-only card takes no commit: each of its Commit cells is `none — record-only`, "
             "and its table adds one row of Kind `measure-only` whose Observed cell gives the reason. "
         )
+        check_ledger = wave_driver.writer_test_scope(
+            agent, Path(spec["brief_source"])
+        )["checks_ledger"]
+        pending_command = shlex.join(
+            [
+                "python3",
+                str(toolkit / "tools/writer_checks.py"),
+                "--ledger",
+                check_ledger,
+                "pending",
+            ]
+        )
+        control_row = (
+            "A `control` row records a negative control as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it never counts as a card's `test` or `reading` row and never fails remeasurement. "
+        )
         setup = workspace_setup(str(spec.get("install_command", "none")))
         memory = (
             "## Session memory boundary\n"
@@ -797,7 +839,7 @@ def stages(
                     f"`{prefix}.launcher-return.txt`. First run "
                     f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`; "
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
-                    "Re-measure every card's named tests and readings yourself, preserving exact commands, exits and observations. "
+                    f"Run `{pending_command}` to list this workstream's pending checks. Re-run each listed check at its card's commit as a `test` or `reading` row, preserving the exact command, real exit, observation and full commit IDs. "
                     f"The exact card IDs for this workstream are: {', '.join(spec.get('cards') or agent.plan.cards)}. Use those IDs in the Card cell; do not use ranges or lists. "
                     "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
                     f"Each commit carrying the executor's bytes carries `Executed-by: codex {spec['model']} {spec['effort']} (delegated)`; "
@@ -807,23 +849,25 @@ def stages(
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
                     "Commit means the card's own commit carrying its bytes; Measured at is a full commit ID inside base..HEAD and may be shared. "
                     "Every card needs at least one row of Kind `test` and one of Kind `reading`, each with its exact command, real exit and observation and full commit IDs; close refuses a card that lacks either. "
-                    "A card with no test of its own (a documentation or configuration card) still gets a `test` row: the existing-tests-pass command its DoD names, or else the existing tests its Test scenarios keep green, run at the card's commit. "
+                    + control_row
+                    + "A card with no test of its own (a documentation or configuration card) still gets a `test` row: the existing-tests-pass command its DoD names, or else the existing tests its Test scenarios keep green, run at the card's commit. "
                     + record_only
                     + f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
                     f"Wave close persists the executor receipt and this table in `{spec_path.parent / CLOSE_RECORD}`, "
                     "the durable record the implementation report cites; never transcribe them by hand. "
                     f"End your return with exactly one line, `{REMEASUREMENT_FAILED}` if any re-run test or reading exited non-zero "
-                    "or missed its card's expectation, else `REMEASUREMENT=PASS`; only the failing line starts a fix stage. "
+                    "or missed its card's expectation, else `REMEASUREMENT=PASS`; an executor-declared `FAILED` card or `blocked` state also starts a fix stage. "
                     "Return the card commits, table path and unresolved claims.\n"
                 )
             else:
                 text += (
-                    "You run only because the integrator's re-measurement failed. Make at most one fix pass over the failing "
+                    "You run when the executor declared a `FAILED` card or `blocked` state, or the integrator's re-measurement failed. Make at most one fix pass over the failing "
                     f"rows of `{prefix}.integration.md` (a non-zero Exit or an Observed that misses the card's expectation) in delivered changes only; "
                     "never implement a card the Codex executor did not deliver and never launch another agent. "
                     f"Re-run affected named tests/readings and attribute each fix commit with `Fixed-by: {model} {effort} (delegated fix stage)`. "
                     f"Update `{prefix}.integration.md` with your re-measurements using `| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`; "
                     "Commit is the card's own commit, Measured at is a full commit ID inside base..HEAD and may be shared. "
+                    + control_row
                     + record_only
                     + f"Save your complete stage return verbatim to `{prefix}.fix-return.txt`. "
                     "If you find nothing to fix, make no edits or commits. Return remaining failures explicitly; "
@@ -1000,12 +1044,15 @@ def render_workflow(
         "        let delivery;\n"
         "        try { delivery = JSON.parse(deliveryRows[0][1]); } catch { throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid'); }\n"
         "        if (!Array.isArray(delivery) || delivery.some((path) => typeof path !== 'string')) throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-DELIVERY is invalid');\n"
-        "        const finalBlock = previous.match(/CODEX-FINAL-BEGIN\\n([\\s\\S]*?)\\nCODEX-FINAL-END\\n/);\n"
-        "        const lines = finalBlock === null ? [] : finalBlock[1].split(/[\\n\\r\\u2028\\u2029]/).map((raw) => raw.replace(/^[ \\t]+|[ \\t]+$/g, '').replace(/^[-*+][ \\t]+/, '').replace(/\\*\\*/g, ''));\n"
+        "        const relayLines = previous.split(/[\\n\\r\\u2028\\u2029]/);\n"
+        "        const beginMarkers = relayLines.map((line, index) => line.replace(/[ \\t]+$/, '') === 'CODEX-FINAL-BEGIN' ? index : -1).filter((index) => index >= 0);\n"
+        "        const endMarkers = relayLines.map((line, index) => line.replace(/[ \\t]+$/, '') === 'CODEX-FINAL-END' ? index : -1).filter((index) => index >= 0);\n"
+        "        const finalBlock = beginMarkers.length === 1 && endMarkers.length === 1 && endMarkers[0] > beginMarkers[0] ? relayLines.slice(beginMarkers[0] + 1, endMarkers[0]).join('\\n') : null;\n"
+        "        const lines = finalBlock === null ? [] : finalBlock.split(/[\\n\\r\\u2028\\u2029]/).map((raw) => raw.replace(/^[ \\t]+|[ \\t]+$/g, '').replace(/^[-*+][ \\t]+/, '').replace(/\\*\\*/g, ''));\n"
         "        const explicitStates = lines.map((line) => line.match(/^Terminal state: (complete|blocked)\\b/)).filter(Boolean);\n"
         "        const headerStates = lines.map((line) => line.match(/^#*\\s*Agent \\d+ \\u2014 Workstream\\b.*?(?:\\u2014|\\u2013|:)\\s*(complete|blocked)$/)).filter(Boolean);\n"
         "        const terminalState = explicitStates.length ? explicitStates[0][1] : headerStates.length === 1 ? headerStates[0][1] : null;\n"
-        "        executorRequiresFix = finalBlock !== null && (lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line)) || terminalState === 'blocked');\n"
+        "        executorRequiresFix = finalBlock === null || lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line)) || terminalState === 'blocked';\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "        if (delivery.length === 0) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
         "      } else {\n"
@@ -1178,6 +1225,19 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
             measure_only_cards.add(card)
         for row in own:
             measured_at = row[6]
+            if row[1] == "control":
+                if (
+                    not re.fullmatch(r"[0-9a-f]{40}", measured_at)
+                    or (measured_at != spec["base"] and measured_at not in integrated)
+                ):
+                    raise ValueError(
+                        f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
+                    )
+                if not re.fullmatch(r"\d+", row[3]):
+                    raise ValueError(
+                        f"DELEGATED_CONTROL_ROW: {card} needs an integer exit"
+                    )
+                continue
             if (
                 not re.fullmatch(r"[0-9a-f]{40}", measured_at)
                 or measured_at not in integrated

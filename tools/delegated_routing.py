@@ -272,6 +272,7 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     from tools.workflow_codex import (
         STAGE_ROLES,
         _executor_result,
+        final_block_lines,
         _published,
         completion_prefix,
     )
@@ -337,7 +338,6 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
             # The wrapper's digest-bound output is the executor record. A launcher's
             # relay may trail it: a reattached launcher saves `wait`'s `WAIT-RC=` line.
             prefix = completion_prefix(Path(run))
-            end = "\nCODEX-FINAL-END\n"
             if Path(prefix + ".out").exists():
                 try:
                     executed = _published(prefix)
@@ -347,20 +347,26 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
                     ) from error
             else:
                 # Without the wrapper's output beside the run the relay is the only
-                # copy: read its lines as the pipeline does, up to its final block,
-                # never the launcher's own trailing lines.
-                relayed = "\n".join(_JS_LINE_TERMINATOR.split(returned))
-                executed = (
-                    relayed[: relayed.index(end) + len(end)]
-                    if end in relayed
-                    else relayed
+                # copy: use the same final-block framing as the generated pipeline.
+                report = final_block_lines(
+                    returned,
+                    cards if isinstance(cards, list) else [],
+                    require_complete=isinstance(cards, list) and bool(cards),
                 )
-            failed_cards, terminal_state = _executor_result(
-                executed,
-                cards if isinstance(cards, list) else [],
-                require_complete=isinstance(cards, list) and bool(cards),
-            )
-            executor_failed = bool(failed_cards) or terminal_state == "blocked"
+                executor_failed = report is None or bool(
+                    report
+                    and (
+                        any(status == "FAILED" for status in report[0].values())
+                        or report[1] == "blocked"
+                    )
+                )
+            if Path(prefix + ".out").exists():
+                failed_cards, terminal_state = _executor_result(
+                    executed,
+                    cards if isinstance(cards, list) else [],
+                    require_complete=isinstance(cards, list) and bool(cards),
+                )
+                executor_failed = bool(failed_cards) or terminal_state == "blocked"
         if not executor_failed and not _remeasurement_failed(
             stage_return(run, "integrator")
         ):

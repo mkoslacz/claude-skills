@@ -1116,6 +1116,9 @@ def render_brief(
         )
     )
     parts.append(
+        "A card is `OK` when every check that ran passed, even while checks are pending; list pending checks under `Pending integration checks`. `FAILED` means a check that ran failed after the change or a DoD item is unmet for another reason. Pending checks never make the terminal state `blocked`.\n"
+    )
+    parts.append(
         "## Return this workstream report\n"
         f"{agent.label} — {{complete | blocked}}\n"
         "Base: {git rev-parse HEAD you observed}\n"
@@ -1149,9 +1152,9 @@ def render_brief(
         "after a family's first environment refusal it starts none of that family's "
         "checks or repetitions, while other families still run. Record a refusal it "
         f"cannot see with `{checks} refused --family <family> --command '<exact command>' "
-        "--refusal '<exact refusal line>' --cause '<cause>'`. A check it did not run is "
-        "pending for final-integration: never report it as passed or as a product "
-        "defect, and never widen your sandbox to run it. Whole-tree baselines, full "
+        "--refusal '<exact refusal line>' --cause '<cause>'`.\nA check it did not run is "
+        "pending for final-integration: never report it as passed, as a product defect or as a card failure, "
+        "and never widen your sandbox to run it. Whole-tree baselines, full "
         "quality gates and acceptance sweeps quoted in cards, hazards or project "
         "instructions are assigned to their integration/verifier checkpoint, never to "
         "this writer. Independent verification and its existing evidence-reuse rules "
