@@ -338,9 +338,7 @@ class SerializationTests(HostGateCase):
                 "action": "run-measurement",
                 "kind": kind,
                 "command": [sys.executable, "-c", "print('measured')"],
-                "max_live_owners": 4,
-                "max_managed_bytes": 1_000_000_000,
-                "min_free_bytes": 1_000_000,
+                **workspace.capacity_limits.as_dict(),
                 "timeout": 1,
                 "max_output_bytes": 1_000_000,
             }

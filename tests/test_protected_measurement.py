@@ -23,6 +23,9 @@ from references import scratch_workspace as scratch
 from tests.gate_scope import E2E_LEVEL, test_level
 from tools.protected_workspace import ProtectedWorkspace, TOOL_NAME
 
+# The workspace pins these limits; a run-measurement call must repeat them exactly.
+MEASUREMENT_LIMITS = scratch.CapacityLimits(4, 1_000_000_000, 1_000_000)
+
 
 ACCEPTANCE = r"""import json, os, sqlite3, sys, tempfile
 from pathlib import Path
@@ -91,7 +94,10 @@ class ProtectedMeasurementTests(unittest.TestCase):
         self.git("commit", "-qm", "ordinary measurement fixture")
         self.head = self.git("rev-parse", "HEAD")
         self.workspace = ProtectedWorkspace(
-            self.root, self.head, self.base / "evidence"
+            self.root,
+            self.head,
+            self.base / "evidence",
+            capacity_limits=MEASUREMENT_LIMITS,
         )
         self.evidence_marker = self.workspace.evidence_dir / "host-only.txt"
         self.evidence_marker.write_text("protected evidence\n")
@@ -126,9 +132,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
             "action": "run-measurement",
             "kind": "acceptance",
             "command": command,
-            "max_live_owners": 4,
-            "max_managed_bytes": 1_000_000_000,
-            "min_free_bytes": 1_000_000,
+            **MEASUREMENT_LIMITS.as_dict(),
             "timeout": 10,
             "max_output_bytes": 1_000_000,
             **overrides,
@@ -1109,8 +1113,10 @@ class ProtectedMeasurementTests(unittest.TestCase):
         evidence_directory = self.base / "interrupted-evidence"
         script = (
             "import json,sys; from pathlib import Path; "
+            "from references import scratch_workspace as scratch; "
             "from tools.protected_workspace import ProtectedWorkspace,TOOL_NAME; "
-            "workspace=ProtectedWorkspace(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3])); "
+            "workspace=ProtectedWorkspace(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),"
+            "capacity_limits=scratch.CapacityLimits(**json.loads(sys.argv[5]))); "
             "workspace.mark_admitted(); "
             "workspace.handle(TOOL_NAME,json.loads(sys.argv[4]))"
         )
@@ -1124,6 +1130,7 @@ class ProtectedMeasurementTests(unittest.TestCase):
                 self.head,
                 str(evidence_directory),
                 json.dumps(self.request(command, timeout=20)),
+                json.dumps(MEASUREMENT_LIMITS.as_dict()),
             ],
             cwd=Path(__file__).resolve().parents[1],
             stdout=subprocess.PIPE,
