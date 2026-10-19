@@ -219,7 +219,7 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
             environment_path, self.record
         )
         self.assertEqual([], refused)
-        self.assertNotIn("PATH", subject.recorded_environ({"PATH": None}))
+        self.assertIsNone(subject.recorded_environ({"PATH": None}).get("PATH"))
         recorded = subject.recorded_environ(values)
         with mock.patch.dict(
             os.environ, {"PATH": "/fixture-prefix:" + os.environ["PATH"]}

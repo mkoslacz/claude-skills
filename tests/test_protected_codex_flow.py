@@ -553,9 +553,12 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
         ]
         response = next(row for row in messages if row.get("id") == "tool-1")["result"]
         self.assertFalse(response["success"])
-        self.assertIn(
-            "capacity limits differ from the pinned workspace limits",
-            response["contentItems"][0]["text"],
+        self.assertEqual(
+            {
+                "error": "run-measurement capacity limits differ from the pinned "
+                "workspace limits"
+            },
+            json.loads(response["contentItems"][0]["text"]),
         )
 
     def test_preexisting_daemon_cannot_borrow_updated_binary_identity(self):

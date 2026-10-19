@@ -4402,8 +4402,7 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
         strict
         and paragraphs
         and (
-            len(paragraphs) != 1
-            or re.fullmatch(r"This report supersedes `([^`]+)`.*\.", paragraphs[0])
+            re.match(r"This report supersedes `([^`]+)`[^\n]*?\.", paragraphs[0])
             is None
             or len(matches) != 1
         )

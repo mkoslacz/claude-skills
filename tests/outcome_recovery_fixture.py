@@ -125,8 +125,8 @@ class RecoveryFixture(EffectBranchFixture):
             "timeout": 30,
             "max_output_bytes": 1_000_000,
             "max_live_owners": 1,
-            "max_managed_bytes": 1_000_000,
-            "min_free_bytes": 1,
+            "max_managed_bytes": 1_000_000_000,
+            "min_free_bytes": 100_000_000,
         }
 
     @staticmethod

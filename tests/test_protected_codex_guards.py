@@ -330,8 +330,12 @@ class ProtectedCodexGuardTests(unittest.TestCase):
                 evidence.mkdir()
                 workspace = mock.Mock(evidence_dir=evidence)
                 workspace.readiness.side_effect = lambda binary, events=events: (
-                    events.append("workspace-ready")
+                    events.append("workspace-ready") or {}
                 )
+                workspace.capacity_readiness.return_value = {
+                    "estimate_bytes": 1,
+                    "free_bytes": 2,
+                }
                 broker = mock.Mock(admission=None)
                 runtime = mock.Mock()
                 runtime.runtime_identity.return_value = {

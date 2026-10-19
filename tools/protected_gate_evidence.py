@@ -25,7 +25,12 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import context_packet, protected_runtime_record, round_evidence  # noqa: E402
+from tools import (  # noqa: E402
+    context_packet,
+    protected_runtime_record,
+    round_evidence,
+    worker_terminal_record,
+)
 
 SCHEMA = "same-head-gate-evidence-v2"
 LEGACY_SCHEMA = "same-head-gate-evidence-v1"
@@ -220,7 +225,7 @@ def _compact_state(state: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "head": state["head"],
         "physical_checkout_sha256": _digest(
-            round_evidence.canonical_json(
+            worker_terminal_record.canonical_json(
                 {
                     "cwd": state["canonical_cwd"],
                     "git_dir": state["worktree_git_dir"],
@@ -229,7 +234,7 @@ def _compact_state(state: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "tracked_input_count": len(inputs),
         "tracked_inputs_sha256": _digest(
-            round_evidence.canonical_json(inputs).encode("utf-8")
+            worker_terminal_record.canonical_json(inputs).encode("utf-8")
         ),
     }
 

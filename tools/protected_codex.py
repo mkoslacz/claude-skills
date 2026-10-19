@@ -370,8 +370,11 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
         raise ValueError(
             "PROTECTED_CHILDREN_REFUSED: operator child/config overrides are outside generated protected dispatch"
         )
-    payload, binding = context_packet.protected_payload(request)
-    require_turn_input(payload.decode("utf-8"))
+    try:
+        static_payload, _ = context_packet.protected_payload(request)
+    except context_packet.PacketRefused as error:
+        raise ValueError(str(error)) from error
+    require_turn_input(static_payload.decode("utf-8"))
     # A supplied payload is still checked in full, before allocating runtime or evidence.
     if (
         args.prompt is not None
@@ -433,6 +436,8 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
             "instructions": "First call plumbrule_admission with no arguments. Use its native record and state in the report. "
             + PROMPT_BRIDGE,
         }
+        payload, binding = context_packet.protected_payload(request)
+        require_turn_input(payload.decode("utf-8"))
         _write(workspace.evidence_dir / "binding.json", binding)
         (workspace.evidence_dir / "prompt.txt").write_bytes(payload)
         context.write_text(json.dumps(metadata, indent=2) + "\n")

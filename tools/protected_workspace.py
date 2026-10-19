@@ -173,7 +173,7 @@ class ProtectedWorkspace:
         expected_base: str,
         evidence_dir: Path | None = None,
         *,
-        capacity_limits: scratch.CapacityLimits = DEFAULT_CAPACITY_LIMITS,
+        capacity_limits: Any = DEFAULT_CAPACITY_LIMITS,
     ) -> None:
         self.root = root.resolve(strict=True)
         self.identity = scratch.resolve_repository(self.root)
@@ -217,7 +217,7 @@ class ProtectedWorkspace:
 
     def capacity_readiness(
         self,
-        limits: scratch.CapacityLimits,
+        limits: Any,
         dependency_overlays: Sequence[str] = (),
     ) -> dict[str, int]:
         """Prove free space for the pinned checkout and declared dependency overlays."""
