@@ -39,26 +39,45 @@ from tests.gate_scope import E2E_LEVEL, test_level
 from tools import probe_runner
 
 
-def _sandbox_boundary_available() -> bool:
+def _sandbox_boundary_refusal() -> str | None:
     """Probe the macOS-only managed child boundary once, not per test.
 
     ``ScratchWorkspace.run()`` resolves ``_child_sandbox_executable()`` before every child and
-    before any worktree allocation, so on a non-Darwin host it refuses pre-admission every time.
+    before any worktree allocation, so a refusal here prevents allocation every time.
     """
     try:
         scratch_workspace._child_sandbox_executable()
-    except ScratchWorkspaceSafetyError:
-        return False
-    return True
+    except ScratchWorkspaceSafetyError as error:
+        return str(error)
+    return None
 
 
-_SANDBOX_BOUNDARY_AVAILABLE = _sandbox_boundary_available()
-_SANDBOX_BOUNDARY_SKIP_REASON = "the managed child boundary is macOS-only; run() refuses before allocation off Darwin"
+def _sandbox_boundary_skip_reason(refusal: str | None) -> str:
+    return "managed child boundary unavailable on this host: " + (refusal or "")
+
+
+_SANDBOX_BOUNDARY_REFUSAL = _sandbox_boundary_refusal()
+_SANDBOX_BOUNDARY_AVAILABLE = _SANDBOX_BOUNDARY_REFUSAL is None
+_SANDBOX_BOUNDARY_SKIP_REASON = _sandbox_boundary_skip_reason(_SANDBOX_BOUNDARY_REFUSAL)
 
 
 @test_level(E2E_LEVEL)
 class ManagedProbeEntrypointContractTests(unittest.TestCase):
     """Use a foreign repository with no toolkit files as the target."""
+
+    def test_sandbox_boundary_skip_reason_reports_the_patched_refusal(self) -> None:
+        refusal = ScratchWorkspaceSafetyError(
+            "generic child probes cannot nest the native filesystem-write boundary"
+        )
+        with mock.patch.object(
+            scratch_workspace, "_child_sandbox_executable", side_effect=refusal
+        ):
+            observed = _sandbox_boundary_refusal()
+        self.assertEqual(
+            _sandbox_boundary_skip_reason(observed),
+            "managed child boundary unavailable on this host: generic child probes "
+            "cannot nest the native filesystem-write boundary",
+        )
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="managed-probe-entrypoint-")
