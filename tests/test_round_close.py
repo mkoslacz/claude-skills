@@ -342,6 +342,105 @@ class RoundCloseIntegrateTests(GitFixture):
             "the refusal must precede every pick",
         )
 
+    def test_a_second_run_picks_onto_its_named_partial_close(self) -> None:
+        first = succeeds(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[0],
+        )
+        first_path = self.directory / "first-close.json"
+        first_path.write_text(json.dumps(first), encoding="utf-8")
+
+        second = succeeds(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[1],
+            "--after-close",
+            str(first_path),
+        )
+
+        self.assertEqual("picked", second["steps"][0]["state"])
+        self.assertEqual(second["head"], git(self.root, "rev-parse", "HEAD"))
+
+    def test_after_close_refuses_an_unrecorded_commit_after_the_named_head(self) -> None:
+        first = succeeds(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[0],
+        )
+        first_path = self.directory / "first-close.json"
+        first_path.write_text(json.dumps(first), encoding="utf-8")
+        (self.root / "src" / "intruder.py").write_text("# intruder\n", encoding="utf-8")
+        self.commit("intruder after close")
+
+        error = refuses(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[1],
+            "--after-close",
+            str(first_path),
+        )
+        self.assertIn("HEAD", error)
+        self.assertIn("integrate/base", error)
+        self.assertIn("last named close head", error)
+
+    def test_after_close_chain_requires_the_second_base_to_name_the_first_head(
+        self,
+    ) -> None:
+        first = succeeds(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[0],
+        )
+        first_path = self.directory / "first-close.json"
+        first_path.write_text(json.dumps(first), encoding="utf-8")
+        second_path = self.directory / "second-close.json"
+        second_path.write_text(
+            json.dumps({**first, "base": self.base}), encoding="utf-8"
+        )
+
+        error = refuses(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[1],
+            "--after-close",
+            str(first_path),
+            "--after-close",
+            str(second_path),
+        )
+        self.assertIn(str(first_path), error)
+        self.assertIn(str(second_path), error)
+
     def test_a_dirty_checkout_refuses_while_writer_commits_are_still_pending(
         self,
     ) -> None:

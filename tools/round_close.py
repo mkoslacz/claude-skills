@@ -377,6 +377,52 @@ def _write_exclusive(path: Path, text: str, *, step: str) -> None:
         temp_path.unlink(missing_ok=True)
 
 
+def _after_close_head(root: Path, base: str, records: Sequence[Path]) -> str | None:
+    """Validate an explicit oldest-first chain of prior integrations for this wave."""
+
+    if not records:
+        return None
+    expected_base = base
+    previous_path: Path | None = None
+    for path in records:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RoundCloseError(f"integrate/after-close: {path}: {error}") from error
+        if not isinstance(value, Mapping) or value.get("schema") != "round-close-integrate-v1":
+            raise RoundCloseError(
+                f"integrate/after-close: {path} is not a round-close-integrate-v1 result"
+            )
+        recorded_root = value.get("root")
+        if not isinstance(recorded_root, str) or Path(recorded_root).resolve() != root:
+            raise RoundCloseError(
+                f"integrate/after-close: {path} belongs to another repository root"
+            )
+        recorded_base = value.get("base")
+        if recorded_base != expected_base:
+            detail = (
+                f"{path} base {recorded_base} does not equal wave base {base}"
+                if previous_path is None
+                else f"{path} base {recorded_base} does not equal {previous_path} head {expected_base}"
+            )
+            raise RoundCloseError(f"integrate/after-close: {detail}")
+        head = value.get("head")
+        if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
+            raise RoundCloseError(
+                f"integrate/after-close: {path} has no full integration head"
+            )
+        expected_base = head
+        previous_path = path
+    current = git(root, "integrate/after-close", "rev-parse", "HEAD")
+    if current != expected_base:
+        assert previous_path is not None
+        raise RoundCloseError(
+            f"integrate/base: HEAD {current} is not the last named close head "
+            f"{expected_base} from {previous_path}"
+        )
+    return expected_base
+
+
 def integrate(
     *,
     root: Path,
@@ -387,6 +433,7 @@ def integrate(
     capture_output: Path | None,
     capture_owner: str = INTEGRATION_CAPTURE_OWNER,
     wave: int | None = None,
+    after_close: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Cherry-pick the writers in order, commit the integrator, take its capture.
 
@@ -413,6 +460,7 @@ def integrate(
         if capture_owner == INTEGRATION_CAPTURE_OWNER:
             capture_owner = f"{INTEGRATION_CAPTURE_OWNER}-w{wave}"
     head = git(root, "integrate/head", "rev-parse", "HEAD")
+    resumed_head = _after_close_head(root, base, after_close)
     steps: list[dict[str, Any]] = []
     record_only = {writer for writer in writers if _record_only(root, writer)}
     pending = [
@@ -420,7 +468,7 @@ def integrate(
         for writer in writers
         if writer not in record_only and not _already_applied(root, writer, head)
     ]
-    if pending and head != base:
+    if pending and head != (resumed_head or base):
         raise RoundCloseError(
             f"integrate/base: HEAD {head} is not the wave base {base}; nothing may "
             "land on the primary checkout between cutting a writer's workspace and "
@@ -6817,6 +6865,13 @@ def _parser() -> argparse.ArgumentParser:
     wave.add_argument("--root", type=Path, default=Path.cwd())
     wave.add_argument("--base", required=True)
     wave.add_argument("--writer", action="append", dest="writers", default=[])
+    wave.add_argument(
+        "--after-close",
+        action="append",
+        type=Path,
+        default=[],
+        help="an earlier same-wave integration result; repeat oldest first",
+    )
     wave.add_argument("--message-file", type=Path)
     wave.add_argument("--capture-base")
     wave.add_argument("--capture-output", type=Path)
@@ -7151,6 +7206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_output=args.capture_output,
                 capture_owner=args.capture_owner,
                 wave=args.wave,
+                after_close=tuple(args.after_close),
             )
         elif args.command == "report-route":
             result = implementation_authorship.resolve_route(

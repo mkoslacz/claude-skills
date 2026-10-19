@@ -4098,6 +4098,35 @@ class CollectFlagsTests(unittest.TestCase):
 
 
 class IntegrationLaneTests(unittest.TestCase):
+    def test_close_commands_keep_repeated_after_close_records_in_order(self) -> None:
+        for command, target in (("close", "close"), ("close-round", "close_round")):
+            with self.subTest(command=command):
+                records = (Path("first.json"), Path("second.json"))
+                output = io.StringIO()
+                with (
+                    patch.object(
+                        subject,
+                        target,
+                        return_value={"command": command, "status": "ok"},
+                    ) as closing,
+                    redirect_stdout(output),
+                ):
+                    self.assertEqual(
+                        0,
+                        subject.main(
+                            [
+                                command,
+                                "1",
+                                "run",
+                                "--after-close",
+                                str(records[0]),
+                                "--after-close",
+                                str(records[1]),
+                            ]
+                        ),
+                    )
+                self.assertEqual(records, closing.call_args.kwargs["inputs"].after_close)
+
     def test_lane_inventory_keeps_both_paths_of_a_rename(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
