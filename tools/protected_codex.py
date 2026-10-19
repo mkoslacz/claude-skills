@@ -33,6 +33,20 @@ class FreshThreadServer(FreshAppServer, AppServer):
     """Use the owned stdio transport with the existing thread/native reader."""
 
 
+def _capacity_limits(envelope: Mapping[str, Any]) -> Any:
+    from tools.protected_workspace import DEFAULT_CAPACITY_LIMITS, scratch
+
+    values = envelope.get("capacity_limits")
+    if values is None:
+        return DEFAULT_CAPACITY_LIMITS
+    if not isinstance(values, Mapping):
+        raise ValueError("PROTECTED_CAPACITY_LIMITS_INVALID")
+    try:
+        return scratch.CapacityLimits(**values)
+    except (TypeError, scratch.ScratchWorkspaceSafetyError) as error:
+        raise ValueError(f"PROTECTED_CAPACITY_LIMITS_INVALID: {error}") from error
+
+
 def _write(path: Path, value: Any) -> None:
     with path.open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(value, sort_keys=True, indent=2) + "\n")
@@ -382,7 +396,12 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
             "keep aborted, failed or unknown evidence and start a fresh protected "
             "verification on the same implementation report with a new launch context"
         )
-    workspace = ProtectedWorkspace(root, request["expected_base"])
+    envelope = request["envelope"]
+    limits = _capacity_limits(envelope)
+    workspace = ProtectedWorkspace(
+        root, request["expected_base"], capacity_limits=limits
+    )
+    capacity = workspace.capacity_readiness(limits)
     broker = AdmissionBroker(metadata, workspace)
     with (
         args.log.open("x", encoding="utf-8") as log,
@@ -392,11 +411,18 @@ def launch(args: argparse.Namespace, argv: list[str]) -> int:
         catalogue = client.collect_catalogue()
         runtime = client.runtime_identity()
         require_catalogue_runtime(catalogue, runtime)
-        envelope = request["envelope"]
         model, effort = protected_pair(metadata, catalogue, args.model, args.effort)
         codex_preflight(runtime["version"], catalogue, model, effort)
         envelope["model"], envelope["effort"] = model, effort
-        workspace.readiness(Path(runtime["binary"]))
+        readiness = workspace.readiness(Path(runtime["binary"]))
+        readiness.update(
+            capacity_limits=limits.as_dict(),
+            estimate_bytes=capacity["estimate_bytes"],
+            free_bytes=capacity["free_bytes"],
+        )
+        (workspace.evidence_dir / "readiness.json").write_text(
+            json.dumps(readiness, indent=2) + "\n", encoding="utf-8"
+        )
         assert_verifier_readiness(metadata, reserve_hunt=True)
         live_catalogue = workspace.evidence_dir / "catalogue.json"
         _write(live_catalogue, catalogue)

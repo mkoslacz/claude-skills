@@ -118,6 +118,20 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
             outcome = self.launch()
         return outcome, guide_reads, derive
 
+    def test_capacity_limit_selection_uses_envelope_or_documented_defaults(self):
+        from tools.protected_workspace import DEFAULT_CAPACITY_LIMITS, scratch
+
+        self.assertEqual(DEFAULT_CAPACITY_LIMITS, protected_codex._capacity_limits({}))
+        values = {
+            "max_live_owners": 2,
+            "max_managed_bytes": 500_000_000,
+            "min_free_bytes": 50_000_000,
+        }
+        self.assertEqual(
+            scratch.CapacityLimits(**values),
+            protected_codex._capacity_limits({"capacity_limits": values}),
+        )
+
     def test_oversized_protected_payload_starts_no_app_server(self):
         from tools.codex_runtime import TURN_INPUT_MAX_CHARS
 
@@ -133,6 +147,19 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         self.assertFalse(Path(self.metadata["calls"]).exists())
         self.assertFalse(Path(self.args[self.args.index("--log") + 1]).exists())
 
+    def test_capacity_refusal_precedes_app_server_and_launch_record(self):
+        with patch.object(
+            ProtectedWorkspace,
+            "capacity_readiness",
+            side_effect=ValueError("PROTECTED_CAPACITY_UNAVAILABLE: fixture shortfall"),
+        ):
+            code, _, stderr = self.launch_without_fixture_preflight()
+        self.assertEqual(1, code)
+        self.assertIn("PROTECTED_CAPACITY_UNAVAILABLE", stderr)
+        self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+        self.assertFalse(Path(self.metadata["calls"]).exists())
+        self.assertFalse(Path(self.args[self.args.index("--log") + 1]).exists())
+
     def test_existing_launch_message_names_collection_and_fresh_retry_routes(self):
         Path(self.args[self.args.index("--log") + 1]).write_text("retained launch\n")
         code, _, stderr = self.launch_without_fixture_preflight()
@@ -141,6 +168,29 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         self.assertIn("aborted, failed or unknown evidence", stderr)
         self.assertIn("same implementation report with a new launch context", stderr)
         self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
+
+    def test_readiness_records_the_capacity_admission_and_workspace_limits(self):
+        from tools.protected_workspace import DEFAULT_CAPACITY_LIMITS
+
+        observed = {"estimate_bytes": 123_456, "free_bytes": 789_012}
+
+        def capacity_readiness(workspace, limits):
+            self.assertEqual(DEFAULT_CAPACITY_LIMITS, workspace.capacity_limits)
+            self.assertEqual(DEFAULT_CAPACITY_LIMITS, limits)
+            return observed
+
+        with patch.object(
+            ProtectedWorkspace, "capacity_readiness", new=capacity_readiness
+        ):
+            code, stdout, stderr = self.launch_without_fixture_preflight()
+        self.assertEqual((0, ""), (code, stderr))
+        evidence = Path(json.loads(stdout.splitlines()[-1])["protected_evidence"])
+        readiness = json.loads((evidence / "readiness.json").read_text())
+        self.assertEqual(
+            DEFAULT_CAPACITY_LIMITS.as_dict(), readiness["capacity_limits"]
+        )
+        self.assertEqual(observed["estimate_bytes"], readiness["estimate_bytes"])
+        self.assertEqual(observed["free_bytes"], readiness["free_bytes"])
 
     def assert_missing_verify_fields_refused(self, fields):
         guide = (
@@ -398,6 +448,12 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             "timeout": 15,
             "max_output_bytes": 16_384,
         }
+        self.metadata["protected_dispatch"]["envelope"]["capacity_limits"] = {
+            "max_live_owners": arguments["max_live_owners"],
+            "max_managed_bytes": arguments["max_managed_bytes"],
+            "min_free_bytes": arguments["min_free_bytes"],
+        }
+        self.context.write_text(json.dumps(self.metadata))
         self.tools.write_text(
             json.dumps(
                 [
@@ -406,7 +462,7 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
                 ]
             )
         )
-        code, stdout, stderr = self.launch()
+        code, stdout, stderr = self.launch_without_fixture_preflight()
         self.assertEqual(0, code, stderr)
         launched = json.loads(stdout.splitlines()[-1])
         self.assertTrue(launched["admission_established"])
@@ -452,6 +508,55 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
             self.assertTrue(evidence["owner_closeout"][key], evidence["owner_closeout"])
         self.assertFalse(Path(evidence["cwd"]).exists())
         self.assertFalse((self.root / "measurement-source-write").exists())
+
+    def test_model_call_with_capacity_limits_different_from_launch_is_refused(self):
+        pinned = {
+            "max_live_owners": 2,
+            "max_managed_bytes": 500_000_000,
+            "min_free_bytes": 50_000_000,
+        }
+        self.metadata["protected_dispatch"]["envelope"]["capacity_limits"] = pinned
+        self.context.write_text(json.dumps(self.metadata))
+        self.tools.write_text(
+            json.dumps(
+                [
+                    {"tool": "plumbrule_admission", "arguments": {}},
+                    {
+                        "tool": "plumbrule_workspace",
+                        "arguments": {
+                            "action": "run-measurement",
+                            "kind": "acceptance",
+                            "command": [sys.executable, "-c", "pass"],
+                            "capabilities": [],
+                            "max_live_owners": 1,
+                            "max_managed_bytes": 1_000_000_000,
+                            "min_free_bytes": 100_000_000,
+                            "timeout": 5,
+                            "max_output_bytes": 16_384,
+                        },
+                    },
+                ]
+            )
+        )
+        with patch.object(
+            ProtectedWorkspace,
+            "capacity_readiness",
+            return_value={"estimate_bytes": 1, "free_bytes": 100},
+        ):
+            code, _, stderr = self.launch_without_fixture_preflight()
+        self.assertEqual((0, ""), (code, stderr))
+        messages = [
+            json.loads(line)
+            for line in (self.binary.parent / "fresh-messages.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        response = next(row for row in messages if row.get("id") == "tool-1")["result"]
+        self.assertFalse(response["success"])
+        self.assertIn(
+            "capacity limits differ from the pinned workspace limits",
+            response["contentItems"][0]["text"],
+        )
 
     def test_preexisting_daemon_cannot_borrow_updated_binary_identity(self):
         self.args += ["--socket", "/tmp/old-daemon.sock"]
