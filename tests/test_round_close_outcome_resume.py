@@ -384,7 +384,7 @@ class OutcomeResumeFixture:
         )
         self.commit("publish protected closing outcome")
         rows = []
-        if not self.scoped_achieved and not second:
+        if not self.scoped_achieved:
             rows.append(
                 {
                     "ref": self.effect,

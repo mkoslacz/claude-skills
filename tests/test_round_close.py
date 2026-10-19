@@ -1799,6 +1799,11 @@ class RoundCloseReportCommandTests(GitFixture):
         (self.root / "docs" / "impl-guides").mkdir(parents=True)
         self.guide = self.root / "docs" / "impl-guides" / "guide.md"
         self.guide.write_text(
+            "**Goal doc:** `docs/impl-guides/goal.md`\n"
+            "**First guide:** `docs/impl-guides/first.md`\n"
+            "**Parent cycle:** `none — standalone goal`\n"
+            "**Severity floor:** medium\n"
+            "**Start profile:** default\n\n"
             "### IMPL-1: first\n\ntext\n\n#### Scope\n"
             "- Files: `a.py`\n- New files: none\n- Dependencies: none\n",
             encoding="utf-8",
@@ -1829,6 +1834,11 @@ class RoundCloseReportCommandTests(GitFixture):
         base["summary"].update(
             {
                 "Source guide": "`docs/impl-guides/guide.md`",
+                "Goal doc": "`docs/impl-guides/goal.md`",
+                "First guide": "`docs/impl-guides/first.md`",
+                "Parent cycle": "`none — standalone goal`",
+                "Severity floor": "medium",
+                "Start profile": "default",
                 "Previous verification-chain head": "`none`",
                 "Attempted card subset": "`docs/impl-guides/guide.md#IMPL-1`",
             }
@@ -3158,7 +3168,8 @@ Independent walk found the remaining product gap recorded below.
 
     def test_resume_refuses_pending_budget_and_parent_bound_drift(self) -> None:
         goal = self.root / "docs/impl-guides/first-guide-goal.md"
-        goal.write_text(goal.read_text() + "\n**Budget state:** pending\n")
+        # The package region is the header, Summary and Verification moment only.
+        goal.write_text("**Budget state:** pending\n" + goal.read_text())
         self.commit()
         with self.assertRaisesRegex(subject.RoundCloseError, "budget is not approved"):
             self.resume()
@@ -3887,6 +3898,9 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
 **Source:** `{g1}`, `{head6}`
 {package}
 
+## Summary
+- **Wave gate exit status:** wave 1: 0 (marker present, log 12B)
+
 ## Card results
 | Card | Outcome | Evidence |
 |---|---|---|
@@ -4340,6 +4354,11 @@ class PreflightCommittedAttemptedHistoryTests(GitFixture):
             f"# Implementation Report\n\n**Source:** `{self.GUIDE}`, `none`\n\n"
             "## Summary\n"
             f"- **Source guide:** `{self.GUIDE}`\n"
+            "- **Goal doc:** `docs/impl-guides/goal.md`\n"
+            "- **First guide:** `docs/impl-guides/first.md`\n"
+            "- **Parent cycle:** `none — standalone goal`\n"
+            "- **Severity floor:** medium\n"
+            "- **Start profile:** default\n"
             "- **Previous verification-chain head:** `none`\n"
             "- **Invocation mode:** initial/full\n"
             "- **Attempted card subset:** `IMPL-1`, `IMPL-2`\n\n"
@@ -4372,6 +4391,15 @@ class PreflightCommittedAttemptedHistoryTests(GitFixture):
     ) -> None:
         committed = self.root / self.PATH
         committed.parent.mkdir(parents=True)
+        (self.root / self.GUIDE).write_text(
+            "**Goal doc:** `docs/impl-guides/goal.md`\n"
+            "**First guide:** `docs/impl-guides/first.md`\n"
+            "**Parent cycle:** `none — standalone goal`\n"
+            "**Severity floor:** medium\n"
+            "**Start profile:** default\n\n"
+            "### IMPL-1: first\n\n### IMPL-2: second\n",
+            encoding="utf-8",
+        )
         committed.write_text(self.report(), encoding="utf-8")
         self.commit("a committed legacy-shaped implementation report")
         draft = self.directory / "draft.md"

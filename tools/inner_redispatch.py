@@ -530,9 +530,10 @@ def _effective_limit_as_of(
 
 def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
     """Read extensions of one attempt without changing any original cost row."""
-    rows = _rows(text)
+    # No as-of cutoff: a grant naming more rows than the ledger holds is removed
+    # cost, which the check inside refuses, never a grant to skip.
     return _effective_limit_as_of(
-        rows, _amendments(text), guide, feedback, bound, len(rows)
+        _rows(text), _amendments(text), guide, feedback, bound, 2**31
     )
 
 
@@ -900,8 +901,8 @@ def ledger_parent(text: str) -> str | None:
     content = "\n".join(header)
     if re.search(r"^# [^\n]*\bledger\b", content, re.MULTILINE | re.IGNORECASE) is None:
         return None
-    if _field_values(content, "Live register"):
-        return None
+    if re.search(r"^\*\*Live register:\*\*\s*`[^`]+`", content, re.MULTILINE):
+        return None  # a closing copy may follow its register with prose
     plans = _field_values(content, "Cycle plan")
     return plans[0] if len(plans) == 1 else None
 

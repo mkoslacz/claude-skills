@@ -374,8 +374,16 @@ class InnerRedispatchTests(RedispatchFixture):
         request = self.recovery_request()
         budget.amend(root=self.root, guide=self.guide, request=request)
         self.commit()
-        with self.assertRaisesRegex(budget.InnerRedispatchError, "cannot restart"):
-            self.admit(self.request(), wave=2, agents=("Agent 2",))
+        # IMPL-19: a planned wave after an extension is continuation, but the
+        # planned agents that already ran are never restarted at cycle 0.
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "explicit repair cycle"
+        ):
+            self.admit(self.request())
+        self.assertEqual(
+            self.admit(self.request(), wave=2, agents=("Agent 2",))["used"], 1
+        )
+        self.commit()
         verification = (
             self.root / "docs/impl-guides/pending-verify-report-20261001-0900.md"
         )

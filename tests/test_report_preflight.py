@@ -399,6 +399,15 @@ class DirectAdmissionEnvelopePreflightTests(unittest.TestCase):
             subject.bind_admission_envelope(cost_bound, record=self.record)
 
 
+PACKAGE = (
+    "**Goal doc:** `docs/impl-guides/goal.md`\n"
+    "**First guide:** `docs/impl-guides/first.md`\n"
+    "**Parent cycle:** `none — standalone goal`\n"
+    "**Severity floor:** medium\n"
+    "**Start profile:** default\n"
+)
+
+
 class VerifierReadinessTests(unittest.TestCase):
     CARD = "docs/impl-guides/guide.md#IMPL-88"
     COMMAND = "python3 acceptance/run.py --op OP-01 --no-cache"
@@ -558,7 +567,15 @@ class VerifierReadinessTests(unittest.TestCase):
         )
 
     def test_foreign_guide_cannot_borrow_a_same_id_card_receipt(self):
-        source = "**Source:** `docs/plumbrule/impl-guides/guide.md`, `none`\n\n"
+        source = (
+            f"**Source:** `docs/plumbrule/impl-guides/guide.md`, `none`\n\n{PACKAGE}\n"
+        )
+        guide = self.root / "docs/plumbrule/impl-guides/guide.md"
+        guide.parent.mkdir(parents=True)
+        guide.write_text(f"# Guide\n{PACKAGE}\n### IMPL-88: Record\n")
+        self.guide = self.guide.replace(
+            "`new-report.md`", "`new-report.md`, `docs/plumbrule/impl-guides/guide.md`"
+        )
         self.rewrite_report(source + self.text)
         self.assertEqual([], self.errors())
         self.rewrite_report(
@@ -727,7 +744,9 @@ class VerifierReadinessTests(unittest.TestCase):
         """OP-23: IMPL-88 implemented, IMPL-89 recorded `skipped`, from the guide."""
         guide = self.root / "docs/impl-guides/guide.md"
         guide.parent.mkdir(parents=True)
-        guide.write_text("# Guide\n\n### IMPL-88: Record\n\n### IMPL-89: Product\n")
+        guide.write_text(
+            f"# Guide\n{PACKAGE}\n### IMPL-88: Record\n\n### IMPL-89: Product\n"
+        )
         attempt = self.commit()
         captures, start = [], attempt
         if dispatched:
@@ -748,7 +767,9 @@ class VerifierReadinessTests(unittest.TestCase):
                     )
                 )
         text = (
-            "**Source:** `docs/impl-guides/guide.md`, `none`\n\n" if source else ""
+            f"**Source:** `docs/impl-guides/guide.md`, `none`\n\n{PACKAGE}\n"
+            if source
+            else ""
         ) + self.text.replace(
             "no product edit |\n",
             f"no product edit |\n| `{self.SKIPPED}` | skipped | never dispatched |\n",
@@ -860,11 +881,15 @@ class DraftRequiredReadingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repo"
             root.mkdir()
+            guide = root / "docs/impl-guides/guide.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text(f"# Guide\n{PACKAGE}\n### IMPL-1: Fixture\n")
             for args in (
                 ["init", "-q"],
                 ["config", "user.email", "test@example.invalid"],
                 ["config", "user.name", "fixture"],
-                ["commit", "--allow-empty", "-qm", "base"],
+                ["add", "--", "docs/impl-guides/guide.md"],
+                ["commit", "-qm", "base"],
             ):
                 subprocess.run(
                     ["git", *args], cwd=root, check=True, capture_output=True
@@ -905,14 +930,17 @@ class DraftRequiredReadingsTests(unittest.TestCase):
                 )
                 return result.returncode, json.loads(result.stdout)["errors"]
 
+            report = REPORT.replace(
+                "`none`\n\n## Summary", f"`none`\n\n{PACKAGE}\n## Summary", 1
+            )
             self.assertEqual(
                 (1, [f"missing required recording for {CARD}: {command}"]),
-                preflight(REPORT),
+                preflight(report),
             )
             self.assertEqual(
                 (0, []),
                 preflight(
-                    REPORT.replace("named test exit 0", f"`{command}` → OK (1 test)")
+                    report.replace("named test exit 0", f"`{command}` → OK (1 test)")
                 ),
             )
             self.assertEqual(

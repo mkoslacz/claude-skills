@@ -1017,6 +1017,8 @@ def wave_gate_status_errors(
         if not skill_path.is_file():
             skill_path = Path(__file__).resolve().parents[1] / "start-impl/SKILL.md"
         field = published_wave_gate_field(skill_path.read_text(encoding="utf-8"))
+        if "\n" + wave_driver.PLAN_HEADING not in "\n" + guide:
+            return []  # a guide with no plan declares no wave to record
         plan = wave_driver.plan_section(guide)
         all_cards = set(wave_driver.card_headings(guide))
     except (OSError, ValueError, WaveGateFieldError) as error:

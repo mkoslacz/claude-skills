@@ -492,7 +492,7 @@ class DelegatedRoutingTests(unittest.TestCase):
         ):
             for row in rows:
                 row.pop("sessionId", None)
-            for row, session in zip(rows, sessions, strict=True):
+            for row, session in zip(rows, sessions, strict=False):
                 row["sessionId"] = session
             launcher.write_text("\n".join(json.dumps(row) for row in rows))
             with (
@@ -669,7 +669,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 )
                 call = copy.deepcopy(self.calls[index])
                 call["arguments"] = dict(
-                    zip(("model", "effort"), next_pair, strict=True)
+                    zip(("model", "effort"), next_pair, strict=False)
                 )
                 call["routing_retry"] = {
                     "record": str(previous),

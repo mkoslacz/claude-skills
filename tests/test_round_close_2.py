@@ -1643,6 +1643,7 @@ class InitialContinuationTests(base.GitFixture):
             + f"\n## Summary\n- **Source guide:** `{self.GUIDE}`\n"
             "- **Previous verification-chain head:** none\n"
             f"- **Attempted card subset:** `{self.GUIDE}#IMPL-1`\n"
+            "- **Wave gate exit status:** wave 1: 0 (marker present, log 12B)\n"
             f"- **Result commit:** `{result}`\n\n"
             "## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
             f"| `{self.GUIDE}#IMPL-1` | {outcome} | actual result `{result}` |\n"
@@ -1773,7 +1774,9 @@ class InitialContinuationTests(base.GitFixture):
         self.assertTrue(self.errors(self.report(result)))
 
     def test_grant_without_reservation_and_unrelated_result_refuse(self) -> None:
-        result = self.grant(reserve=False)
+        self.grant(reserve=False)
+        (self.root / "src/a.py").write_text("an unreserved result\n")
+        result = self.commit("result without a reservation")
         self.assertIn(
             "bounded dispatch reservation", self.errors(self.report(result))[0]
         )
@@ -2304,7 +2307,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {successor} changes more of "
-                f"{paths['i6']} than its previous verification-chain head",
+                f"{paths['i6']} than its permitted same-attempt correction",
             ),
         )
         self.assertEqual(
@@ -2332,7 +2335,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {successor} changes more of "
-                f"{paths['i6']} than its previous verification-chain head",
+                f"{paths['i6']} than its permitted same-attempt correction",
             ),
         )
 
@@ -2400,7 +2403,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {earlier} changes more of "
-                f"{paths['i6']} than its previous verification-chain head",
+                f"{paths['i6']} than its permitted same-attempt correction",
             ),
         )
 
@@ -2771,7 +2774,15 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                 "`none`",
             ),
         )
-        self.assertEqual(self.resume(paths)[0], 0)
+        # IMPL-21: resume reads the same permitted-correction rule and refuses too.
+        self.assertEqual(
+            self.resume(paths),
+            (
+                1,
+                f"round close blocked: resume: {wrong} changes more of "
+                f"{paths['i6']} than its permitted same-attempt correction",
+            ),
+        )
 
     def test_an_unborn_repository_has_no_chain_head_yet(self) -> None:
         root = Path(tempfile.mkdtemp())
