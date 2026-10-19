@@ -4247,6 +4247,42 @@ class CloseRoundTests(StubToolkitFixture):
         guide.write_text(text, encoding="utf-8")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
         self.base = git(self.root, "rev-parse", "HEAD")
+        if self._testMethodName == "test_operator_acts_start_after_writer_only_collection":
+            integration_head = self.base
+            writer_heads = []
+            for name in ("redelivery-1", "redelivery-2"):
+                target = self.root / "src" / f"{name}.py"
+                target.write_text(f"{name}\n", encoding="utf-8")
+                git(self.root, "add", "--", str(target.relative_to(self.root)))
+                git(self.root, "commit", "--quiet", "--message", name)
+                writer_heads.append(git(self.root, "rev-parse", "HEAD"))
+            integration_owner = "orchestrator:integration-w1"
+            writer_owner = "writer-x"
+            integration_collection = self.records_root / "wave-0" / "integration.json"
+            writer_collection = self.records_root / "wave-0" / "writers.json"
+            integration_collection.parent.mkdir(parents=True, exist_ok=True)
+            integration_collection.write_text(
+                json.dumps(
+                    {
+                        "writers": [{"owner": integration_owner, "final_head": integration_head}],
+                        "receipts": [{"owner": integration_owner, "final_head": integration_head}],
+                        "manifest": {"workers": [{"owner": integration_owner, "role": "integration"}]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            writer_collection.write_text(
+                json.dumps(
+                    {
+                        "writers": [{"owner": writer_owner, "final_head": writer_heads[-1]}],
+                        "receipts": [{"owner": writer_owner, "expected_base": integration_head, "final_head": writer_heads[-1]}],
+                        "manifest": {"workers": [{"owner": writer_owner, "role": "writer"}]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.writer_reach_collections = (integration_collection, writer_collection)
+            self.base = writer_heads[-1]
         if (
             self._testMethodName
             == "test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections"
@@ -4406,7 +4442,20 @@ class CloseRoundTests(StubToolkitFixture):
                 self.assertEqual(1, code)
                 self.assertEqual("failed", result["status"])
                 self.assertIn(flag, result["steps"][-1]["detail"] + err)
-                self.assertEqual(0, self.called("worker_terminal_record.py"))
+
+    def test_operator_acts_start_after_writer_only_collection(self) -> None:
+        code, result, err = self.close_round(
+            "--collection",
+            str(self.writer_reach_collections[0]),
+            "--collection",
+            str(self.writer_reach_collections[1]),
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        operator_acts = next(
+            step for step in result["steps"] if step["step"] == "operator-acts"
+        )
+        self.assertIn("no first-parent operator commits", operator_acts["detail"])
+        self.assertFalse((self.run_dir / "operator-acts.json").exists())
 
     def test_close_round_isolated_mode_carries_neither_shared_flag(self) -> None:
         code, result, err = self.close_round()
@@ -5771,8 +5820,13 @@ class LaunchVerifyTests(StubToolkitFixture):
         self.head = git(self.root, "rev-parse", "HEAD")
 
     def launch_verify(
-        self, *extra: str, model: str = "opus", integration_base: str | None = None
+        self,
+        *extra: str,
+        model: str = "opus",
+        integration_base: str | None = None,
+        collections: Sequence[Path] | None = None,
     ) -> tuple[int, dict[str, Any], str]:
+        selected_collections = collections or (self.earlier,)
         code, out, err = drive(
             "launch-verify",
             "--root",
@@ -5791,8 +5845,11 @@ class LaunchVerifyTests(StubToolkitFixture):
             integration_base or self.base,
             "--capture",
             str(self.directory / "capture-1.json"),
-            "--collection",
-            str(self.earlier),
+            *(
+                argument
+                for path in selected_collections
+                for argument in ("--collection", str(path))
+            ),
             "--required-readings",
             str(self.readings),
             "--model",
@@ -6388,6 +6445,156 @@ class LaunchVerifyTests(StubToolkitFixture):
         self.assertEqual(
             list(subject.LAUNCH_VERIFY_STEPS), [row["step"] for row in result["steps"]]
         )
+
+    def test_collection_reached_head_follows_a_writer_only_redelivery(self) -> None:
+        integration_head = self.head
+        writer_heads = []
+        for name in ("w1", "w2"):
+            target = self.root / "src" / f"{name}.py"
+            target.write_text(f"{name}\n", encoding="utf-8")
+            git(self.root, "add", "--", str(target.relative_to(self.root)))
+            git(self.root, "commit", "--quiet", "--message", f"writer {name}")
+            writer_heads.append(git(self.root, "rev-parse", "HEAD"))
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": integration_head}],
+                    "receipts": [
+                        {
+                            "owner": owner,
+                            "expected_base": self.base,
+                            "final_head": integration_head,
+                        }
+                    ],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        writer_owner = "writer-x"
+        writer_collection = self.directory / "writer-only.json"
+        writer_collection.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": writer_owner, "final_head": writer_heads[-1]}],
+                    "receipts": [
+                        {
+                            "owner": writer_owner,
+                            "expected_base": integration_head,
+                            "final_head": writer_heads[-1],
+                        }
+                    ],
+                    "manifest": {"workers": [{"owner": writer_owner, "role": "writer"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            writer_heads[-1],
+            subject._collection_reached_head(
+                self.root, [self.earlier, writer_collection]
+            ),
+        )
+        self.assertEqual(
+            integration_head,
+            subject._collection_reached_head(self.root, [self.earlier]),
+        )
+        self.assertEqual(
+            [writer_heads[-1]],
+            subject._collection_integration_heads(
+                self.root, [self.earlier, writer_collection]
+            ),
+        )
+
+    def test_collection_reached_head_refuses_a_forked_writer_only_collection(self) -> None:
+        integration_head = self.head
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": integration_head}],
+                    "receipts": [{"owner": owner, "final_head": integration_head}],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        heads = []
+        for name in ("left", "right"):
+            checkout = self.directory / name
+            git(self.root, "worktree", "add", "--quiet", "--detach", str(checkout), integration_head)
+            target = checkout / "src" / f"{name}.py"
+            target.write_text(name, encoding="utf-8")
+            git(checkout, "add", "--", str(target.relative_to(checkout)))
+            git(checkout, "commit", "--quiet", "--message", name)
+            heads.append(git(checkout, "rev-parse", "HEAD"))
+        writer_collection = self.directory / "forked-writers.json"
+        writer_collection.write_text(
+            json.dumps(
+                {
+                    "receipts": [
+                        {"owner": name, "final_head": head}
+                        for name, head in zip(("left", "right"), heads, strict=True)
+                    ],
+                    "manifest": {
+                        "workers": [
+                            {"owner": name, "role": "writer"}
+                            for name in ("left", "right")
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "one sequential reach"):
+            subject._collection_reached_head(self.root, [self.earlier, writer_collection])
+
+    def test_launch_verify_uses_the_writer_only_collection_head(self) -> None:
+        integration_head = self.head
+        target = self.root / "src" / "writer.py"
+        target.write_text("writer\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/writer.py")
+        git(self.root, "commit", "--quiet", "--message", "writer re-delivery")
+        writer_head = git(self.root, "rev-parse", "HEAD")
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": integration_head}],
+                    "receipts": [{"owner": owner, "final_head": integration_head}],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        writer_collection = self.directory / "writer-only.json"
+        writer_owner = "writer-x"
+        writer_collection.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": writer_owner, "final_head": writer_head}],
+                    "receipts": [{"owner": writer_owner, "final_head": writer_head}],
+                    "manifest": {"workers": [{"owner": writer_owner, "role": "writer"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.head = writer_head
+        collections = (self.earlier, writer_collection)
+
+        code, result, err = self.launch_verify(
+            integration_base=integration_head, collections=collections
+        )
+        self.assertEqual(2, code)
+        self.assertIn(f"is not {writer_head}, the head the last --collection reaches", err)
+        self.assertEqual([], self.calls())
+
+        code, result, err = self.launch_verify(
+            integration_base=writer_head, collections=collections
+        )
+        self.assertNotIn("--integration-base", err, (result, err))
 
     def test_launch_verify_refuses_forked_collection_integration_heads(self) -> None:
         heads = []

@@ -3666,7 +3666,7 @@ def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
     return result
 
 
-def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> list[str]:
+def _integration_receipt_heads(root: Path, collections: Sequence[Path]) -> list[str]:
     heads: list[str] = []
     for path in collections:
         try:
@@ -3716,6 +3716,91 @@ def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> li
             "WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain"
         )
     return latest
+
+
+def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | None:
+    """Return the latest head reached by integration and later writer-only collections."""
+
+    integration_heads = _integration_receipt_heads(root, collections)
+    if not integration_heads:
+        return None
+    reached = integration_heads[0]
+    from tools import round_evidence
+
+    for path in collections:
+        try:
+            collection = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --collection {path}: {error}") from error
+        manifest = collection.get("manifest") if isinstance(collection, Mapping) else None
+        workers = manifest.get("workers") if isinstance(manifest, Mapping) else None
+        if not isinstance(workers, list) or any(
+            isinstance(worker, Mapping) and worker.get("role") == "integration"
+            for worker in workers
+        ):
+            continue
+        owners = {
+            worker.get("owner")
+            for worker in workers
+            if isinstance(worker, Mapping)
+            and worker.get("role") == "writer"
+            and isinstance(worker.get("owner"), str)
+        }
+        if not owners:
+            continue
+        receipts = collection.get("receipts")
+        by_owner = {
+            receipt.get("owner"): receipt
+            for receipt in receipts or ()
+            if isinstance(receipt, Mapping) and isinstance(receipt.get("owner"), str)
+        }
+        if owners - by_owner.keys():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {path} is missing writer receipts"
+            )
+        writer_receipts = [by_owner[owner] for owner in sorted(owners)]
+        for receipt in writer_receipts:
+            head = receipt.get("final_head")
+            if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer head"
+                )
+            if head != reached and not _is_ancestor(root, reached, head):
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: --collection writer head {head} does not descend from {reached}"
+                )
+
+        def precedes(earlier: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
+            if earlier.get("final_head") == later.get("final_head"):
+                return True
+            if _is_ancestor(root, str(earlier["final_head"]), str(later["final_head"])):
+                return True
+            try:
+                return round_evidence._writer_precedes(root, earlier, later)
+            except (KeyError, TypeError, ValueError, round_evidence.RoundEvidenceError):
+                return False
+
+        latest = [
+            candidate
+            for candidate in writer_receipts
+            if all(
+                other is candidate or precedes(other, candidate)
+                for other in writer_receipts
+            )
+        ]
+        if len(latest) != 1:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection writer receipts do not form one sequential reach from {reached}"
+            )
+        reached = str(latest[0]["final_head"])
+    return reached
+
+
+def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> list[str]:
+    """Compatibility reader for the one head all supplied collections reach."""
+
+    reached = _collection_reached_head(root, collections)
+    return [reached] if reached is not None else []
 
 
 def operator_act_commits(
@@ -4482,13 +4567,13 @@ def close_round(
                     json.dumps(kept, indent=2, sort_keys=True),
                 )
         elif name == "operator-acts":
-            integration_heads = _collection_integration_heads(root, inputs.collections)
-            if not integration_heads:
+            reached_head = _collection_reached_head(root, inputs.collections)
+            if reached_head is None:
                 raise WaveDriverError(
                     "WAVE_DRIVER_OPERATOR_ACT: earlier collections need an integration receipt"
                 )
             collection_path = collect_operator_acts(
-                root, run_dir, integration_heads[0], base
+                root, run_dir, reached_head, base
             )
             if collection_path is None:
                 log.keep(
@@ -5560,11 +5645,11 @@ def launch_verify(
                 f"not a commit the {FULL_GATE_RUNS_HEADING} records of {inputs.report} "
                 f"name ({', '.join(named) or 'none'})"
             )
-    collection_heads = _collection_integration_heads(root, inputs.collections)
-    if collection_heads and inputs.integration_base != collection_heads[0]:
+    collection_head = _collection_reached_head(root, inputs.collections)
+    if collection_head is not None and inputs.integration_base != collection_head:
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --integration-base {inputs.integration_base} is not "
-            f"{collection_heads[0]}, the head the last --collection reaches"
+            f"{collection_head}, the head the last --collection reaches"
         )
     out = inputs.out
     log = StepLog(out)
