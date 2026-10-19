@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.3.2] - 2026-10-19
+
+Evidence: the [Codex rollout compression and recovery](docs/audits/operator-findings-20261019-1404-codex-rollout-compression-recovery.md)
+report, its guide, implementation reports
+[1650](docs/impl-guides/operator-findings-20261019-1404-codex-rollout-compression-recovery-impl-guide-20261019-1424-impl-report-20261019-1650.md)
+and [2005](docs/impl-guides/operator-findings-20261019-1404-codex-rollout-compression-recovery-impl-guide-20261019-1424-impl-report-20261019-2005.md),
+and verifications
+[1803](docs/impl-guides/operator-findings-20261019-1404-codex-rollout-compression-recovery-impl-guide-20261019-1424-verify-report-20261019-1803.md)
+and [2118](docs/impl-guides/operator-findings-20261019-1404-codex-rollout-compression-recovery-impl-guide-20261019-1424-verify-report-20261019-2118.md)
+(3 of 3 cards verified).
+
+### Fixed
+- Every native Codex rollout reader falls back to the `.jsonl.zst` sibling Codex leaves after compressing an old
+  session, verifying digests over the decompressed bytes; without `compression.zstd` (Python before 3.14) it refuses
+  with a named reason (`OP-01`).
+- A historical, committed not-read recovery re-validates its launch route against the toolkit it was launched from,
+  not the toolkit now running it (`OP-02`); the Handoff Scope error that followed both failures is gone (`OP-03`).
+- Measured on a consumer: `finding_guard.py open` over a repository holding such a recovery exits 0 again (1 on 16.3.1).
+
 ## [16.3.1] - 2026-10-19
 
 Evidence: the [SPA consumer cycle's delivery gaps](docs/audits/operator-findings-20261016-0502-spa-consumer-delivery-gaps.md)
