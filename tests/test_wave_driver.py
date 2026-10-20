@@ -6216,8 +6216,11 @@ class LaunchVerifyTests(StubToolkitFixture):
         self,
         *extra: str,
         model: str = "opus",
+        wave: str = "2",
         integration_base: str | None = None,
         collections: Sequence[Path] | None = None,
+        guide: str = GUIDE_PATH,
+        report: str | None = None,
     ) -> tuple[int, dict[str, Any], str]:
         selected_collections = collections or (self.earlier,)
         code, out, err = drive(
@@ -6227,13 +6230,13 @@ class LaunchVerifyTests(StubToolkitFixture):
             "--toolkit",
             str(self.toolkit),
             "--guide",
-            GUIDE_PATH,
+            guide,
             "--report",
-            self.REPORT,
+            report or self.REPORT,
             "--head",
             self.head,
             "--wave",
-            "2",
+            wave,
             "--integration-base",
             integration_base or self.base,
             "--capture",
@@ -6260,6 +6263,51 @@ class LaunchVerifyTests(StubToolkitFixture):
             *extra,
         )
         return code, dict(json.loads(out)) if out else {}, err
+
+    def test_launch_verify_reads_canonical_and_physical_paths_under_docs_plumbrule(
+        self,
+    ) -> None:
+        canonical_guide = GUIDE_PATH
+        canonical_report = self.REPORT
+        physical_guide = canonical_guide.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        physical_report = canonical_report.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        (self.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        for index, (guide, report) in enumerate(
+            (
+                (canonical_guide, canonical_report),
+                (physical_guide, physical_report),
+            )
+        ):
+            self.out = self.directory / f"launch-verify-{index}"
+            self.log.unlink(missing_ok=True)
+            code, result, err = self.launch_verify(guide=guide, report=report)
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            collect = next(
+                call["argv"]
+                for call in self.calls()
+                if call["tool"] == "round_evidence.py"
+                and call["argv"][:1] == ["collect"]
+            )
+            self.assertEqual(physical_guide, collect[collect.index("--guide") + 1])
+            context = json.loads((self.out / "launch-context.json").read_text())[
+                "protected_dispatch"
+            ]
+            self.assertEqual(
+                f"/impl-verify {canonical_guide} {canonical_report}",
+                context["instruction"],
+            )
+            self.assertEqual(
+                [canonical_guide, canonical_report], context["source_paths"][:2]
+            )
 
     def test_launch_verify_writes_every_launch_input_and_the_dispatch_call(
         self,

@@ -5677,6 +5677,15 @@ def launch_verify(
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --tier-declaration {declaration} is no file"
             )
+    from tools import report_preflight
+    from tools.outcome_measurement_recovery import _physical
+
+    guard = report_preflight._guard()
+    canonical_guide = guard._canonical_artifact_path(inputs.guide)
+    canonical_report = guard._canonical_artifact_path(inputs.report)
+    physical_guide = _physical(root, inputs.head, canonical_guide)
+    physical_report = _physical(root, inputs.head, canonical_report)
+    physical_verification = inputs.verification
     gate_environment: bytes | None = None
     if inputs.gate_environment is not None:
         try:
@@ -5703,13 +5712,13 @@ def launch_verify(
                 "object of exactly schema, measured and environment"
             )
         runs, _ = full_gate_records(
-            _git(root, "show", f"{inputs.head}:{inputs.report}")
+            _git(root, "show", f"{inputs.head}:{physical_report}")
         )
         named = sorted({run["measured"] for run in runs})
         if recorded["measured"] not in named:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --gate-environment measured {recorded['measured']}, "
-                f"not a commit the {FULL_GATE_RUNS_HEADING} records of {inputs.report} "
+                f"not a commit the {FULL_GATE_RUNS_HEADING} records of {canonical_report} "
                 f"name ({', '.join(named) or 'none'})"
             )
     collection_head = _collection_reached_head(root, inputs.collections)
@@ -5722,22 +5731,19 @@ def launch_verify(
     log = StepLog(out)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
-    guide_text = _git(root, "show", f"{inputs.head}:{inputs.guide}")
-    report_text = _git(root, "show", f"{inputs.head}:{inputs.report}")
-    from tools import report_preflight
+    guide_text = _git(root, "show", f"{inputs.head}:{physical_guide}")
+    report_text = _git(root, "show", f"{inputs.head}:{physical_report}")
 
-    report_artifact, _ = report_preflight._guard()._artifact_from_text(
-        inputs.report, report_text
-    )
+    report_artifact, _ = guard._artifact_from_text(physical_report, report_text)
     attempted_refs = report_preflight._guard().effective_attempted_cards(
         report_artifact, committed=True
     )
     attempted_cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
     sources = [
-        inputs.guide,
-        inputs.report,
-        *guide_source_paths(guide_text, exclude=(inputs.guide, inputs.report)),
+        canonical_guide,
+        canonical_report,
+        *guide_source_paths(guide_text, exclude=(canonical_guide, canonical_report)),
     ]
 
     cards = ",".join(inputs.cards or tuple(card_sections(guide_text)))
@@ -5770,7 +5776,7 @@ def launch_verify(
         "--root",
         str(root),
         "--guide",
-        inputs.guide,
+        physical_guide,
         "--wave",
         str(inputs.wave),
         "--admitted-head",
@@ -5795,7 +5801,7 @@ def launch_verify(
         inputs.closed_by,
         inputs.integration_paths,
         inputs.integration_repairs,
-        verification=inputs.verification,
+        verification=physical_verification,
         measurement_repairs=inputs.measurement_repairs,
         attempt_context=inputs.attempt_context,
     )
@@ -5884,9 +5890,9 @@ def launch_verify(
                     "--root",
                     str(root),
                     "--draft",
-                    str(root / inputs.report),
+                    str(root / physical_report),
                     "--artifact-path",
-                    inputs.report,
+                    physical_report,
                     "--role",
                     "implementation",
                     "--before-verifier",
@@ -5921,7 +5927,7 @@ def launch_verify(
                     "--root",
                     str(root),
                     "--guide",
-                    inputs.guide,
+                    physical_guide,
                     "--cards",
                     cards,
                     *collected_flags,
@@ -5951,7 +5957,7 @@ def launch_verify(
                         "--root",
                         ".",
                         "--guide",
-                        inputs.guide,
+                        physical_guide,
                         "--cards",
                         cards,
                         *collected_flags,
@@ -6042,7 +6048,7 @@ def launch_verify(
                 toolkit=toolkit,
                 expected_base=inputs.head,
                 source_paths=sources,
-                instruction=f"/impl-verify {inputs.guide} {inputs.report}",
+                instruction=f"/impl-verify {canonical_guide} {canonical_report}",
                 inventory_context={
                     "execution_runtime": "claude-code",
                     "start_profile": "promoted",
