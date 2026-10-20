@@ -52,7 +52,7 @@ _CARD_STATUS = re.compile("(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED
 # The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
 # names the terminal state when the `Terminal state:` line is absent.
 _WORKSTREAM_STATE = re.compile(
-    "^#*\\s*Agent \\d+ \u2014 Workstream\\b.*?(?:\u2014|\u2013|:)\\s*(complete|blocked)[.!]?$"
+    "^#*\\s*Agent \\d+ \u2014 Workstream\\b.*?(?:\u2014|\u2013|:)\\s*(complete|blocked)\\b(?:[.!])?"
 )
 
 
@@ -532,8 +532,10 @@ def _executor_report_lines(
             terminal_states.append(match.group(1))
         elif header := _WORKSTREAM_STATE.match(line):
             header_states.append(header.group(1))
-    if not terminal_states and len(header_states) == 1:
-        terminal_states = header_states
+    if not terminal_states and header_states:
+        terminal_states = (
+            [header_states[0]] if len(set(header_states)) == 1 else header_states
+        )
     if len(terminal_states) > 1:
         raise ValueError("DELEGATED_EXECUTOR_STATUS: duplicate terminal state")
     if require_complete:
