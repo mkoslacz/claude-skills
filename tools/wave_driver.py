@@ -3151,7 +3151,6 @@ def close(
         if isinstance(agent, Mapping)
     ]
     combined_declared = {**declared, "agents": all_agents}
-    blocked = no_writer_commit(combined_declared, inputs.captures, guide_text)
     delegated_writers = [
         str(commit["commit"])
         for sibling_id, _sibling_declared in runs
@@ -3167,6 +3166,10 @@ def close(
                 *delegated_writers,
             )
         )
+    )
+    blocked = (
+        no_writer_commit(combined_declared, inputs.captures, guide_text)
+        and not delegated_writers
     )
     if blocked:
         steps.append(
@@ -3350,6 +3353,15 @@ def close(
                     base,
                     "--wave",
                     str(wave),
+                    *(
+                        (
+                            "--capture-owner",
+                            f"orchestrator:integration-w{wave}-retry-"
+                            f"{hashlib.sha256(run_id.encode()).hexdigest()[:16]}",
+                        )
+                        if inputs.collections
+                        else ()
+                    ),
                     "--capture-output",
                     str(capture_output),
                 ]
@@ -4563,6 +4575,22 @@ def close_round(
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
+    native_codex_wave = False
+    if not workflow_dir and not any(
+        isinstance(agent, Mapping) and agent.get("workflow_executor")
+        for agent in declared.get("agents", ())
+    ):
+        calls_path = Path(str(declared.get("calls", run_dir / CALLS_NAME)))
+        try:
+            calls = json.loads(calls_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            calls = []
+        native_codex_wave = bool(calls) and all(
+            isinstance(call, Mapping)
+            and call.get("runtime") == "codex"
+            and call.get("transport") == "native"
+            for call in calls
+        )
     writer_steps = {
         name: (kind, owner_run, agent)
         for name, kind, owner_run, agent in plan_rows
@@ -4591,6 +4619,16 @@ def close_round(
                         "skipped",
                         detail=skips["retain"],
                         skip_reason=skips["retain"],
+                    )
+                )
+            elif not workflow_dir and native_codex_wave:
+                reason = "run declares no Workflow executor"
+                log.keep(
+                    StepResult(
+                        name,
+                        "skipped",
+                        detail=reason,
+                        skip_reason=reason,
                     )
                 )
             elif not workflow_dir:

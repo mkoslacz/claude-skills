@@ -169,7 +169,12 @@ if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
     else:
         git("commit", "--quiet", "--allow-empty", "--only", "-m", "fixture integration")
     capture = pathlib.Path(sys.argv[sys.argv.index("--capture-output") + 1])
-    capture.write_text(json.dumps({"owner": "orchestrator:integration-w1"}))
+    capture_owner = (
+        sys.argv[sys.argv.index("--capture-owner") + 1]
+        if "--capture-owner" in sys.argv
+        else "orchestrator:integration-w1"
+    )
+    capture.write_text(json.dumps({"owner": capture_owner}))
 rerecorded = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PATH")
 if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
     (root / rerecorded).write_text("{}\\n")
@@ -178,7 +183,23 @@ if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_D
     git("commit", "--quiet", "-m", "final wave commit")
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
     collected = os.environ.get("WAVE_DRIVER_STUB_COLLECT_OUT")
-    print(pathlib.Path(collected).read_text() if collected else json.dumps({"writers": [], "receipts": [], "manifest": {"workers": []}, "terminal_records": []}))
+    if os.environ.get("WAVE_DRIVER_STUB_COLLECT_INTEGRATION") == "1":
+        head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+        captures = [
+            pathlib.Path(sys.argv[index + 1])
+            for index, argument in enumerate(sys.argv[:-1])
+            if argument == "--capture"
+        ]
+        capture_record = json.loads(captures[-1].read_text())
+        owner = capture_record.get("owner", "orchestrator:integration-w1")
+        print(json.dumps({
+            "writers": [{"owner": owner, "final_head": head}],
+            "receipts": [{"owner": owner, "final_head": head}],
+            "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+            "terminal_records": [],
+        }))
+    else:
+        print(pathlib.Path(collected).read_text() if collected else json.dumps({"writers": [], "receipts": [], "manifest": {"workers": []}, "terminal_records": []}))
 if tool == "round_evidence.py" and sys.argv[1:2] == ["gate-run"]:
     code = int(os.environ.get("WAVE_DRIVER_STUB_GATE_RUN_EXIT", str(code)))
     if os.environ.get("WAVE_DRIVER_STUB_GATE_ENVIRONMENT") == "1":
@@ -195,12 +216,15 @@ if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["capture"]:
         return subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True).stdout
     changed = out("diff", "--name-only", base).split()
     head = out("rev-parse", "HEAD").strip()
-    print(json.dumps({
+    captured = {
         "agent": argv[argv.index("--agent") + 1] if "--agent" in argv else None,
         "committed": head != base,
         "observed_head": head,
         "produced_entries": {path: "100644 blob " + "a" * 40 for path in changed},
-    }))
+    }
+    if os.environ.get("WAVE_DRIVER_STUB_COLLECT_INTEGRATION") == "1" and "--integration-owner" in argv:
+        captured["owner"] = argv[argv.index("--integration-owner") + 1]
+    print(json.dumps(captured))
 if code == 0 and tool == "protected_runtime_record.py":
     print(json.dumps({"route": {}, "status": os.environ.get("WAVE_DRIVER_STUB_PREFLIGHT_STATUS", "ready")}))
 if code == 0 and tool == "context_packet.py":
@@ -6133,6 +6157,502 @@ class CloseRoundTests(StubToolkitFixture):
             note,
         )
         self.assertEqual(["none"], words)
+
+
+class SelfClosingWaveTests(StubToolkitFixture):
+    """OP-06: a partial delegated close, a retry, and verification compose."""
+
+    REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
+    READING = CloseRoundTests.READING
+
+    def setUp(self) -> None:
+        durable = tempfile.TemporaryDirectory(dir=ROOT / "tests")
+        self.addCleanup(durable.cleanup)
+        self.durable_root = Path(durable.name)
+        self._composed_prepare = False
+        super().setUp()
+        self.run_dir = self.records_root / "run-1"
+        lane = patch.object(
+            subject,
+            "run_integration_lane",
+            return_value=(subject.StepResult("integration-lane", "ok", 0), "", ""),
+        )
+        lane.start()
+        self.addCleanup(lane.stop)
+        os.environ["WAVE_DRIVER_STUB_COLLECT_INTEGRATION"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_INTEGRATION", None)
+
+    def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if not self._composed_prepare:
+            self.records_root = self.durable_root / "records"
+            guide = self.root / GUIDE_PATH
+            text = guide.read_text(encoding="utf-8")
+            text = text.replace(
+                "### IMPL-3: The next wave's card\n\n**Wave:** 2",
+                "### IMPL-3: The next wave's card\n\n**Wave:** 1",
+                1,
+            )
+            text = text.replace(
+                "- **Agent 1 — Workstream A: alpha** — IMPL-1 — files: `src/a.py`",
+                "- **Agent 1 — Workstream A: alpha** — IMPL-1, IMPL-2 — files: `src/a.py`, `src/b.py`",
+                1,
+            ).replace(
+                "- **Agent 2 — Workstream B: beta** — IMPL-2 — files: `src/b.py`",
+                "- **Agent 2 — Workstream B: beta** — IMPL-3 — files: `src/c.py`",
+                1,
+            )
+            wave_two = text.index("### Guide execution wave 2 (after wave 1)")
+            handoff = text.index("## Handoff", wave_two)
+            text = text[:wave_two] + text[handoff:]
+            for number, path in (("1", "a.py"), ("2", "b.py"), ("3", "c.py")):
+                scope = f"- Files: `src/{path}`\n- New files: none"
+                text = text.replace(
+                    scope,
+                    scope + CloseRoundTests.READING.format(n=number),
+                    1,
+                )
+            guide.write_text(text, encoding="utf-8")
+            git(self.root, "add", "--", GUIDE_PATH)
+            git(self.root, "commit", "--quiet", "--message", "compose delegated wave")
+            self.base = git(self.root, "rev-parse", "HEAD")
+            self._composed_prepare = True
+        return GitFixture.prepare(self, *args, **kwargs)
+
+    def _delegate_agents(self) -> tuple[list[dict[str, Any]], Path]:
+        from tests.test_delegated_pipeline_integrity import _close_fixture
+        from tools import claude_models, workflow_codex
+
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        launch["executor_context"] = {"orchestrator_runtime": "claude"}
+        calls_path = Path(launch["calls"])
+        workflow_dir = self.durable_root / "workflow"
+        workflow_dir.mkdir()
+        native_records = object.__new__(NativeRecordRetentionTests)
+        native_records.workflow = workflow_dir
+        native_records.calls = []
+        plans = {
+            agent.plan.name: agent
+            for agent in subject.read_wave_agents(
+                (self.root / GUIDE_PATH).read_text(encoding="utf-8"), 1
+            )
+        }
+        evidence = claude_models.capture(self.claude_catalogue)
+        delegated: dict[str, dict[str, Any]] = {}
+        calls: list[dict[str, Any]] = []
+        for name, final in (
+            ("Agent 1", "IMPL-1: OK\nIMPL-2: FAILED\nTerminal state: complete"),
+            ("Agent 2", "IMPL-3: OK\nTerminal state: complete"),
+        ):
+            plan = plans[name]
+            fixture_root = (
+                self.durable_root / f"{name.lower().replace(' ', '-')}-fixture"
+            )
+            fixture_root.mkdir()
+            agent, _table = _close_fixture(
+                fixture_root, final, cards=tuple(plan.plan.cards)
+            )
+            spec_path = Path(str(agent["workflow_executor"]))
+            spec = json.loads(spec_path.read_text(encoding="utf-8"))
+            spec.update(
+                guide=str((self.root / GUIDE_PATH).resolve()),
+                wave=1,
+                agent=name,
+            )
+            spec_path.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+            (spec_path.parent / "launch-input.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "wave-launch-input-v1",
+                        "agents": [
+                            {
+                                "name": name,
+                                "record": spec["record"],
+                                "cards": list(plan.plan.cards),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stages = workflow_codex.stages(
+                agent=plan,
+                spec=spec,
+                spec_path=spec_path,
+                model_evidence=evidence,
+                toolkit=ROOT,
+            )
+            agent.update(
+                name=name,
+                agent=name,
+                cards=list(plan.plan.cards),
+                stages=stages,
+                workflow_stages=stages,
+            )
+            record = Path(str(spec["record"]))
+            record.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in (
+                        {
+                            "type": "session_meta",
+                            "timestamp": "2026-10-20T10:00:00Z",
+                            "payload": {"id": f"{name}-executor", "cwd": spec["root"]},
+                        },
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-10-20T10:00:01Z",
+                            "payload": {
+                                "model": spec["model"],
+                                "effort": spec["effort"],
+                            },
+                        },
+                        {
+                            "type": "event_msg",
+                            "timestamp": "2026-10-20T10:01:00Z",
+                            "payload": {"type": "task_complete"},
+                        },
+                    )
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            if name == "Agent 2":
+                prefix = Path(str(spec["prefix"]))
+                receipt = Path(str(prefix) + ".out")
+                data = (
+                    receipt.read_bytes()
+                    .replace(b"CODEX-EXIT=0\n", b"CODEX-EXIT=1\n", 1)
+                    .replace(b"WRAPPER-EXIT=0\n", b"WRAPPER-EXIT=1\n", 1)
+                )
+                receipt.write_bytes(data)
+                Path(str(prefix) + ".done").write_text(
+                    hashlib.sha256(data).hexdigest() + "\n", encoding="utf-8"
+                )
+                Path(str(prefix) + ".launcher-return.txt").unlink(missing_ok=True)
+            call = {
+                "agent": name,
+                "runtime": "codex",
+                "record": str(record),
+                "workflow_executor": str(spec_path),
+                "workflow_stages": stages,
+            }
+            calls.append(call)
+            delegated[name] = agent
+
+        by_name = {agent["name"]: agent for agent in launch["agents"]}
+        for name, agent in delegated.items():
+            by_name[name].update(
+                record=agent["record"],
+                workflow_executor=agent["workflow_executor"],
+                stages=agent["stages"],
+            )
+            by_name[name].pop("worktree", None)
+        launch["calls"] = str(calls_path)
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps(launch, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        calls_path.write_text(json.dumps(calls, indent=2, sort_keys=True) + "\n")
+        native_records.calls = calls
+        rows: list[str] = []
+        for call in calls:
+            name = call["agent"].lower().replace(" ", "-")
+            stages = call["workflow_stages"]
+            for stage in stages:
+                if call["agent"] == "Agent 2" and stage["role"] != "launcher":
+                    continue
+                identity = f"{name}-{stage['role']}"
+                native_records.transcript(
+                    identity,
+                    stage["prompt"],
+                    (
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-10-20T10:00:02Z",
+                            "model": stage["model"],
+                            "effort": stage["effort"],
+                        },
+                    ),
+                    wrapper_result=(
+                        "wrapper started\nLAUNCH_DONE_RC=0"
+                        if stage["role"] == "launcher"
+                        else "stage completed"
+                    ),
+                    launcher_return=(
+                        "wrapper returned without a receipt"
+                        if call["agent"] == "Agent 2" and stage["role"] == "launcher"
+                        else None
+                    ),
+                )
+                rows.append(native_records.result_event(identity))
+        (workflow_dir / "journal.jsonl").write_text("\n".join(rows) + "\n")
+        return calls, workflow_dir
+
+    def test_a_failed_card_and_a_dead_launcher_close_by_toolkit_commands_only(
+        self,
+    ) -> None:
+        from tools import codex_native
+
+        calls, workflow_dir = self._delegate_agents()
+        code, out, err = drive(
+            "retain",
+            "run-1",
+            "--records-root",
+            str(self.records_root),
+            "--workflow-dir",
+            str(workflow_dir),
+        )
+        self.assertEqual(0, code, (out, err))
+        declared = json.loads((self.run_dir / "launch-input.json").read_text())
+        kept_calls = json.loads(Path(declared["calls"]).read_text())
+        self.assertEqual(
+            {agent["name"]: agent["record"] for agent in declared["agents"]},
+            {call["agent"]: call["record"] for call in kept_calls},
+        )
+        self.assertEqual({"Agent 1", "Agent 2"}, {call["agent"] for call in calls})
+
+        code, out, err = drive(
+            "close-round",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--workflow-dir",
+            str(workflow_dir),
+        )
+        self.assertEqual(1, code, (out, err))
+        partial = json.loads(out)
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        self.assertEqual(
+            "partial", partial["status"], (partial.get("handover_refusals"), handover)
+        )
+        self.assertIn("IMPL-2", handover)
+        self.assertIn("IMPL-3", handover)
+        close_record = json.loads((self.run_dir / "close.json").read_text())
+        self.assertEqual(
+            ["Agent 1"], close_record["partial_result"]["admitted_workstreams"]
+        )
+        self.assertEqual(
+            ["IMPL-1"],
+            [row["card"] for row in close_record["delegated_execution"][0]["commits"]],
+        )
+
+        parent = self.durable_root / "native-parent.jsonl"
+        parent.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-20T10:00:00Z",
+                    "payload": {"id": "parent", "cwd": str(self.root)},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        children = self.durable_root / "native-children"
+        children.mkdir()
+        capabilities = self.durable_root / "native-capabilities.json"
+        capabilities.write_text(
+            json.dumps(
+                {
+                    "schema": codex_native.SCHEMA,
+                    "tool": codex_native.TOOL,
+                    "selectors": ["model", "reasoning_effort"],
+                    "fork_turns": "none",
+                    "evidence": "parent-call-and-child-rollout",
+                    "parent_record": str(parent),
+                    "child_records": str(children),
+                    "models": {
+                        "gpt-6-luna": ["max"],
+                        "gpt-6.1-sol": ["ultra"],
+                        "gpt-6-astra": ["ultra"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        retries = self.durable_root / "routing-retries.json"
+        retries.write_text(
+            json.dumps(
+                {
+                    name: {
+                        "record": call["record"],
+                        "reason": "the wrapper died before completing the wave",
+                    }
+                    for name, call in zip(("Agent 1", "Agent 2"), calls, strict=True)
+                }
+            ),
+            encoding="utf-8",
+        )
+        retry_base = git(self.root, "rev-parse", "HEAD")
+        retry_budget = self.durable_root / "retry-budget.json"
+        retry_budget.write_text(
+            json.dumps(
+                {
+                    **self.budget,
+                    "kind": "repair",
+                    "cycle": 1,
+                    "dispatch": "fixture-dead-wrapper-retry",
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            retry_base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "retry-1",
+            "--cards",
+            "IMPL-2,IMPL-3",
+            "--native-capabilities",
+            str(capabilities),
+            "--routing-retries",
+            str(retries),
+            "--execution-budget",
+            str(retry_budget),
+            "--json",
+        )
+        self.assertEqual(0, code, (out, err))
+        retry = json.loads(out)
+        self.assertEqual(
+            {"Agent 1": "IMPL-2", "Agent 2": "IMPL-3"},
+            {agent["name"]: ",".join(agent["cards"]) for agent in retry["agents"]},
+        )
+
+        retry_writers = []
+        for card, path in (("IMPL-2", "src/b.py"), ("IMPL-3", "src/c.py")):
+            (self.root / path).write_text(f"# retry output for {card}\n")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", f"retry {card}")
+            retry_writers.append(git(self.root, "rev-parse", "HEAD"))
+
+        prior_collection = self.run_dir / "collect.json"
+        for final in (False, True):
+            argv = [
+                "close-round",
+                "1",
+                "retry-1",
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--toolkit",
+                str(self.toolkit),
+                "--cards",
+                "IMPL-2,IMPL-3",
+            ]
+            for writer in retry_writers:
+                argv.extend(("--writer", writer))
+            if final:
+                os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+                self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+                argv.extend(
+                    (
+                        "--final",
+                        "--collection",
+                        str(prior_collection),
+                        "--message-file",
+                        str(self.durable_root / "final-message.txt"),
+                    )
+                )
+            else:
+                argv.extend(("--collection", str(prior_collection)))
+                (self.durable_root / "final-message.txt").write_text(
+                    "wave final\n", encoding="utf-8"
+                )
+            code, out, err = drive(*argv)
+            self.assertEqual(0, code, (out, err))
+            result = json.loads(out)
+            self.assertEqual("ok", result["status"])
+            retain = next(step for step in result["steps"] if step["step"] == "retain")
+            self.assertEqual("skipped", retain["status"])
+            self.assertEqual("run declares no Workflow executor", retain["skip_reason"])
+            if final:
+                lane = next(
+                    step
+                    for step in result["steps"]
+                    if step["step"] == "integration-lane"
+                )
+                self.assertIn("reused", lane["detail"])
+        os.environ.pop("WAVE_DRIVER_STUB_KEEP_HEAD", None)
+
+        self.REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
+        LaunchVerifyTests.write_report_cards(self, ("IMPL-1", "IMPL-2", "IMPL-3"))
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "implementation report")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.out = self.directory / "launch-verify"
+        self.target = self.directory / "verify-target"
+        self.target.mkdir()
+        self.earlier = prior_collection
+        self.readings = self.durable_root / "required-readings.json"
+        self.readings.write_text(
+            json.dumps(
+                [
+                    {"card": f"{GUIDE_PATH}#{card}", "command": "echo 1", "result": "1"}
+                    for card in ("IMPL-1", "IMPL-2", "IMPL-3")
+                ]
+            ),
+            encoding="utf-8",
+        )
+        (self.directory / "capture-1.json").write_text("{}")
+        collect_output = self.durable_root / "collect-output.json"
+        collect_output.write_text(
+            json.dumps(
+                {
+                    "writers": [],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect_output)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        code, result, err = LaunchVerifyTests.launch_verify(
+            self,
+            "--cards",
+            "IMPL-1,IMPL-2,IMPL-3",
+            wave="1",
+            integration_base=str(result["integration_head"]),
+            collections=(
+                prior_collection,
+                self.records_root / "retry-1" / "collect.json",
+            ),
+        )
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+
+        written = {
+            str(self.run_dir / "close-round" / f"capture-{name}.json")
+            for name in ("agent-1", "agent-2")
+        }
+        written.update(
+            str(path)
+            for path in (
+                self.run_dir / "capture-integration.json",
+                self.run_dir / "collect.json",
+                self.records_root / "retry-1" / "capture-integration.json",
+                self.records_root / "retry-1" / "collect.json",
+            )
+        )
+        for run_dir in (self.run_dir, self.records_root / "retry-1"):
+            written.update(
+                str(path)
+                for path in run_dir.glob("capture-integration.superseded-*.json")
+            )
+            for path in run_dir.rglob("*.json"):
+                if path.name == "collect.json" or path.name.startswith("capture-"):
+                    self.assertIn(str(path), written, path)
 
 
 class LaunchVerifyTests(StubToolkitFixture):
