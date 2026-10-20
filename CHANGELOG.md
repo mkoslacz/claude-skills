@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.4.0] - 2026-10-20
+
+Evidence: the [delegation, readiness and cost](docs/audits/operator-findings-20261019-0412-delegation-readiness-and-cost.md)
+report, its guide, the [implementation report](docs/impl-guides/operator-findings-20261019-0412-delegation-readiness-and-cost-impl-guide-20261019-0455-impl-report-20261020-0117.md)
+and the [verification](docs/impl-guides/operator-findings-20261019-0412-delegation-readiness-and-cost-impl-guide-20261019-0455-verify-report-20261020-0310.md)
+(23 of 29 cards verified; released without a repair round by operator decision G-09, the six partial cards carry to
+the next round).
+
+### Changed
+- Collection and launch cost: `_writer_precedes` reads one memoized `diff-tree` per commit pair, one protected
+  launch derives writer provenance and card coverage once, and `review_evidence.py build` measures its range once
+  (`IMPL-1`, `IMPL-2`, `IMPL-9`).
+- The wave gate admits the sequential same-agent re-delivery `collect` proves; the template's integration wave and a
+  record-only files cell pass plan ownership (`IMPL-3`, `IMPL-4`).
+- A delegated writer reports a pending-only card `OK`, an unreadable or failing relay starts the fix stage, and a base
+  negative control is admitted; honouring reads the launcher that started the wrapper and `retain` keeps a resumed
+  pipeline (`IMPL-10`, `IMPL-11`).
+- The final close's integration lane runs in its own process; a later run of one wave integrates on top of the
+  earlier close it names (`IMPL-12`, `IMPL-15`).
+- Protected workspace readiness and the protected Codex launch measure capacity before any owner turn; a Codex turn's
+  input is bounded before `thread/start` and a verifier's deadline starts at its turn; `launch-outcome --runtime codex`
+  passes an explicit owner budget (`IMPL-8`, `IMPL-16`, `IMPL-26`, `IMPL-27`).
+- Lifecycle readers: ledger identity is read from the reader-visible header only, a documented scoped outcome is not a
+  hunt, a continuation proof reads its grants and ledger at its own first write, resume replays committed scoped
+  outcomes, and one consumer-derived readiness check runs at every hook before a paid verifier, proving `not attempted`
+  waves and an owed supplement (`IMPL-17`, `IMPL-18`, `IMPL-19`, `IMPL-22`, `IMPL-23`, `IMPL-24`).
+- A direct-only target-IV replan ignores refs a queued effect batch owns; PHPUnit data-set predictions match; the
+  entrypoint tests' skip reason is the sandbox probe's own refusal; research, mapping and drafting helpers resolve an
+  advisory `standard` route (`IMPL-5`, `IMPL-6`, `IMPL-7`, `IMPL-25`).
+- The delivery context ceiling was re-floored to 263,000 B before the round's growth (operator decision G-02).
+
+### Known gaps (partial in the verification, next round)
+- `IMPL-13` and `IMPL-14` (`launch-verify` reads the head every collection reaches; one required reading per shared
+  command) and `IMPL-29` (the promoted Codex terminal pair) work as designed, but their source readings are defective
+  (`IV-01`..`IV-03`).
+- `IMPL-20` and `IMPL-21`: a repository-wide successor scan still refuses when any unrelated report uses the older
+  supersession wording; `IMPL-28`: `references/full-measurements.md` does not yet document the v2 same-head descriptor.
+
 ## [16.3.2] - 2026-10-19
 
 Evidence: the [Codex rollout compression and recovery](docs/audits/operator-findings-20261019-1404-codex-rollout-compression-recovery.md)

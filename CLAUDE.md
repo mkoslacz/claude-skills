@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.3.2`.
+- Version: `16.4.0`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -564,6 +564,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `docs/audits/operator-findings-20261019-1404-codex-rollout-compression-recovery.md` and its guide). Native
   Codex rollout readers fall back to the `.jsonl.zst` sibling, and a committed not-read recovery re-validates its
   launch against its retained toolkit.
+- **Delegation, readiness and cost** (16.4.0;
+  `docs/audits/operator-findings-20261019-0412-delegation-readiness-and-cost.md` and its guide; 23 of 29 cards
+  verified, released without a repair round by operator decision G-09). Collection and protected launches derive
+  provenance and coverage once, the wave gate admits a proven sequential re-delivery, a delegated relay that is
+  unreadable or failing starts the fix stage, capacity is measured before any owner turn, and one consumer-derived
+  readiness check runs before a paid verifier. Partial, carried to the next round: `IMPL-13`, `IMPL-14`, `IMPL-29`
+  (defective source readings), `IMPL-20`, `IMPL-21` (a repository-wide successor scan) and `IMPL-28` (the v2
+  same-head descriptor's documentation).
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
