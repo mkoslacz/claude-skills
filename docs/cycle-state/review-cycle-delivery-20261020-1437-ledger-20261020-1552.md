@@ -11,3 +11,5 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes-impl-guide-20261020-1519.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3,Agent 4 | attempt1-wave1 | launch:410741999d88cb84b0ee0647e794f055c14b1c99f024649daa2c03a9cf3fad9f |
+| docs/impl-guides/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes-impl-guide-20261020-1519.md | initial | 1 | 0 | planned | 2 | Agent 5,Agent 6 | attempt1-wave2 | launch:2ba4f0e815f1a86cc3e50355cabfece625fff5475cd3646f4668edef5ecec832 |
+| docs/impl-guides/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes-impl-guide-20261020-1519.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-wave1-repair-A | launch:7315cafd19a7c8f679482d78349703b80a9d2732496f68025bf6bd8ee09c32c7 |
