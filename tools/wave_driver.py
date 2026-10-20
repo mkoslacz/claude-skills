@@ -17,7 +17,7 @@ never launches: that call belongs to the host harness, the same boundary
 ``tools/codex_wave.py`` already respects.
 
 ``close`` runs the closing half as one ordered pass — integrate, re-test,
-reclaim, context re-record, install, commit, collect, gate, honouring,
+reclaim, context re-record, commit, collect, gate, honouring,
 prepare-next — delegating every step it can to ``tools/round_close.py``,
 ``tools/round_evidence.py``, ``tools/worker_terminal_record.py`` and
 ``tools/tier_honouring.py`` rather than re-implementing them.  Every step is its
@@ -89,7 +89,6 @@ CLOSE_STEPS = (
     "re-test",
     "reclaim",
     "context",
-    "install",
     "commit",
     "collect",
     "gate",
@@ -2907,7 +2906,6 @@ class CloseInputs:
     sibling_runs: tuple[str, ...] = ()
     target_gate: tuple[str, ...] = ()
     has_context_budget: bool = True
-    has_install: bool = True
 
 
 def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]:
@@ -3245,7 +3243,6 @@ def close(
             omitted_input = {
                 "re-test": "--retest would supply this step",
                 "context": "--final would supply this step",
-                "install": "--final would supply this step",
                 "prepare-next": "--next would supply this step",
             }.get(name, f"{name} was explicitly omitted")
             step = StepResult(
@@ -3392,12 +3389,6 @@ def close(
                 python_tool(
                     name, "context_budget_rerecord.py", "apply", "--root", str(root)
                 )
-                if inputs.final
-                else deferred(name, "not the final wave; pass --final")
-            )
-        elif name == "install":
-            step = (
-                shell(name, [str(root / "install.sh")])
                 if inputs.final
                 else deferred(name, "not the final wave; pass --final")
             )
@@ -4424,7 +4415,6 @@ def close_round_plan(
     run_id: str = "run",
     target_gate: Sequence[str] = (),
     has_context_budget: bool = True,
-    has_install: bool = True,
     collections: Sequence[Path] = (),
 ) -> list[str]:
     """The ordered step names `close-round` runs for the supplied launch inputs."""
@@ -4650,7 +4640,7 @@ def close_round(
             if not inputs.final:
                 close_skips += tuple(
                     f"{step}=not the final wave; close-round --final runs this step"
-                    for step in ("context", "install", "commit")
+                    for step in ("context", "commit")
                     if step not in operator_skips
                 )
             if inputs.final and not inputs.has_context_budget:
@@ -4659,12 +4649,6 @@ def close_round(
                         "WAVE_DRIVER_CLOSE: --no-context-budget conflicts with --skip context"
                     )
                 close_skips += ("context=the target declares no context budget",)
-            if inputs.final and not inputs.has_install:
-                if "install" in operator_skips:
-                    raise WaveDriverError(
-                        "WAVE_DRIVER_CLOSE: --no-install conflicts with --skip install"
-                    )
-                close_skips += ("install=the target declares no install",)
             if inputs.next_wave is None and "prepare-next" not in operator_skips:
                 close_skips += (
                     "prepare-next=close-round names the next wave's prepare in its handover",
@@ -5067,7 +5051,6 @@ def close_round(
         run_id=run_id,
         target_gate=inputs.target_gate,
         has_context_budget=inputs.has_context_budget,
-        has_install=inputs.has_install,
         collections=inputs.collections,
     )
     for name in step_names:
@@ -6999,7 +6982,6 @@ def _parser() -> argparse.ArgumentParser:
         help="target repository gate argv, parsed once as a shlex string",
     )
     closing_round.add_argument("--no-context-budget", action="store_true")
-    closing_round.add_argument("--no-install", action="store_true")
     verifying = commands.add_parser(
         "launch-verify",
         help="write every protected-launch input of the final verification",
@@ -7390,7 +7372,6 @@ def main(
             sibling_runs=tuple(args.sibling_runs),
             target_gate=tuple(getattr(args, "gate_command", None) or ()),
             has_context_budget=not getattr(args, "no_context_budget", False),
-            has_install=not getattr(args, "no_install", False),
         )
         if args.command == "close-round":
             result = close_round(
