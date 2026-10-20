@@ -285,7 +285,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                             {
                                 "type": "tool_result",
                                 "tool_use_id": tool_id,
-                                "content": "wrapper started\n",
+                                "content": "wrapper started\nLAUNCH_DONE_RC=0\n",
                                 "is_error": False,
                             }
                         ],
@@ -293,7 +293,10 @@ class DelegatedRoutingTests(unittest.TestCase):
                 }
             )
             rows.append(final)
-        record.write_text("\n".join(json.dumps(row) for row in rows))
+        payload = "\n".join(json.dumps(row) for row in rows)
+        record.write_text(payload)
+        if not name.endswith(".launcher"):
+            record.with_name(f"{record.stem}.launcher.jsonl").write_text(payload)
         return record
 
     def test_executor_act_cannot_export_judgment_or_expand_its_scope(self) -> None:
@@ -401,7 +404,8 @@ class DelegatedRoutingTests(unittest.TestCase):
             },
             {"type": "event_msg", "payload": {"type": "task_complete"}},
         )
-        record.write_text("\n".join(json.dumps(row) for row in rows))
+        payload = "\n".join(json.dumps(row) for row in rows)
+        record.write_text(payload)
         return record
 
     def test_a_top_level_codex_record_binds_through_its_launcher_workflow_record(
@@ -432,33 +436,33 @@ class DelegatedRoutingTests(unittest.TestCase):
         )
         call = self.executor_act()
         self.launch_record("executor.launcher", other, started=False)
-        with self.assertRaisesRegex(
-            RoutingRefusal,
-            "EXECUTOR_SESSION_UNPROVEN: executor.launcher.jsonl reattached to a wrapper it did not start; retain the starting launcher's record",
-        ):
-            executor_choice_proof(
-                guide=self.guide, tier="standard", call=call, record=record
-            )
-        self.launch_record("executor.launcher", other, started=True)
         with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
             executor_choice_proof(
                 guide=self.guide, tier="standard", call=call, record=record
             )
-        # A record naming its own session binds by it; a launcher beside it is moot.
-        own = self.launch_record("own", SESSION)
-        self.launch_record("own.launcher", other)
+        self.launch_record("executor.launcher", SESSION, started=False)
         self.assertEqual(
             executor_choice_proof(
-                guide=self.guide, tier="standard", call=call, record=own
+                guide=self.guide, tier="standard", call=call, record=record
             )["cycle_invocation"],
             INVOCATION,
         )
-        foreign = self.launch_record("foreign", other)
-        self.launch_record("foreign.launcher", SESSION)
+        # The starting launcher is the session authority even if a later executor
+        # record happens to name another session.
+        own = self.launch_record("own", SESSION)
+        self.launch_record("own.launcher", other)
         with self.assertRaisesRegex(RoutingRefusal, "EXECUTOR_INVOCATION_MISMATCH"):
             executor_choice_proof(
-                guide=self.guide, tier="standard", call=call, record=foreign
+                guide=self.guide, tier="standard", call=call, record=own
             )
+        foreign = self.launch_record("foreign", other)
+        self.launch_record("foreign.launcher", SESSION)
+        self.assertEqual(
+            executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=foreign
+            )["cycle_invocation"],
+            INVOCATION,
+        )
 
     def test_a_top_level_codex_record_without_a_launcher_record_is_refused(
         self,

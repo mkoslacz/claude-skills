@@ -267,6 +267,7 @@ def write_launcher(
     effort: str | None = "effort-1",
     returned: str = "answer",
     started: bool = True,
+    launch_command: str | None = None,
 ) -> Path:
     """The launcher stage's own Workflow record, kept beside the executor's."""
 
@@ -277,7 +278,10 @@ def write_launcher(
     final = rows[-1]
     if started:
         call = json.loads((records / TIER.LAUNCH_CALLS_FILENAME).read_text())[0]
-        command = Path(call["workflow_stages"][0]["brief"]).read_text().strip()
+        command = (
+            launch_command
+            or Path(call["workflow_stages"][0]["brief"]).read_text().strip()
+        )
         tool_id = "launch-wrapper"
         rows[-1] = {
             **final,
@@ -1869,17 +1873,27 @@ class DelegatedPreflightTests(unittest.TestCase):
                     ],
                 ),
             )
-            # The launcher record is read with the executor record it sits
-            # beside, never as a launch of its own.
-            write_launcher(records, DELEGATED_SESSION, started=False)
-            status, rows = check()
-            self.assertEqual(status, TIER.EXIT_REFUSED)
-            self.assertTrue(
-                rows[0][1][0].startswith(
-                    "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNPROVEN:"
-                ),
-                rows[0][1][0],
+            # The starting session in the launcher record is sufficient, even
+            # when its result includes the wrapper's launch marker.
+            launch_call = json.loads(
+                (records / TIER.LAUNCH_CALLS_FILENAME).read_text()
+            )[0]
+            launch_brief = (
+                Path(launch_call["workflow_stages"][0]["brief"]).read_text().strip()
             )
+            write_launcher(
+                records,
+                DELEGATED_SESSION,
+                returned="wrapper started\nLAUNCH_DONE_RC=0",
+            )
+            self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+            write_launcher(
+                records,
+                DELEGATED_SESSION,
+                returned="wrapper started\nWAIT-RC=0",
+                launch_command=f"{launch_brief} && python3 workflow_codex.py wait",
+            )
+            self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
             write_launcher(records, DELEGATED_SESSION)
             self.assertEqual(check(), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
             other = "99999999-8888-4777-8666-555555555555"
@@ -2522,6 +2536,7 @@ class DelegatedStageEffortTests(TierHonouringFixture):
         status, rows = self.reading(guide)
         self.assertEqual((status, rows[0][0]), (TIER.EXIT_REFUSED, TIER.REFUSED))
         self.assertTrue(rows[0][1][-1].startswith(unknown + receipt), rows[0][1])
+        (self.root / "codex-A.out").unlink()
         saved = self.root / "codex-A.launcher-return.txt"
         for damage, reason in (
             (

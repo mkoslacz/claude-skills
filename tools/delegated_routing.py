@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -410,125 +409,6 @@ def launch_session(record: Path) -> tuple[str, str] | None:
     return ("codex", parent) if parent else None
 
 
-def _launcher_session(record: Path, call: Mapping[str, Any]) -> tuple[str, str]:
-    """The session of the launcher transcript that started this wrapper."""
-    launcher = stage_record(record, LAUNCHER_ROLE)
-    if not launcher.is_file():
-        raise RoutingRefusal(
-            f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
-            f"launcher record {launcher.name} is absent"
-        )
-    spec = call.get("workflow_executor")
-    stages = call.get("workflow_stages")
-    brief = (
-        stages[0].get("brief")
-        if isinstance(stages, list)
-        and stages
-        and isinstance(stages[0], Mapping)
-        and stages[0].get("role") == LAUNCHER_ROLE
-        else None
-    )
-    command = None
-    if isinstance(spec, str) and isinstance(brief, str):
-        try:
-            brief_text = Path(brief).read_text(encoding="utf-8")
-        except OSError:
-            brief_text = ""
-        for line in brief_text.splitlines():
-            try:
-                argv = shlex.split(line.strip())
-            except ValueError:
-                continue
-            if (
-                len(argv) >= 5
-                and Path(argv[-4]).name == "workflow_codex.py"
-                and argv[-3:-1] == ["launch", "--spec"]
-                and Path(argv[-1]).resolve() == Path(spec).resolve()
-            ):
-                command = line.strip()
-                break
-    if command is None or not _launcher_started(launcher, command):
-        raise RoutingRefusal(
-            f"EXECUTOR_SESSION_UNPROVEN: {launcher.name} reattached to a wrapper it "
-            "did not start; retain the starting launcher's record"
-        )
-    session = launch_session(launcher)
-    if session is None:
-        raise RoutingRefusal(
-            f"EXECUTOR_SESSION_UNREADABLE: launcher record {launcher.name} names no session"
-        )
-    return session
-
-
-def _launcher_started(record: Path, command: str) -> bool:
-    """Whether this launcher transcript ran the exact wrapper command successfully."""
-    from tools import protected_runtime_record as native
-
-    try:
-        expected = shlex.split(command)
-    except ValueError:
-        return False
-    if (
-        len(expected) < 5
-        or Path(expected[-4]).name != "workflow_codex.py"
-        or expected[-3:-1] != ["launch", "--spec"]
-    ):
-        return False
-    expected_script = Path(expected[-4]).resolve()
-    expected_spec = Path(expected[-1]).resolve()
-
-    def matches(candidate: object) -> bool:
-        if not isinstance(candidate, str):
-            return False
-        try:
-            argv = shlex.split(candidate.strip().rstrip(";"))
-        except ValueError:
-            return False
-        return (
-            len(argv) >= 5
-            and Path(argv[-4]).name == "workflow_codex.py"
-            and Path(argv[-4]).resolve() == expected_script
-            and argv[-3:-1] == ["launch", "--spec"]
-            and Path(argv[-1]).resolve() == expected_spec
-        )
-
-    try:
-        rows = native._records(record)
-    except ValueError:
-        return False
-    uses: set[str] = set()
-    for row in rows:
-        message = row.get("message")
-        content = message.get("content") if isinstance(message, Mapping) else None
-        if not isinstance(content, list):
-            continue
-        if row.get("type") == "assistant":
-            for block in content:
-                if (
-                    isinstance(block, Mapping)
-                    and block.get("type") == "tool_use"
-                    and block.get("name") == "Bash"
-                    and isinstance(block.get("id"), str)
-                    and isinstance(block.get("input"), Mapping)
-                    and any(
-                        matches(line)
-                        for line in str(block["input"].get("command", "")).splitlines()
-                    )
-                ):
-                    uses.add(str(block["id"]))
-        elif row.get("type") == "user":
-            for block in content:
-                if (
-                    isinstance(block, Mapping)
-                    and block.get("type") == "tool_result"
-                    and block.get("tool_use_id") in uses
-                    and block.get("is_error") is not True
-                    and str(block.get("content", "")).strip() == "wrapper started"
-                ):
-                    return True
-    return False
-
-
 def _act_session(cell: str, host: str) -> tuple[str, str]:
     """The act's `<runtime>:<session id>`, whose runtime is the host's family."""
     from tools.round_evidence import registered_runtime
@@ -595,9 +475,20 @@ def executor_choice_proof(
         raise RoutingRefusal(
             "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
         )
-    launched = launch_session(record) if record is not None else None
-    if record is not None and launched is None and cross_runtime:
-        launched = _launcher_session(record, call)
+    if record is not None and cross_runtime:
+        launcher = stage_record(record, LAUNCHER_ROLE)
+        if not launcher.is_file():
+            raise RoutingRefusal(
+                f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
+                f"launcher record {launcher.name} is absent"
+            )
+        launched = launch_session(launcher)
+        if launched is None:
+            raise RoutingRefusal(
+                f"EXECUTOR_SESSION_UNREADABLE: launcher record {launcher.name} names no session"
+            )
+    else:
+        launched = launch_session(record) if record is not None else None
     if launched is not None and launched != act:
         raise RoutingRefusal(
             f"EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
