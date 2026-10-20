@@ -6290,10 +6290,26 @@ def launch_outcome(
     def refuse(message: str) -> WaveDriverError:
         return WaveDriverError(f"WAVE_DRIVER_OUTCOME: {message}")
 
+    def refused_before_steps(message: str) -> dict[str, Any]:
+        return {
+            "command": "launch-outcome",
+            "source": inputs.source,
+            "verification": inputs.verification,
+            "guide": inputs.guide,
+            "head": inputs.head,
+            "steps": [],
+            "status": "failed",
+            "failed_step": None,
+            "launch": None,
+            "refusal": f"WAVE_DRIVER_OUTCOME: {message}",
+        }
+
     if not FULL_SHA.fullmatch(inputs.head):
         raise refuse("--head must be a full commit SHA")
     if _git(root, "rev-parse", "HEAD") != inputs.head:
         raise refuse(f"{root} is not at --head {inputs.head}")
+    if inputs.collections and inputs.captures:
+        return refused_before_steps("--collection cannot be combined with --capture")
     if inputs.runtime not in {"claude-code", "codex"}:
         raise refuse(f"--runtime is unsupported: {inputs.runtime!r}")
     if inputs.runtime == "claude-code" and (
@@ -7388,6 +7404,8 @@ def main(
                 ),
                 toolkit=args.toolkit,
             )
+            if result.get("refusal"):
+                print(result["refusal"], file=sys.stderr)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)
             sys.stdout.write("\n")
             return 0 if result["status"] == "ok" else 1
@@ -7445,6 +7463,9 @@ def main(
         return 2
     json.dump(result, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
+    if result.get("refusal"):
+        print(f"wave driver: {result['refusal']}", file=sys.stderr)
+        return 1
     return {"ok": 0, "blocked": NO_WRITER_COMMIT_EXIT}.get(result["status"], 1)
 
 

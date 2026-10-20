@@ -7355,6 +7355,23 @@ class LaunchOutcomeTests(StubToolkitFixture):
                 context["source_paths"],
             )
 
+    def test_launch_outcome_refuses_collection_and_capture_before_every_step(
+        self,
+    ) -> None:
+        code, result, err = self.launch_outcome(
+            "--collection", str(self.directory / "outcome-collect.json")
+        )
+
+        self.assertEqual(1, code)
+        self.assertEqual("failed", result["status"])
+        self.assertIsNone(result["failed_step"])
+        self.assertEqual([], result["steps"])
+        self.assertIn("--collection", result["refusal"])
+        self.assertIn("--capture", result["refusal"])
+        self.assertIn("--collection", err)
+        self.assertIn("--capture", err)
+        self.assertEqual([], self.calls())
+
     def capture_wave_writer(
         self, *, agent: str, position: int, base: str, owned_path: str
     ) -> Path:
