@@ -3423,7 +3423,7 @@ class StubToolkitFixture(GitFixture):
         "protected_runtime_record.py",
         "context_packet.py",
     )
-    DEFAULT_SKIP_STEPS = ("re-test", "context", "commit", "prepare-next")
+    DEFAULT_SKIP_STEPS = ("re-test", "context", "commit")
     PREPARE_CARDS_BY_TEST: dict[str, tuple[str, ...]] = {}
 
     def setUp(self) -> None:
@@ -3533,8 +3533,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             arguments += ["--retest", f"{sys.executable} -c pass"]
         if missing != "integrate":
             arguments += ["--writer", self.base]
-        if missing != "prepare-next":
-            arguments += ["--next", "2"]
         # Reclaim, collect and gate read what an earlier step of the same close
         # produced, so their input goes missing when that producer is skipped.
         producers = {
@@ -3563,7 +3561,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
                 "collect",
                 "gate",
                 "honouring",
-                "prepare-next",
             ],
         )
         self.assertEqual(
@@ -3671,6 +3668,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             (["--skip", "re-test="], "SKIP_DECLARATION_INVALID"),
             (["--skip", "made-up=reason"], "SKIP_STEP_UNKNOWN"),
             (["--skip", "install=reason"], "SKIP_STEP_UNKNOWN"),
+            (["--skip", "prepare-next=reason"], "SKIP_STEP_UNKNOWN"),
             (
                 ["--skip", "re-test=one", "--skip", "re-test=two"],
                 "SKIP_STEP_DUPLICATE",
@@ -3799,8 +3797,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             "re-test=fixture has no re-test command",
             "--skip",
             "commit=fixture has no commit message",
-            "--skip",
-            "prepare-next=fixture has no next wave",
         )
         self.assertEqual(0, code)
         self.assertEqual("", err)
@@ -3861,8 +3857,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             "context=not final",
             "--skip",
             "commit=writer commits are integrated",
-            "--skip",
-            "prepare-next=no next wave",
         )
         self.assertEqual(0, code, err)
         self.assertEqual("ok", result["status"], result)
@@ -3880,10 +3874,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             "re-test=fixture has no re-test command",
             "--skip",
             "install=operator declared install skip",
-            "--skip",
-            "commit=no message file",
-            "--skip",
-            "prepare-next=no next wave",
         )
         self.assertEqual(2, code)
         self.assertIn("SKIP_STEP_UNKNOWN", err)
@@ -3898,8 +3888,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             "context=operator declared context skip",
             "--skip",
             "commit=no message file",
-            "--skip",
-            "prepare-next=no next wave",
         )
         self.assertEqual(0, code, err)
         context_step = next(
@@ -3909,12 +3897,10 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual("operator declared context skip", context_step["skip_reason"])
         self.assertNotIn("install", [step["step"] for step in result["steps"]])
 
-    def test_prepare_next_renders_the_following_wave_and_never_launches(self) -> None:
-        _, result = self.close("--next", "2", omit_default_skips=("prepare-next",))
-        step = next(step for step in result["steps"] if step["step"] == "prepare-next")
-        self.assertEqual("ok", step["status"])
-        self.assertEqual("prepare", step["argv"][2])
-        self.assertEqual("2", step["argv"][4])
+    def test_close_refuses_removed_options(self) -> None:
+        for option in ("--no-install", "--next", "--retest"):
+            with self.subTest(option=option):
+                self.assert_removed_option("close", option)
 
     def test_a_run_id_declaring_another_wave_is_refused(self) -> None:
         code, _, err = drive(
@@ -4750,36 +4736,8 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
         self.assertFalse((directory / "required-readings.json").exists())
 
-    def test_close_round_after_the_last_wave_names_the_final_close(self) -> None:
-        """Integration repair of IMPL-4: no `prepare` for a wave the guide lacks; bounded cells."""
-
-        code, result, _ = self.close_round("--next", "3")
-        self.assertEqual(0, code, result)
-        _, note, words = self.handover()
-        self.assertEqual(
-            ["close-round", "1", "run-1", "--final"],
-            words[words.index("close-round") :][:4],
-        )
-        self.assertEqual(result["next_command"], shlex.join(words))
-        self.assertEqual(
-            "The guide has no wave 3: run the final close (official gates and readings)."
-            " Start it in a fresh orchestrator session from this file.",
-            note,
-        )
-        text = (self.run_dir / "close-round" / "handover.md").read_text()
-        cells = [
-            line.rsplit(" | ", 1)[1].rstrip(" |")
-            for line in text.splitlines()
-            if line.startswith("| ") and not line.startswith(("| #", "|---"))
-        ]
-        self.assertEqual(
-            [],
-            [
-                cell
-                for cell in cells
-                if len(cell) > subject.HANDOVER_CELL_CHARS or "\n" in cell
-            ],
-        )
+    def test_close_round_refuses_removed_next_option(self) -> None:
+        self.assert_removed_option("close-round", "--next", "3")
 
     def test_close_round_without_a_workflow_dir_or_skip_names_retain(self) -> None:
         code, out, _ = drive(
@@ -7469,7 +7427,6 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
         self,
         *,
         final: bool = False,
-        next_wave: int | None = None,
         skips: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         return subject.close_round(
@@ -7479,7 +7436,6 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
             wave=1,
             inputs=subject.CloseInputs(
                 retest=("true",),
-                next_wave=next_wave,
                 final=final,
                 skip_declarations=("retain=fixture has no Workflow", *skips),
             ),
@@ -7501,23 +7457,21 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
             {
                 "context": "not the final wave; close-round --final runs this step",
                 "commit": "not the final wave; close-round --final runs this step",
-                "prepare-next": "close-round names the next wave's prepare in its handover",
-            },
-            {
-                name: steps[name]["skip_reason"]
-                for name in ("context", "install", "commit", "prepare-next")
             },
         )
         self.assertNotIn("install", steps)
+        self.assertNotIn("prepare-next", steps)
 
-    def test_operator_skip_wins_and_next_wave_keeps_prepare_live(self) -> None:
+    def test_operator_skip_wins_and_handover_names_next_prepare(self) -> None:
         result = self.close_round_result(skips=("context=operator chose this reason",))
         steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
         self.assertEqual("operator chose this reason", steps["context"]["skip_reason"])
 
-        result = self.close_round_result(next_wave=2)
-        steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
-        self.assertEqual("ok", steps["prepare-next"]["status"])
+        result = self.close_round_result()
+        self.assertIn("prepare", result["next_command"])
+        self.assertNotIn(
+            "prepare-next", [row["step"] for row in self.inner_close(result)["steps"]]
+        )
 
     def test_final_close_round_keeps_context_live_without_install(self) -> None:
         with patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()):
@@ -7916,8 +7870,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
             "gate=retention-only close fixture",
             "--skip",
             "honouring=retention-only close fixture",
-            "--skip",
-            "prepare-next=no next wave",
         )
         self.assertEqual(0, code, err)
         self.assertEqual("ok", result["status"])
@@ -7947,8 +7899,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
             "gate=retention-only close fixture",
             "--skip",
             "honouring=retention-only close fixture",
-            "--skip",
-            "prepare-next=no next wave",
         )
         self.assertEqual(0, code, err)
         self.assertEqual(
@@ -7996,8 +7946,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
             "gate=retention-only close fixture",
             "--skip",
             "honouring=retention-only close fixture",
-            "--skip",
-            "prepare-next=no next wave",
         )
         self.assertEqual(0, code, err)
         self.assertEqual(

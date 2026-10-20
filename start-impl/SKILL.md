@@ -227,7 +227,7 @@ with `wave_driver.py prepare --native-capabilities`. Native children are not del
 For Claude Workflow, render with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`.
 It writes each agent's brief and launch input; the host harness launches. For Codex delegation,
 apply `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
-Close with `python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --workflow-dir <dir> [--next M] [--final]`:
+Close with `python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --workflow-dir <dir> [--final]`:
 it retains transcripts, commits each writer, runs `close` and, with `--final`, the official gates and card
 readings; it stops at the first failing step and writes `<run>/close-round/handover.md`. Start each round in
 a fresh orchestrator session from that file. `launch-verify` writes the verifier's launch inputs. A wave with

@@ -17,8 +17,7 @@ never launches: that call belongs to the host harness, the same boundary
 ``tools/codex_wave.py`` already respects.
 
 ``close`` runs the closing half as one ordered pass — integrate, re-test,
-reclaim, context re-record, commit, collect, gate, honouring,
-prepare-next — delegating every step it can to ``tools/round_close.py``,
+reclaim, context re-record, commit, collect, gate and honouring — delegating every step it can to ``tools/round_close.py``,
 ``tools/round_evidence.py``, ``tools/worker_terminal_record.py`` and
 ``tools/tier_honouring.py`` rather than re-implementing them.  Every step is its
 own subprocess whose exit status is read; the first failure stops the run and is
@@ -93,7 +92,6 @@ CLOSE_STEPS = (
     "collect",
     "gate",
     "honouring",
-    "prepare-next",
 )
 
 #: The harness refuses a launch script larger than this.  Measured on round-15
@@ -2896,7 +2894,6 @@ class CloseInputs:
     shared_serial: bool = False
     authoritative_attribution: bool = False
     records: Path | None = None
-    next_wave: int | None = None
     final: bool = False
     skip_declarations: tuple[str, ...] = ()
     cards: tuple[str, ...] = ()
@@ -3243,7 +3240,6 @@ def close(
             omitted_input = {
                 "re-test": "--retest would supply this step",
                 "context": "--final would supply this step",
-                "prepare-next": "--next would supply this step",
             }.get(name, f"{name} was explicitly omitted")
             step = StepResult(
                 name,
@@ -3497,40 +3493,6 @@ def close(
                 detail="; ".join(item.detail for item in honourings),
                 argv=tuple(part for item in honourings for part in item.argv),
             )
-        else:
-            if inputs.next_wave is None:
-                step = deferred(name, "no --next wave declared")
-            else:
-                head = integration_head or _git(root, "rev-parse", "HEAD")
-                executor_arguments: list[str] = []
-                context = declared.get("executor_context")
-                if context is not None:
-                    for flag, key in (
-                        ("--executor-choice", "executor_choice"),
-                        ("--cycle-invocation", "cycle_invocation"),
-                        ("--orchestrator-runtime", "orchestrator_runtime"),
-                    ):
-                        executor_arguments.extend((flag, context[key]))
-                    if context.get("network_access"):
-                        executor_arguments.append("--codex-network-access")
-                    for shared in context.get("writable_roots", []):
-                        executor_arguments.extend(("--codex-writable-root", shared))
-                step = python_tool(
-                    name,
-                    "wave_driver.py",
-                    "prepare",
-                    guide,
-                    str(inputs.next_wave),
-                    head,
-                    "--root",
-                    str(root),
-                    "--records-root",
-                    str(records_root),
-                    "--run-id",
-                    f"wave{inputs.next_wave}-{_stamp()}",
-                    *executor_arguments,
-                )
-
         steps.append(step)
         if step.status == "failed":
             break
@@ -4649,10 +4611,6 @@ def close_round(
                         "WAVE_DRIVER_CLOSE: --no-context-budget conflicts with --skip context"
                     )
                 close_skips += ("context=the target declares no context budget",)
-            if inputs.next_wave is None and "prepare-next" not in operator_skips:
-                close_skips += (
-                    "prepare-next=close-round names the next wave's prepare in its handover",
-                )
             prior_record: Mapping[str, Any] | None = None
             prior_path = run_dir / "close.json"
             try:
@@ -5094,14 +5052,6 @@ def close_round(
                 if status in {"partial", "refused"}
                 else failed.name
             )
-    prepared = next(
-        (
-            step["detail"]
-            for step in closed.get("steps", ())
-            if step["step"] == "prepare-next" and step["status"] == "ok"
-        ),
-        None,
-    )
     integrated = final_head or str(closed.get("integration_head") or "")
     if status in {"partial", "refused"}:
         next_command = (
@@ -5169,13 +5119,8 @@ def close_round(
             "Write the implementation report from this record, commit it, then launch the verifier. "
             "The cumulative collections already reach --integration-base."
         )
-    elif prepared is not None:
-        next_command, next_note = (
-            f"launch the prepared wave: {prepared}",
-            "The next wave's launch input is written.",
-        )
     else:
-        following = inputs.next_wave or wave + 1
+        following = wave + 1
         plan = plan_section((root / guide).read_text(encoding="utf-8"))
         if re.search(rf"(?m)^### Guide execution wave {following}\b", plan):
             next_command = (
@@ -7096,7 +7041,6 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument(
         "--records", type=Path, help="the launcher's records directory"
     )
-    closing.add_argument("--next", dest="next_wave", type=int)
     closing.add_argument("--final", action="store_true")
     closing.add_argument(
         "--skip",
@@ -7362,7 +7306,6 @@ def main(
             shared_serial=args.shared_serial,
             authoritative_attribution=args.authoritative_attribution,
             records=args.records,
-            next_wave=args.next_wave,
             final=args.final,
             skip_declarations=tuple(args.skip),
             cards=selected_cards,
