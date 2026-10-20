@@ -330,20 +330,24 @@ class RoundCloseIntegrateTests(GitFixture):
         )
         self.assertFalse(capture.exists(), "a refused round takes no capture")
 
-    def test_a_commit_that_landed_between_cutting_and_integrating_refuses(self) -> None:
-        (self.root / "src" / "d.py").write_text("# intruder\n", encoding="utf-8")
-        self.commit("an intruder that is not a writer")
-        error = refuses(self, *self.arguments())
-        self.assertIn("integrate/base", error)
-        self.assertIn("nothing may land on the primary checkout", error)
-        self.assertEqual(
-            [],
-            git(self.root, "log", "--format=%s", "--grep", "produced").splitlines(),
-            "the refusal must precede every pick",
+    def test_a_commit_that_landed_between_cutting_and_integrating_is_preserved(
+        self,
+    ) -> None:
+        (self.root / "docs.md").write_text(
+            "# unrelated documentation\n", encoding="utf-8"
         )
+        self.commit("unrelated documentation change")
+        result = succeeds(self, *self.arguments())
+        self.assertEqual(
+            ["picked", "picked"], [step["state"] for step in result["steps"]]
+        )
+        self.assertEqual(
+            "# unrelated documentation\n", (self.root / "docs.md").read_text()
+        )
+        self.assertEqual(result["head"], git(self.root, "rev-parse", "HEAD"))
 
-    def test_a_second_run_picks_onto_its_named_partial_close(self) -> None:
-        first = succeeds(
+    def test_a_second_run_picks_onto_a_partial_close_without_after_close(self) -> None:
+        succeeds(
             self,
             "integrate",
             "--root",
@@ -353,9 +357,6 @@ class RoundCloseIntegrateTests(GitFixture):
             "--writer",
             self.writers[0],
         )
-        first_path = self.directory / "first-close.json"
-        first_path.write_text(json.dumps(first), encoding="utf-8")
-
         second = succeeds(
             self,
             "integrate",
@@ -365,17 +366,13 @@ class RoundCloseIntegrateTests(GitFixture):
             self.base,
             "--writer",
             self.writers[1],
-            "--after-close",
-            str(first_path),
         )
 
         self.assertEqual("picked", second["steps"][0]["state"])
         self.assertEqual(second["head"], git(self.root, "rev-parse", "HEAD"))
 
-    def test_after_close_refuses_an_unrecorded_commit_after_the_named_head(
-        self,
-    ) -> None:
-        first = succeeds(
+    def test_an_out_of_band_commit_after_a_partial_close_is_preserved(self) -> None:
+        succeeds(
             self,
             "integrate",
             "--root",
@@ -385,12 +382,12 @@ class RoundCloseIntegrateTests(GitFixture):
             "--writer",
             self.writers[0],
         )
-        first_path = self.directory / "first-close.json"
-        first_path.write_text(json.dumps(first), encoding="utf-8")
-        (self.root / "src" / "intruder.py").write_text("# intruder\n", encoding="utf-8")
-        self.commit("intruder after close")
+        (self.root / "docs.md").write_text(
+            "unrelated documentation\n", encoding="utf-8"
+        )
+        self.commit("out-of-band documentation commit")
 
-        error = refuses(
+        result = succeeds(
             self,
             "integrate",
             "--root",
@@ -399,17 +396,20 @@ class RoundCloseIntegrateTests(GitFixture):
             self.base,
             "--writer",
             self.writers[1],
-            "--after-close",
-            str(first_path),
         )
-        self.assertIn("HEAD", error)
-        self.assertIn("integrate/base", error)
-        self.assertIn("last named close head", error)
+        self.assertEqual("picked", result["steps"][0]["state"])
+        self.assertEqual(
+            "unrelated documentation\n", (self.root / "docs.md").read_text()
+        )
+        self.assertEqual(result["head"], git(self.root, "rev-parse", "HEAD"))
 
-    def test_after_close_chain_requires_the_second_base_to_name_the_first_head(
+    def test_head_that_does_not_contain_the_wave_base_refuses(
         self,
     ) -> None:
-        first = succeeds(
+        git(self.root, "switch", "--orphan", "unrelated-history")
+        (self.root / "unrelated.txt").write_text("unrelated\n", encoding="utf-8")
+        unrelated_head = self.commit("unrelated root")
+        error = refuses(
             self,
             "integrate",
             "--root",
@@ -419,29 +419,25 @@ class RoundCloseIntegrateTests(GitFixture):
             "--writer",
             self.writers[0],
         )
-        first_path = self.directory / "first-close.json"
-        first_path.write_text(json.dumps(first), encoding="utf-8")
-        second_path = self.directory / "second-close.json"
-        second_path.write_text(
-            json.dumps({**first, "base": self.base}), encoding="utf-8"
-        )
+        self.assertIn("does not contain the wave base", error)
+        self.assertEqual(unrelated_head, git(self.root, "rev-parse", "HEAD"))
 
-        error = refuses(
-            self,
-            "integrate",
-            "--root",
-            str(self.root),
-            "--base",
-            self.base,
-            "--writer",
-            self.writers[1],
-            "--after-close",
-            str(first_path),
-            "--after-close",
-            str(second_path),
-        )
-        self.assertIn(str(first_path), error)
-        self.assertIn(str(second_path), error)
+    def test_after_close_is_an_unknown_integrate_option(self) -> None:
+        with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
+            subject._parser().parse_args(
+                [
+                    "integrate",
+                    "--root",
+                    str(self.root),
+                    "--base",
+                    self.base,
+                    "--writer",
+                    self.writers[0],
+                    "--after-close",
+                    "earlier.json",
+                ]
+            )
+        self.assertIn("unrecognized arguments: --after-close", captured.getvalue())
 
     def test_a_dirty_checkout_refuses_while_writer_commits_are_still_pending(
         self,
