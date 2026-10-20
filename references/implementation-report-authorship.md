@@ -24,7 +24,8 @@ section. Before signing or committing the editable draft, run
 `round_close.py preflight --required-readings <readings.json>`; the same readings list is required
 by the signer below.
 
-Resolve each role before launch with `round_close.py report-route --role drafter|signer --runtime
+Run `round_close.py report-kit` to generate the drafter's and signer's briefs and route-bound launch scripts from the
+guide, run directories, and collection files. Resolve each role before launch with `round_close.py report-route --role drafter|signer --runtime
 claude-code|codex`. It resolves the canonical pair through the existing route authority and returns
 the resolution to bind to that launch. After the native launch, `round_close.py report-author
 --role drafter --resolution <resolution.json> --native <launch-record>` records its observed

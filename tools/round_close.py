@@ -7808,6 +7808,23 @@ def _parser() -> argparse.ArgumentParser:
         "orchestrator:integration-w{N}",
     )
 
+    kit = commands.add_parser(
+        "report-kit",
+        help="generate the report drafter and signer briefs and launch scripts",
+    )
+    kit.add_argument("--root", type=Path, default=Path.cwd())
+    kit.add_argument("--guide", type=Path, required=True)
+    kit.add_argument(
+        "--run-dir", type=Path, action="append", dest="run_dirs", required=True
+    )
+    kit.add_argument(
+        "--collection", type=Path, action="append", dest="collections", required=True
+    )
+    kit.add_argument("--output-dir", type=Path, required=True)
+    kit.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    kit.add_argument("--catalogue", type=Path)
+    kit.add_argument("--claude-probes", type=Path)
+
     route = commands.add_parser(
         "report-route", help="resolve the drafter or final signer before launch"
     )
@@ -8134,6 +8151,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_output=args.capture_output,
                 capture_owner=args.capture_owner,
                 wave=args.wave,
+            )
+        elif args.command == "report-kit":
+            from tools import report_kit
+
+            result = report_kit.generate(
+                root=args.root,
+                guide=args.guide,
+                run_dirs=args.run_dirs,
+                collections=args.collections,
+                output_dir=args.output_dir,
+                runtime=args.runtime,
+                catalogue=args.catalogue,
+                claude_probes=args.claude_probes,
             )
         elif args.command == "report-route":
             result = implementation_authorship.resolve_route(
