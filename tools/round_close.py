@@ -5798,6 +5798,7 @@ def resume_machine(
     rounds = [link[4] for segment in segments for link in segment.links]
     completed = rounds[-1] if rounds else baseline
     prospective = _prospective_observation is not None
+    ledger_spent = spent
     readiness_acts = [
         act for act in acts.values() if act.get("kind") == readiness_resumption.KIND
     ]
@@ -5805,6 +5806,32 @@ def resume_machine(
         raise RoundCloseError(
             "report readiness resumption: only one recovery act may bind this guide"
         )
+    linked_rounds = {
+        canonical_ref(report): number
+        for segment in segments
+        for report, _, _, _, number in segment.links
+    }
+    act_resumed_rounds = {
+        act["implementation_order"]
+        for act in acts.values()
+        if act["report"] in linked_rounds
+        and linked_rounds[act["report"]] == act["implementation_order"]
+    }
+    unobserved_rounds = set(range(spent + 1, completed + 1))
+    resumable_rounds = max(0, len(act_resumed_rounds) - 1)
+    if (
+        unobserved_rounds
+        and not prospective
+        and rounds == list(range(baseline + 1, completed + 1))
+        and observations
+        and spent > baseline
+        and observations[-1]["delivery_round"] == spent
+        and len(unobserved_rounds) <= resumable_rounds
+    ):
+        # The first act resumes the already-recorded blocked attempt; each
+        # additional distinct blocked report covers one unobserved round. Keep
+        # the ledger and its observations byte-identical.
+        spent = completed
     if prospective and spent not in {completed, completed + 1}:
         raise RoundCloseError(
             "observe/lineage: observation must name the completed or next delivery round"
@@ -6442,6 +6469,7 @@ def resume_machine(
         "open_set_cardinality": len(machine.pointers.global_open_set),
         "historical_rounds": baseline,
         "completed_current_rounds": len(rounds),
+        "ledger_observed_spent_rounds": ledger_spent,
         "spent_rounds": spent,
         "round_bound": bound,
         "budget_state": "exhausted" if spent >= bound else "available",

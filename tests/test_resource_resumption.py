@@ -326,6 +326,124 @@ class ResourceReplayTests(TestCase):
         ):
             self.resume(explicit=False)
 
+    def test_two_blocked_rounds_resumed_by_acts_each_count_once(self):
+        from tests.test_report_readiness_resumption import ReadinessReplayTests
+
+        fixture = ReadinessReplayTests(
+            "test_committed_readiness_act_recovers_tail_without_fabricating_o2"
+        )
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        machine, state = fixture.resume()
+        self.assertEqual(2, state["spent_rounds"])
+        self.assertEqual(1, state["ledger_observed_spent_rounds"])
+        self.assertEqual(1, len(state["resource_resumptions"]))
+        self.assertEqual(1, len(state["report_readiness_resumptions"]))
+        self.assertEqual({}, machine.cumulative_outcomes)
+
+    def test_a_missing_cost_for_a_round_without_an_act_is_not_waived(self):
+        from tests.test_report_readiness_resumption import ReadinessReplayTests
+
+        fixture = ReadinessReplayTests(
+            "test_committed_readiness_act_recovers_tail_without_fabricating_o2"
+        )
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        implementation = fixture.impl2.replace("1300", "1600")
+        verification = fixture.verify2.replace("1400", "1700")
+        source_text = (fixture.root / fixture.impl2).read_text()
+        package = source_text.split(
+            f"**Source:** `{fixture.guide}`, `{fixture.verify1}`\n", 1
+        )[1].split("\n## Card results", 1)[0]
+        cards = [f"IMPL-{number:02d}" for number in range(1, 65)]
+        result_rows = "\n".join(
+            f"| `{fixture.guide}#{card}` | implemented | synthetic fixture |"
+            for card in cards
+        )
+        implementation_text = (
+            f"# Implementation report\n**Delivery round:** 3 of 50\n"
+            f"**Source:** `{fixture.guide}`, `{fixture.verify2}`\n{package}\n\n"
+            "## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"{result_rows}\n\n**Global-gate resumption:** `{fixture.readiness_ref}`\n"
+            "\n## Handoff\n- Source: `fixture`\n- Scope: "
+            + ", ".join(f"`{fixture.guide}#{card}`" for card in cards)
+            + "\n"
+            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        verification_text = (fixture.root / fixture.verify2).read_text()
+        verification_text = (
+            verification_text.replace(
+                "**Delivery round:** 2 of 50", "**Delivery round:** 3 of 50"
+            )
+            .replace(
+                f"**Source:** `{fixture.guide}`, `{fixture.impl2}`, `{fixture.verify1}`",
+                f"**Source:** `{fixture.guide}`, `{implementation}`, `{fixture.verify2}`",
+            )
+            .replace(
+                f"**Previous verification-chain head:** `{fixture.verify1}`",
+                f"**Previous verification-chain head:** `{fixture.verify2}`",
+            )
+            .replace(
+                "| holistic audit | NOT RUN | missing-wave-gate-status |",
+                "| holistic audit | PASS | completed independent audit |",
+            )
+            .replace(
+                "NOT RUN — missing-wave-gate-status.", "Completed independent audit."
+            )
+            .replace(
+                "| not checked | global gate blocked admission |",
+                "| partial | remaining target work |",
+            )
+            .replace(
+                f"**Global-gate resumption:** `{fixture.resource_ref}`",
+                f"**Global-gate resumption:** `{fixture.readiness_ref}`",
+            )
+        )
+        implementation4 = implementation.replace("1600", "1800")
+        verification4 = verification.replace("1700", "1900")
+        implementation4_text = (
+            implementation_text.replace(
+                "**Delivery round:** 3 of 50", "**Delivery round:** 4 of 50"
+            )
+            .replace(
+                f"**Source:** `{fixture.guide}`, `{fixture.verify2}`",
+                f"**Source:** `{fixture.guide}`, `{verification}`",
+            )
+            .replace(f"**Global-gate resumption:** `{fixture.readiness_ref}`\n", "")
+        )
+        verification4_text = (
+            verification_text.replace(
+                "**Delivery round:** 3 of 50", "**Delivery round:** 4 of 50"
+            )
+            .replace(
+                f"**Source:** `{fixture.guide}`, `{implementation}`, `{fixture.verify2}`",
+                f"**Source:** `{fixture.guide}`, `{implementation4}`, `{verification}`",
+            )
+            .replace(
+                f"**Previous verification-chain head:** `{fixture.verify2}`",
+                f"**Previous verification-chain head:** `{verification}`",
+            )
+            .replace(f"**Global-gate resumption:** `{fixture.readiness_ref}`\n", "")
+        )
+        (fixture.root / implementation).write_text(implementation_text)
+        (fixture.root / verification).write_text(verification_text)
+        (fixture.root / implementation4).write_text(implementation4_text)
+        (fixture.root / verification4).write_text(verification4_text)
+        fixture.fixture.commit()
+        with (
+            patch.object(round_close, "validate_record_bytes", return_value=[]),
+            self.assertRaisesRegex(
+                round_close.RoundCloseError,
+                r"linked completed attempts do not cover ledger baseline \+ 1 through current cost",
+            ),
+        ):
+            round_close.resume_machine(
+                root=fixture.root,
+                guide=fixture.guide,
+                verification=verification4,
+                ledger=fixture.ledger,
+            )
+
     def test_committed_new_reports_reconstruct_recovery_without_ephemeral_flag(self):
         implementation = self.impl.replace("1000", "1300")
         verification = self.verify.replace("1100", "1400")
