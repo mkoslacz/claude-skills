@@ -159,10 +159,11 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(committed.publication_commit, published)
         self.assertEqual(committed.achieved_refs, {effect})
-        # Committing a capture never replaces the original native proof.
+        # A committed recovery validates against the evidence it recorded,
+        # even once the original native rollout is pruned.
         Path(fixture.original_native).unlink()
-        with self.assertRaises((ValueError, OSError)):
-            recovery.validate_report(fixture.root, fixture.recovered_report, text)
+        pruned = recovery.validate_report(fixture.root, fixture.recovered_report, text)
+        self.assertEqual(pruned.achieved_refs, {effect})
 
     def test_valid_miss_retains_original_effect_without_successor(self) -> None:
         fixture = self.fixture
