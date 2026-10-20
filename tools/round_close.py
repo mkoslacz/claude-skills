@@ -4378,7 +4378,9 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
         )
     ):
         raise RoundCloseError(
-            "Superseded report section needs exactly one This report supersedes <path> sentence"
+            "Superseded report section needs exactly one This report supersedes <path> "
+            "sentence; it must end with "
+            "`for the same delivery round and attempted card subset`"
         )
     return matches[0][1] if matches else None
 

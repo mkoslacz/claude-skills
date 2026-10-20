@@ -1327,8 +1327,14 @@ def draft_errors(
             else:
                 round_close.superseded_report(text, strict=True)
         except round_close.RoundCloseError as error:
-            if str(error) not in errors:
-                errors.append(str(error))
+            message = str(error)
+            if message.startswith(
+                "Superseded report section needs exactly one This report supersedes "
+                "<path> sentence; it must end with "
+            ):
+                message = message.split("; it must end with ", 1)[0]
+            if message not in errors:
+                errors.append(message)
     if artifact.findings and headings.count("## Expected effects") != 1:
         errors.append("new emitting draft needs exactly one Expected effects section")
     if artifact.effect_row_cells:

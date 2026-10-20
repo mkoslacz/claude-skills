@@ -695,6 +695,26 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def test_authorship_subject_names_the_canonical_supersession_ending(self):
+        root = self.root / "supersession"
+        self._history_repository(root, with_contract=False)
+        old = "docs/impl-guides/old.md"
+        new = "docs/impl-guides/new.md"
+        (root / "docs/impl-guides").mkdir(parents=True)
+        (root / old).write_text("# Earlier implementation report\n")
+        self._history_commit(root, old, "earlier report")
+        successor = (
+            "# Implementation report\n\n## Superseded report\n\n"
+            f"This report supersedes `{old}`\n"
+        )
+
+        with self.assertRaises(subject.AuthorshipError) as raised:
+            subject._authorship_subject(successor, root, new)
+        self.assertIn(
+            "for the same delivery round and attempted card subset",
+            str(raised.exception),
+        )
+
     def test_a_head_correction_successor_keeps_its_predecessors_authorship(self):
         from tests.test_report_content_contract_2 import (
             ImplementationAuthorshipBindingTests,

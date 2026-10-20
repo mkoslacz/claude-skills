@@ -339,7 +339,12 @@ def _authorship_subject(
     relative = path.as_posix()
     from tools import round_close
 
-    predecessor = round_close.superseded_report(text)
+    try:
+        predecessor = round_close.superseded_report(text, strict=True)
+    except round_close.RoundCloseError as error:
+        if round_close.superseded_report(text) is not None:
+            raise AuthorshipError(f"REPORT_SIGNATURE_STALE: {error}") from error
+        predecessor = None
     if predecessor:
         prior = Path(predecessor)
         if not prior.is_absolute() and ".." not in prior.parts:

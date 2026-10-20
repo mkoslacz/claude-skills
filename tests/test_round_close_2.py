@@ -2055,15 +2055,24 @@ class ReportMetadataRegionTests(unittest.TestCase):
         for invalid in (
             canonical.replace("This report supersedes", "This report replaces"),
             canonical.replace(
+                " for the same delivery round and attempted card subset.\n", "\n"
+            ),
+            canonical.replace(
                 "attempted card subset.",
                 "attempted card subset. This report supersedes `another.md`.",
             ),
         ):
             with (
                 self.subTest(invalid=invalid),
-                self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"),
+                self.assertRaisesRegex(
+                    subject.RoundCloseError, "Superseded report"
+                ) as raised,
             ):
                 subject.superseded_report(invalid, strict=True)
+            self.assertIn(
+                "for the same delivery round and attempted card subset",
+                str(raised.exception),
+            )
         self.assertIsNone(subject.superseded_report("# No supersession\n"))
 
     def test_resume_package_ignores_a_quoted_package_appended_after_summary(
