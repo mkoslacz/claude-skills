@@ -6313,6 +6313,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
             rule,
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_review_lifecycle_requires_a_positive_control_for_bespoke_readings(
         self,
     ) -> None:

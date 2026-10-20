@@ -1781,7 +1781,10 @@ class RoutingRetryPreparationTests(GitFixture):
             budget=retry_budget,
         )
         self.assertEqual(2, code)
-        self.assertIn("cards outside the predecessor scope: IMPL-1", err)
+        self.assertEqual(
+            "cards outside the predecessor scope: IMPL-1",
+            err.strip().rsplit("retry names ", 1)[-1],
+        )
 
 
 class NativeWriterWorktreeProvisioningTests(GitFixture):
@@ -5091,7 +5094,7 @@ class CloseRoundTests(StubToolkitFixture):
     ) -> None:
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
-        self.assertNotIn("install", self.names(result))
+        self.assertEqual(0, self.names(result).count("install"))
         self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-5:])
         directory = self.run_dir / "close-round"
         gates = [
@@ -5211,7 +5214,7 @@ class CloseRoundTests(StubToolkitFixture):
             "the target declares no context budget",
             inner_steps["context"]["skip_reason"],
         )
-        self.assertNotIn("install", inner_steps)
+        self.assertEqual(0, list(inner_steps).count("install"))
 
     def test_final_handover_uses_the_latest_collection_head_for_integration_base(
         self,
@@ -5531,7 +5534,7 @@ class CloseRoundTests(StubToolkitFixture):
 
         self.assertEqual((1, "integration-lane"), (code, result["failed_step"]))
         self.assertEqual("failed at integration-lane", self.handover()[0]["Status"])
-        self.assertNotIn("prepare", self.handover()[2])
+        self.assertEqual(0, self.handover()[2].count("prepare"))
         row = next(
             step for step in result["steps"] if step["step"] == "integration-lane"
         )
@@ -6429,8 +6432,9 @@ class SelfClosingWaveTests(StubToolkitFixture):
         self.assertEqual(
             "partial", partial["status"], (partial.get("handover_refusals"), handover)
         )
-        self.assertIn("IMPL-2", handover)
-        self.assertIn("IMPL-3", handover)
+        self.assertEqual(
+            [True, True], [card in handover for card in ("IMPL-2", "IMPL-3")]
+        )
         close_record = json.loads((self.run_dir / "close.json").read_text())
         self.assertEqual(
             ["Agent 1"], close_record["partial_result"]["admitted_workstreams"]
@@ -6582,7 +6586,7 @@ class SelfClosingWaveTests(StubToolkitFixture):
                     for step in result["steps"]
                     if step["step"] == "integration-lane"
                 )
-                self.assertIn("reused", lane["detail"])
+                self.assertEqual("reused", lane["detail"].split()[0])
         os.environ.pop("WAVE_DRIVER_STUB_KEEP_HEAD", None)
 
         self.REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
@@ -8464,9 +8468,7 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
             },
             {name: steps[name]["skip_reason"] for name in ("context", "commit")},
         )
-        self.assertNotIn("install", steps)
-        self.assertNotIn("re-test", steps)
-        self.assertNotIn("prepare-next", steps)
+        self.assertEqual(set(), {"install", "re-test", "prepare-next"} & set(steps))
 
     def test_operator_skip_wins_and_handover_names_next_prepare(self) -> None:
         result = self.close_round_result(skips=("context=operator chose this reason",))
@@ -8474,9 +8476,12 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
         self.assertEqual("operator chose this reason", steps["context"]["skip_reason"])
 
         result = self.close_round_result()
-        self.assertIn("prepare", result["next_command"])
-        self.assertNotIn(
-            "prepare-next", [row["step"] for row in self.inner_close(result)["steps"]]
+        self.assertEqual("prepare", shlex.split(result["next_command"])[2])
+        self.assertEqual(
+            0,
+            [row["step"] for row in self.inner_close(result)["steps"]].count(
+                "prepare-next"
+            ),
         )
 
     def test_final_close_round_keeps_context_live_without_install(self) -> None:
@@ -8486,7 +8491,7 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
             )
         steps = {row["step"]: row for row in self.inner_close(result)["steps"]}
         self.assertEqual("ok", steps["context"]["status"])
-        self.assertNotIn("install", steps)
+        self.assertEqual(set(), {"install"} & set(steps))
 
 
 class CloseRetestSubjectTests(StubToolkitFixture):

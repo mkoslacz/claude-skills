@@ -1552,11 +1552,23 @@ class WorkflowCodexTests(DelegatedRunFixture):
                             ]
                         )
                         break
+            launcher_task = any(
+                stage["role"] == "launcher"
+                and wave_driver._launch_attempt(task, stage["prompt"]) is not None
+                for stage in stage_briefs
+            )
             rows.append(
                 {
                     "type": "assistant",
                     "message": {
-                        "content": [{"type": "text", "text": "returned"}],
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": LAUNCHER_RETURN
+                                if launcher_task
+                                else "returned",
+                            }
+                        ],
                         "stop_reason": "end_turn",
                     },
                 }
@@ -1963,6 +1975,16 @@ class WorkflowCodexTests(DelegatedRunFixture):
             json.dumps({"description": "IMPL-1"})
         )
         retry = {"record": str(failed), "reason": "targeted test failed"}
+        (self.directory / "launch-input.json").write_text(
+            json.dumps(
+                {
+                    "schema": "wave-launch-input-v1",
+                    "agents": [
+                        {"name": "Agent 1", "record": str(failed), "cards": ["IMPL-1"]}
+                    ],
+                }
+            )
+        )
         with self.assertRaises(wave_driver.WaveDriverError) as raised:
             self.prepare(run_id="unknown-agent", routing_retries={"Agent 9": retry})
         self.assertEqual(
