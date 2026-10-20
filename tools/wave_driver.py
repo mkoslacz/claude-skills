@@ -6508,9 +6508,13 @@ def launch_outcome(
             claude_models.require_pair(
                 claude_canonical, inputs.effort, claude_model_evidence
             )
-            claude_efforts = list(
-                claude_models.models(claude_model_evidence)[claude_canonical]
-            )
+            claude_efforts = [
+                effort
+                for effort in claude_models.models(claude_model_evidence)[
+                    claude_canonical
+                ]
+                if effort is not None
+            ]
         except claude_models.ModelRefusal as error:
             return refused_before_steps(str(error))
 

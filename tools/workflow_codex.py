@@ -1363,8 +1363,8 @@ def _close_agent(
                 retained_commits.append(record)
         commit_records = retained_commits
         admitted_paths: set[str] = set()
-        for commit, named_cards in commit_cards.items():
-            if not named_cards.intersection(admitted_cards):
+        for commit, commit_card_set in commit_cards.items():
+            if not commit_card_set.intersection(admitted_cards):
                 continue
             changed = subprocess.check_output(
                 [

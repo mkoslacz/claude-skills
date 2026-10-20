@@ -178,7 +178,7 @@ def _route(
         command.extend(("--catalogue", str(catalogue)))
     if claude_probes is not None:
         command.extend(("--claude-probes", str(claude_probes)))
-    result = json.loads(
+    result: dict[str, Any] = json.loads(
         round_close.run_step("report-kit/report-route", command, cwd=root)
     )
     arguments = result.get("arguments")

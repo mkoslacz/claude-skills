@@ -1928,6 +1928,8 @@ def _validate_report(
         measurement_time = runtime._instant(capture["event"].get("timestamp"))
         _require(
             measurement_time is not None
+            and authority_time is not None
+            and completion_time is not None
             and authority_time <= measurement_time <= completion_time,
             "recovery measurement is repeated or precedes authorization",
         )
