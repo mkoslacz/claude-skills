@@ -195,6 +195,12 @@ log path/hash; never label it `reused from` an earlier result. The subsequent re
 staged and checked as usual. This descriptor and reader output are ephemeral evidence, not a
 second registry, persisted lifecycle store, terminal verdict or closure.
 
+The descriptor schema is `same-head-gate-evidence-v2`; `before.state` stores
+`tracked_input_count` and `tracked_inputs_sha256` (a digest of the tracked-input
+inventory), not the inventory itself. The reader accepts v1 descriptors for one
+release. Protected re-probes run under the run's recorded environment via
+`recorded_environ(values)`.
+
 macOS refuses nesting its native sandbox, including a full toolkit suite whose tests
 exercise `sandbox-exec`. Keep the protected model and `run-measurement` boundary intact.
 `protected-delivery-evidence.md` → `Fresh same-HEAD host gate evidence` owns the supported
