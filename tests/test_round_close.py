@@ -1552,6 +1552,45 @@ class RoundCloseReportTests(unittest.TestCase):
         self.assertIn("| `docs/impl-guides/guide.md#IMPL-1` | implemented |", rendered)
         self.assertTrue(self.labels and self.sections, "the template must publish both")
 
+    def test_render_report_supplies_the_template_card_walk_table(self) -> None:
+        from tests.test_report_content_contract_2 import (
+            PRODUCED_SECTION_CONTRACTS,
+            produced_section_violates,
+        )
+
+        table = subject._table_header_rows(
+            subject._section_body_lines(
+                self.template.splitlines(), subject.CARD_WALK_HEADING
+            )
+        )[0]
+        row = "| `edge 1` | `guide.md#IMPL-1` | `tests.test_x` | `old` → `new` | `match` |"
+        supplied = "\n".join((table[0], "|---|---|---|---|---|", row))
+        cases = (
+            ("reviewer note", False),
+            ("", False),
+            (supplied, True),
+        )
+        for body, supplied_table in cases:
+            with self.subTest(body=body):
+                facts = self.facts(["IMPL-1"])
+                facts["sections"]["Card walk"] = body
+                rendered = subject.render_report(self.template, self.guide, facts)
+                section = subject._section_body_lines(
+                    rendered.splitlines(), subject.CARD_WALK_HEADING
+                )
+                self.assertEqual(section[1], table[0])
+                self.assertEqual(rendered.count(table[0]), 1)
+                if supplied_table:
+                    self.assertEqual("\n".join(section[1:]).rstrip("\n"), supplied)
+                else:
+                    self.assertIn("\n".join(table), "\n".join(section))
+                if body == "reviewer note":
+                    self.assertFalse(
+                        produced_section_violates(
+                            rendered, PRODUCED_SECTION_CONTRACTS[0]
+                        )
+                    )
+
     def test_a_card_the_guide_does_not_carry_refuses(self) -> None:
         with self.assertRaises(subject.RoundCloseError) as raised:
             subject.render_report(self.template, self.guide, self.facts(["IMPL-9"]))

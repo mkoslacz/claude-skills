@@ -720,8 +720,22 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
             *rows,
         ]
     )
+    template_lines = template.splitlines()
+    card_walk_template = _table_header_rows(
+        _section_body_lines(template_lines, CARD_WALK_HEADING)
+    )
     for heading in sections:
-        lines.extend(["", f"## {heading}", "", str(bodies[heading]).rstrip("\n")])
+        body = str(bodies[heading]).rstrip("\n")
+        if heading == CARD_WALK_HEADING[3:] and card_walk_template:
+            expected_header = card_walk_template[0]
+            if expected_header[0] not in {
+                header for header, _ in _table_header_rows(body.splitlines())
+            }:
+                table_body = list(expected_header)
+                if body:
+                    table_body.extend(["", body])
+                body = "\n".join(table_body)
+        lines.extend(["", f"## {heading}", "", body])
     rendered = "\n".join(lines).rstrip("\n") + "\n"
     if "authorship" in facts:
         rendered = implementation_authorship.embed(rendered, facts["authorship"])
@@ -741,15 +755,21 @@ def _section_body_lines(lines: Sequence[str], heading: str) -> list[str]:
     return list(lines[start:end])
 
 
-def _leading_table_header(lines: Sequence[str]) -> str | None:
-    """The section's first non-blank line, if it opens a Markdown table."""
+def _table_header_rows(lines: Sequence[str]) -> list[tuple[str, str]]:
+    """Return table header and delimiter lines from a section body."""
 
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        return stripped if stripped.startswith("|") else None
-    return None
+    tables = []
+    for index, line in enumerate(lines[:-1]):
+        header = line.strip()
+        delimiter = lines[index + 1].strip()
+        if (
+            header.startswith("|")
+            and delimiter.startswith("|")
+            and "-" in delimiter
+            and all(character in "|-: " for character in delimiter)
+        ):
+            tables.append((header, delimiter))
+    return tables
 
 
 def _handoff_source(lines: Sequence[str]) -> str | None:
@@ -785,21 +805,20 @@ def validate_facts_shapes(template: str, rendered: str) -> None:
     template_lines = template.splitlines()
     rendered_lines = rendered.splitlines()
 
-    wanted_header = _leading_table_header(
+    wanted_tables = _table_header_rows(
         _section_body_lines(template_lines, CARD_WALK_HEADING)
     )
-    got_header = _leading_table_header(
+    got_tables = _table_header_rows(
         _section_body_lines(rendered_lines, CARD_WALK_HEADING)
     )
-    if (
-        wanted_header is not None
-        and got_header is not None
-        and got_header != wanted_header
-    ):
-        raise RoundCloseError(
-            f"report/facts: `{CARD_WALK_HEADING}` header {got_header!r} must "
-            f"match the template's own {wanted_header!r}"
-        )
+    if wanted_tables:
+        wanted_header = wanted_tables[0][0]
+        for got_header, _ in got_tables:
+            if got_header != wanted_header:
+                raise RoundCloseError(
+                    f"report/facts: `{CARD_WALK_HEADING}` header {got_header!r} must "
+                    f"match the template's own {wanted_header!r}"
+                )
 
     handoff_source = _handoff_source(
         _section_body_lines(rendered_lines, HANDOFF_HEADING)
