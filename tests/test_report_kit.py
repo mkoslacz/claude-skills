@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import report_kit, round_close
 
 
@@ -74,6 +75,7 @@ class ReportKitTests(unittest.TestCase):
             str(self.catalogue.relative_to(self.root)),
         ]
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_report_kit_cli_writes_both_briefs_hashes_and_route_scripts(self) -> None:
         environment = os.environ.copy()
         search_paths = [
