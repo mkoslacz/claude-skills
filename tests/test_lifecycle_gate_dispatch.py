@@ -2588,14 +2588,79 @@ class GateCommitTests(unittest.TestCase):
                 self.assertFalse(self.capture_output.exists())
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_capture_base_must_be_a_full_sha_before_commit(self) -> None:
-        flags = list(self.commit_flags())
-        flags[flags.index("--capture-base") + 1] = "abc123"
-        status, _, error = self.invoke(*flags)
-        self.assertEqual(status, 1)
-        self.assertIn("--capture-base must be a full lowercase SHA", error)
+    def test_invalid_capture_base_refuses_before_any_gate(self) -> None:
+        example = "0123456789abcdef0123456789abcdef01234567"
+        calls = []
+
+        def count_gate_calls(root, plan):
+            calls.append(plan)
+            return tuple(SimpleNamespace(returncode=0) for _ in plan.gates)
+
+        for capture_base in ("HEAD", "abc123", "A" * 40):
+            with self.subTest(capture_base=capture_base):
+                flags = list(self.commit_flags())
+                flags[flags.index("--capture-base") + 1] = capture_base
+                calls.clear()
+
+                status, _, error = self.invoke(*flags, gate=count_gate_calls)
+
+                self.assertEqual(status, 1)
+                self.assertIn("--capture-base", error)
+                self.assertEqual(calls, [])
+                self.assertIn(example, error)
+                self.assertEqual(
+                    self.git(self.root, "rev-parse", "HEAD").stdout.strip(),
+                    self.base,
+                )
+                self.assertFalse(self.capture_output.exists())
+
+    def test_capture_base_backstop_still_refuses_non_sha(self) -> None:
+        plan = finding_guard.StagedGatePlan("exact", (), ())
+        with self.assertRaisesRegex(
+            dispatch.DispatchRefused, "--capture-base must be a full lowercase SHA"
+        ):
+            dispatch._commit_gated_plan(
+                self.root,
+                plan,
+                [self.path],
+                self.message,
+                "abc123",
+                self.capture_output,
+            )
+
+    def test_capture_base_head_refuses_in_subprocess_before_commit(self) -> None:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(dispatch.__file__).resolve()),
+                "--root",
+                str(self.root),
+                "--path",
+                self.path,
+                "--execute",
+                "--then-commit",
+                "--message-file",
+                str(self.message),
+                "--capture-base",
+                "HEAD",
+                "--capture-output",
+                str(self.capture_output),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertIn("--capture-base", completed.stderr)
+        self.assertIn("0123456789abcdef0123456789abcdef01234567", completed.stderr)
         self.assertEqual(
             self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+        self.assertEqual(
+            self.git(self.root, "diff", "--cached", "--name-only").stdout.splitlines(),
+            [self.path],
         )
         self.assertFalse(self.capture_output.exists())
 

@@ -1801,6 +1801,17 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if (
+        args.then_commit
+        and args.capture_base is not None
+        and FULL_SHA.fullmatch(args.capture_base) is None
+    ):
+        print(
+            "dispatcher refused: --capture-base e.g. "
+            "0123456789abcdef0123456789abcdef01234567",
+            file=sys.stderr,
+        )
+        return 1
     if args.observer_json and (
         not args.execute
         or args.internal_python_integration
