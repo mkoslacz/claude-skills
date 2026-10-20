@@ -1168,7 +1168,9 @@ def _published_no_delivery(spec: Mapping[str, Any]) -> bool:
         return False
 
 
-def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
+def _close_agent(
+    agent: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     spec_path = Path(agent["workflow_executor"])
     spec = read_spec(spec_path)
     no_delivery = (
@@ -1203,55 +1205,68 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
             )
         cards.append(normalised)
     measure_only_cards: set[str] = set()
+    card_errors: dict[str, str] = {}
+    for row in rows:
+        if len(row) != 7 or row[1] == "control":
+            continue
+        card = _normalise_card_cell(row[0])
+        commit = row[5]
+        if card in cards and re.fullmatch(r"[0-9a-f]{40}", commit):
+            commit_cards.setdefault(commit, set()).add(card)
     for card in cards:
         own = [
             row
             for row in rows
             if len(row) == 7 and _normalise_card_cell(row[0]) == card
         ]
-        kinds = {row[1] for row in own}
-        if not {"test", "reading"} <= kinds or any(not all(row) for row in own):
-            raise ValueError(
-                f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks named tests/readings"
-            )
-        measure_only = [row for row in own if row[1] == "measure-only"]
-        if len(measure_only) > 1 or any(
-            row[5] not in {"none", "none — record-only"} for row in measure_only
-        ):
-            raise ValueError(
-                f"DELEGATED_CARD_COMMIT: {card} has a malformed measure-only declaration"
-            )
-        if measure_only:
-            measure_only_cards.add(card)
-        for row in own:
-            measured_at = row[6]
-            if row[1] == "control":
-                if not re.fullmatch(r"[0-9a-f]{40}", measured_at) or (
-                    measured_at != spec["base"] and measured_at not in integrated
+        try:
+            kinds = {row[1] for row in own}
+            if not {"test", "reading"} <= kinds or any(not all(row) for row in own):
+                raise ValueError(
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks named tests/readings"
+                )
+            measure_only = [row for row in own if row[1] == "measure-only"]
+            if len(measure_only) > 1 or any(
+                row[5] not in {"none", "none — record-only"} for row in measure_only
+            ):
+                raise ValueError(
+                    f"DELEGATED_CARD_COMMIT: {card} has a malformed measure-only declaration"
+                )
+            if measure_only:
+                measure_only_cards.add(card)
+            for row in own:
+                measured_at = row[6]
+                if row[1] == "control":
+                    if not re.fullmatch(r"[0-9a-f]{40}", measured_at) or (
+                        measured_at != spec["base"] and measured_at not in integrated
+                    ):
+                        raise ValueError(
+                            f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
+                        )
+                    if not re.fullmatch(r"\d+", row[3]):
+                        raise ValueError(
+                            f"DELEGATED_CONTROL_ROW: {card} needs an integer exit"
+                        )
+                    continue
+                if (
+                    not re.fullmatch(r"[0-9a-f]{40}", measured_at)
+                    or measured_at not in integrated
                 ):
                     raise ValueError(
                         f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
                     )
-                if not re.fullmatch(r"\d+", row[3]):
+                commit = row[5]
+                if commit in {"none", "none — record-only"} and measure_only:
+                    continue
+                if (
+                    not re.fullmatch(r"[0-9a-f]{40}", commit)
+                    or commit not in integrated
+                ):
                     raise ValueError(
-                        f"DELEGATED_CONTROL_ROW: {card} needs an integer exit"
+                        f"DELEGATED_CARD_COMMIT: {card} needs its own commit inside base..HEAD"
                     )
-                continue
-            if (
-                not re.fullmatch(r"[0-9a-f]{40}", measured_at)
-                or measured_at not in integrated
-            ):
-                raise ValueError(
-                    f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
-                )
-            commit = row[5]
-            if commit in {"none", "none — record-only"} and measure_only:
-                continue
-            if not re.fullmatch(r"[0-9a-f]{40}", commit) or commit not in integrated:
-                raise ValueError(
-                    f"DELEGATED_CARD_COMMIT: {card} needs its own commit inside base..HEAD"
-                )
-            commit_cards.setdefault(commit, set()).add(card)
+        except ValueError as error:
+            card_errors.setdefault(card, str(error))
     executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
     allowed = {executor}
     for stage in agent.get("stages", []):
@@ -1281,10 +1296,12 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
             card for card in cards if card in commit_cards.get(commit, set())
         ]
         if attribution[0] == executor and len(commit_cards.get(commit, set())) > 1:
-            raise ValueError(
+            reason = (
                 f"DELEGATED_CARD_COMMIT: cards {named_cards[0]} and {named_cards[1]} "
                 f"share commit {commit}"
             )
+            for card in named_cards:
+                card_errors.setdefault(card, reason)
         record: dict[str, Any] = {
             "commit": commit,
             "card": named_cards[0] if len(named_cards) == 1 else None,
@@ -1296,8 +1313,9 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
     fixed = fixed_by_cards(commit_records, receipt["failed_cards"])
     for card in receipt["failed_cards"]:
         if card not in fixed:
-            raise ValueError(
-                f"DELEGATED_CARD_COMMIT: {card} failed in the executor and has no Fixed-by commit"
+            card_errors.setdefault(
+                card,
+                f"DELEGATED_CARD_COMMIT: {card} failed in the executor and has no Fixed-by commit",
             )
     # A stage's own commit never stands in for the executor's delivery of a card.
     delivered = {
@@ -1305,9 +1323,69 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
     }
     for card in cards:
         if card not in delivered and card not in measure_only_cards:
-            raise ValueError(
-                f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly"
+            card_errors.setdefault(
+                card,
+                f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly",
             )
+    workstream = agent.get("name", agent.get("agent", "unknown"))
+    refusals = [
+        {"workstream": workstream, "cards": [card], "reason": card_errors[card]}
+        for card in cards
+        if card in card_errors
+    ]
+    admitted_cards = [card for card in cards if card not in card_errors]
+    if not admitted_cards:
+        return None, refusals
+
+    if card_errors:
+        retained_lines = []
+        for line in table.splitlines():
+            if line.startswith("|") and line.count("|") >= 2:
+                card = _normalise_card_cell(line.split("|", 2)[1])
+                if card is not None and card not in admitted_cards:
+                    continue
+            retained_lines.append(line)
+        table = "\n".join(retained_lines) + ("\n" if table.endswith("\n") else "")
+        retained_commits = []
+        for record in commit_records:
+            named = record.get("cards")
+            if isinstance(named, list):
+                kept = [card for card in named if card in admitted_cards]
+                if kept:
+                    filtered = dict(record)
+                    if len(kept) == 1:
+                        filtered.pop("cards")
+                        filtered["card"] = kept[0]
+                    else:
+                        filtered["cards"] = kept
+                    retained_commits.append(filtered)
+            elif record.get("card") in admitted_cards:
+                retained_commits.append(record)
+        commit_records = retained_commits
+        admitted_paths: set[str] = set()
+        for commit, named_cards in commit_cards.items():
+            if not named_cards.intersection(admitted_cards):
+                continue
+            changed = subprocess.check_output(
+                [
+                    "git",
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--name-only",
+                    "--no-renames",
+                    "-r",
+                    "-z",
+                    commit,
+                ],
+                cwd=spec["worktree"],
+            )
+            admitted_paths.update(
+                os.fsdecode(path) for path in changed.split(b"\0") if path
+            )
+        receipt["delivery_paths"] = [
+            path for path in receipt["delivery_paths"] if path in admitted_paths
+        ]
+
     return {
         "workstream": agent.get("name", agent.get("agent", "unknown")),
         "launcher_model": agent.get("stages", [{}])[0].get("model", "unavailable"),
@@ -1321,7 +1399,7 @@ def _close_agent(agent: Mapping[str, Any]) -> dict[str, Any]:
         "remeasurement_table": table,
         "commits": commit_records,
         "run_directory": str(spec_path.parent),
-    }
+    }, refusals
 
 
 def _compare_kept_stage_records(
@@ -1361,7 +1439,7 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
         cards = list(agent.get("cards", []))
         try:
             _compare_kept_stage_records(agent, launch)
-            receipt = _close_agent(agent)
+            receipt, card_refusals = _close_agent(agent)
         except (
             OSError,
             ValueError,
@@ -1373,7 +1451,9 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
                 {"workstream": name, "cards": cards, "reason": str(error)}
             )
         else:
-            result.append(receipt)
+            if receipt is not None:
+                result.append(receipt)
+            result.refusals.extend(card_refusals)
     return result
 
 
