@@ -154,7 +154,7 @@ class ExecutorOutcomeTests(unittest.TestCase):
             (
                 "Agent 1 — Workstream A: complete.\n"
                 "Agent 1 — Workstream A: blocked.\nIMPL-8: OK",
-                "missing terminal state",
+                "duplicate terminal state",
             ),
         ):
             with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
@@ -168,7 +168,7 @@ class ExecutorOutcomeTests(unittest.TestCase):
             ("IMPL-8 — MAYBE\nTerminal state: complete", "malformed card status"),
             (
                 "Agent 2 — Workstream B: complete\nAgent 2 — Workstream B: blocked\nIMPL-8: OK",
-                "missing terminal state",
+                "duplicate terminal state",
             ),
             (
                 "IMPL-8: OK\nIMPL-8: FAILED\nTerminal state: complete",
