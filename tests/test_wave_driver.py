@@ -3423,7 +3423,7 @@ class StubToolkitFixture(GitFixture):
         "protected_runtime_record.py",
         "context_packet.py",
     )
-    DEFAULT_SKIP_STEPS = ("re-test", "context", "commit")
+    DEFAULT_SKIP_STEPS = ("context", "commit")
     PREPARE_CARDS_BY_TEST: dict[str, tuple[str, ...]] = {}
 
     def setUp(self) -> None:
@@ -3529,15 +3529,13 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             "--toolkit",
             str(self.toolkit),
         ]
-        if missing != "re-test":
-            arguments += ["--retest", f"{sys.executable} -c pass"]
         if missing != "integrate":
             arguments += ["--writer", self.base]
         # Reclaim, collect and gate read what an earlier step of the same close
         # produced, so their input goes missing when that producer is skipped.
         producers = {
-            "reclaim": {"integrate", "re-test"},
-            "collect": {"integrate", "re-test", "reclaim"},
+            "reclaim": {"integrate"},
+            "collect": {"integrate", "reclaim"},
             "gate": {"collect"},
         }.get(missing, set())
         omitted = {"context", "commit"} | producers
@@ -3554,7 +3552,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             [step["step"] for step in result["steps"]],
             [
                 "integrate",
-                "re-test",
                 "reclaim",
                 "context",
                 "commit",
@@ -3669,9 +3666,10 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             (["--skip", "made-up=reason"], "SKIP_STEP_UNKNOWN"),
             (["--skip", "install=reason"], "SKIP_STEP_UNKNOWN"),
             (["--skip", "prepare-next=reason"], "SKIP_STEP_UNKNOWN"),
+            (["--skip", "re-test=reason"], "SKIP_STEP_UNKNOWN"),
             (
                 ["--skip", "re-test=one", "--skip", "re-test=two"],
-                "SKIP_STEP_DUPLICATE",
+                "SKIP_STEP_UNKNOWN",
             ),
         )
         for extra, diagnostic in cases:
@@ -3702,12 +3700,7 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             for step in result["steps"]
             if step["status"] == "skipped"
         }
-        self.assertEqual(
-            sorted(skipped), ["commit", "context", "install", "prepare-next", "re-test"]
-        )
-        self.assertIn("--retest", skipped["re-test"]["detail"])
-        self.assertIn("--final", skipped["install"]["detail"])
-        self.assertIn("--next", skipped["prepare-next"]["detail"])
+        self.assertEqual(sorted(skipped), ["commit", "context"])
         for name, step in skipped.items():
             self.assertEqual(step["skip_reason"], f"fixture intentionally omits {name}")
             self.assertIn(step["skip_reason"], step["detail"])
@@ -3794,8 +3787,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         code, result, err = self.close_without_defaults(
             "--final",
             "--skip",
-            "re-test=fixture has no re-test command",
-            "--skip",
             "commit=fixture has no commit message",
         )
         self.assertEqual(0, code)
@@ -3852,8 +3843,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         self.assertEqual(["IMPL-1"], json.loads(launch_input.read_text())["cards"])
         code, result, err = self.close_without_defaults(
             "--skip",
-            "re-test=fixture has no re-test command",
-            "--skip",
             "context=not final",
             "--skip",
             "commit=writer commits are integrated",
@@ -3871,8 +3860,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         code, result, err = self.close_without_defaults(
             "--final",
             "--skip",
-            "re-test=fixture has no re-test command",
-            "--skip",
             "install=operator declared install skip",
         )
         self.assertEqual(2, code)
@@ -3882,8 +3869,6 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
     def test_a_final_close_honours_a_declared_context_skip(self) -> None:
         code, result, err = self.close_without_defaults(
             "--final",
-            "--skip",
-            "re-test=fixture has no re-test command",
             "--skip",
             "context=operator declared context skip",
             "--skip",
@@ -4435,9 +4420,7 @@ class CloseRoundTests(StubToolkitFixture):
     def close_round(
         self, *extra: str, skip_context_install: bool = True
     ) -> tuple[int, dict[str, Any], str]:
-        skips = ("re-test", "commit", "prepare-next") + (
-            ("context", "install") if skip_context_install else ()
-        )
+        skips = ("commit",) + ("context",) if skip_context_install else ("commit",)
         code, out, err = drive(
             "close-round",
             "1",
@@ -7435,7 +7418,6 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
             run_id="run-1",
             wave=1,
             inputs=subject.CloseInputs(
-                retest=("true",),
                 final=final,
                 skip_declarations=("retain=fixture has no Workflow", *skips),
             ),
@@ -7447,19 +7429,20 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
         row = next(step for step in result["steps"] if step["step"] == "close")
         return json.loads(Path(row["log"] + ".out").read_text(encoding="utf-8"))
 
-    def test_nonfinal_close_round_supplies_its_own_skips_and_runs_retest(self) -> None:
+    def test_nonfinal_close_round_supplies_only_context_and_commit_skips(self) -> None:
         result = self.close_round_result()
         self.assertEqual("ok", result["status"])
         inner = self.inner_close(result)
         steps = {row["step"]: row for row in inner["steps"]}
-        self.assertEqual("ok", steps["re-test"]["status"])
         self.assertEqual(
             {
                 "context": "not the final wave; close-round --final runs this step",
                 "commit": "not the final wave; close-round --final runs this step",
             },
+            {name: steps[name]["skip_reason"] for name in ("context", "commit")},
         )
         self.assertNotIn("install", steps)
+        self.assertNotIn("re-test", steps)
         self.assertNotIn("prepare-next", steps)
 
     def test_operator_skip_wins_and_handover_names_next_prepare(self) -> None:
@@ -7484,47 +7467,22 @@ class CloseRoundAutomaticSkipTests(StubToolkitFixture):
 
 
 class CloseRetestSubjectTests(StubToolkitFixture):
-    """IMPL-9: re-test the committed integrated head in the same close."""
+    """CR-03: the integrated lane owns re-testing."""
 
-    def setup_skips(self) -> tuple[str, ...]:
-        return (
-            "--skip",
-            "context=not final",
-            "--skip",
-            "install=not final",
-            "--skip",
-            "commit=writer commits are integrated",
-            "--skip",
-            "prepare-next=no next wave",
-        )
-
-    def test_re_test_measures_the_integrated_head_not_the_wave_base(self) -> None:
-        code = "import subprocess; print(subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip())"
-        _, result, err = self.close_without_defaults(
-            "--retest",
-            shlex.join([sys.executable, "-c", code]),
-            *self.setup_skips(),
-        )
-        self.assertEqual("ok", result["status"], err)
-        head = result["integration_head"]
-        self.assertNotEqual(self.base, head)
-        retest = next(step for step in result["steps"] if step["step"] == "re-test")
-        self.assertEqual(head, retest["detail"])
-
-    def test_re_test_refuses_a_checkout_still_at_the_wave_base(self) -> None:
-        os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
-        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+    def test_close_runs_without_a_retest_command_and_records_no_retest_step(
+        self,
+    ) -> None:
         code, result, err = self.close_without_defaults(
-            "--retest",
-            shlex.join([sys.executable, "-c", "print('should not run')"]),
-            *self.setup_skips(),
+            "--skip", "context=not final", "--skip", "commit=integrated elsewhere"
         )
-        self.assertEqual(1, code)
-        self.assertEqual("re-test", result["failed_step"])
-        self.assertIn("WAVE_DRIVER_RETEST_HEAD", result["steps"][-1]["detail"])
-        self.assertEqual(
-            ["integrate", "re-test"], [step["step"] for step in result["steps"]]
-        )
+        self.assertEqual((0, "ok"), (code, result["status"]), err)
+        self.assertNotIn("re-test", [step["step"] for step in result["steps"]])
+
+    def test_close_refuses_removed_retest_option_and_skip(self) -> None:
+        self.assert_removed_option("close", "--retest", "true")
+        code, _result, err = self.close_without_defaults("--skip", "re-test=reason")
+        self.assertEqual(2, code)
+        self.assertIn("SKIP_STEP_UNKNOWN", err)
 
 
 class CloseSinglePassTests(StubToolkitFixture):
@@ -7859,8 +7817,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         worktrees = [Path(agent["worktree"]) for agent in launch["agents"]]
         code, result, err = self.close_without_defaults(
             "--skip",
-            "re-test=fixture has no re-test command",
-            "--skip",
             "context=not final",
             "--skip",
             "commit=writer commits are integrated",
@@ -7887,8 +7843,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         calls_path.write_text(json.dumps(calls))
 
         code, result, err = self.close_without_defaults(
-            "--skip",
-            "re-test=fixture has no re-test command",
             "--skip",
             "context=not final",
             "--skip",
@@ -7934,8 +7888,6 @@ class ReclaimWorktreesTests(StubToolkitFixture):
             )
 
         code, result, err = self.close_without_defaults(
-            "--skip",
-            "re-test=fixture has no re-test command",
             "--skip",
             "context=not final",
             "--skip",
@@ -9060,7 +9012,6 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 run_id="run-1",
                 wave=1,
                 inputs=subject.CloseInputs(
-                    retest=("true",),
                     final=True,
                     skip_declarations=(
                         "retain=fixture has no Workflow",
@@ -9210,7 +9161,6 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             run_id="run-1",
             wave=1,
             inputs=subject.CloseInputs(
-                retest=("true",),
                 skip_declarations=("retain=fixture has no Workflow",),
             ),
             workflow_dir=None,
@@ -9368,7 +9318,6 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 run_id="run-1",
                 wave=1,
                 inputs=subject.CloseInputs(
-                    retest=("true",),
                     sibling_runs=("run-2",),
                     skip_declarations=("retain=fixture has no Workflow",),
                 ),

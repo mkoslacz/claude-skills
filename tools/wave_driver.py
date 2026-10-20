@@ -16,8 +16,8 @@ are every artifact a launch consumes, so no hand-written step supplies a model i
 never launches: that call belongs to the host harness, the same boundary
 ``tools/codex_wave.py`` already respects.
 
-``close`` runs the closing half as one ordered pass — integrate, re-test,
-reclaim, context re-record, commit, collect, gate and honouring — delegating every step it can to ``tools/round_close.py``,
+``close`` runs the closing half as one ordered pass — integrate, reclaim,
+context re-record, commit, collect, gate and honouring — delegating every step it can to ``tools/round_close.py``,
 ``tools/round_evidence.py``, ``tools/worker_terminal_record.py`` and
 ``tools/tier_honouring.py`` rather than re-implementing them.  Every step is its
 own subprocess whose exit status is read; the first failure stops the run and is
@@ -85,7 +85,6 @@ RECORDS_DIRNAME = "records"
 # manufacture a new optional step or leave a mandatory one silently omitted.
 CLOSE_STEPS = (
     "integrate",
-    "re-test",
     "reclaim",
     "context",
     "commit",
@@ -2884,7 +2883,6 @@ def _run_worktree_paths(
 class CloseInputs:
     """Everything ``close`` was given beyond the run's own launch input."""
 
-    retest: tuple[str, ...] = ()
     writers: tuple[str, ...] = ()
     message_file: Path | None = None
     captures: tuple[Path, ...] = ()
@@ -3010,7 +3008,7 @@ def close(
     inputs: CloseInputs,
     toolkit: Path = TOOLKIT_ROOT,
 ) -> dict[str, Any]:
-    """Integrate, re-test the integrated head, collect it, and close the wave."""
+    """Integrate, collect the integrated head, and close the wave."""
 
     invalid_shared_flags = [
         flag
@@ -3238,7 +3236,6 @@ def close(
     for name in () if blocked else CLOSE_STEPS:
         if name in skips:
             omitted_input = {
-                "re-test": "--retest would supply this step",
                 "context": "--final would supply this step",
             }.get(name, f"{name} was explicitly omitted")
             step = StepResult(
@@ -3308,25 +3305,6 @@ def close(
                         )
                         integration_capture.replace(superseded)
                         next_capture.replace(integration_capture)
-        elif name == "re-test":
-            if integration_head is None:
-                step = deferred(name, "integration did not produce an admitted HEAD")
-            elif integration_head == base:
-                step = StepResult(
-                    name,
-                    "failed",
-                    exit_code=1,
-                    detail=(
-                        f"WAVE_DRIVER_RETEST_HEAD: checkout remains at wave base {base}; "
-                        "re-test requires the integrated head"
-                    ),
-                )
-            else:
-                step = (
-                    shell(name, inputs.retest)
-                    if inputs.retest
-                    else deferred(name, "no --retest command declared")
-                )
         elif name == "reclaim":
             if integration_head is None:
                 step = deferred(name, "integration did not run, so nothing is proven")
@@ -7022,7 +7000,6 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument("--root", type=Path, default=Path.cwd())
     closing.add_argument("--records-root", type=Path, default=_default_records_root())
     closing.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
-    closing.add_argument("--retest", help="the wave's own targeted test command")
     closing.add_argument("--writer", action="append", dest="writers", default=[])
     closing.add_argument("--message-file", type=Path)
     closing.add_argument(
@@ -7296,7 +7273,6 @@ def main(
             sys.stdout.write("\n")
             return 0 if result["status"] == "ok" else 1
         close_inputs = CloseInputs(
-            retest=tuple(shlex.split(args.retest)) if args.retest else (),
             writers=tuple(args.writers),
             message_file=args.message_file,
             captures=tuple(Path(capture) for capture in args.captures),

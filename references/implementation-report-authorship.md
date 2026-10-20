@@ -211,12 +211,12 @@ refuses before integration and preserves those reasons in `close.json`.
 
 ### Single-pass wave close
 
-`wave_driver.py close` executes its ordered close steps in one pass: `integrate`, `re-test`,
-`reclaim`, `context`, `commit`, `collect`, `gate`, and `honouring`.
+`wave_driver.py close` executes its ordered close steps in one pass: `integrate`, `reclaim`,
+`context`, `commit`, `collect`, `gate`, and `honouring`.
 Installation remains the release step's `./install.sh`.
 `--cards` selects the exact card set; `--closed-by CARD=SIBLING`, `--integration-path PATH`, and
 `--integration-repair PATH=REASON` preserve sibling closure and integration-path evidence for
-collection. `re-test` uses the admitted integrated HEAD. `reclaim` removes only clean, unlocked
+collection. `reclaim` removes only clean, unlocked
 worktrees proven to belong to the run and integrated at that HEAD, and records the reason for each
 worktree it keeps. `honouring` calls `tier_honouring.py check` with the run's prepared
 `tier-resolution.json`, writer records, wave and selected cards.
@@ -231,6 +231,10 @@ operator-act and current-wave collections in order.
 is clean at the expected base. It creates a blocked capture with no paths; collection normalizes
 that bounded shutdown to a terminal receipt. Optional `--record` bytes are retained by digest and
 are never interpreted as a writer return.
+
+The close-step subtraction replacements are `test_the_final_close_re_records_context_without_installing` for `test_the_final_wave_re_records_the_context_and_installs`, and `test_close_refuses_install_skip_as_an_unknown_step` for `test_a_final_close_honours_a_declared_install_skip`; `test_operator_skip_wins_and_handover_names_next_prepare`, `test_close_refuses_removed_options`, and `test_close_round_refuses_removed_next_option` replace `test_operator_skip_wins_and_next_wave_keeps_prepare_live`, `test_prepare_next_renders_the_following_wave_and_never_launches`, and `test_close_round_after_the_last_wave_names_the_final_close`; `test_close_runs_without_a_retest_command_and_records_no_retest_step`, `test_close_refuses_removed_retest_option_and_skip`, and `test_nonfinal_close_round_supplies_only_context_and_commit_skips` replace `test_re_test_measures_the_integrated_head_not_the_wave_base`, `test_re_test_refuses_a_checkout_still_at_the_wave_base`, and `test_nonfinal_close_round_supplies_its_own_skips_and_runs_retest`. `test_close_integrates_after_an_out_of_band_documentation_commit` and `test_close_refuses_removed_after_close_option` replace `test_close_commands_keep_repeated_after_close_records_in_order`.
+
+The reading replacement `test_close_round_final_records_empty_reading_and_continues` replaces `test_close_round_final_refuses_empty_reading_output`; the other reading replacements are `test_close_round_final_skip_readings_records_reason` and `test_close_round_readings_accept_three_leads`. `test_final_close_round_keeps_context_live_without_install` replaces `test_final_close_round_keeps_context_and_install_live`. The lane additions are `test_nonfinal_close_lane_failure_stops_before_the_next_wave` and `test_final_close_reuses_the_nonfinal_lane_at_the_same_head`. The delegated launch replacements are `test_codex_retry_admits_a_predecessor_without_a_sidecar_card_list`, `test_prepare_retry_uses_launch_input_scope_without_a_sidecar`, `test_retain_reads_a_died_wrapper_receipt_when_the_launcher_return_is_prose`, `test_launch_verify_reads_canonical_and_physical_paths_under_docs_plumbrule`, `test_launch_outcome_reads_canonical_and_physical_paths_under_docs_plumbrule`, `test_launch_outcome_refuses_collection_and_capture_before_every_step`, `test_launch_outcome_refuses_a_stale_model_cache_before_its_first_step`, and `test_a_failed_card_and_a_dead_launcher_close_by_toolkit_commands_only`. The same-session assertions remain in `test_a_top_level_codex_record_binds_through_its_launcher_workflow_record` and `test_the_executor_recheck_reads_the_launcher_record_session`.
 
 ## Delegated Codex CLI calibration
 
