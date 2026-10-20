@@ -3565,6 +3565,23 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
             ["integrate", "reclaim", "collect", "gate", "honouring"],
         )
 
+    def test_close_integrates_after_an_out_of_band_documentation_commit(self) -> None:
+        note = self.root / "docs" / "operator-note.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("operator note\n", encoding="utf-8")
+        git(self.root, "add", "--", str(note.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "operator documentation")
+
+        code, result = self.close()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertNotIn("--after-close", integrate)
+
     def test_each_unexcused_missing_step_refuses_at_that_step(self) -> None:
         for missing in subject.CLOSE_STEPS:
             if missing == "honouring":
@@ -4071,36 +4088,16 @@ class CollectFlagsTests(unittest.TestCase):
 
 
 class IntegrationLaneTests(unittest.TestCase):
-    def test_close_commands_keep_repeated_after_close_records_in_order(self) -> None:
-        for command, target in (("close", "close"), ("close-round", "close_round")):
-            with self.subTest(command=command):
-                records = (Path("first.json"), Path("second.json"))
-                output = io.StringIO()
-                with (
-                    patch.object(
-                        subject,
-                        target,
-                        return_value={"command": command, "status": "ok"},
-                    ) as closing,
-                    redirect_stdout(output),
-                ):
-                    self.assertEqual(
-                        0,
-                        subject.main(
-                            [
-                                command,
-                                "1",
-                                "run",
-                                "--after-close",
-                                str(records[0]),
-                                "--after-close",
-                                str(records[1]),
-                            ]
-                        ),
-                    )
-                self.assertEqual(
-                    records, closing.call_args.kwargs["inputs"].after_close
-                )
+    def test_close_refuses_removed_after_close_option(self) -> None:
+        with (
+            redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            subject._parser().parse_args(
+                ["close", "1", "run", "--after-close", "capture.json"]
+            )
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("unrecognized arguments", stderr.getvalue())
 
     def test_lane_inventory_keeps_both_paths_of_a_rename(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

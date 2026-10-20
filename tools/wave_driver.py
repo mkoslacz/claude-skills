@@ -2887,7 +2887,6 @@ class CloseInputs:
     message_file: Path | None = None
     captures: tuple[Path, ...] = ()
     collections: tuple[Path, ...] = ()
-    after_close: tuple[Path, ...] = ()
     workspace_mode: str = "isolated"
     shared_serial: bool = False
     authoritative_attribution: bool = False
@@ -3286,8 +3285,6 @@ def close(
                 ]
                 for writer in writers:
                     arguments += ["--writer", writer]
-                for record in inputs.after_close:
-                    arguments += ["--after-close", str(record)]
                 if capture_base is not None:
                     arguments += ["--capture-base", capture_base]
                 if inputs.message_file is not None:
@@ -7002,13 +6999,6 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
     closing.add_argument("--writer", action="append", dest="writers", default=[])
     closing.add_argument("--message-file", type=Path)
-    closing.add_argument(
-        "--after-close",
-        action="append",
-        type=Path,
-        default=[],
-        help="an earlier same-wave integration result; repeat oldest first",
-    )
     closing.add_argument("--capture", action="append", dest="captures", default=[])
     closing.add_argument(
         "--workspace-mode", choices=("isolated", "shared"), default="isolated"
@@ -7277,7 +7267,6 @@ def main(
             message_file=args.message_file,
             captures=tuple(Path(capture) for capture in args.captures),
             collections=tuple(getattr(args, "collection", ())),
-            after_close=tuple(args.after_close),
             workspace_mode=args.workspace_mode,
             shared_serial=args.shared_serial,
             authoritative_attribution=args.authoritative_attribution,
