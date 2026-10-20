@@ -1319,7 +1319,13 @@ def draft_errors(
         from tools import round_close
 
         try:
-            round_close.superseded_report(text, strict=True)
+            if (
+                root is not None
+                and _guard()._committed_history(root, artifact_path) is True
+            ):
+                round_close.committed_supersession(root, artifact_path, text)
+            else:
+                round_close.superseded_report(text, strict=True)
         except round_close.RoundCloseError as error:
             if str(error) not in errors:
                 errors.append(str(error))

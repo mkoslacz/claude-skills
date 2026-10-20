@@ -4372,6 +4372,10 @@ OUTCOME_REPORT_PATTERNS = (
 )
 SUPERSEDES = re.compile(r"This report supersedes `([^`]+)`")
 SUPERSEDED_HEADING = "## Superseded report"
+LEGACY_IMPLEMENTATION_REPORT = re.compile(
+    r"`?((?:docs/impl-guides|docs/plumbrule/impl-guides)/"
+    r"[^\s`|,;()]+-impl-report-\d{8}-\d{4}\.md)`?"
+)
 # The two cells a previous-head correction may change, masked for comparison.
 _HEAD_SOURCE_LINE = re.compile(
     r"^(\*\*Source:\*\* `[^`\n]+`), `[^`\n]+`$", re.MULTILINE
@@ -4381,8 +4385,7 @@ _HEAD_FIELD_LINE = re.compile(
 )
 
 
-def superseded_report(text: str, *, strict: bool = False) -> str | None:
-    """The earlier report of the same attempt this one explicitly replaces."""
+def _superseded_paragraphs(text: str) -> list[str]:
     section = report_preflight._section(
         report_preflight._visible(text), SUPERSEDED_HEADING
     )
@@ -4397,6 +4400,12 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
         paragraph.append(line.strip())
     if paragraph:
         paragraphs.append(" ".join(paragraph))
+    return paragraphs
+
+
+def superseded_report(text: str, *, strict: bool = False) -> str | None:
+    """The earlier report of the same attempt this one explicitly replaces."""
+    paragraphs = _superseded_paragraphs(text)
     matches = list(SUPERSEDES.finditer("\n".join(paragraphs)))
     if (
         strict
@@ -4411,6 +4420,87 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
             "Superseded report section needs exactly one This report supersedes <path> sentence"
         )
     return matches[0][1] if matches else None
+
+
+def _legacy_superseded_report(text: str) -> str | None:
+    """Read one older implementation-report path from a legacy section."""
+    paths = [
+        match[1]
+        for match in LEGACY_IMPLEMENTATION_REPORT.finditer(
+            "\n".join(_superseded_paragraphs(text))
+        )
+    ]
+    return paths[0] if len(paths) == 1 else None
+
+
+def _report_path(reports: Mapping[str, str], path: str) -> str | None:
+    identity = canonical_ref(path)
+    return next(
+        (candidate for candidate in reports if canonical_ref(candidate) == identity),
+        None,
+    )
+
+
+def _committed_supersession(
+    root: Path,
+    path: str,
+    text: str,
+    committed_reports: Mapping[str, str],
+) -> str | None:
+    """Read a strict declaration, or one proven legacy declaration from HEAD."""
+    try:
+        return superseded_report(text, strict=True)
+    except RoundCloseError as strict_error:
+        # A malformed canonical claim remains malformed; only wording with no
+        # canonical claim can use the committed-report compatibility rule.
+        if superseded_report(text) is not None:
+            raise
+        current = _report_path(committed_reports, path)
+        predecessor = _legacy_superseded_report(text)
+        if current is None or committed_reports[current] != text or predecessor is None:
+            raise strict_error
+        old = _report_path(committed_reports, predecessor)
+        if (
+            old is None
+            or not _stamp(old)
+            or not _stamp(current)
+            or _stamp(old) >= _stamp(current)
+        ):
+            raise RoundCloseError(
+                f"progress/supersession: {current} names an unavailable or non-earlier report"
+            ) from None
+        try:
+            _same_attempt(old, current, committed_reports, root=root)
+        except RoundCloseError as error:
+            raise RoundCloseError(
+                f"progress/supersession: {current} does not supersede the same attempt {old}"
+            ) from error
+        return old
+
+
+def committed_supersession(root: Path, path: str, text: str) -> str | None:
+    """Read a committed implementation report's declared predecessor."""
+    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    return _committed_supersession(root, path, text, reports)
+
+
+def _scan_supersession(
+    root: Path,
+    path: str,
+    text: str,
+    committed_reports: Mapping[str, str],
+) -> str | None:
+    """Lenient repository scan: invalid claims are ignored, never raised."""
+    current = _report_path(committed_reports, path)
+    if current is not None and committed_reports[current] == text:
+        try:
+            return _committed_supersession(root, current, text, committed_reports)
+        except RoundCloseError:
+            return None
+    try:
+        return superseded_report(text, strict=True)
+    except RoundCloseError:
+        return None
 
 
 def head_correction(old: str, new: str) -> bool:
@@ -4558,29 +4648,31 @@ def _attempt_report(
     supplement is not followed here.
     """
     expected = [guide_id, canonical_ref(previous or "none")]
+    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
     path, text = _committed_text(root, named)
     # Changed-result continuations need the new grant proof. Historical
     # same-result reports keep the established terminal-order validation.
-    predecessor = superseded_report(text, strict=True)
+    predecessor = _committed_supersession(root, path, text, reports)
     if predecessor is not None:
         _, predecessor_text = _committed_text(root, predecessor)
-        if _field(text, RESULT_COMMIT_LABEL) != _field(
-            predecessor_text, RESULT_COMMIT_LABEL
+        if (
+            _field(text, RESULT_COMMIT_LABEL)
+            != _field(predecessor_text, RESULT_COMMIT_LABEL)
+            or superseded_report(text) is None
         ):
             attempt_lineage(root, text, path)
-    reports: dict[str, str] | None = None
     seen = {canonical_ref(path)}
     while True:
         corrects_head = [
             canonical_ref(entry)
             for entry in BACKTICKED.findall(_field(text, "Source") or "")
         ] != expected
-        if reports is None:
-            reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
         successors = [
             candidate
             for candidate, candidate_text in reports.items()
-            if canonical_ref(superseded_report(candidate_text) or "")
+            if canonical_ref(
+                _scan_supersession(root, candidate, candidate_text, reports) or ""
+            )
             == canonical_ref(path)
         ]
         if not successors:
@@ -4631,7 +4723,8 @@ def _declared_successors(
     A successor written or staged and not yet committed counts: a second one
     must be refused before it can be committed beside it.
     """
-    texts = dict(_head_texts(root, IMPLEMENTATION_REPORT_PATTERNS))
+    committed_reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    texts = dict(committed_reports)
     for pattern in IMPLEMENTATION_REPORT_PATTERNS:
         for file in sorted(root.glob(pattern)):
             if file.is_file() and not file.is_symlink():
@@ -4643,7 +4736,7 @@ def _declared_successors(
         path
         for path, text in texts.items()
         if canonical_ref(path) != skip
-        and canonical_ref(superseded_report(text, strict=True) or "")
+        and canonical_ref(_scan_supersession(root, path, text, committed_reports) or "")
         == canonical_ref(old)
     )
 
@@ -4657,13 +4750,14 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
     already replaces. Anything else refuses; each step back is earlier, so the
     walk ends.
     """
-    declared = superseded_report(text, strict=True)
+    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    current_report = _report_path(reports, report) or report
+    declared = _committed_supersession(root, current_report, text, reports)
     if declared is None:
         return []
-    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
     by_identity = {canonical_ref(path): path for path in reports}
     lineage: list[str] = []
-    current, current_text = report, text
+    current, current_text = current_report, text
     while declared is not None:
         old = by_identity.get(canonical_ref(declared))
         if old is None:
@@ -4685,16 +4779,18 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
             )
         lineage.append(old)
         current, current_text = old, reports[old]
-        declared = superseded_report(current_text, strict=True)
+        declared = _committed_supersession(root, current, current_text, reports)
     return lineage
 
 
 def committed_successor(root: Path, report: str) -> str | None:
     """The committed report that explicitly replaces ``report``, if one does."""
+    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
     replacing = sorted(
         path
-        for path, text in _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS).items()
-        if canonical_ref(superseded_report(text) or "") == canonical_ref(report)
+        for path, text in reports.items()
+        if canonical_ref(_scan_supersession(root, path, text, reports) or "")
+        == canonical_ref(report)
     )
     return replacing[0] if replacing else None
 
@@ -6787,7 +6883,11 @@ def _attempt_successors(
     by_identity = {canonical_ref(path): path for path in paths}
     successors: dict[str, str] = {}
     for path in paths:
-        declared = superseded_report(texts[path], strict=True)
+        declared = (
+            _committed_supersession(root, path, texts[path], texts)
+            if root is not None
+            else superseded_report(texts[path], strict=True)
+        )
         if declared is None:
             continue
         old = by_identity.get(canonical_ref(declared))

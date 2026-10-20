@@ -2897,5 +2897,150 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         self.assertFalse((self.root / output).exists())
 
 
+class LegacySupersessionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+
+    def resume(self, paths: Mapping[str, str]) -> tuple[int, Any]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            code, out, err = drive(
+                "resume",
+                "--root",
+                str(self.root),
+                "--guide",
+                paths["g1"],
+                "--verification",
+                paths["v6"],
+                "--ledger",
+                str(self.helper.ledger),
+            )
+        return code, json.loads(out) if code == 0 else err.strip()
+
+    def spa_wording(self, predecessor: str) -> str:
+        old_text = (self.root / predecessor).read_text(encoding="utf-8")
+        old_commit = git(self.root, "rev-parse", "HEAD")
+        old_digest = hashlib.sha256(old_text.encode("utf-8")).hexdigest()
+        return (
+            "\n## Superseded report\n\n"
+            f"Supersede ONLY the actual committed P1 report: {predecessor}, "
+            f"commit {old_commit}, SHA-256 {old_digest}. The previous P2 signer "
+            "output was never published and is not named as superseded.\n"
+        )
+
+    def add_unrelated_spa_report(self) -> str:
+        report = (
+            "docs/impl-guides/other-impl-guide-20261001-0800-impl-report-"
+            "20261001-0930.md"
+        )
+        predecessor = (
+            "docs/impl-guides/other-impl-guide-20261001-0800-impl-report-"
+            "20261001-0900.md"
+        )
+        text = (
+            "# Implementation\n\n## Summary\n- x\n\n## Superseded report\n\n"
+            f"This report replaces `{predecessor}`, which named the wrong head.\n"
+        )
+        target = self.root / report
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        self.helper.commit()
+        return report
+
+    def test_committed_spa_wording_is_one_progress_and_resume_successor(self) -> None:
+        paths = build_replan_history(self.helper)
+        before_progress = subject.render_progress(self.root, paths["g1"])
+        before_resume = self.resume(paths)
+        self.assertEqual(0, before_resume[0], before_resume[1])
+
+        old = paths["i6"]
+        successor = old.replace("-1500.md", "-1510.md")
+        old_text = (self.root / old).read_text(encoding="utf-8")
+        successor_text = old_text + self.spa_wording(old)
+        (self.root / successor).write_text(successor_text, encoding="utf-8")
+        verify_path = self.root / paths["v6"]
+        verify_text = verify_path.read_text(encoding="utf-8")
+        source = f"**Source:** `{paths['g1']}`, `{old}`, `none`"
+        self.assertEqual(1, verify_text.count(source))
+        verify_path.write_text(
+            verify_text.replace(
+                source, f"**Source:** `{paths['g1']}`, `{successor}`, `none`"
+            ),
+            encoding="utf-8",
+        )
+        self.helper.commit()
+
+        self.assertEqual(
+            {old: successor},
+            subject._attempt_successors(
+                [old, successor],
+                {old: old_text, successor: successor_text},
+                root=self.root,
+            ),
+        )
+        errors = report_preflight.draft_errors(
+            successor_text,
+            artifact_path=successor,
+            role="implementation",
+            root=self.root,
+        )
+        self.assertFalse(any("Superseded report" in error for error in errors))
+        after_progress = subject.render_progress(self.root, paths["g1"])
+        after_resume = self.resume(paths)
+        self.assertEqual(0, after_resume[0], after_resume[1])
+        self.assertEqual(before_resume[1], after_resume[1])
+        for key in ("spent_rounds", "completed_current_rounds", "attempted"):
+            self.assertEqual(before_progress[key], after_progress[key], key)
+
+    def test_two_legacy_report_paths_refuse_own_reads_but_scans_ignore_them(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper)
+        old, other = paths["i6"], paths["i5"]
+        successor = old.replace("-1500.md", "-1510.md")
+        old_text = (self.root / old).read_text(encoding="utf-8")
+        text = old_text + self.spa_wording(old).replace(
+            f"report: {old},", f"report: {old} and {other},"
+        )
+        (self.root / successor).write_text(text, encoding="utf-8")
+        self.helper.commit()
+
+        with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
+            subject._attempt_successors(
+                [old, successor], {old: old_text, successor: text}, root=self.root
+            )
+        with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
+            subject.attempt_lineage(self.root, text, successor)
+        self.assertEqual([], subject._declared_successors(self.root, old))
+        self.assertIsNone(subject.committed_successor(self.root, old))
+
+    def test_uncommitted_spa_wording_is_not_accepted_as_a_legacy_successor(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper)
+        old = paths["i6"]
+        successor = old.replace("-1500.md", "-1510.md")
+        text = (self.root / old).read_text(encoding="utf-8") + self.spa_wording(old)
+        target = self.root / successor
+        target.write_text(text, encoding="utf-8")
+        git(self.root, "add", "--", successor)
+
+        with self.assertRaisesRegex(subject.RoundCloseError, "Superseded report"):
+            subject.superseded_report(text, strict=True)
+        self.assertEqual([], subject._declared_successors(self.root, old))
+
+    def test_correct_head_ignores_an_unrelated_spa_worded_report(self) -> None:
+        paths = build_replan_history(self.helper, first_pass_head="v5")
+        self.add_unrelated_spa_report()
+        output = paths["i6"].replace("-1500.md", "-1510.md")
+
+        result = subject.correct_head(
+            root=self.root, report=paths["i6"], output=self.root / output
+        )
+        self.assertEqual(output, result["report"])
+
+
 if __name__ == "__main__":
     unittest.main()

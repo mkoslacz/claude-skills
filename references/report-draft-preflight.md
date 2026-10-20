@@ -168,12 +168,20 @@ the attempt is newer than it: an attempt no verification names, at or before the
 chain moved past and refuses. A `## Superseded report` claim counts only once proven: a committed
 report of the same guide and attempt that no other report, committed, written or staged, already
 replaces, and a head correction only to the head this rule reads.
-Every non-empty visible `## Superseded report` section contains exactly one sentence of the form
+Every non-empty visible `## Superseded report` section in a draft or a report not committed at HEAD
+contains exactly one sentence of the form
 ``This report supersedes `{path}` for the same delivery round and attempted card subset.``
 It runs in `preflight --root` (draft, publication, `--before-verifier`), in the readiness check a
 `codex_thread` verifier repeats, and in `context_packet.py protected-payload` for every
 `/impl-verify <guide> <report>` payload, which each protected verifier route builds. Any other value
 refuses before a report is written or a verifier starts.
+
+A committed implementation report read from HEAD may use the legacy wording only when its visible
+section names exactly one path of an earlier implementation report of the same guide, backticked or
+bare, and the ordinary same-attempt, earlier-stamp and single-successor checks prove that
+predecessor. This compatibility does not apply to drafts or uncommitted successors; strict reads
+still refuse their non-canonical wording. Repository-wide scans ignore invalid legacy declarations
+instead of refusing the scan.
 
 A committed report that named a wrong head is corrected, never rewritten, by its same-attempt
 successor:

@@ -1588,3 +1588,30 @@ class PreAdmissionPublicationTests(unittest.TestCase):
                 analysis = guard.analyze(root)
                 self.assertEqual([], analysis.errors)
                 self.assertEqual([], guard.open_findings(analysis))
+
+
+class LegacySupersessionDraftTests(unittest.TestCase):
+    def test_spa_wording_remains_refused_in_a_draft(self) -> None:
+        guide = "docs/impl-guides/g-impl-guide-20261016-0504.md"
+        predecessor = (
+            "docs/impl-guides/g-impl-guide-20261016-0504-impl-report-20261015-1928.md"
+        )
+        report = (
+            "docs/impl-guides/g-impl-guide-20261016-0504-impl-report-20261016-1223.md"
+        )
+        text = (
+            f"# Implementation\n\n**Source:** `{guide}`, `none`\n"
+            "**Delivery round:** 1 of 10\n\n## Summary\n- x\n\n"
+            "## Superseded report\n\n"
+            f"Supersede ONLY the actual committed P1 report: {predecessor}, "
+            f"commit {'0' * 40}, SHA-256 {'1' * 64}.\n\n"
+            f"## Handoff\n- Source: `{guide}`\n- Scope: `{guide}#IMPL-1`\n"
+            "- State: implemented\n- Evidence: fixture\n- Next: none\n"
+        )
+
+        errors = subject.draft_errors(text, artifact_path=report, role="implementation")
+
+        self.assertIn(
+            "Superseded report section needs exactly one This report supersedes <path> sentence",
+            errors,
+        )
