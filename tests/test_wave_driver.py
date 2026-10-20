@@ -2103,6 +2103,13 @@ class NativeRecordRetentionTests(GitFixture):
                 hashlib.sha256(receipt.encode()).hexdigest() + "\n",
                 encoding="utf-8",
             )
+        lane = patch.object(
+            subject,
+            "run_integration_lane",
+            return_value=(subject.StepResult("integration-lane", "ok", 0), "", ""),
+        )
+        lane.start()
+        self.addCleanup(lane.stop)
 
     def transcript(
         self,
@@ -4938,7 +4945,8 @@ class CloseRoundTests(StubToolkitFixture):
             "close",
         ]
         declared = json.loads((self.run_dir / "launch-input.json").read_text())
-        self.assertEqual(expected, subject.close_round_plan(declared, False))
+        wave_plan = [*expected, "clone", "integration-lane"]
+        self.assertEqual(wave_plan, subject.close_round_plan(declared, False))
         self.assertEqual(
             [*expected, *subject.CLOSE_ROUND_FINAL_STEPS],
             subject.close_round_plan(declared, True),
@@ -4972,7 +4980,7 @@ class CloseRoundTests(StubToolkitFixture):
         del os.environ[self.COMMIT_EXIT]
         code, result, _ = self.close_round()
         self.assertEqual(0, code, result)
-        self.assertEqual(expected, self.names(result))
+        self.assertEqual(wave_plan, self.names(result))
         self.assertEqual({"skipped", "ok"}, {s["status"] for s in result["steps"]})
         self.assertEqual(
             ["retain"], [s["step"] for s in result["steps"] if s["status"] == "skipped"]
@@ -5002,9 +5010,13 @@ class CloseRoundTests(StubToolkitFixture):
             ["prepare", GUIDE_PATH, "2", head], words[words.index("prepare") :][:4]
         )
 
-        # Without --final no official gate, clone or reading ran.
+        # The nonfinal lane runs after clone; official gates and readings wait for --final.
+        self.assertEqual(
+            {"clone", "integration-lane"} & set(self.names(result)),
+            {"clone", "integration-lane"},
+        )
         self.assertFalse(
-            {"clone", "full-gate", "quality-gate", "readings"} & set(self.names(result))
+            {"full-gate", "quality-gate", "readings"} & set(self.names(result))
         )
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
         self.assertFalse((directory / "required-readings.json").exists())
@@ -5483,6 +5495,40 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual("integration-lane", self.names(result)[-1])
         self.assertNotIn("full-gate", self.names(result))
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
+
+    def test_nonfinal_close_lane_failure_stops_before_the_next_wave(self) -> None:
+        self.run_integration_lane.return_value = (
+            subject.StepResult("integration-lane", "failed", 7, "lane failed"),
+            "",
+            "module failed",
+        )
+
+        code, result, _err = self.close_round()
+
+        self.assertEqual((1, "integration-lane"), (code, result["failed_step"]))
+        self.assertEqual("failed at integration-lane", self.handover()[0]["Status"])
+        self.assertNotIn("prepare", self.handover()[2])
+        row = next(
+            step for step in result["steps"] if step["step"] == "integration-lane"
+        )
+        self.assertEqual("failed", row["status"])
+
+    def test_final_close_reuses_the_nonfinal_lane_at_the_same_head(self) -> None:
+        os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(1, self.run_integration_lane.call_count)
+
+        code, final, err = self.close_round("--final")
+
+        self.assertEqual((0, "ok"), (code, final["status"]), (final, err))
+        lane = next(
+            step for step in final["steps"] if step["step"] == "integration-lane"
+        )
+        self.assertIn("reused", lane["detail"])
+        self.assertEqual(1, self.run_integration_lane.call_count)
+        self.assertIn("integration-lane-wave-1-", lane["detail"])
 
     def test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module(
         self,
@@ -7711,6 +7757,13 @@ class LaunchOutcomeTests(StubToolkitFixture):
 class CloseRoundAutomaticSkipTests(StubToolkitFixture):
     def setUp(self) -> None:
         super().setUp()
+        lane = patch.object(
+            subject,
+            "run_integration_lane",
+            return_value=(subject.StepResult("integration-lane", "ok", 0), "", ""),
+        )
+        lane.start()
+        self.addCleanup(lane.stop)
         self.writer = self.run_dir / "worktrees" / "A"
         (self.writer / "src" / "a.py").write_text(
             "# committed writer\n", encoding="utf-8"
@@ -8896,6 +8949,13 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
     def setUp(self) -> None:
         super().setUp()
         self.run_dir = self.records_root / "run-1"
+        lane = patch.object(
+            subject,
+            "run_integration_lane",
+            return_value=(subject.StepResult("integration-lane", "ok", 0), "", ""),
+        )
+        lane.start()
+        self.addCleanup(lane.stop)
 
     def load_launch(self, run_id: str = "run-1") -> dict[str, Any]:
         path = self.records_root / run_id / "launch-input.json"
@@ -9339,7 +9399,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             )
 
         self.assertEqual(
-            ["retain", "capture-agent-2", "close"],
+            ["retain", "capture-agent-2", "close", "clone", "integration-lane"],
             subject.close_round_plan(launch, False),
         )
         self.assertEqual("ok", result["status"], result)
@@ -9654,6 +9714,8 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 "capture-agent-1",
                 "capture-run-2-agent-2",
                 "close",
+                "clone",
+                "integration-lane",
             ],
             list(planned),
         )

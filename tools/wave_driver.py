@@ -4433,7 +4433,7 @@ def close_round_plan(
         )
     ]
     if not final:
-        return names
+        return [*names, "clone", "integration-lane"]
     final_steps = (
         ("clone", "target-gate", "readings") if target_gate else CLOSE_ROUND_FINAL_STEPS
     )
@@ -4746,11 +4746,52 @@ def close_round(
                     f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
                 )
         elif name == "integration-lane":
+            range_name = f"{base}..{final_head}"
+            lane_record = log.directory / (
+                f"integration-lane-wave-{wave}-{base[:12]}-{final_head[:12]}.json"
+            )
+            previous = {}
+            if lane_record.is_file():
+                try:
+                    previous = json.loads(lane_record.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    previous = {}
+            if (
+                inputs.final
+                and previous.get("base") == base
+                and previous.get("head") == final_head
+                and previous.get("status") == "ok"
+            ):
+                log.keep(
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        f"reused {range_name} from {lane_record}",
+                    )
+                )
+                return
             changed_paths = lane_inventory(root, base, final_head)
             step, stdout, stderr = run_integration_lane(clone, changed_paths)
             step.detail = (
                 f"integration readers selected from {len(changed_paths)} changed path(s)"
                 + (f"; {step.detail}" if step.detail else "")
+            )
+            lane_record.write_text(
+                json.dumps(
+                    {
+                        "wave": wave,
+                        "base": base,
+                        "head": final_head,
+                        "range": range_name,
+                        "status": step.status,
+                        "exit": step.exit_code,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
             )
             log.keep(
                 step,
