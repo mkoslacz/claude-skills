@@ -1,14 +1,32 @@
 from __future__ import annotations
 
+import hashlib
+import importlib
+import io
 import json
+import shutil
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from tools import workflow_codex
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _main_output(arguments: list[str]) -> tuple[int, str]:
+    stdout = io.StringIO()
+    old_argv = sys.argv
+    try:
+        sys.argv = ["workflow_codex.py", *arguments]
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            code = workflow_codex.main()
+    finally:
+        sys.argv = old_argv
+    return code, stdout.getvalue()
 
 
 def _close_fixture(root: Path, final: str):
@@ -150,6 +168,78 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 workflow_codex.write_close_record(
                     Path(agent["workflow_executor"]).parent, closed
                 )
+
+
+class ThreadListingTests(unittest.TestCase):
+    def test_threads_lists_both_event_names_and_pending_workers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            spec = run_dir / "codex-A.launch.json"
+            (run_dir / "codex-A.events.jsonl").write_text(
+                "{partial event\n"
+                + json.dumps({"type": "thread.started", "thread_id": "TID-A"})
+                + "\n"
+                + json.dumps({"type": "thread.started", "thread_id": "later"})
+                + "\n",
+                encoding="utf-8",
+            )
+            (run_dir / "codex-B.events.jsonl").write_text(
+                json.dumps({"type": "turn.started"}) + "\n", encoding="utf-8"
+            )
+            (run_dir / "agent-1-events.jsonl").write_text(
+                json.dumps({"type": "thread.started", "thread_id": "TID-NATIVE"})
+                + "\n",
+                encoding="utf-8",
+            )
+            before = sorted(path.name for path in run_dir.iterdir())
+            code, output = _main_output(["threads", "--spec", str(spec)])
+            after = sorted(path.name for path in run_dir.iterdir())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            output,
+            "agent-1: codex://threads/TID-NATIVE\n"
+            "codex-A: codex://threads/TID-A\n"
+            "codex-B: pending\n",
+        )
+        self.assertEqual(before, after)
+
+    def test_launch_threads_and_wait_keep_the_digest_bound_receipt(self):
+        fixture_type = importlib.import_module(
+            "tests.test_workflow_codex"
+        ).WorkflowCodexTests
+        fixture = fixture_type(
+            "test_bounded_wait_requires_done_then_returns_stdout_verbatim"
+        )
+        fixture.setUp()
+        try:
+            prepared = fixture.prepare()
+            spec_path = Path(prepared["agents"][0]["workflow_executor"])
+            spec = workflow_codex.read_spec(spec_path)
+            shutil.copyfile(spec["brief_source"], spec["stdin"])
+            launch_code, launch_output = _main_output(
+                ["launch", "--spec", str(spec_path)]
+            )
+            wait_code, wait_output = _main_output(
+                ["wait", "--spec", str(spec_path), "--seconds", "30"]
+            )
+            threads_code, threads_output = _main_output(
+                ["threads", "--spec", str(spec_path)]
+            )
+            spec = workflow_codex.read_spec(spec_path)
+            output = Path(spec["prefix"] + ".out").read_bytes()
+        finally:
+            fixture.doCleanups()
+
+        digest = hashlib.sha256(output).hexdigest()
+        self.assertEqual((launch_code, launch_output), (0, "wrapper started\n"))
+        self.assertEqual(wait_code, 0)
+        self.assertEqual(
+            wait_output, f"CODEX-OUT-SHA256={digest}\n{output.decode(errors='replace')}"
+        )
+        self.assertEqual(threads_code, 0)
+        self.assertEqual(threads_output.count("codex://threads/"), 1)
+        self.assertIn("codex://threads/fixture-thread", threads_output)
 
 
 if __name__ == "__main__":

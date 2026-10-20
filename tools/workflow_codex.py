@@ -2018,10 +2018,43 @@ def wait(spec_path: Path, seconds: float, rounds: int = 1) -> int:
     return 75
 
 
+def threads(spec_path: Path) -> int:
+    """Print each worker thread link or its pending state from retained events."""
+    run_dir = Path(completion_prefix(spec_path)).parent
+    event_files = sorted(
+        [*run_dir.glob("*.events.jsonl"), *run_dir.glob("*-events.jsonl")]
+    )
+    for event_file in event_files:
+        thread_id = None
+        for line in event_file.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "thread.started":
+                value = event.get("thread_id")
+                thread_id = value if isinstance(value, str) and value else None
+                break
+        suffix = (
+            ".events.jsonl"
+            if event_file.name.endswith(".events.jsonl")
+            else "-events.jsonl"
+        )
+        label = event_file.name[: -len(suffix)]
+        if thread_id is None:
+            print(f"{label}: pending")
+        else:
+            print(f"{label}: codex://threads/{thread_id}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=("run", "wait", "collect", "launch", "rebind", "resume")
+        "command",
+        choices=("run", "wait", "collect", "launch", "rebind", "resume", "threads"),
     )
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=50)
@@ -2041,6 +2074,8 @@ def main() -> int:
             else "wrapper already started or complete"
         )
         return 0
+    if args.command == "threads":
+        return threads(args.spec)
     if args.command == "rebind":
         print(rebind(args.spec), end="")
         return 0

@@ -162,6 +162,7 @@ seconds, and `N` must satisfy `0 < N <= 60`. An out-of-range value refuses with
 `DELEGATED_WAIT_BOUND`; exit 75 means the run is still incomplete when that bounded wait expires.
 `--rounds N` defaults to 1 and must be positive, and `N × --seconds` must not exceed 540; the wait
 repeats the bounded check up to N rounds and exits 75 only after every round expires.
+After a delegated launch, the orchestrator runs `workflow_codex.py threads --spec <spec>` to open each worker's thread.
 If the wrapper is gone while `.done` is absent, the wait returns a terminal stdout receipt with
 `CODEX-EXIT=NOT-COMPLETED`. The Workflow launcher remains the visible waiter and returns the wait
 command's complete stdout verbatim. If its turn ends before `CODEX-EXIT`, the generated launcher
