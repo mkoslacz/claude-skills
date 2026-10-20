@@ -414,6 +414,10 @@ carries a worked findings row and its matching effects row.
   all, the same clause names the unreached ones as `unreached: {key1, key2}`. `IV-01` of the
   round-8 verification's own control substituted a module only one of that reading's two keys ever
   referenced, and the row never said so — exactly the shape this sentence now catches.
+- A bespoke `Read how` (`python3 -c` or a stdin script) whose `Value at emission` has an `after this
+  finding:` clause declares `positive control: {stand-in} → {result}` in the same cell. The
+  whitespace-normalised result must be a substring of that after-clause; rows from one reading
+  file may share one stand-in, and a non-bespoke reading is exempt.
 - Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
   columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
   entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys

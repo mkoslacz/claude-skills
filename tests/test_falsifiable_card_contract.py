@@ -579,13 +579,14 @@ def proxy_declaration_defect(cell: str) -> str | None:
     return None
 
 
-def expected_effect_rows(text: str) -> list[tuple[str, str]]:
-    """(`Finding` cell, `Read how` cell) for every unfenced `## Expected effects` row."""
+def expected_effect_rows(text: str) -> list[tuple[str, str, str]]:
+    """(`Finding`, `Read how`, `Value at emission`) for each unfenced effects row."""
     lines = text.splitlines()
     fenced = fenced_line_indices(lines)
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     finding: int | None = None
     reading: int | None = None
+    value: int | None = None
     width = 0
     for index, line in enumerate(lines):
         stripped = line.strip()
@@ -598,6 +599,11 @@ def expected_effect_rows(text: str) -> list[tuple[str, str]]:
         if "Read how" in cells and "Finding" in cells:
             finding = cells.index("Finding")
             reading = cells.index("Read how")
+            value = (
+                cells.index("Value at emission")
+                if "Value at emission" in cells
+                else None
+            )
             width = len(cells)
             continue
         if finding is None or reading is None or len(cells) != width:
@@ -605,7 +611,7 @@ def expected_effect_rows(text: str) -> list[tuple[str, str]]:
         cell = cells[reading]
         if not cell or set(cell) <= set("-: "):
             continue
-        rows.append((cells[finding], cell))
+        rows.append((cells[finding], cell, cells[value] if value is not None else ""))
     return rows
 
 
@@ -617,7 +623,7 @@ def proxy_reading_defects(text: str) -> list[str]:
     for the wrong thing.
     """
     defects: list[str] = []
-    for finding, cell in expected_effect_rows(text):
+    for finding, cell, _ in expected_effect_rows(text):
         command = read_how_command(cell)
         if command is None:
             continue
@@ -627,6 +633,49 @@ def proxy_reading_defects(text: str) -> list[str]:
         defect = proxy_declaration_defect(cell)
         if defect is not None:
             defects.append(f"{finding}: {defect} — {'; '.join(reasons)}")
+    return defects
+
+
+AFTER_FINDING_VALUE = re.compile(
+    r"(?i)\bafter this finding:\s*(?P<after>.*)$", re.DOTALL
+)
+POSITIVE_CONTROL_LABEL = re.compile(r"(?i)\bpositive control:")
+BESPOKE_READ_COMMAND = re.compile(r"(?i)^python3?\s+(?:-B\s+)?(?:-\s+\S+\s*<|-c\b)")
+
+
+def positive_control_defect(read_how: str, value: str) -> str | None:
+    """Why a bespoke reading's declared control does not support its after-value."""
+    command = read_how_command(read_how)
+    if command is None or not BESPOKE_READ_COMMAND.search(command):
+        return None
+    after = AFTER_FINDING_VALUE.search(value)
+    if after is None:
+        return None
+    metadata = read_how[read_how.find(command) + len(command) :]
+    declaration = POSITIVE_CONTROL_LABEL.search(metadata)
+    if declaration is None:
+        return (
+            "predicts an after-value from a bespoke reader without `positive control:`"
+        )
+    stand_in, arrow, result = metadata[declaration.end() :].partition("→")
+    if not arrow:
+        return "declares a positive control without its `→` result"
+    if not stand_in.strip():
+        return "declares a positive control with an empty stand-in"
+    if not result.strip():
+        return "declares a positive control with an empty result"
+    if normalized(result) not in normalized(after.group("after")):
+        return "positive-control result is not a whitespace-normalised substring of the after-clause"
+    return None
+
+
+def positive_control_reading_defects(text: str) -> list[str]:
+    """Every expected-effects row whose bespoke reading misdeclares its after-value."""
+    defects: list[str] = []
+    for finding, read_how, value in expected_effect_rows(text):
+        defect = positive_control_defect(read_how, value)
+        if defect is not None:
+            defects.append(f"{finding}: {defect}")
     return defects
 
 
@@ -3967,6 +4016,18 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
             [],
             "staged source report carries an undeclared proxy reading",
         )
+        positive_defects = [
+            f"{path}: {defect}"
+            for path in reports
+            for defect in positive_control_reading_defects(
+                (target / path).read_text(encoding="utf-8")
+            )
+        ]
+        self.assertEqual(
+            positive_defects,
+            [],
+            "staged source report carries an undeclared positive control",
+        )
 
     def test_staged_source_reports_have_no_undeclared_proxy_readings(self) -> None:
         self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
@@ -4021,6 +4082,39 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
                 self.assertEqual(self.staged_source_reports(), (path,))
                 self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
                 reader.assert_called_once_with(text)
+
+    def test_target_only_staged_report_with_missing_positive_control_names_row(
+        self,
+    ) -> None:
+        path = "docs/audits/operator-findings-20991231-2359-positive-control.md"
+        text = "\n".join(
+            (
+                "## Expected effects",
+                "| Finding | Observable | Read how | Value at emission |",
+                "|---|---|---|---|",
+                "| `docs/audits/review.md#OP-99` | reachability | "
+                "`python3 -c 'print(1)'` | At base: old; after this finding: observed output |",
+                "",
+            )
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            report = target / path
+            report.parent.mkdir(parents=True)
+            report.write_text(text, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                self.assertEqual(self.staged_source_reports(), (path,))
+                with self.assertRaisesRegex(AssertionError, "OP-99"):
+                    self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
 
     def test_target_report_wins_when_path_also_exists_in_toolkit_root(self) -> None:
         path = (
@@ -4085,6 +4179,114 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
                 dispatch.GateId.REPORT_READER,
             ),
         )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class PositiveControlReadingTests(unittest.TestCase):
+    """IMPL-28 / OP-11 — bespoke after-values declare a positive control."""
+
+    SOURCE_REPORT = (
+        ROOT
+        / "docs/audits/operator-findings-20261019-0412-delegation-readiness-and-cost.md"
+    )
+    BESPOKE = "`python3 -c 'print(1)'`"
+    VALUE = "At base: old; after this finding: observed output"
+
+    def table(self, read_how: str, value: str) -> str:
+        return "\n".join(
+            (
+                "## Expected effects",
+                "| Finding | Observable | Read how | Value at emission |",
+                "|---|---|---|---|",
+                f"| `docs/audits/review.md#OP-99` | reachability | {read_how} | {value} |",
+                "",
+            )
+        )
+
+    def test_op11_reading_returns_its_five_recorded_verdicts(self) -> None:
+        rows = {
+            finding.rsplit("#", 1)[-1].strip("`"): (read_how, value)
+            for finding, read_how, value in expected_effect_rows(
+                self.SOURCE_REPORT.read_text(encoding="utf-8")
+            )
+        }
+        op37_read_how, op37_value = rows["OP-37"]
+        op38_read_how, op38_value = rows["OP-38"]
+        op37_after = AFTER_FINDING_VALUE.search(op37_value)
+        self.assertIsNotNone(op37_after)
+        assert op37_after is not None
+        after_value = op37_after.group("after").strip().strip("`")
+        stand_in = "minimal _collection_reached_head stand-in"
+        declared = f"{op37_read_how}; positive control: {stand_in} → {after_value}"
+        wrong = (
+            f"{op37_read_how}; positive control: {stand_in} → classifies ['w1', 'w2']"
+        )
+        cases = (
+            (op37_read_how, op37_value),
+            (op38_read_how, op38_value),
+            (declared, op37_value),
+            (wrong, op37_value),
+            (
+                "`python3 tools/skill_payload_budget.py`",
+                "At x: 1 B; after this finding: 2 B",
+            ),
+        )
+        self.assertEqual(
+            [
+                positive_control_defect(read_how, value) is not None
+                for read_how, value in cases
+            ],
+            [True, True, False, True, False],
+        )
+
+    def test_empty_or_mismatched_control_fields_are_defects(self) -> None:
+        cases = (
+            (self.BESPOKE, "without `positive control:`"),
+            (
+                "`python3 -c 'print(\"positive control: fixture → observed output\")'`",
+                "without `positive control:`",
+            ),
+            (f"{self.BESPOKE}; positive control: → observed output", "empty stand-in"),
+            (f"{self.BESPOKE}; positive control: fixture →   ", "empty result"),
+            (f"{self.BESPOKE}; positive control: fixture", "`→` result"),
+            (
+                f"{self.BESPOKE}; positive control: fixture → other output",
+                "not a whitespace-normalised substring",
+            ),
+        )
+        for read_how, expected in cases:
+            with self.subTest(read_how=read_how):
+                self.assertIn(
+                    expected, positive_control_defect(read_how, self.VALUE) or ""
+                )
+
+    def test_whitespace_match_allows_one_standin_for_multiple_rows(self) -> None:
+        stand_in = "shared fixture"
+        first_how = f"{self.BESPOKE}; positive control: {stand_in} → first   output"
+        second_how = f"{self.BESPOKE}; positive control: {stand_in} → second   output"
+        text = self.table(
+            first_how, "At base: old; after this finding: first output"
+        ).rstrip()
+        text += (
+            "\n| `docs/audits/review.md#OP-100` | reachability | "
+            f"{second_how} | At base: old; after this finding: second output |\n"
+        )
+        self.assertEqual(positive_control_reading_defects(text), [])
+
+    def test_non_bespoke_and_no_after_clause_readings_are_exempt(self) -> None:
+        self.assertIsNone(
+            positive_control_defect(
+                "`python3 tools/skill_payload_budget.py`",
+                "At x: 1 B; after this finding: 2 B",
+            )
+        )
+        self.assertIsNone(positive_control_defect(self.BESPOKE, "At base: old value"))
+
+    def test_deleting_a_control_from_a_clean_fixture_reddens_it(self) -> None:
+        clean = f"{self.BESPOKE}; positive control: fixture → observed output"
+        self.assertIsNone(positive_control_defect(clean, self.VALUE))
+        mutated = clean.replace("; positive control: fixture → observed output", "", 1)
+        self.assertIsNotNone(positive_control_defect(mutated, self.VALUE))
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -6108,6 +6310,19 @@ class PinnedLiteralKeyTests(unittest.TestCase):
         self.assertIn(
             "A reading whose key the card's own instruction **pins** cannot move at "
             "all",
+            rule,
+        )
+
+    def test_review_lifecycle_requires_a_positive_control_for_bespoke_readings(
+        self,
+    ) -> None:
+        rule = normalized(LIFECYCLE.read_text(encoding="utf-8"))
+        self.assertIn(
+            "A bespoke `Read how` (`python3 -c` or a stdin script) whose `Value at emission` "
+            "has an `after this finding:` clause declares `positive control: {stand-in} → "
+            "{result}` in the same cell. The whitespace-normalised result must be a substring "
+            "of that after-clause; rows from one reading file may share one stand-in, and a "
+            "non-bespoke reading is exempt.",
             rule,
         )
 
