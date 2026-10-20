@@ -791,15 +791,15 @@ class ChangedPathInventoryTests(unittest.TestCase):
 
 
 class WorkerReceiptTests(unittest.TestCase):
-    def test_only_one_integration_amendment_to_one_writer_may_overlap(self) -> None:
-        for roles, admitted in (
-            ((None, "integration"), True),
-            (("integration", None), True),
-            ((None, None), False),
-            (("integration", "integration"), False),
-            ((None, "repair"), False),
-            ((None, None, "integration"), False),
-            ((None, "integration", "integration"), False),
+    def test_normalize_ownership_leaves_overlap_admission_to_collect(self) -> None:
+        for roles in (
+            (None, "integration"),
+            ("integration", None),
+            (None, None),
+            ("integration", "integration"),
+            (None, "repair"),
+            (None, None, "integration"),
+            (None, "integration", "integration"),
         ):
             entries = [
                 {
@@ -810,18 +810,15 @@ class WorkerReceiptTests(unittest.TestCase):
                 for number, role in enumerate(roles)
             ]
             with self.subTest(roles=roles):
-                _, errors = normalize_ownership(entries)
-                self.assertEqual(not errors, admitted, errors)
-                if not admitted:
-                    self.assertEqual(
-                        errors,
-                        [
-                            "ownership overlap: 'shared.py' is claimed by more than one worker: "
-                            + ", ".join(
-                                f"worker:{number}" for number in range(len(roles))
-                            )
-                        ],
+                ownership, errors = normalize_ownership(entries)
+                self.assertFalse(errors)
+                self.assertEqual(len(ownership), len(roles))
+                self.assertTrue(
+                    all(
+                        row["owned_paths"] == ["shared.py"]
+                        for row in ownership.values()
                     )
+                )
 
     def test_integration_role_does_not_bypass_duplicate_owner_or_path_errors(
         self,

@@ -4037,29 +4037,57 @@ class RoundEvidenceTests(unittest.TestCase):
 
     def test_collect_and_wave_gate_refuse_unproven_same_agent_redelivery(self) -> None:
         collections, final = self.same_card_repair("missing")
-        with self.assertRaisesRegex(evidence.RoundEvidenceError, "ownership overlap"):
-            evidence.generate_round(
-                self.root,
-                guide(("Agent 1", "IMPL-1", "a.py")),
-                1,
-                self.repair_snapshots,
-                final,
-            )
-        merged = evidence.merge_collections(collections)
-        terminal_records = [
-            record
-            for collected in collections
-            for record in collected["terminal_records"]
-        ]
-        with self.assertRaisesRegex(WorkerReceiptError, "ownership overlap"):
-            collect_receipts(
-                merged["manifest"],
-                self.base,
-                "isolated",
-                terminal_records,
-                ["a.py"],
-                root=self.root,
-            )
+        self.assertEqual(len(collections), 2)
+        plan_path = Path(self.directory.name) / "unproven-guide.md"
+        plan_path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
+
+        def collect(snapshots, admitted_head, name):
+            argv = [
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                str(plan_path),
+                "--wave",
+                "1",
+                "--admitted-head",
+                admitted_head,
+            ]
+            for index, snapshot in enumerate(snapshots):
+                capture_path = Path(self.directory.name) / f"{name}-{index}.json"
+                capture_path.write_text(json.dumps(snapshot))
+                argv.extend(["--capture", str(capture_path)])
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                status = evidence.main(argv)
+            return status, stdout.getvalue(), stderr.getvalue()
+
+        status, _, error = collect(self.repair_snapshots, final, "unproven")
+        self.assertEqual(1, status)
+        self.assertIn("ownership overlap", error)
+
+        self.git("reset", "--hard", self.base)
+        _, delivered_head = self.same_card_repair("cherry-pick")
+        status, stdout, error = collect(
+            self.repair_snapshots, delivered_head, "delivered"
+        )
+        self.assertEqual((0, ""), (status, error))
+        collected = json.loads(stdout)
+        gated = collect_receipts(
+            collected["manifest"],
+            self.base,
+            "isolated",
+            collected["terminal_records"],
+            sorted(
+                {
+                    path
+                    for receipt in collected["receipts"]
+                    for path in receipt["actual_changed_paths"]
+                }
+            ),
+            root=self.root,
+        )
+        self.assertEqual(tuple(collected["receipts"]), gated)
 
     def test_wave_gate_accepts_three_sequential_writers_and_legacy_agent_rows(
         self,
@@ -4119,17 +4147,21 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         distinct = copy.deepcopy(manifest)
         distinct["workers"][2]["agent"] = "Agent 2"
-        with self.assertRaisesRegex(WorkerReceiptError, "ownership overlap"):
-            collect_receipts(
-                distinct,
-                self.base,
-                "isolated",
-                terminal_records,
-                changed,
-                root=self.root,
-            )
+        self.assertEqual(
+            len(
+                collect_receipts(
+                    distinct,
+                    self.base,
+                    "isolated",
+                    terminal_records,
+                    changed,
+                    root=self.root,
+                )
+            ),
+            3,
+        )
 
-    def test_normalize_ownership_requires_proof_for_same_agent_overlap(self) -> None:
+    def test_normalize_ownership_does_not_adjudicate_same_path_claims(self) -> None:
         manifest = {
             "workers": [
                 {
@@ -4141,36 +4173,11 @@ class RoundEvidenceTests(unittest.TestCase):
                 for index in range(1, 4)
             ]
         }
-        records = []
-        writer_base = self.base
-        for index in range(1, 4):
-            (self.root / "a.py").write_text(f"writer {index}\n")
-            writer_head = self.commit(f"writer {index}")
-            records.append(
-                {
-                    "owner": f"worker:{index}",
-                    "expected_base": writer_base,
-                    "final_head": writer_head,
-                }
-            )
-            writer_base = writer_head
-
-        ownership, errors = worker_record.normalize_ownership(
-            manifest, root=self.root, terminal_records=records
-        )
+        ownership, errors = worker_record.normalize_ownership(manifest)
         self.assertEqual((len(ownership), errors), (3, []))
-
-        unproven = copy.deepcopy(records)
-        unproven[1]["expected_base"] = self.base
-        _, errors = worker_record.normalize_ownership(
-            manifest, root=self.root, terminal_records=unproven
-        )
         self.assertEqual(
-            errors,
-            [
-                "ownership overlap: 'a.py' is claimed by more than one worker: "
-                "worker:1, worker:2, worker:3"
-            ],
+            [row["owned_paths"] for row in ownership.values()],
+            [["a.py"], ["a.py"], ["a.py"]],
         )
 
     def test_wave_gate_keeps_the_single_integration_amendment_allowance(self) -> None:

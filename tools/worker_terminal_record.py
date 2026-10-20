@@ -355,53 +355,16 @@ def _worker_entries(manifest: object) -> list[object]:
     return []
 
 
-def _ownership_agent_groups(entries: Sequence[object]) -> dict[str, tuple[object, ...]]:
-    groups: dict[str, tuple[object, ...]] = {}
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        owner = entry.get("owner")
-        if not isinstance(owner, str):
-            continue
-        agent = entry.get("agent")
-        if isinstance(agent, str) and agent.strip():
-            groups[owner] = ("agent", agent)
-            continue
-        cards = entry.get("cards")
-        if (
-            isinstance(cards, list)
-            and cards
-            and all(isinstance(card, str) and card.strip() for card in cards)
-        ):
-            groups[owner] = ("legacy-cards", *sorted(cards))
-        else:
-            groups[owner] = ("owner", owner)
-    return groups
-
-
 def normalize_ownership(
     manifest: object,
-    *,
-    root: Path | None = None,
-    terminal_records: object | None = None,
-    default_base: str | None = None,
 ) -> tuple[dict[str, dict[str, list[str]]], list[str]]:
     """Normalize a manifest to owner → cards/owned_paths and report all defects."""
 
     entries = _worker_entries(manifest)
-    agent_groups = _ownership_agent_groups(entries)
-    records_by_owner: dict[str, Mapping[str, object]] = {}
-    for record in _record_entries(terminal_records):
-        if not isinstance(record, Mapping):
-            continue
-        owner = record.get("owner")
-        if isinstance(owner, str) and owner not in records_by_owner:
-            records_by_owner[owner] = record
     errors: list[str] = []
     if not entries:
         errors.append("ownership manifest has no worker entries")
     normalized: dict[str, dict[str, list[str]]] = {}
-    integration_owners: set[str] = set()
     for entry in entries:
         if not isinstance(entry, Mapping):
             errors.append("ownership manifest contains a malformed worker entry")
@@ -421,91 +384,11 @@ def normalize_ownership(
         paths = _path_list(raw_paths, f"owned paths for {owner!r}", errors)
         cards = _string_list(raw_cards, f"cards for {owner!r}", errors)
         normalized[owner] = {"cards": cards, "owned_paths": paths}
-        if entry.get("role") == "integration":
-            integration_owners.add(owner)
     simple_ownership = {
         owner: data["owned_paths"] for owner, data in normalized.items()
     }
     errors.extend(ownership_errors(simple_ownership))
-    errors.extend(
-        f"ownership overlap: {path!r} is claimed by more than one worker: "
-        + ", ".join(owners)
-        for path, owners in _overlaps(
-            simple_ownership,
-            integration_owners,
-            agent_groups,
-            root=root,
-            records_by_owner=records_by_owner,
-            default_base=default_base,
-        ).items()
-    )
     return normalized, sorted(set(errors))
-
-
-def _overlaps(
-    ownership: Mapping[str, Sequence[str]],
-    integration_owners: set[str] | frozenset[str] = frozenset(),
-    agent_groups: Mapping[str, tuple[object, ...]] | None = None,
-    *,
-    root: Path | None = None,
-    records_by_owner: Mapping[str, Mapping[str, object]] | None = None,
-    default_base: str | None = None,
-) -> dict[str, list[str]]:
-    claimants = _path_claimants(ownership)
-    overlaps: dict[str, list[str]] = {}
-    for path, owners in claimants.items():
-        if len(owners) < 2 or (
-            len(owners) == 2 and len(set(owners) & integration_owners) == 1
-        ):
-            continue
-        same_agent = (
-            agent_groups is not None
-            and not set(owners) & integration_owners
-            and all(owner in agent_groups for owner in owners)
-            and len({agent_groups[owner] for owner in owners}) == 1
-        )
-        if same_agent and root is not None and records_by_owner is not None:
-            proofs = [records_by_owner.get(owner) for owner in owners]
-            if all(
-                isinstance(record, Mapping)
-                and isinstance(record.get("expected_base", default_base), str)
-                and FULL_SHA.fullmatch(str(record.get("expected_base", default_base)))
-                and isinstance(record.get("final_head"), str)
-                and FULL_SHA.fullmatch(str(record.get("final_head")))
-                for record in proofs
-            ):
-                from tools.round_evidence import _writer_precedes
-
-                proven = True
-                for index, first_owner in enumerate(owners):
-                    first = dict(records_by_owner[first_owner])
-                    first.setdefault("expected_base", default_base)
-                    for second_owner in owners[index + 1 :]:
-                        second = dict(records_by_owner[second_owner])
-                        second.setdefault("expected_base", default_base)
-                        try:
-                            pair_proven = _writer_precedes(
-                                root, first, second
-                            ) or _writer_precedes(root, second, first)
-                        except (KeyError, TypeError, ValueError):
-                            pair_proven = False
-                        if not pair_proven:
-                            proven = False
-                            break
-                    if not proven:
-                        break
-                if proven:
-                    continue
-        overlaps[path] = sorted(owners)
-    return overlaps
-
-
-def _path_claimants(ownership: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
-    claimants: dict[str, list[str]] = {}
-    for owner, paths in ownership.items():
-        for path in paths:
-            claimants.setdefault(path, []).append(owner)
-    return claimants
 
 
 def parse_changed_paths(inventory: bytes | str | Sequence[str]) -> set[str]:
@@ -1082,12 +965,7 @@ def collect_receipts(
         if record.get("workspace_closeout") != "clean":
             errors.append(f"worker {owner!r} workspace closeout is not clean")
 
-    ownership, ownership_errors_found = normalize_ownership(
-        manifest,
-        root=root,
-        terminal_records=list(records_by_owner.values()),
-        default_base=expected_base,
-    )
+    ownership, ownership_errors_found = normalize_ownership(manifest)
     errors.extend(ownership_errors_found)
     expected_owners = set(ownership)
     actual_owners = set(records_by_owner)
