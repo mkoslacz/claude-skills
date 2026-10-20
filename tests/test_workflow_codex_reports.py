@@ -116,7 +116,14 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             {"IMPL-8"},
         )
         self.assertEqual(receipt["delivery_paths"], ["delivered.txt"])
-        self.assertNotIn("IMPL-9", receipt["remeasurement_table"])
+        self.assertEqual(
+            [
+                row
+                for row in workflow_codex._table_rows(receipt["remeasurement_table"])
+                if row and row[0] == "IMPL-9"
+            ],
+            [],
+        )
         self.assertEqual(
             closed.refusals,
             [
