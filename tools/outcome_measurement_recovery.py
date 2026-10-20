@@ -2,7 +2,8 @@
 
 The report is the lifecycle evidence. The original admission's exclusive claim
 only prevents spending one native permission twice; it is never closure state.
-Native evidence must remain available: Git alone cannot authenticate a capture.
+Drafts require live native evidence; committed captures and digests remain
+available after their source rollouts are pruned.
 """
 
 from __future__ import annotations
@@ -198,18 +199,33 @@ def _tool_event(path: str, owner: str, call_id: str, tool: str) -> dict[str, Any
         and row["payload"]["item"].get("id") == call_id
     ]
     _require(len(found) == 1, "one actual native completed tool call is required")
+    return _validate_tool_event(found[0], owner, call_id, tool)
+
+
+def _validate_tool_event(
+    event: dict[str, Any], owner: str, call_id: str, tool: str
+) -> dict[str, Any]:
+    payload = event.get("payload", {})
+    item = payload.get("item", {})
     _require(
-        runtime._instant(found[0].get("timestamp")) is not None,
+        event.get("type") == "event_msg"
+        and payload.get("type") == "item_completed"
+        and payload.get("thread_id") == owner
+        and item.get("type") == "DynamicToolCall"
+        and item.get("id") == call_id,
+        "native tool identity differs",
+    )
+    _require(
+        runtime._instant(event.get("timestamp")) is not None,
         "native tool timestamp missing",
     )
-    item = found[0]["payload"]["item"]
     _require(
         item.get("tool") == tool
         and item.get("status") == "completed"
         and item.get("success") is True,
         "native tool return is unsuccessful or different",
     )
-    return found[0]
+    return event
 
 
 def _tool_return(event: dict[str, Any]) -> dict[str, Any]:
@@ -226,9 +242,18 @@ def _tool_return(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _measurement_capture(
-    native: str, owner: str, call_id: str, text: str
+    native: str,
+    owner: str,
+    call_id: str,
+    text: str,
+    *,
+    captured_event: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    event = _tool_event(native, owner, call_id, "plumbrule_workspace")
+    event = (
+        _tool_event(native, owner, call_id, "plumbrule_workspace")
+        if captured_event is None
+        else _validate_tool_event(captured_event, owner, call_id, "plumbrule_workspace")
+    )
     returned = _tool_return(event)
     evidence = _json(text)
     _require(
@@ -415,7 +440,11 @@ def _authorization(spec: dict[str, Any], *, until: str | None = None) -> dict[st
 
 
 def _unused_permission(
-    spec: dict[str, Any], failure: dict[str, Any], authorization: dict[str, Any]
+    spec: dict[str, Any],
+    failure: dict[str, Any],
+    authorization: dict[str, Any],
+    *,
+    check_native_rollout: bool = True,
 ) -> None:
     failed_at = runtime._instant(failure["event"].get("timestamp"))
     consent_at = runtime._instant(authorization["message"].get("timestamp"))
@@ -423,6 +452,8 @@ def _unused_permission(
         failed_at is not None and consent_at is not None and failed_at < consent_at,
         "consent predates the failed reading and cannot authorize recovery",
     )
+    if not check_native_rollout:
+        return
     native_rows = _native_rows(authorization["native"])
     for entry in authorization["subsequent_tool_activity"]:
         row = native_rows[entry["index"]]
@@ -857,8 +888,21 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
     }
 
 
+def _native_rollout_present(path: str) -> bool:
+    source = codex_native.rollout_source(Path(path))
+    try:
+        source.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _retained_admission(
-    metadata: dict[str, Any], context: Path, admission: dict[str, Any]
+    metadata: dict[str, Any],
+    context: Path,
+    admission: dict[str, Any],
+    *,
+    check_native_rollout: bool = True,
 ) -> None:
     from tools import codex_thread
 
@@ -882,6 +926,8 @@ def _retained_admission(
     codex_thread._retained_verification_call(metadata, context, log)
     request = metadata["protected_dispatch"]
     wrapper = _json(_read(Path(metadata["record"])))
+    if not check_native_rollout:
+        return
     owner = runtime.ADAPTERS["codex"].read_verifier(Path(metadata["record"]))
     identity = owner["no_history_run_id"]
     events = [
@@ -932,17 +978,28 @@ def _retained_admission(
 
 
 def _original_failure(
-    root: Path, spec: dict[str, Any], subject: dict[str, Any]
+    root: Path,
+    spec: dict[str, Any],
+    subject: dict[str, Any],
+    *,
+    committed: bool = False,
+    recorded_capture: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     original = spec["original"]
     metadata = _json(_read(Path(original["context"])))
     admission = subject["original_admission"]
-    _retained_admission(metadata, Path(original["context"]), admission)
+    _retained_admission(
+        metadata,
+        Path(original["context"]),
+        admission,
+        check_native_rollout=recorded_capture is None,
+    )
     owner = admission["direct_launch_receipt"]["no_history_run_id"]
     request = metadata["protected_dispatch"]
+    expected_root = Path(spec["root"]).resolve() if committed else root.resolve()
     _require(
         request["expected_base"] == admission["direct_launch_receipt"]["expected_base"]
-        and Path(request["root"]).resolve() == root.resolve()
+        and Path(request["root"]).resolve() == expected_root
         and metadata["execution_runtime"] == "codex",
         "original launch provenance differs",
     )
@@ -954,7 +1011,11 @@ def _original_failure(
     )
     measurement = _blob(root, spec["expected_base"], original["measurement"])
     capture = _measurement_capture(
-        original["native"], owner, original["call_id"], measurement
+        original["native"],
+        owner,
+        original["call_id"],
+        measurement,
+        captured_event=(recorded_capture or {}).get("event"),
     )
     record = _json(measurement)
     _require(
@@ -963,7 +1024,7 @@ def _original_failure(
     )
     _require(
         record.get("expected_base") == request["expected_base"]
-        and record.get("source") == str(root.resolve())
+        and record.get("source") == str(expected_root)
         and record.get("command") == spec["command"],
         "original measurement subject differs",
     )
@@ -981,7 +1042,12 @@ def _original_failure(
         _json(_read(directory / "admission.json")) == admission,
         "original native admission evidence differs",
     )
-    return {**capture, "evidence_directory": str(directory.resolve())}
+    failure = {**capture, "evidence_directory": str(directory.resolve())}
+    _require(
+        recorded_capture is None or failure == recorded_capture,
+        "original failure capture differs",
+    )
+    return failure
 
 
 def _claim_path(
@@ -1330,8 +1396,26 @@ def launch(context: Path, *, timeout: float = 3600) -> int:
 
 def _completed(
     metadata: dict[str, Any],
+    *,
+    recorded_proof: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], str, str]:
     wrapper = _json(_read(Path(metadata["record"])))
+    if recorded_proof is not None:
+        owner = recorded_proof["admission"]["direct_launch_receipt"][
+            "no_history_run_id"
+        ]
+        result = recorded_proof["result"]
+        completed = recorded_proof["native_completion"]
+        _require(
+            wrapper.get("status") == "completed"
+            and not wrapper.get("children")
+            and wrapper.get("threadId") == owner
+            and wrapper.get("path") == recorded_proof["measurement"]["native"]
+            and isinstance(result, dict)
+            and runtime._instant(completed) is not None,
+            "recorded fresh native owner differs",
+        )
+        return {"no_history_run_id": owner}, result, completed, wrapper["path"]
     owner = runtime.ADAPTERS["codex"].read_verifier(Path(metadata["record"]))
     _require(
         wrapper.get("status") == "completed"
@@ -1662,26 +1746,62 @@ def _validate_report(
             (working | untracked) <= {path},
             "unpublished product or provenance changed after measurement",
         )
-    subject = _source_subject(root, spec, live=publication_commit is None)
-    failure = _original_failure(root, spec, subject)
+    committed = publication_commit is not None
+    subject = _source_subject(root, spec, live=not committed)
+    original_rollout_present = _native_rollout_present(spec["original"]["native"])
+    failure = _original_failure(
+        root,
+        spec,
+        subject,
+        committed=committed,
+        recorded_capture=(
+            spec["failed_capture"]
+            if committed and not original_rollout_present
+            else None
+        ),
+    )
     _require(
         failure == spec["failed_capture"], "original native failure capture differs"
     )
-    authorization = _authorization(
-        spec["authorization"], until=proof["authorization_event"]["timestamp"]
+    authorization_rollout_present = _native_rollout_present(
+        spec["authorization"]["native"]
     )
-    _unused_permission(spec, failure, spec["authorized_capture"])
-    _unused_permission(spec, failure, authorization)
+    authorization = (
+        proof["claim"]["authority_capture"]
+        if committed and not authorization_rollout_present
+        else _authorization(
+            spec["authorization"], until=proof["authorization_event"]["timestamp"]
+        )
+    )
+    _unused_permission(
+        spec,
+        failure,
+        spec["authorized_capture"],
+        check_native_rollout=authorization_rollout_present,
+    )
+    _unused_permission(
+        spec,
+        failure,
+        authorization,
+        check_native_rollout=authorization_rollout_present,
+    )
     _same_operator_input(spec["authorized_capture"], authorization)
     _require(
         authorization == proof["claim"]["authority_capture"],
         "native authorized activity differs",
     )
-    final_authority = _authorization(
-        spec["authorization"], until=proof["native_completion"]
+    final_authority = (
+        _authorization(spec["authorization"], until=proof["native_completion"])
+        if authorization_rollout_present
+        else authorization
     )
     _same_operator_input(authorization, final_authority)
-    _unused_permission(spec, failure, final_authority)
+    _unused_permission(
+        spec,
+        failure,
+        final_authority,
+        check_native_rollout=authorization_rollout_present,
+    )
     request = proof["request"]
     _require(
         request["source_paths"] == subject["inventory"]
@@ -1718,8 +1838,18 @@ def _validate_report(
         and native_metadata.get("record") == proof["native_record"],
         "fresh retained context differs",
     )
-    _retained_admission(native_metadata, native_context, admission)
-    owner, result, completed, native = _completed(native_metadata)
+    fresh_wrapper = _json(_read(Path(native_metadata["record"])))
+    fresh_rollout_present = _native_rollout_present(fresh_wrapper["path"])
+    _retained_admission(
+        native_metadata,
+        native_context,
+        admission,
+        check_native_rollout=fresh_rollout_present,
+    )
+    owner, result, completed, native = _completed(
+        native_metadata,
+        recorded_proof=None if fresh_rollout_present else proof,
+    )
     identity = owner["no_history_run_id"]
     _require(
         identity not in {*subject["owners"], spec["orchestrator_owner"]}
@@ -1742,7 +1872,13 @@ def _validate_report(
         and claim["adjudication"].get("authority_sha256") == _digest(authorization),
         "exclusive recovery claim differs",
     )
-    event = _tool_event(native, identity, claim["call_id"], AUTHORIZE_TOOL)
+    event = (
+        _tool_event(native, identity, claim["call_id"], AUTHORIZE_TOOL)
+        if fresh_rollout_present
+        else _validate_tool_event(
+            proof["authorization_event"], identity, claim["call_id"], AUTHORIZE_TOOL
+        )
+    )
     consent_time = runtime._instant(authorization["message"]["timestamp"])
     authority_time = runtime._instant(event["timestamp"])
     completion_time = runtime._instant(completed)
@@ -1772,23 +1908,37 @@ def _validate_report(
         "fresh owner did not authorize recovery",
     )
     capture = proof["measurement"]
-    native_rows = _native_rows(native)
-    measurement_events = [
-        row
-        for row in native_rows
-        if row.get("type") == "event_msg"
-        and row.get("payload", {}).get("type") == "item_completed"
-        and row["payload"].get("item", {}).get("tool") == "plumbrule_workspace"
-        and row["payload"]["item"].get("arguments", {}).get("action")
-        == "run-measurement"
-    ]
+    if fresh_rollout_present:
+        native_rows = _native_rows(native)
+        measurement_events = [
+            row
+            for row in native_rows
+            if row.get("type") == "event_msg"
+            and row.get("payload", {}).get("type") == "item_completed"
+            and row["payload"].get("item", {}).get("tool") == "plumbrule_workspace"
+            and row["payload"]["item"].get("arguments", {}).get("action")
+            == "run-measurement"
+        ]
+        _require(
+            measurement_events == [capture["event"]]
+            and native_rows.index(event) < native_rows.index(capture["event"]),
+            "recovery measurement is repeated or precedes authorization",
+        )
+    else:
+        measurement_time = runtime._instant(capture["event"].get("timestamp"))
+        _require(
+            measurement_time is not None
+            and authority_time <= measurement_time <= completion_time,
+            "recovery measurement is repeated or precedes authorization",
+        )
     _require(
-        measurement_events == [capture["event"]]
-        and native_rows.index(event) < native_rows.index(capture["event"]),
-        "recovery measurement is repeated or precedes authorization",
-    )
-    _require(
-        _measurement_capture(native, identity, capture["call_id"], capture["text"])
+        _measurement_capture(
+            native,
+            identity,
+            capture["call_id"],
+            capture["text"],
+            captured_event=None if fresh_rollout_present else capture["event"],
+        )
         == capture,
         "fresh native measurement capture differs",
     )
@@ -1806,7 +1956,8 @@ def _validate_report(
         and capture["event"]["payload"]["item"]["arguments"]
         == failure["event"]["payload"]["item"]["arguments"]
         and measurement.get("expected_base") == spec["expected_base"]
-        and measurement.get("source") == str(root),
+        and measurement.get("source")
+        == str(Path(spec["root"]).resolve() if committed else root.resolve()),
         "fresh reading changed command or product HEAD",
     )
     duration = measurement.get("duration_seconds")
