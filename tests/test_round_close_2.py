@@ -3041,6 +3041,51 @@ class LegacySupersessionTests(unittest.TestCase):
         )
         self.assertEqual(output, result["report"])
 
+    def test_correct_supplement_ignores_an_unrelated_spa_worded_report(self) -> None:
+        guide = "docs/impl-guides/m-impl-guide-20261008-2225.md"
+        verification = (
+            "docs/impl-guides/m-impl-guide-20261008-2225-verify-report-20261017-1348.md"
+        )
+        report = (
+            "docs/impl-guides/m-impl-guide-20261008-2225-impl-report-20261017-1544.md"
+        )
+        supplement = (
+            "docs/impl-guides/m-impl-guide-20261008-2225-measurement-repair-"
+            "20261017-1435.md"
+        )
+        report_text = (
+            f"# Implementation\n\n**Source:** `{guide}`, `{verification}`\n"
+            "**Delivery round:** 4 of 10\n\n## Summary\n\n"
+            f"- **Source guide:** `{guide}`\n"
+            f"- **Previous verification-chain head:** `{verification}`\n"
+            f"- **Attempted card subset:** `{guide}#IMPL-1`\n"
+            f"- **Result commit:** `{'a' * 40}`\n\n"
+            f"Ordinary same-guide measurement repair is recorded through supplement `{supplement}`.\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide}#IMPL-1` | implemented | e |\n\n"
+            f"## Handoff\n- Source: `{guide}`\n- Scope: `{guide}#IMPL-1`\n"
+            "- State: implemented\n- Evidence: e\n- Next: none\n"
+        )
+        for path, text in (
+            (guide, "# Guide\n"),
+            (verification, "# Verification\n"),
+            (supplement, "# Measurement repair supplement\n"),
+            (report, report_text),
+        ):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        self.add_unrelated_spa_report()
+
+        output = report.replace("1544.md", "1600.md")
+        result = subject.correct_supplement(
+            root=self.root,
+            report=report,
+            supplement=supplement,
+            output=self.root / output,
+        )
+        self.assertEqual(output, result["report"])
+
 
 if __name__ == "__main__":
     unittest.main()
