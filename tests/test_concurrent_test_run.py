@@ -312,6 +312,90 @@ class IntegrationSelectionTests(unittest.TestCase):
             selected,
         )
 
+    def test_integration_selection_follows_two_hop_test_helper_imports(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tools").mkdir()
+            (root / "tools" / "x.py").write_text("value = 1\n")
+            (root / "tests" / "helper.py").write_text("from tools.x import value\n")
+            (root / "tests" / "test_a.py").write_text("from tests import helper\n")
+            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
+                selected = runner.integration_modules(root, ["tools/x.py"])
+        self.assertIn("tests.test_a", selected)
+
+    def test_integration_selection_terminates_helper_import_cycles(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tools").mkdir()
+            (root / "tools" / "x.py").write_text("value = 1\n")
+            (root / "tests" / "helper.py").write_text(
+                "from tests import helper_two\nfrom tools.x import value\n"
+            )
+            (root / "tests" / "helper_two.py").write_text("from tests import helper\n")
+            (root / "tests" / "test_a.py").write_text("from tests import helper\n")
+            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
+                selected = runner.integration_modules(root, ["tools/x.py"])
+        self.assertEqual(1, selected.count("tests.test_a"))
+
+    def test_run_integration_lane_passes_two_hop_reader_from_fixture_commit(
+        self,
+    ) -> None:
+        from tools import wave_driver
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tools").mkdir()
+            (root / "tools" / "x.py").write_text("value = 1\n")
+            (root / "tests" / "helper.py").write_text("from tools.x import value\n")
+            (root / "tests" / "test_a.py").write_text("from tests import helper\n")
+
+            def git(*arguments: str) -> str:
+                return subprocess.run(
+                    ["git", *arguments],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            git("init", "--quiet")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.com")
+            git("add", "tools/x.py", "tests/helper.py", "tests/test_a.py")
+            git("commit", "--quiet", "-m", "fixture base")
+            base = git("rev-parse", "HEAD")
+            (root / "tools" / "x.py").write_text("value = 2\n")
+            git("add", "tools/x.py")
+            git("commit", "--quiet", "-m", "fixture change")
+            head = git("rev-parse", "HEAD")
+            changed_paths = git(
+                "diff", "--no-renames", "--name-only", f"{base}..{head}"
+            ).splitlines()
+
+            child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+            with (
+                mock.patch.object(runner, "modules_for_depth", return_value=[]),
+                mock.patch.object(wave_driver.subprocess, "run", child),
+                mock.patch.object(
+                    wave_driver.host_gate_lock,
+                    "call",
+                    side_effect=lambda _name, run: run(),
+                ),
+            ):
+                step, _, _ = wave_driver.run_integration_lane(root, changed_paths)
+
+        self.assertEqual(0, step.exit_code)
+        argv = child.call_args.args[0]
+        selected = [
+            argv[index + 1]
+            for index, argument in enumerate(argv[:-1])
+            if argument == "--module"
+        ]
+        self.assertIn("tests.test_a", selected)
+
     def test_integration_selection_includes_importers_of_deleted_python_paths(
         self,
     ) -> None:
@@ -353,6 +437,15 @@ class IntegrationSelectionTests(unittest.TestCase):
             (skill / "references").symlink_to("../references", target_is_directory=True)
             (root / "docs").mkdir()
             (root / "tools" / "directory.py").mkdir(parents=True)
+            for refused in (str(root / "tools" / "absolute.py"), "../tools/parent.py"):
+                with self.subTest(refused=refused):
+                    self.assertRaisesRegex(
+                        ValueError,
+                        "changed path is not repository-relative",
+                        runner.integration_modules,
+                        root,
+                        [refused],
+                    )
             with TemporaryDirectory() as outside:
                 (root / "outside").symlink_to(outside, target_is_directory=True)
                 (root / "tools" / "escape.py").symlink_to(Path(outside) / "x.py")

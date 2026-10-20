@@ -451,33 +451,43 @@ def integration_modules(root: Path, changed_paths: Sequence[str]) -> list[str]:
             raise ValueError(f"changed path does not resolve to one file: {raw_path}")
         changed_modules.add(".".join(path.with_suffix("").parts))
 
-    def imports_changed(path: Path) -> bool:
+    def imported_modules(path: Path) -> set[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        imported: set[str] = set()
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(
-                alias.name in changed_modules for alias in node.names
-            ):
-                return True
-            if (
-                isinstance(node, ast.ImportFrom)
-                and node.module is not None
-                and (
-                    node.module in changed_modules
-                    or any(
-                        f"{node.module}.{alias.name}" in changed_modules
-                        for alias in node.names
-                    )
-                )
-            ):
-                return True
-        return False
+            if isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported.add(node.module)
+                imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+        return imported
 
     wave = modules_for_depth("wave", root)
-    readers = {
-        f"tests.{path.stem}"
-        for path in sorted((root / "tests").glob("test_*.py"))
-        if imports_changed(path)
-    }
+    readers: set[str] = set()
+    if changed_modules:
+        importers: dict[str, set[str]] = {}
+        test_modules: set[str] = set()
+        excluded_directories = {".git", ".venv", ".tox", "venv", "__pycache__"}
+        for path in sorted(root.rglob("*.py")):
+            relative = path.relative_to(root)
+            if excluded_directories.intersection(relative.parts[:-1]):
+                continue
+            module = ".".join(relative.with_suffix("").parts)
+            if relative.parent == Path("tests") and path.name.startswith("test_"):
+                test_modules.add(module)
+            for imported in imported_modules(path):
+                importers.setdefault(imported, set()).add(module)
+
+        pending = list(changed_modules)
+        discovered: set[str] = set()
+        while pending:
+            changed_module = pending.pop()
+            for importer in importers.get(changed_module, ()):
+                if importer not in discovered:
+                    discovered.add(importer)
+                    pending.append(importer)
+        readers = discovered & test_modules
+
     forced = {
         "tests.test_lightweight_contract",
         "tests.test_finding_guard",
