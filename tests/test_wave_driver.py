@@ -4464,6 +4464,13 @@ class CloseRoundTests(StubToolkitFixture):
         "test_close_round_final_refuses_empty_reading_output": ("IMPL-1",),
         "test_close_round_final_records_nonzero_reading_output": ("IMPL-1",),
         "test_close_round_final_records_reading_timeout": ("IMPL-1",),
+        "test_close_round_readings_accept_three_leads": ("IMPL-1",),
+        "test_close_round_final_records_empty_reading_and_continues": (
+            "IMPL-1",
+            "IMPL-2",
+        ),
+        "test_close_round_final_skip_readings_records_reason": ("IMPL-1",),
+        "test_final_close_reuses_the_nonfinal_lane_at_the_same_head": ("IMPL-1",),
         "test_close_round_integration_lane_stops_before_the_full_gate": ("IMPL-1",),
         "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
             "IMPL-1",
@@ -4499,6 +4506,8 @@ class CloseRoundTests(StubToolkitFixture):
                 "\n\nValue at emission: nothing",
                 "\n`docs/audits/fixture.md#OP-01` — Read how: inspect the result manually\n\nValue at emission: nothing",
             )
+        if self._testMethodName == "test_close_round_readings_accept_three_leads":
+            reading = ""
         if (
             self._testMethodName
             == "test_close_round_final_runs_shell_readings_from_the_final_clone"
@@ -4545,6 +4554,17 @@ class CloseRoundTests(StubToolkitFixture):
                 and number == "1"
                 else reading
             )
+            if self._testMethodName == "test_close_round_readings_accept_three_leads":
+                lead, command = {
+                    "1": ("From the repository root:", "repo"),
+                    "2": ("From the toolkit root:", "toolkit"),
+                    "3": ("Read how:", "how"),
+                }[number]
+                card_reading = (
+                    "\n#### Reading at guide time\n\n"
+                    f"`docs/fixture.md#OP-0{number}` — {lead} `echo {command}`\n\n"
+                    "Value at emission: one lead\n"
+                )
             text = text.replace(files, files + card_reading.format(n=number), 1)
         guide.write_text(text, encoding="utf-8")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
@@ -5073,6 +5093,7 @@ class CloseRoundTests(StubToolkitFixture):
                     "card": f"{GUIDE_PATH}#IMPL-{n}",
                     "command": f"echo reading-{n}",
                     "result": f"reading-{n}",
+                    "exit": 0,
                 }
                 for n in (1, 2)
             ],
@@ -5389,15 +5410,23 @@ class CloseRoundTests(StubToolkitFixture):
             self.run_integration_lane.call_args.args[0].as_posix(),
         )
 
-    def test_close_round_final_refuses_empty_reading_output(self) -> None:
+    def test_close_round_final_records_empty_reading_and_continues(self) -> None:
         with patch.object(
             subject,
             "run_guide_reading",
-            return_value=subprocess.CompletedProcess([], 0, "", ""),
+            side_effect=(
+                subprocess.CompletedProcess([], 1, "", "failed"),
+                subprocess.CompletedProcess([], 0, "SECOND_READING", ""),
+            ),
         ):
-            code, result, _ = self.close_round("--final")
-        self.assertEqual((1, "readings"), (code, result["failed_step"]))
-        self.assertIn("reading printed nothing (exit 0)", result["steps"][-1]["detail"])
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual([1, 0], [row["exit"] for row in readings])
+        self.assertEqual("", readings[0]["result"])
+        self.assertEqual("SECOND_READING", readings[1]["result"])
 
     def test_close_round_final_records_nonzero_reading_output(self) -> None:
         with patch.object(
@@ -5411,9 +5440,26 @@ class CloseRoundTests(StubToolkitFixture):
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
         self.assertEqual("READING_OUTPUT", readings[0]["result"])
+        self.assertEqual(7, readings[0]["exit"])
         reading_log = Path(result["steps"][-1]["log"] + ".out").read_text()
         self.assertEqual(
             1, len([line for line in reading_log.splitlines() if "exit 7" in line])
+        )
+
+    def test_close_round_final_skip_readings_records_reason(self) -> None:
+        code, result, err = self.close_round(
+            "--final", "--skip", "readings=operator recorded this omission"
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        reading = next(row for row in result["steps"] if row["step"] == "readings")
+        self.assertEqual("skipped", reading["status"])
+        self.assertEqual("operator recorded this omission", reading["skip_reason"])
+
+    def test_close_round_readings_accept_three_leads(self) -> None:
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        self.assertEqual(
+            ["echo repo", "echo toolkit", "echo how"],
+            [command for _card, command in subject.guide_readings(guide_text)],
         )
 
     def test_close_round_final_records_reading_timeout(self) -> None:

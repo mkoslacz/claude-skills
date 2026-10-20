@@ -3653,7 +3653,7 @@ READING_BLOCK = re.compile(
     r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
 )
 READING_LEAD = re.compile(
-    r"^\s*`[^`]+`\s+—\s+(?:From the repository root:|Read how:)\s*(.*)$"
+    r"^\s*`[^`]+`\s+—\s+(?:From the repository root:|From the toolkit root:|Read how:)\s*(.*)$"
 )
 READING_TIMEOUT_SECONDS = 1800
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
@@ -4546,7 +4546,7 @@ def close_round(
 
     try:
         skips = parse_skip_declarations(
-            inputs.skip_declarations, allowed_steps=("retain", *CLOSE_STEPS)
+            inputs.skip_declarations, allowed_steps=("retain", *CLOSE_STEPS, "readings")
         )
     except ValueError as error:
         raise WaveDriverError(str(error)) from error
@@ -4642,7 +4642,7 @@ def close_round(
             close_skips = tuple(
                 declaration
                 for declaration in inputs.skip_declarations
-                if declaration.partition("=")[0].strip() != "retain"
+                if declaration.partition("=")[0].strip() not in {"retain", "readings"}
             )
             if not inputs.final:
                 close_skips += tuple(
@@ -4824,8 +4824,18 @@ def close_round(
                         encoding="utf-8",
                     )
         elif name == "readings":
+            if name in skips:
+                log.keep(
+                    StepResult(
+                        name,
+                        "skipped",
+                        detail=f"readings was explicitly omitted; operator reason: {skips[name]}",
+                        skip_reason=skips[name],
+                    )
+                )
+                return
             chosen = {tier.normalise_card(card) for card in cards}
-            rows: list[dict[str, str]] = []
+            rows: list[dict[str, Any]] = []
             transcript: list[str] = []
             guide_text = (clone / guide).read_text(encoding="utf-8")
             readings = guide_readings(guide_text)
@@ -4849,20 +4859,18 @@ def close_round(
                             "card": f"{guide}#{card}",
                             "command": command,
                             "result": command.removeprefix("manual — ").strip(),
+                            "exit": None,
                         }
                     )
                     transcript.append(f"{card}: {command}")
                     continue
                 done = run_guide_reading(command, cwd=clone)
-                if not done.stdout.strip():
-                    raise WaveDriverError(
-                        f"{card}: the reading printed nothing (exit {done.returncode}): {command}"
-                    )
                 rows.append(
                     {
                         "card": f"{guide}#{card}",
                         "command": command,
                         "result": done.stdout.strip(),
+                        "exit": done.returncode,
                     }
                 )
                 transcript.append(f"{card}: exit {done.returncode}: {command}")
