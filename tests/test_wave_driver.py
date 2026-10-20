@@ -5684,6 +5684,8 @@ class CloseRoundTests(StubToolkitFixture):
             "--admitted-head",
             "--capture",
             "--integration-only",
+            "--cards",
+            "IMPL-1",
             "--closed-by",
             "IMPL-2=IMPL-1",
             "--integration-path",
@@ -5750,6 +5752,8 @@ class CloseRoundTests(StubToolkitFixture):
             "--admitted-head",
             "--capture",
             "--integration-only",
+            "--cards",
+            "IMPL-1",
             "--verification",
             verification,
             "--measurement-repairs",
@@ -6306,6 +6310,51 @@ class LaunchVerifyTests(StubToolkitFixture):
                     ["--cards", "IMPL-1", *closed_by, *pair],
                     argv[argv.index("--cards") :],
                 )
+
+    def test_an_integration_only_launch_hands_collect_its_repair_cards(self) -> None:
+        """G-12: collections without a capture still name the repair subset to collect."""
+
+        code, out, err = drive(
+            "launch-verify",
+            "--root",
+            str(self.root),
+            "--toolkit",
+            str(self.toolkit),
+            "--guide",
+            GUIDE_PATH,
+            "--report",
+            self.REPORT,
+            "--head",
+            self.head,
+            "--wave",
+            "2",
+            "--integration-base",
+            self.base,
+            "--collection",
+            str(self.earlier),
+            "--required-readings",
+            str(self.readings),
+            "--model",
+            "opus",
+            "--effort",
+            "max",
+            "--run-nonce",
+            "nonce-1",
+            "--target",
+            str(self.target),
+            "--out",
+            str(self.out),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+            "--cards",
+            "IMPL-1",
+        )
+        self.assertEqual(0, code, (out, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual(
+            ["--integration-only", "--cards", "IMPL-1"],
+            collect[collect.index("--integration-only") : collect.index("--cards") + 2],
+        )
 
     def test_launch_verify_passes_each_collection_with_its_own_flag(self) -> None:
         second = self.directory / "second-collect.json"

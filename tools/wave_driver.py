@@ -5765,9 +5765,11 @@ def launch_verify(
     ]
     if integration_only:
         collect_argv.append("--integration-only")
-    collect_flags_cards = () if integration_only else inputs.cards
+    # A repair's integration-only collect still names its admitted cards: the
+    # verification's dispatch context requires them, and the card subset may span
+    # every wave the collections already hold.
     collect_argv += collect_flags(
-        collect_flags_cards,
+        inputs.cards,
         inputs.closed_by,
         inputs.integration_paths,
         inputs.integration_repairs,
