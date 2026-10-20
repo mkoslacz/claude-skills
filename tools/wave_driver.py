@@ -6307,16 +6307,20 @@ def launch_outcome(
         raise refuse("--effort must be explicit")
 
     guard = report_preflight._guard()
-    sources = [inputs.source, inputs.verification, inputs.guide]
-    identities = [guard._canonical_artifact_path(path) for path in sources]
+    input_sources = [inputs.source, inputs.verification, inputs.guide]
+    identities = [guard._canonical_artifact_path(path) for path in input_sources]
     if len(set(identities)) != 3:
         raise refuse("source, verification and guide must be unique canonical paths")
-    if sources != identities:
-        raise refuse("source tuple paths must be canonical")
+    from tools.outcome_measurement_recovery import _physical
+
+    physical_source, physical_verification, physical_guide = (
+        _physical(root, inputs.head, path) for path in identities
+    )
+    sources = identities
     try:
-        _git(root, "show", f"{inputs.head}:{inputs.source}")
-        verification_text = _git(root, "show", f"{inputs.head}:{inputs.verification}")
-        guide_text = _git(root, "show", f"{inputs.head}:{inputs.guide}")
+        _git(root, "show", f"{inputs.head}:{physical_source}")
+        verification_text = _git(root, "show", f"{inputs.head}:{physical_verification}")
+        guide_text = _git(root, "show", f"{inputs.head}:{physical_guide}")
     except WaveDriverError as error:
         raise refuse(f"source tuple is not committed at --head: {error}") from error
     source_errors = report_preflight.source_errors(verification_text, "verification")
@@ -6333,7 +6337,7 @@ def launch_outcome(
         or guard._canonical_artifact_path(bound_guides[0]) != identities[2]
     ):
         raise refuse("verification must bind exactly the supplied guide")
-    artifact, _ = guard._artifact_from_text(inputs.verification, verification_text)
+    artifact, _ = guard._artifact_from_text(physical_verification, verification_text)
     verified_refs = sorted(
         ref for ref, state in artifact.verifications.items() if state == "verified"
     )
@@ -6492,7 +6496,7 @@ def launch_outcome(
             "--root",
             str(root),
             "--guide",
-            inputs.guide,
+            physical_guide,
             "--wave",
             str(card_wave),
             "--admitted-head",
@@ -6501,7 +6505,7 @@ def launch_outcome(
             "--cards",
             ",".join(verified_by_wave[card_wave]),
             "--verification",
-            inputs.verification,
+            physical_verification,
         ]
     collected = [str(path) for path in (*inputs.collections, *collect_paths.values())]
     collected_flags = [part for path in collected for part in ("--collected", path)]
@@ -6594,7 +6598,7 @@ def launch_outcome(
                     "--root",
                     str(root),
                     "--guide",
-                    inputs.guide,
+                    physical_guide,
                     "--cards",
                     cards,
                     *collected_flags,
@@ -6742,7 +6746,7 @@ def launch_outcome(
                         "--root",
                         ".",
                         "--guide",
-                        inputs.guide,
+                        physical_guide,
                         "--cards",
                         cards,
                         *collected_flags,
@@ -6786,7 +6790,7 @@ def launch_outcome(
                 toolkit=toolkit,
                 expected_base=inputs.head,
                 source_paths=sources,
-                instruction=f"/outcome-review {inputs.source} {inputs.verification}",
+                instruction=f"/outcome-review {identities[0]} {identities[1]}",
                 inventory_context={
                     "execution_runtime": inventory_runtime,
                     "start_profile": "promoted",

@@ -7213,6 +7213,9 @@ class LaunchOutcomeTests(StubToolkitFixture):
         effort: str = "max",
         include_default_capture: bool = True,
         timeout: float | None = 7200,
+        source: str | None = None,
+        verification: str | None = None,
+        guide: str = GUIDE_PATH,
     ) -> tuple[int, dict[str, Any], str]:
         capture_args = (
             ("--capture", str(self.default_capture))
@@ -7234,11 +7237,11 @@ class LaunchOutcomeTests(StubToolkitFixture):
             "--toolkit",
             str(self.toolkit),
             "--source",
-            self.SOURCE,
+            source or self.SOURCE,
             "--verification",
-            self.VERIFICATION,
+            verification or self.VERIFICATION,
             "--guide",
-            GUIDE_PATH,
+            guide,
             "--head",
             self.head,
             "--model",
@@ -7257,6 +7260,52 @@ class LaunchOutcomeTests(StubToolkitFixture):
             *runtime_args,
         )
         return code, json.loads(out) if out else {}, err
+
+    def test_launch_outcome_reads_canonical_and_physical_paths_under_docs_plumbrule(
+        self,
+    ) -> None:
+        physical_verification = self.VERIFICATION.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        physical_guide = GUIDE_PATH.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        (self.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        for index, (guide, verification) in enumerate(
+            (
+                (GUIDE_PATH, self.VERIFICATION),
+                (physical_guide, physical_verification),
+            )
+        ):
+            self.out = self.directory / f"launch-outcome-{index}"
+            self.log.unlink(missing_ok=True)
+            code, result, err = self.launch_outcome(
+                guide=guide, verification=verification
+            )
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            collect = next(
+                call["argv"]
+                for call in self.calls()
+                if call["tool"] == "round_evidence.py"
+                and call["argv"][:1] == ["collect"]
+            )
+            self.assertEqual(physical_guide, collect[collect.index("--guide") + 1])
+            context = json.loads((self.out / "launch-context.json").read_text())[
+                "protected_dispatch"
+            ]
+            self.assertEqual(
+                f"/outcome-review {self.SOURCE} {self.VERIFICATION}",
+                context["instruction"],
+            )
+            self.assertEqual(
+                [self.SOURCE, self.VERIFICATION, GUIDE_PATH],
+                context["source_paths"],
+            )
 
     def capture_wave_writer(
         self, *, agent: str, position: int, base: str, owned_path: str
