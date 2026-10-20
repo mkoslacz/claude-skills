@@ -198,28 +198,27 @@ def _launcher_end(header: Mapping[str, list[str]], source: str) -> str | None:
 
 
 def _reattached_return(run: object) -> tuple[str, str] | None:
-    """Where a reattached launcher's deciding return is kept in *run*, and that return.
+    """Read the launched wrapper's deciding return, or the saved launcher return.
 
-    `retain` keeps only the launcher's first attempt. The integrator saves the
-    return its pipeline went on with as `<prefix>.launcher-return.txt`; else a
-    launcher relays the wrapper's receipt as `wait` prints it
-    (`workflow_codex._published`). Without `.out` and `.done`, `wait` prints no
-    `CODEX-EXIT` but `NOT-COMPLETED`: ``None``, the pipeline ended at its launcher.
+    The launcher transcript can end without a parsable receipt after its wrapper
+    died. In that case `.out` and `.done` preserve the executor result for
+    `workflow_codex._published`; a saved launcher return is only available when
+    the wrapper has no published files.
     """
     from tools.workflow_codex import _published, completion_prefix
 
-    saved = stage_return(run, LAUNCHER_ROLE)
-    if saved.is_file():
+    prefix = completion_prefix(Path(str(run)))
+    out = Path(prefix + ".out")
+    if not out.exists() and not Path(prefix + ".done").exists():
+        saved = stage_return(run, LAUNCHER_ROLE)
+        if not saved.is_file():
+            return None
         try:
             return saved.name, saved.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as error:
             raise ValueError(
                 f"the saved launcher return {saved.name} is unreadable"
             ) from error
-    prefix = completion_prefix(Path(str(run)))
-    out = Path(prefix + ".out")
-    if not out.exists() and not Path(prefix + ".done").exists():
-        return None
     try:
         return out.name, _published(prefix)
     except (OSError, ValueError) as error:
@@ -640,7 +639,8 @@ def codex_retry(
         raise RoutingRefusal(
             "ROUTING_RETRY_INVALID: prior launch is not this card's starting rung"
         )
-    _validate_retry_cards(previous, cards)
+    if previous.cards:
+        _validate_retry_cards(previous, cards)
     ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
     for rung in ladder[ladder.index((tier, profile)) + 1 :]:
         following = pair(*rung)

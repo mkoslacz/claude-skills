@@ -787,6 +787,37 @@ class DelegatedRoutingTests(unittest.TestCase):
             )
         read_record.assert_called_once_with(record, "codex")
 
+    def test_codex_retry_admits_a_predecessor_without_a_sidecar_card_list(self) -> None:
+        record = self.root / "died-wrapper.jsonl"
+        previous = tier.LaunchRecord(
+            path=record,
+            runtime="codex",
+            cards=(),
+            description=None,
+            model="gpt-6-luna",
+            effort="max",
+            issued_at=None,
+        )
+        catalogue = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {
+                "gpt-6-luna": ["max"],
+                "gpt-6.1-sol": ["ultra"],
+                "gpt-6-astra": ["ultra"],
+            },
+        }
+        with patch.object(tier, "read_record", return_value=previous):
+            self.assertEqual(
+                ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+                codex_retry(
+                    tier="standard",
+                    profile="default",
+                    cards=["IMPL-1"],
+                    retry={"record": str(record), "reason": "wrapper died"},
+                    catalogue=catalogue,
+                ),
+            )
+
     def test_native_codex_retry_refuses_an_unavailable_next_rung(self) -> None:
         record = self.root / "failed-native.jsonl"
         previous = tier.LaunchRecord(

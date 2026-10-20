@@ -1610,6 +1610,156 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertFalse((self.run_dir("run-decoy") / "calls.json").exists())
 
 
+class RoutingRetryPreparationTests(GitFixture):
+    """A retry's admitted cards come from its producing launch input."""
+
+    def run_dir(self, run_id: str = "run-1") -> Path:
+        return self.records_root / run_id
+
+    def test_prepare_retry_uses_launch_input_scope_without_a_sidecar(self) -> None:
+        from tools import codex_native
+
+        native_dir = self.directory / "native"
+        native_dir.mkdir()
+        children = native_dir / "children"
+        children.mkdir()
+        parent = native_dir / "parent.jsonl"
+        parent.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-20T10:00:00Z",
+                    "payload": {"id": "parent", "cwd": str(self.root)},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        capabilities = native_dir / "capabilities.json"
+        capabilities.write_text(
+            json.dumps(
+                {
+                    "schema": codex_native.SCHEMA,
+                    "tool": codex_native.TOOL,
+                    "selectors": ["model", "reasoning_effort"],
+                    "fork_turns": "none",
+                    "evidence": "parent-call-and-child-rollout",
+                    "parent_record": str(parent),
+                    "child_records": str(children),
+                    "models": {
+                        "gpt-6-luna": ["max"],
+                        "gpt-6.1-sol": ["ultra"],
+                        "gpt-6-astra": ["ultra"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def prepare_native(
+            run_id: str, *extra: str, budget: Path | None = None
+        ) -> tuple[int, str, str]:
+            return drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                run_id,
+                "--native-capabilities",
+                str(capabilities),
+                *(("--execution-budget", str(budget)) if budget is not None else ()),
+                "--json",
+                *extra,
+            )
+
+        code, out, err = prepare_native("prior", "--cards", "IMPL-1")
+        self.assertEqual(0, code, err)
+        prior = json.loads(out)
+        prior_input = Path(prior["launch_input"])
+        launch = json.loads(prior_input.read_text(encoding="utf-8"))
+        predecessor = Path(launch["agents"][0]["record"])
+        predecessor.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-20T10:01:00Z",
+                        "payload": {"id": "died-wrapper", "cwd": str(self.root)},
+                    },
+                    {
+                        "type": "turn_context",
+                        "timestamp": "2026-10-20T10:01:01Z",
+                        "payload": {"model": "gpt-6-luna", "effort": "max"},
+                    },
+                    {
+                        "type": "event_msg",
+                        "timestamp": "2026-10-20T10:02:00Z",
+                        "payload": {"type": "task_complete"},
+                    },
+                )
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.assertFalse(predecessor.with_suffix(".meta.json").exists())
+        retries = self.directory / "retries.json"
+        retries.write_text(
+            json.dumps(
+                {
+                    "Agent 1": {
+                        "record": str(predecessor),
+                        "reason": "wrapper died before a report",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        retry_budget = self.directory / "retry-budget.json"
+        retry_budget.write_text(
+            json.dumps(
+                {
+                    **self.budget,
+                    "kind": "repair",
+                    "cycle": 1,
+                    "dispatch": "fixture-retry",
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, out, err = prepare_native(
+            "retry",
+            "--cards",
+            "IMPL-1",
+            "--routing-retries",
+            str(retries),
+            budget=retry_budget,
+        )
+        self.assertEqual(0, code, err)
+        retry = json.loads(out)
+        self.assertEqual("gpt-6.1-sol", retry["agents"][0]["model"])
+        self.assertEqual("ultra", retry["agents"][0]["effort"])
+
+        launch["agents"][0]["cards"] = ["IMPL-2"]
+        prior_input.write_text(json.dumps(launch), encoding="utf-8")
+        code, _out, err = prepare_native(
+            "retry-outside",
+            "--cards",
+            "IMPL-1",
+            "--routing-retries",
+            str(retries),
+            budget=retry_budget,
+        )
+        self.assertEqual(2, code)
+        self.assertIn("cards outside the predecessor scope: IMPL-1", err)
+
+
 class NativeWriterWorktreeProvisioningTests(GitFixture):
     """IMPL-10: prepare owns each Workflow writer's exact-base workspace."""
 
@@ -1937,6 +2087,22 @@ class NativeRecordRetentionTests(GitFixture):
         self.workflow = self.directory / "workflow"
         self.workflow.mkdir()
         self.calls = json.loads(Path(self.launch["calls"]).read_text(encoding="utf-8"))
+        if (
+            self._testMethodName
+            == "test_retain_records_a_fix_stage_a_passing_integrator_never_started"
+        ):
+            prefix = self.run_dir / "codex-A"
+            receipt = (
+                "CODEX-EXIT=1\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
+                "CODEX-SANDBOX=workspace-write\nCODEX-USAGE=unavailable\n"
+                'CODEX-DELIVERY=["a.py"]\nWRAPPER-EXIT=1\n'
+                "CODEX-FINAL-BEGIN\nexecutor stopped\nCODEX-FINAL-END\n"
+            )
+            Path(str(prefix) + ".out").write_text(receipt, encoding="utf-8")
+            Path(str(prefix) + ".done").write_text(
+                hashlib.sha256(receipt.encode()).hexdigest() + "\n",
+                encoding="utf-8",
+            )
 
     def transcript(
         self,
@@ -1946,6 +2112,7 @@ class NativeRecordRetentionTests(GitFixture):
         *,
         workflow_dir: Path | None = None,
         wrapper_result: str = "wrapper started",
+        launcher_return: str | None = None,
     ) -> tuple[Path, bytes, bytes]:
         """One agent's Workflow transcript, its *task* framed as the harness does.
 
@@ -1954,6 +2121,7 @@ class NativeRecordRetentionTests(GitFixture):
 
         path = (workflow_dir or self.workflow) / f"agent-{identity}.jsonl"
         rows = [{"type": "user", "message": {"content": harness_task(task)}}]
+        rows[0]["sessionId"] = f"workflow-session-{identity}"
         launch_command = None
         for call in self.calls:
             for stage in call.get("workflow_stages", []):
@@ -2022,7 +2190,18 @@ class NativeRecordRetentionTests(GitFixture):
                 {
                     "type": "assistant",
                     "message": {
-                        "content": [{"type": "text", "text": "completed"}],
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": (
+                                    launcher_return
+                                    if launcher_return is not None
+                                    else launcher_receipt(["delivered.txt"])
+                                    if launch_command is not None
+                                    else "completed"
+                                ),
+                            }
+                        ],
                         "stop_reason": "end_turn",
                     },
                 },
@@ -2037,6 +2216,83 @@ class NativeRecordRetentionTests(GitFixture):
 
     def result_event(self, identity: str) -> str:
         return json.dumps({"type": "result", "agentId": identity})
+
+    def test_retain_reads_a_died_wrapper_receipt_when_the_launcher_return_is_prose(
+        self,
+    ) -> None:
+        from tools import claude_models, workflow_codex
+
+        call = self.calls[0]
+        agent = subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0]
+        prefix = self.run_dir / "codex-A"
+        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
+        spec = {
+            "prefix": str(prefix),
+            "stdin": str(prefix) + ".brief.txt",
+            "brief_source": str(prefix) + ".generated.txt",
+            "interpreter": sys.executable,
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "worktree": str(self.run_dir / "worktrees" / "A"),
+            "base": self.base,
+            "guide": str(self.root / GUIDE_PATH),
+        }
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        stages = workflow_codex.stages(
+            agent=agent,
+            spec=spec,
+            spec_path=spec_path,
+            model_evidence=claude_models.capture(self.claude_catalogue),
+            toolkit=ROOT,
+        )
+        call["workflow_executor"] = str(spec_path)
+        call["workflow_stages"] = stages
+        self.calls = [call]
+        Path(self.launch["calls"]).write_text(json.dumps(self.calls))
+
+        source, _raw, _meta = self.transcript(
+            "launcher",
+            stages[0]["prompt"],
+            wrapper_result="wrapper started",
+            launcher_return="wrapper returned without a receipt",
+        )
+        (self.workflow / "journal.jsonl").write_text(
+            self.result_event("launcher") + "\n", encoding="utf-8"
+        )
+        receipt = (
+            "CODEX-EXIT=1\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
+            'CODEX-USAGE={"type":"turn.completed","usage":{}}\n'
+            "CODEX-DELIVERY=[]\nWRAPPER-EXIT=1\n"
+            "CODEX-FINAL-BEGIN\nexecutor stopped\nCODEX-FINAL-END\n"
+        )
+        Path(str(prefix) + ".out").write_text(receipt, encoding="utf-8")
+        Path(str(prefix) + ".done").write_text(
+            hashlib.sha256(receipt.encode()).hexdigest() + "\n", encoding="utf-8"
+        )
+
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+
+        from tools.delegated_routing import stage_record
+
+        launcher_record = stage_record(Path(call["record"]), "launcher")
+        self.assertEqual(source.read_bytes(), launcher_record.read_bytes())
+        self.assertEqual(
+            [
+                {
+                    "owner": f"Agent 1/{stage['role']}",
+                    "reason": "DELEGATED_EXECUTOR_FAILED",
+                }
+                for stage in stages[1:]
+            ],
+            result["not_run"],
+        )
+
+        Path(str(prefix) + ".out").unlink()
+        Path(str(prefix) + ".done").unlink()
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "has no parsable receipt or wrapper return"
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
 
     def test_retain_copies_each_workflow_transcript_to_its_declared_record_by_brief_digest(
         self,
@@ -2641,6 +2897,7 @@ class NativeRecordRetentionTests(GitFixture):
             launcher_prompt,
             workflow_dir=resumed,
             wrapper_result="wrapper already started or complete",
+            launcher_return=launcher_receipt(["delivered.txt"]),
         )
         (resumed / "journal.jsonl").write_text(
             self.result_event("launcher-resume") + "\n"
@@ -3118,7 +3375,6 @@ class LauncherEndRetentionTests(unittest.TestCase):
         for returned, started, found in (
             (delivered, (), 0),
             (delivered, ("integrator-1", "integrator-2"), 2),
-            (launcher_receipt([]).replace("CODEX-EXIT=0\n", ""), (), 0),
         ):
             with self.subTest(returned=returned, started=started):
                 run = self.run_with(returned, started=started)
@@ -3133,6 +3389,18 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     self.retain(run),
                 )
                 self.assertEqual([], self.written(run))
+
+        run = self.run_with(launcher_receipt([]).replace("CODEX-EXIT=0\n", ""))
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: WAVE_DRIVER_RETAIN: Agent 1 launcher has no parsable "
+                "receipt or wrapper return\n",
+            ),
+            self.retain(run),
+        )
+        self.assertEqual([], self.written(run))
 
     def test_a_reattached_launcher_is_decided_by_its_last_attempt(self) -> None:
         from tools.delegated_routing import stage_due
@@ -3189,9 +3457,14 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     (
                         2,
                         "",
-                        f"wave driver: WAVE_DRIVER_RETAIN: Agent 1/{owner} needs "
-                        "exactly one completed transcript for brief "
-                        f"{hashlib.sha256(owner.encode()).hexdigest()}; found {found}\n",
+                        (
+                            f"wave driver: WAVE_DRIVER_RETAIN: Agent 1/{owner} needs "
+                            "exactly one completed transcript for brief "
+                            f"{hashlib.sha256(owner.encode()).hexdigest()}; found {found}\n"
+                            if copied == "launcher-1"
+                            else "wave driver: WAVE_DRIVER_RETAIN: Agent 1 launcher has "
+                            "no parsable receipt or wrapper return\n"
+                        ),
                     ),
                     self.retain(run),
                 )

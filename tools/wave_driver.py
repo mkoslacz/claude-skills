@@ -31,7 +31,6 @@ the guide and the run's own launch input.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
 import math
@@ -1399,6 +1398,63 @@ def prepare(
             f"{', '.join(sorted(invalid_retry_agents))}, no delegated or native Codex "
             "agent of this wave"
         )
+    for retry_agent, retry in retries.items():
+        retry_record = retry.get("record")
+        if not isinstance(retry_record, str) or not retry_record:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETRY: {retry_agent} needs a predecessor record"
+            )
+        record_path = Path(retry_record).resolve()
+        prior_agent = None
+        for directory in record_path.parents:
+            launch_input = directory / LAUNCH_INPUT_NAME
+            if not launch_input.is_file():
+                continue
+            try:
+                prior = json.loads(launch_input.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETRY: {launch_input}: {error}"
+                ) from error
+            if (
+                not isinstance(prior, Mapping)
+                or prior.get("schema") != "wave-launch-input-v1"
+            ):
+                continue
+            prior_agent = next(
+                (
+                    item
+                    for item in prior.get("agents", ())
+                    if isinstance(item, Mapping)
+                    and item.get("name") == retry_agent
+                    and Path(str(item.get("record", ""))).resolve() == record_path
+                ),
+                None,
+            )
+            if prior_agent is not None:
+                break
+        if prior_agent is None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETRY: {retry_agent} predecessor record is not bound "
+                "by its run's launch-input.json"
+            )
+        prior_cards = prior_agent.get("cards")
+        if not isinstance(prior_cards, list) or not all(
+            isinstance(card, str) and card for card in prior_cards
+        ):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETRY: {retry_agent} predecessor launch input has no "
+                "valid card scope"
+            )
+        current_agent = next(
+            agent for agent in agents if agent.plan.name == retry_agent
+        )
+        unknown_cards = sorted(set(current_agent.plan.cards) - set(prior_cards))
+        if unknown_cards:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_RETRY: {retry_agent} retry names cards outside the "
+                f"predecessor scope: {', '.join(unknown_cards)}"
+            )
     decided = (
         read_decisions(decisions, text, wave, cards) if decisions is not None else None
     )
@@ -2103,6 +2159,7 @@ def retain_workflow_records(
     from tools.delegated_routing import (
         _launcher_end,
         _launcher_header,
+        _reattached_return,
         _remeasurement_failed,
         stage_due,
         stage_record,
@@ -2509,11 +2566,24 @@ def retain_workflow_records(
         else:
             source = None
             rows = []
-        if rows:
-            header = _launcher_header(_workflow_final_text(rows))
-            # An incomplete return ends nothing: each later stage needs its match.
-            with contextlib.suppress(ValueError):
-                ended = _launcher_end(header, source.name if source is not None else "")
+        returned = _workflow_final_text(rows) if rows else ""
+        try:
+            ended = _launcher_end(
+                _launcher_header(returned), source.name if source else ""
+            )
+        except ValueError:
+            reattached = _reattached_return(executor)
+            if reattached is None:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETAIN: {agent} launcher has no parsable receipt or wrapper return"
+                ) from None
+            return_source, returned = reattached
+            try:
+                ended = _launcher_end(_launcher_header(returned), return_source)
+            except ValueError as error:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {error}"
+                ) from error
         for role, target, prompt in stages:
             if role == "launcher":
                 continue
