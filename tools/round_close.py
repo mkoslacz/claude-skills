@@ -6881,10 +6881,13 @@ def _attempt_successors(
     report it replaces; one report has at most one replacement.
     """
     by_identity = {canonical_ref(path): path for path in paths}
+    committed_reports = (
+        _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS) if root is not None else {}
+    )
     successors: dict[str, str] = {}
     for path in paths:
         declared = (
-            _committed_supersession(root, path, texts[path], texts)
+            _committed_supersession(root, path, texts[path], committed_reports)
             if root is not None
             else superseded_report(texts[path], strict=True)
         )

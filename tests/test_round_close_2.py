@@ -2994,6 +2994,35 @@ class LegacySupersessionTests(unittest.TestCase):
         for key in ("spent_rounds", "completed_current_rounds", "attempted"):
             self.assertEqual(before_progress[key], after_progress[key], key)
 
+    def test_progress_only_uses_head_text_for_legacy_successors(self) -> None:
+        paths = build_replan_history(self.helper)
+        old = paths["i6"]
+        successor = old.replace("-1500.md", "-1510.md")
+        old_text = (self.root / old).read_text(encoding="utf-8")
+        successor_text = old_text + self.spa_wording(old)
+        target = self.root / successor
+        target.write_text(successor_text, encoding="utf-8")
+        git(self.root, "add", "--", successor)
+
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "Superseded report section needs exactly one This report supersedes <path> sentence",
+        ):
+            subject.render_progress(self.root, paths["g1"])
+
+        self.helper.commit()
+        progress = subject.render_progress(self.root, paths["g1"])
+        self.assertEqual(
+            {old: successor},
+            subject._attempt_successors(
+                [old, successor],
+                {old: old_text, successor: successor_text},
+                root=self.root,
+            ),
+        )
+        self.assertEqual(2, progress["attempted"])
+        self.assertEqual(6, progress["spent_rounds"])
+
     def test_two_legacy_report_paths_refuse_own_reads_but_scans_ignore_them(
         self,
     ) -> None:
