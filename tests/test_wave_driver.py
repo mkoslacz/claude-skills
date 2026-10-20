@@ -7372,6 +7372,26 @@ class LaunchOutcomeTests(StubToolkitFixture):
         self.assertIn("--capture", err)
         self.assertEqual([], self.calls())
 
+    def test_launch_outcome_refuses_a_stale_model_cache_before_its_first_step(
+        self,
+    ) -> None:
+        from tests.claude_model_fixture import write_cache
+
+        self.claude_catalogue = write_cache(
+            self.directory / "stale-model-cache.json",
+            now=(time.time() - 10 * 60 * 60) * 1000,
+        )
+        code, result, err = self.launch_outcome()
+
+        self.assertEqual(1, code)
+        self.assertIsNone(result["failed_step"])
+        self.assertEqual([], result["steps"])
+        self.assertIn(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache", result["refusal"]
+        )
+        self.assertIn("CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache", err)
+        self.assertEqual([], self.calls())
+
     def capture_wave_writer(
         self, *, agent: str, position: int, base: str, owned_path: str
     ) -> Path:

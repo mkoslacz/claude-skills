@@ -6456,6 +6456,26 @@ def launch_outcome(
             }
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise refuse(str(error)) from error
+    claude_model_evidence: dict[str, Any] | None = None
+    claude_canonical: str | None = None
+    claude_efforts: list[str] | None = None
+    if inputs.runtime == "claude-code":
+        try:
+            claude_model_evidence = claude_models.capture(
+                inputs.claude_catalogue, inputs.claude_probes
+            )
+            claude_canonical = claude_models.newest(
+                f"claude-{inputs.model}-1", claude_model_evidence
+            )
+            claude_models.require_pair(
+                claude_canonical, inputs.effort, claude_model_evidence
+            )
+            claude_efforts = list(
+                claude_models.models(claude_model_evidence)[claude_canonical]
+            )
+        except claude_models.ModelRefusal as error:
+            return refused_before_steps(str(error))
+
     observation = (
         _validate_outcome_observation(root, inputs.head, inputs.ledger)
         if inputs.ledger is not None
@@ -6632,14 +6652,14 @@ def launch_outcome(
             )
         elif name == "preflight":
             if inputs.runtime == "claude-code":
-                model_evidence = claude_models.capture(
-                    inputs.claude_catalogue, inputs.claude_probes
+                assert (
+                    claude_model_evidence is not None
+                    and claude_canonical is not None
+                    and claude_efforts is not None
                 )
-                canonical = claude_models.newest(
-                    f"claude-{inputs.model}-1", model_evidence
-                )
-                claude_models.require_pair(canonical, inputs.effort, model_evidence)
-                efforts = list(claude_models.models(model_evidence)[canonical])
+                model_evidence = claude_model_evidence
+                canonical = claude_canonical
+                efforts = claude_efforts
                 launch_runtime = LAUNCH_RUNTIME
                 inventory_runtime = "claude-code"
                 launch_calls = [
