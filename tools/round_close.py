@@ -709,6 +709,13 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
         "",
         "## Summary",
     ]
+    resumption = facts.get("global_gate_resumption")
+    if resumption is not None:
+        if not isinstance(resumption, str) or not resumption.strip():
+            raise RoundCloseError(
+                "report/facts: `global_gate_resumption` must be a non-empty reference"
+            )
+        lines.insert(4, f"**Global-gate resumption:** `{resumption}`")
     lines.extend(f"- **{label}:** {summary[label]}" for label in labels)
     lines.extend(
         [
@@ -5550,6 +5557,8 @@ def resume_machine(
     ledger: Path,
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
+    resource_resumption: str | None = None,
+    report_readiness_resumption: str | None = None,
     _prospective_observation: tuple[str, ...] | None = None,
     _prospective_open_set: frozenset[str] | None = None,
     _prospective_correction: Mapping[str, Any] | None = None,
@@ -5597,6 +5606,82 @@ def resume_machine(
         roots=roots,
         bound=bound,
     )
+    from tools import readiness_resumption, resource_resumption as resource
+
+    if resource_resumption is not None and report_readiness_resumption is not None:
+        raise RoundCloseError(
+            "resume: select only one explicit Global-gate resumption route"
+        )
+    acts: dict[str, dict[str, Any]] = {}
+    act_refs = {
+        ref
+        for ref in (resource_resumption, report_readiness_resumption)
+        if ref is not None
+    }
+    resumption_links: list[tuple[str, str, str, str]] = []
+    expected_kinds = {}
+    if resource_resumption is not None:
+        expected_kinds[resource_resumption] = resource.KIND
+    if report_readiness_resumption is not None:
+        expected_kinds[report_readiness_resumption] = readiness_resumption.KIND
+    for segment in segments:
+        for _, verify_text, implementation, impl_text, _ in segment.links:
+            verify_ref = resource.reference(verify_text)
+            implementation_ref = resource.reference(impl_text)
+            if verify_ref != implementation_ref and (
+                verify_ref is not None or implementation_ref is not None
+            ):
+                raise RoundCloseError(
+                    "Global-gate resumption: implementation and verification must bind the same act"
+                )
+            if verify_ref is not None:
+                act_refs.add(verify_ref)
+                resumption_links.append(
+                    (verify_ref, verify_text, implementation, impl_text)
+                )
+    for ref in sorted(act_refs):
+        act = resource.read(
+            root,
+            ref,
+            live=ref in expected_kinds,
+            expected_kind=expected_kinds.get(ref),
+        )
+        if act["report"] in acts:
+            raise RoundCloseError(
+                "Global-gate resumption: duplicate acts for one blocked report"
+            )
+        acts[act["report"]] = act
+    acts_by_ref = {act["decision"]: act for act in acts.values()}
+    for ref, verify_text, implementation, impl_text in resumption_links:
+        act = acts_by_ref[ref]
+        impl_source = tuple(
+            map(canonical_ref, BACKTICKED.findall(_field(impl_text, "Source") or ""))
+        )
+        verify_source = tuple(
+            map(
+                canonical_ref,
+                BACKTICKED.findall(_field(verify_text, "Source") or ""),
+            )
+        )
+        if impl_source != (act["guide"], act["report"]) or verify_source != (
+            act["guide"],
+            canonical_ref(implementation),
+            act["report"],
+        ):
+            raise RoundCloseError(
+                "Global-gate resumption: successor reports do not follow the exact blocked attempt"
+            )
+        order = DELIVERY_ROUND_FIELD.search(impl_text)
+        verify_order = DELIVERY_ROUND_FIELD.search(verify_text)
+        expected_order = (act["implementation_order"] + 1, act["round_bound"])
+        if any(
+            match is None or (int(match[1]), int(match[2])) != expected_order
+            for match in (order, verify_order)
+        ):
+            raise RoundCloseError(
+                "Global-gate resumption: successor reports must spend the next existing delivery round"
+            )
+    recovered_terminals: list[dict[str, str]] = []
     _refuse_verification_successor(root, verification)
     if segments[-1].links:
         _refuse_successor_guide(root, segments[-1].links[-1][0])
@@ -5713,6 +5798,13 @@ def resume_machine(
     rounds = [link[4] for segment in segments for link in segment.links]
     completed = rounds[-1] if rounds else baseline
     prospective = _prospective_observation is not None
+    readiness_acts = [
+        act for act in acts.values() if act.get("kind") == readiness_resumption.KIND
+    ]
+    if len(readiness_acts) > 1:
+        raise RoundCloseError(
+            "report readiness resumption: only one recovery act may bind this guide"
+        )
     if prospective and spent not in {completed, completed + 1}:
         raise RoundCloseError(
             "observe/lineage: observation must name the completed or next delivery round"
@@ -6127,9 +6219,57 @@ def resume_machine(
                 decision_closures=closures,
             )
             if blocked is not None:
-                raise RoundCloseError("resume: " + blocked.render())
+                recovery_act = acts.pop(canonical_ref(report), None)
+                if recovery_act is None:
+                    raise RoundCloseError("resume: " + blocked.render())
+                if recovery_act.get("kind") == readiness_resumption.KIND:
+                    machine = machine.resume_report_readiness_global_gate(
+                        contract.ReportReadinessGlobalGateResumption(
+                            decision=recovery_act["decision"],
+                            guide=recovery_act["guide"],
+                            report=recovery_act["report"],
+                            implementation_report=recovery_act["implementation_report"],
+                            implementation_order=recovery_act["implementation_order"],
+                            round_bound=recovery_act["round_bound"],
+                            failed_global_checks=recovery_act["failed_global_checks"],
+                            refusal=recovery_act["refusal"],
+                        )
+                    )
+                    recovered_terminals.append(
+                        {
+                            "kind": "report-readiness",
+                            "decision": recovery_act["decision"],
+                            "blocked_report": canonical_ref(report),
+                            "terminal": blocked.render(),
+                        }
+                    )
+                else:
+                    machine = machine.resume_resource_global_gate(
+                        contract.ResourceGlobalGateResumption(
+                            decision=recovery_act["decision"],
+                            guide=recovery_act["guide"],
+                            report=recovery_act["report"],
+                            implementation_report=recovery_act["implementation_report"],
+                            implementation_order=recovery_act["implementation_order"],
+                            round_bound=recovery_act["round_bound"],
+                            failed_global_checks=recovery_act["failed_global_checks"],
+                            refusal=recovery_act["refusal"],
+                        )
+                    )
+                    recovered_terminals.append(
+                        {
+                            "kind": "resource",
+                            "decision": recovery_act["decision"],
+                            "blocked_report": canonical_ref(report),
+                            "terminal": blocked.render(),
+                        }
+                    )
             replay_observations(where, number)
             spent_before = number
+    if acts:
+        raise RoundCloseError(
+            "Global-gate resumption: stale act does not match a GLOBAL_GATE in this chain"
+        )
     if machine._last_ledger_iteration != observations[-1]["iteration"]:
         raise RoundCloseError(
             "resume: a ledger observation has no matching completed delivery round"
@@ -6251,6 +6391,14 @@ def resume_machine(
     return machine, {
         "schema": "round-close-resume-v1",
         **outcome_summary,
+        "global_gate_resumptions": recovered_terminals,
+        "resource_resumptions": [
+            row for row in recovered_terminals if row["kind"] == "resource"
+        ],
+        "report_readiness_resumptions": [
+            row for row in recovered_terminals if row["kind"] == "report-readiness"
+        ],
+        "recovery_feedback_is_semantic_verification": False,
         "outcome_pending": list(machine.outcomes.root_pending),
         "effect_pending": [
             {
@@ -6349,6 +6497,8 @@ def resume(
     ledger: Path,
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
+    resource_resumption: str | None = None,
+    report_readiness_resumption: str | None = None,
 ) -> dict[str, Any]:
     return resume_machine(
         root=root,
@@ -6357,6 +6507,8 @@ def resume(
         ledger=ledger,
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
+        resource_resumption=resource_resumption,
+        report_readiness_resumption=report_readiness_resumption,
     )[1]
 
 
@@ -8082,6 +8234,14 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="provenance-bound entering-ref accounting JSON",
     )
+    continuation.add_argument(
+        "--resource-resumption",
+        help="exact committed RESUME-nn resource-capacity act",
+    )
+    continuation.add_argument(
+        "--report-readiness-resumption",
+        help="exact committed RESUME-nn report-readiness act",
+    )
 
     correction = commands.add_parser(
         "correct-head",
@@ -8376,6 +8536,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 outcome_accounting=json.loads(args.outcome_accounting.read_text())
                 if args.outcome_accounting
                 else None,
+                resource_resumption=args.resource_resumption,
+                report_readiness_resumption=args.report_readiness_resumption,
             )
         elif args.command == "correct-head":
             result = correct_head(

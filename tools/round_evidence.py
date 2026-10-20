@@ -2642,6 +2642,8 @@ def repair_preflight(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     parked: Sequence[str] = (),
+    resource_resumption: str | None = None,
+    report_readiness_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Reconstruct and price the real attempt before any execution is dispatched.
 
@@ -2658,6 +2660,8 @@ def repair_preflight(
         ledger=ledger,
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
+        resource_resumption=resource_resumption,
+        report_readiness_resumption=report_readiness_resumption,
     )
     if state["stop_reason"] is not None:
         # The replay's own stop ends the cycle under its real reason, even
@@ -2743,6 +2747,16 @@ def repair_preflight(
                 else {}
             ),
             **({"parked": list(parked)} if parked else {}),
+            **(
+                {"resource_resumption": resource_resumption}
+                if resource_resumption is not None
+                else {}
+            ),
+            **(
+                {"report_readiness_resumption": report_readiness_resumption}
+                if report_readiness_resumption is not None
+                else {}
+            ),
         },
     }
 
@@ -2756,6 +2770,8 @@ def repair_dispatch_context(
     context: Path | None,
     *,
     recheck_readers: bool = True,
+    resource_resumption: str | None = None,
+    report_readiness_resumption: str | None = None,
 ) -> tuple[dict[str, str], ...]:
     """Recompute the existing preflight result; it is context, never scope authority."""
     attempt_cards = None
@@ -2784,6 +2800,16 @@ def repair_dispatch_context(
                 not isinstance(reference, str) for reference in parked
             ):
                 raise ValueError("attempt context has invalid parked entries")
+            resumption_inputs = {
+                key: inputs[key]
+                for key in ("resource_resumption", "report_readiness_resumption")
+                if key in inputs
+            }
+            if any(
+                not isinstance(reference, str) or not reference
+                for reference in resumption_inputs.values()
+            ):
+                raise ValueError("attempt context has invalid resumption references")
             if (
                 inputs
                 != {
@@ -2793,8 +2819,18 @@ def repair_dispatch_context(
                     "supplement": supplement,
                     **outcome_inputs,
                     **({"parked": parked} if "parked" in inputs else {}),
+                    **resumption_inputs,
                 }
                 or not value["launch_admitted"]
+                or resumption_inputs
+                != {
+                    key: reference
+                    for key, reference in (
+                        ("resource_resumption", resource_resumption),
+                        ("report_readiness_resumption", report_readiness_resumption),
+                    )
+                    if reference is not None
+                }
             ):
                 raise ValueError("attempt context differs from dispatch")
             ledger = Path(inputs["ledger"])
@@ -2816,6 +2852,8 @@ def repair_dispatch_context(
                 outcomes=outcomes,
                 outcome_accounting=accounting,
                 parked=parked,
+                resource_resumption=resource_resumption,
+                report_readiness_resumption=report_readiness_resumption,
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
@@ -3418,6 +3456,8 @@ def declare(
     verification: str | None = None,
     attempt_context: Path | None = None,
     contract: str | None = None,
+    resource_resumption: str | None = None,
+    report_readiness_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Write one wave's pre-launch resolution record.
 
@@ -3442,6 +3482,8 @@ def declare(
                 measurement_repairs,
                 cards,
                 attempt_context,
+                resource_resumption=resource_resumption,
+                report_readiness_resumption=report_readiness_resumption,
             )
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
@@ -4947,6 +4989,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     dry_run.add_argument("--root", type=Path, default=Path.cwd())
     dry_run.add_argument("--wave", type=int, required=True)
     dry_run.add_argument("--cards", help="exact selected repair card IDs")
+    for command in (declaration, collection, dry_run):
+        command.add_argument(
+            "--resource-resumption",
+            help="exact committed RESUME-nn resource-capacity act",
+        )
+        command.add_argument(
+            "--report-readiness-resumption",
+            help="exact committed RESUME-nn report-readiness act",
+        )
     for command in (collection, dry_run):
         command.add_argument(
             "--failure-register",
@@ -4993,6 +5044,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--outcome-accounting",
         type=Path,
         help="provenance-bound entering-ref accounting JSON",
+    )
+    preflight.add_argument(
+        "--resource-resumption",
+        help="exact committed RESUME-nn resource-capacity act",
+    )
+    preflight.add_argument(
+        "--report-readiness-resumption",
+        help="exact committed RESUME-nn report-readiness act",
     )
     preflight.add_argument(
         "--parked",
@@ -5151,6 +5210,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 measurement_repairs=args.measurement_repairs,
                 verification=args.verification,
                 attempt_context=args.attempt_context,
+                resource_resumption=args.resource_resumption,
+                report_readiness_resumption=args.report_readiness_resumption,
             )
         elif args.command == "capture":
             result = capture(
@@ -5172,6 +5233,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cards,
                     args.attempt_context,
                     recheck_readers=False,
+                    resource_resumption=args.resource_resumption,
+                    report_readiness_resumption=args.report_readiness_resumption,
                 )
             result = generate_round(
                 args.root,
@@ -5203,6 +5266,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.measurement_repairs,
                     cards,
                     args.attempt_context,
+                    resource_resumption=args.resource_resumption,
+                    report_readiness_resumption=args.report_readiness_resumption,
                 )
             result = plan_admission(guide_text, args.wave)
             if "## Measurement corrections" in guide_text:
@@ -5300,6 +5365,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.outcome_accounting
                 else None,
                 parked=args.parked,
+                resource_resumption=args.resource_resumption,
+                report_readiness_resumption=args.report_readiness_resumption,
             )
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")

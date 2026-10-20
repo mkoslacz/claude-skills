@@ -1307,8 +1307,10 @@ def draft_errors(
             )
     # Source/decision templates permit descriptive provenance. Only delivery
     # reports define the repeated exact-path tuple checked here.
+    source_defects: list[str] = []
     if role in {"implementation", "verification", "outcome"} and not pre_admission:
-        errors.extend(source_errors(text, role, source_reports))
+        source_defects = source_errors(text, role, source_reports)
+        errors.extend(source_defects)
     if role == "implementation" and root is not None:
         errors.extend(
             implementation_readiness_errors(
@@ -1397,6 +1399,17 @@ def draft_errors(
                 )
         except (ProjectionRefused, ProtectedAdmissionError) as error:
             errors.append(str(error))
+    if (
+        role in {"implementation", "verification"}
+        and root is not None
+        and (
+            not source_defects
+            or any(line.startswith("**Global-gate resumption:** ") for line in lines)
+        )
+    ):
+        from tools.resource_resumption import report_errors as resumption_errors
+
+        errors.extend(resumption_errors(text, root, artifact_path=artifact_path))
     return list(dict.fromkeys(errors))
 
 
@@ -1466,6 +1479,7 @@ def verifier_readiness_errors(
     reconstructed from a report's prose.
     """
     from tools.round_evidence import RoundEvidenceError, collection_reaches, git
+    from tools.resource_resumption import report_errors as resumption_errors
     from tools.worker_terminal_record import WorkerReceiptError
 
     if not isinstance(readiness, Mapping) or set(readiness) != {
@@ -1567,8 +1581,16 @@ def verifier_readiness_errors(
             TypeError,
         ) as error:
             errors.append(f"before-verifier writer provenance: {error}")
+    has_resumption = any(
+        line.startswith("**Global-gate resumption:** ") for line in _visible(text)
+    )
     return [
         *errors,
+        *(
+            resumption_errors(text, root, artifact_path=artifact_path)
+            if has_resumption or not errors
+            else []
+        ),
         *required_readings_errors(
             text, artifact_path=artifact_path, required=readiness["required_readings"]
         ),
