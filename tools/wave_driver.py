@@ -3664,8 +3664,9 @@ QUALITY_GATE_COMMANDS = (
 READING_BLOCK = re.compile(
     r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
 )
+#: The `Read how:` label or a colon-ended `From the … root …:` lead a copied cell opens with.
 READING_LEAD = re.compile(
-    r"^\s*`[^`]+`\s+—\s+(?:From the repository root:|From the toolkit root:|Read how:)\s*(.*)$"
+    r"^\s*`[^`]+`\s+—\s+(?:From the [^`:]*root[^`:]*:|Read how:)\s*(.*)$"
 )
 READING_TIMEOUT_SECONDS = 1800
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"

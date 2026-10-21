@@ -3693,6 +3693,20 @@ class ReadingAndArtifactTests(unittest.TestCase):
             subject.guide_readings(guide),
         )
 
+    def test_guide_readings_accept_every_root_lead_a_report_writer_emits(self) -> None:
+        guide = (
+            "### IMPL-1: root leads\n\n"
+            "#### Reading at guide time\n\n"
+            "`docs/a.md#IV-01` — From the toolkit repository root: `echo toolkit` (tail)\n"
+            "`docs/a.md#IV-02` — From the repository root, in a fresh clone: `echo clone`\n"
+            "`docs/a.md#IV-03` — value at emission: `echo value`\n"
+            "`docs/a.md#IV-04` — From the root of a checkout (`tests/`): `echo nested`\n"
+        )
+        self.assertEqual(
+            [("IMPL-1", "echo toolkit"), ("IMPL-1", "echo clone")],
+            subject.guide_readings(guide),
+        )
+
     def test_step_artifact_is_absent_after_nonzero_or_invalid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
