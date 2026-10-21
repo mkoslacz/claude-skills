@@ -3406,38 +3406,208 @@ def _replay_scoped_outcome(
     card_evidence = _package_field(text, "Scoped card evidence") or ""
     if not card_evidence:
         raise RoundCloseError("resume/outcome: scoped card evidence is missing")
-    from tools import round_evidence
+    from tools import round_evidence, tier_honouring
 
     card_sections = round_evidence.card_sections(guide_text)
-    for ref in finding_refs:
-        covering = [card for card, refs in card_sources.items() if ref in refs]
-        if not covering:
-            raise RoundCloseError(
-                f"resume/outcome: scoped finding has no covering card: {ref}"
+    table_claim = re.fullmatch(
+        r"all (?P<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten) exact covering cards? (?P<verb>are|is) explicitly verified in the current report; the complete declared scopes are recorded below\.",
+        card_evidence,
+        re.IGNORECASE,
+    )
+    if table_claim is None:
+        for ref in finding_refs:
+            covering = [card for card, refs in card_sources.items() if ref in refs]
+            if not covering:
+                raise RoundCloseError(
+                    f"resume/outcome: scoped finding has no covering card: {ref}"
+                )
+            if ref not in card_evidence:
+                raise RoundCloseError(
+                    f"resume/outcome: scoped card evidence omits {ref}"
+                )
+            for card in covering:
+                position = card_evidence.find(card)
+                next_positions = [
+                    card_evidence.find(other, position + len(card))
+                    for other in covering
+                    if other != card
+                    and card_evidence.find(other, position + len(card)) >= 0
+                ]
+                evidence_end = min(next_positions, default=len(card_evidence))
+                card_claim = card_evidence[position:evidence_end]
+                declared_paths = round_evidence.card_scope_paths(
+                    card_sections.get(card.rpartition("#")[2], "")
+                )
+                if (
+                    verification_rows.get(card) is not contract.CardOutcome.VERIFIED
+                    or "verified" not in card_claim.casefold()
+                    or any(declared not in card_evidence for declared in declared_paths)
+                ):
+                    raise RoundCloseError(
+                        f"resume/outcome: scoped card evidence does not prove {card} verified in declared scope"
+                    )
+    else:
+        count_words = dict(
+            zip(
+                (
+                    "zero",
+                    "one",
+                    "two",
+                    "three",
+                    "four",
+                    "five",
+                    "six",
+                    "seven",
+                    "eight",
+                    "nine",
+                    "ten",
+                ),
+                range(11),
+                strict=True,
             )
-        if ref not in card_evidence:
-            raise RoundCloseError(f"resume/outcome: scoped card evidence omits {ref}")
-        for card in covering:
-            position = card_evidence.find(card)
-            next_positions = [
-                card_evidence.find(other, position + len(card))
-                for other in covering
-                if other != card
-                and card_evidence.find(other, position + len(card)) >= 0
-            ]
-            evidence_end = min(next_positions, default=len(card_evidence))
-            card_claim = card_evidence[position:evidence_end]
-            declared_paths = round_evidence.card_scope_paths(
-                card_sections.get(card.rpartition("#")[2], "")
+        )
+        claimed_count = (
+            int(table_claim.group("count"))
+            if table_claim.group("count").isdigit()
+            else count_words[table_claim.group("count").casefold()]
+        )
+        if (table_claim.group("verb").casefold() == "is") != (claimed_count == 1):
+            raise RoundCloseError(
+                "resume/outcome: declared scope evidence claim has inconsistent card count"
+            )
+        visible_lines = report_preflight._visible(text)
+        heading = "### Declared scope evidence"
+        headings = [
+            i for i, line in enumerate(visible_lines) if line.strip() == heading
+        ]
+        if len(headings) != 1:
+            raise RoundCloseError(
+                "resume/outcome: scoped card evidence needs one Declared scope evidence table"
+            )
+        start = headings[0] + 1
+        end = next(
+            (
+                i
+                for i in range(start, len(visible_lines))
+                if re.match(r"^#{1,3} ", visible_lines[i].lstrip())
+            ),
+            len(visible_lines),
+        )
+        table = [
+            line for line in visible_lines[start:end] if line.lstrip().startswith("|")
+        ]
+        if len(table) < 3:
+            raise RoundCloseError(
+                "resume/outcome: Declared scope evidence table is missing or ambiguous"
+            )
+        expected_header = [
+            "Finding",
+            "Covering card",
+            "Current verification",
+            "Files",
+            "New files",
+        ]
+        header_cells = guard._cells(table[0])
+        delimiter_cells = guard._cells(table[1])
+        if (
+            header_cells != expected_header
+            or len(delimiter_cells) != len(expected_header)
+            or any(re.fullmatch(r":?-+:?", cell) is None for cell in delimiter_cells)
+        ):
+            raise RoundCloseError(
+                "resume/outcome: Declared scope evidence table has an invalid schema"
+            )
+        expected_pairs = {
+            (ref, card)
+            for ref in finding_refs
+            for card, refs in card_sources.items()
+            if ref in refs
+        }
+        verification_commit_value = _package_field(verification_text, "Commit") or ""
+        declared_verification_commits = re.findall(
+            r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])",
+            verification_commit_value,
+        )
+        if len(declared_verification_commits) != 1:
+            raise RoundCloseError(
+                "resume/outcome: verification report has no exact measured commit"
+            )
+        declared_verification_commit = declared_verification_commits[0]
+        table_pairs: set[tuple[str, str]] = set()
+        table_cards: set[str] = set()
+        for line in table[2:]:
+            cells = guard._cells(line)
+            if len(cells) != len(expected_header):
+                raise RoundCloseError(
+                    "resume/outcome: Declared scope evidence table has an invalid row"
+                )
+            finding_match = re.fullmatch(r"`([^`]+)`", cells[0])
+            card_match = re.fullmatch(r"`([^`]+)`", cells[1])
+            verification_match = re.fullmatch(
+                r"`([^`]+)`: explicit `([^`]+)` at `([^`]+)`", cells[2]
             )
             if (
-                verification_rows.get(card) is not contract.CardOutcome.VERIFIED
-                or "verified" not in card_claim.casefold()
-                or any(declared not in card_evidence for declared in declared_paths)
+                finding_match is None
+                or card_match is None
+                or verification_match is None
             ):
                 raise RoundCloseError(
-                    f"resume/outcome: scoped card evidence does not prove {card} verified in declared scope"
+                    "resume/outcome: Declared scope evidence table has ambiguous refs"
                 )
+            finding = finding_match.group(1)
+            card = card_match.group(1)
+            pair = (canonical_ref(finding), canonical_ref(card))
+            card_id = pair[1].rpartition("#")[2]
+            verification_ref = canonical_ref(verification_match.group(1))
+            outcome = verification_match.group(2)
+            verification_sha = verification_match.group(3)
+            scope_body = card_sections.get(tier_honouring.normalise_card(card_id), "")
+            scope_match = re.search(
+                r"^#### Scope$(.*?)(?=^#{1,4} |\Z)",
+                scope_body,
+                re.MULTILINE | re.DOTALL,
+            )
+            scope_text = scope_match.group(1) if scope_match is not None else ""
+            files_rows = re.findall(r"^- Files:(.*)$", scope_text, re.MULTILINE)
+            new_files_rows = re.findall(r"^- New files:(.*)$", scope_text, re.MULTILINE)
+            if len(files_rows) != 1 or len(new_files_rows) > 1:
+                raise RoundCloseError(
+                    "resume/outcome: guide has ambiguous declared scope paths"
+                )
+            declared_paths = BACKTICKED.findall(" ".join(files_rows + new_files_rows))
+            if len(declared_paths) != len(set(declared_paths)):
+                raise RoundCloseError(
+                    "resume/outcome: guide has duplicate declared scope paths"
+                )
+            expected_files = re.sub(r"`", "", files_rows[0]).strip()
+            expected_new_files = (
+                re.sub(r"`", "", new_files_rows[0]).strip()
+                if new_files_rows
+                else "none"
+            )
+            table_files = re.sub(r"`", "", cells[3]).strip()
+            table_new_files = re.sub(r"`", "", cells[4]).strip()
+            if (
+                finding != pair[0]
+                or card != pair[1]
+                or pair in table_pairs
+                or verification_match.group(1) != verification_ref
+                or verification_ref != canonical_ref(f"{verification_report}#{card_id}")
+                or outcome != "verified"
+                or verification_sha != declared_verification_commit
+                or verification_rows.get(pair[1]) is not contract.CardOutcome.VERIFIED
+                or table_files != expected_files
+                or table_new_files != expected_new_files
+            ):
+                raise RoundCloseError(
+                    "resume/outcome: Declared scope evidence contradicts the scoped report or guide"
+                )
+            table_pairs.add(pair)
+            table_cards.add(pair[1])
+        if table_pairs != expected_pairs or len(table_cards) != claimed_count:
+            raise RoundCloseError(
+                "resume/outcome: Declared scope evidence does not cover the exact scoped cards"
+            )
     _, _, measurement_rows = _register_rows(
         report_preflight._section(report_preflight._visible(text), "## Measurements"),
         "| Finding |",
