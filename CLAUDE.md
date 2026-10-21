@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.4.0`.
+- Version: `16.5.0`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -535,8 +535,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md` and its guide).
   `wave_driver.py launch-outcome` assembles a closing outcome owner's protected launch after
   the committed `O(n)` observation, and `launch-verify` writes the strongest judged tier into
-  the protected envelope. `close-round --final --gate-command <argv> --no-context-budget
-  --no-install` closes a consumer repository's final wave on its own gate. `collect` lets the
+  the protected envelope. `close-round --final --gate-command <argv> --no-context-budget`
+  closes a consumer repository's final wave on its own gate. `collect` lets the
   integration owner adopt a named writer's declared out-of-ownership path, recorded under
   `integration_adoption` (operator decision D9-A). The delegated pipeline reads executor
   statuses from the wrapper's `.out`: an executor-declared failure starts the fix stage and
@@ -572,6 +572,17 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   readiness check runs before a paid verifier. Partial, carried to the next round: `IMPL-13`, `IMPL-14`, `IMPL-29`
   (defective source readings), `IMPL-20`, `IMPL-21` (a repository-wide successor scan) and `IMPL-28` (the v2
   same-head descriptor's documentation).
+- **Self-closing delivery and consumer routes** (16.5.0;
+  `docs/audits/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes.md` and its guide; 26 of
+  28 cards verified, released during repair attempt 2 by operator decision G-26). A delegated wave closes itself:
+  admission is per card, the integration lane runs after every wave over the transitive importer closure, and
+  `close` no longer installs, prepares the next wave or re-tests (`--no-install`, `--next`, `--retest` and
+  `--after-close` are gone). `round_close.py report-kit` writes both report roles' briefs and launch scripts,
+  `launch-outcome`/`launch-verify` read Git through physical paths for a `docs/plumbrule/` root, a committed not-read
+  recovery survives its pruned rollout, and a finding outside a running cycle is reported at its next observation,
+  never refused (G-22). `finding_guard.py` reads a guide's legacy `### IMPL-01 — Title` / `- Source:` card grammar
+  exactly or refuses it. Open: `IMPL-13` (repaired, unverified) and `IMPL-27`; a `GLOBAL_GATE` stop on a real
+  failed gate still has no continuation, and `resume` binds `O(0)` to the current open set.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`

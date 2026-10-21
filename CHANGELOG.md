@@ -5,6 +5,61 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.5.0] - 2026-10-21
+
+Evidence: the 16.4.0 round's repair verifications
+[1347](docs/impl-guides/operator-findings-20261019-0412-delegation-readiness-and-cost-impl-guide-20261019-0455-verify-report-20261020-1347.md)
+and [1931](docs/impl-guides/operator-findings-20261019-0412-delegation-readiness-and-cost-impl-guide-20261019-0455-verify-report-20261020-1931.md)
+(all 29 cards verified; the cycle closed `BLOCKED` at its global gate by operator decision G-16); the
+[self-closing delivery and consumer routes](docs/audits/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes.md)
+report, its guide and its [verification](docs/impl-guides/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes-impl-guide-20261020-1519-verify-report-20261021-0254.md)
+(26 of 28 cards verified); and the [legacy card grammar](docs/audits/operator-findings-20261020-2232-legacy-card-grammar.md)
+report, its guide and its [verification](docs/impl-guides/operator-findings-20261020-2232-legacy-card-grammar-impl-guide-20261020-2240-verify-report-20261021-0758.md)
+(`IMPL-1` verified). Released by operator instruction while the self-closing cycle's repair attempt 2 is in progress
+(decision G-26).
+
+### Changed
+- A delegated wave closes itself: an executor header with trailing text or a repeat is read, admission is per card,
+  each started worker prints one `codex://threads/<id>` link, the integration lane selects the transitive importer
+  closure and runs after every non-final wave, and a died wrapper's cards retry without a sidecar (`IMPL-1`..`IMPL-3`,
+  `IMPL-5`, `IMPL-20`, `IMPL-22`).
+- `close` drops the `install`, `prepare-next` and `re-test` steps with `--no-install`, `--next` and `--retest`;
+  `integrate` and `wave_driver.py` drop `--after-close` and the base-equality refusal; the wave gate leaves the
+  overlap rule to `collect`; honouring reads the executor session from the launcher record `retain` kept
+  (`IMPL-7`, `IMPL-8`, `IMPL-15`..`IMPL-19`).
+- `round_close.py report-kit` writes the drafter's and signer's briefs and launch scripts; the renderer always emits
+  the header-only `## Card walk` table; supersession refusals name the canonical ending; a bespoke reading declares a
+  positive control before emission (`IMPL-9`..`IMPL-11`, `IMPL-28`).
+- `round_close.py resume` admits the resource and report-readiness global-gate resumption acts, and linked-attempt
+  accounting counts a round resumed by an act once (`IMPL-12`).
+- `launch-outcome` and `launch-verify` read Git through physical paths while keeping canonical identities (a
+  `docs/plumbrule/` artifact root), `launch-outcome` refuses `--collection` with `--capture` and checks the model cache
+  before its first step, and `--capture-base` is refused before any gate when it is not a full SHA
+  (`IMPL-14`, `IMPL-23`..`IMPL-26`).
+- `finding_guard.py` reads a guide's legacy card grammar (`### IMPL-01 — Title` with one `- Source:` bullet) with its
+  exact source and refuses it where it is not exact (legacy grammar `IMPL-1`).
+
+### Fixed
+- A committed not-read recovery validates against the evidence it recorded, so `check` passes after its original
+  rollout is pruned (`IMPL-4`).
+- The 16.4.0 round's six partial cards were repaired and verified in two repair rounds: a committed legacy
+  supersession section is read by one general rule and its successors from HEAD, an unrelated SPA-worded report
+  leaves `correct-supplement` intact, and an integration-only `launch-verify` collection receives its repair cards
+  (that round's `IMPL-13`, `IMPL-14`, `IMPL-20`, `IMPL-21`, `IMPL-28`, `IMPL-29`; operator decision G-12).
+- The delegated wrapper reads the Codex event stream by newline only, so a raw U+2028 keeps the receipt (G-21); a
+  finding outside a running cycle, committed mid-cycle, is carried through the next observation and reported, never
+  refused (G-22).
+
+### Known gaps
+- Self-closing delivery `IMPL-13` (native `resume` on SPA's docs after `correct-supplement` and an O(3) observation):
+  repaired in `ff17324c` and re-measured by the integrator, not yet independently verified. `IMPL-27` (one end-to-end
+  close of a failed card with a dead launcher) remains partial; both are in the cycle's repair attempt 2.
+- A Review Cycle stopped at `GLOBAL_GATE` on a real failed regression or quality gate has no supported continuation,
+  and `resume` binds `O(0)` to the current open set instead of its own snapshot (reported by a consumer; next release).
+- The 16.4.0 round's outcome review (`docs/audits/outcome-review-operator-findings-20261019-0412-delegation-readiness-and-cost-20261021-0338.md`)
+  emits `EFF-01`: since `fb9ceea0`, `retain` refuses a launcher resumed from a second Workflow directory
+  (`WAVE_DRIVER_RETAIN`); next release.
+
 ## [16.4.0] - 2026-10-20
 
 Evidence: the [delegation, readiness and cost](docs/audits/operator-findings-20261019-0412-delegation-readiness-and-cost.md)
