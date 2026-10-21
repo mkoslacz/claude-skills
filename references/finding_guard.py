@@ -132,6 +132,8 @@ FINDING_ID_ANY_CASE = re.compile(rf"^{FINDING_TOKEN}$", re.IGNORECASE)
 CARD_ID = re.compile(rf"^{CARD_TOKEN}$")
 ANY_ID = re.compile(rf"\b(?:{FINDING_TOKEN}|{CARD_TOKEN})\b")
 CARD_HEADING = re.compile(rf"^###\s+({CARD_TOKEN}):")
+LEGACY_CARD_HEADING = re.compile(rf"^###\s+({CARD_TOKEN})\s+—\s+.+$")
+LEGACY_SOURCE_BULLET = re.compile(r"^-\s+Source:\s*(?P<value>.*?)\s*$")
 # A card's planned sources are the `**Source:**` field, never its whole body.
 # `**Files:**`, `**Workstream:**` and the prose beneath them are other fields
 # on the same soft-wrapped block, so a group ends at the next bold field label
@@ -1651,6 +1653,48 @@ def _card_source_refs(segment: list[str], problems: list[str]) -> list[str]:
     return list(dict.fromkeys(refs))
 
 
+def _legacy_guide_shape(lines: list[str], artifact: Artifact) -> bool:
+    if "## Handoff" not in lines or artifact.findings or artifact.not_read_recovery:
+        return False
+    other_roles = {
+        "## Card results",
+        "## Card verification",
+        "## Finding decisions",
+        "## Finding projection",
+        "## Expected effects",
+        "## Recovery evidence",
+    }
+    return not any(heading in lines for heading in other_roles)
+
+
+def _legacy_card_sources(
+    segment: list[str], card_id: str, artifact: Artifact
+) -> tuple[str, ...]:
+    bullets = [
+        match
+        for line in segment
+        if (match := LEGACY_SOURCE_BULLET.match(line)) is not None
+    ]
+    source_fields = [line for line in segment if SOURCE_FIELD.match(line)]
+    if len(bullets) != 1:
+        artifact.errors.append(
+            f"{card_id}: legacy card requires exactly one - Source: bullet; found {len(bullets)}"
+        )
+    if source_fields:
+        artifact.errors.append(
+            f"{card_id}: legacy card cannot combine - Source: and **Source:**"
+        )
+    if len(bullets) != 1 or source_fields:
+        return ()
+    ref = BACKTICK_REF.fullmatch(bullets[0].group("value"))
+    if ref is None or not FINDING_ID.fullmatch(ref.group("id")):
+        artifact.errors.append(
+            f"{card_id}: legacy - Source: must be exactly one backticked full finding ref"
+        )
+        return ()
+    return (f"{ref.group('path')}#{ref.group('id')}",)
+
+
 def _parse_cards(lines: list[str], artifact: Artifact) -> None:
     starts = [i for i, line in enumerate(lines) if CARD_HEADING.match(line)]
     for start in starts:
@@ -1676,6 +1720,39 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
         if not sources:
             artifact.errors.append(f"{card_id} has no exact source finding reference")
         artifact.cards.append(Card(f"{artifact.ref_path}#{card_id}", sources))
+    legacy_starts = [
+        i for i, line in enumerate(lines) if LEGACY_CARD_HEADING.match(line)
+    ]
+    if legacy_starts and _legacy_guide_shape(lines, artifact):
+        legacy_ids: list[str] = []
+        for start in legacy_starts:
+            match = LEGACY_CARD_HEADING.match(lines[start])
+            assert match is not None
+            legacy_ids.append(match.group(1))
+        mixed = bool(starts)
+        if mixed:
+            artifact.errors.append(
+                "mixed card grammars; legacy card IDs: "
+                + ", ".join(dict.fromkeys(legacy_ids))
+            )
+        duplicates = {
+            card_id for card_id in set(legacy_ids) if legacy_ids.count(card_id) > 1
+        }
+        legacy_cards: list[Card] = []
+        for start, card_id in zip(legacy_starts, legacy_ids, strict=True):
+            end = next(
+                (
+                    i
+                    for i in range(start + 1, len(lines))
+                    if lines[i].startswith("## ") or lines[i].startswith("### ")
+                ),
+                len(lines),
+            )
+            sources = _legacy_card_sources(lines[start:end], card_id, artifact)
+            if mixed or card_id in duplicates:
+                sources = ()
+            legacy_cards.append(Card(f"{artifact.ref_path}#{card_id}", sources))
+        artifact.cards.extend(legacy_cards)
     card_ids = [card.key.rsplit("#", 1)[1] for card in artifact.cards]
     duplicates = sorted(card for card in set(card_ids) if card_ids.count(card) > 1)
     if duplicates:

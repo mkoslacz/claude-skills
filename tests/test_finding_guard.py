@@ -2437,6 +2437,384 @@ class _FindingGuardSupport:
 
 
 @test_level(E2E_LEVEL)
+class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
+    PRODUCTION_GUIDE = """# Production composition
+
+## Implementation cards
+
+### IMPL-01 — Prepare production composition
+- Source: `docs/audits/operator-findings-20260906-0010-production-composition.md#OP-01`
+
+### IMPL-02 — Complete production composition
+- Source: `docs/audits/operator-findings-20260906-0010-production-composition.md#OP-02`
+- Dependencies: IMPL-01
+
+## Handoff
+- Source: `docs/audits/operator-findings-20260906-0010-production-composition.md`
+- Scope: `docs/audits/operator-findings-20260906-0010-production-composition.md#OP-01`, `docs/audits/operator-findings-20260906-0010-production-composition.md#OP-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/production-composition-impl-guide-20260906-0025.md`
+"""
+
+    NEUTRAL_ACCOUNT_GUIDE = """# Neutral account
+
+### IMPL-01 — Preserve a neutral account
+- Source: `docs/impl-guides/operator-findings-20260831-1007-buildable-brands-and-account-surface-impl-guide-20260831-1055-verify-report-20260831-1810.md#IV-01`
+
+## Handoff
+- Source: `docs/impl-guides/operator-findings-20260831-1007-buildable-brands-and-account-surface-impl-guide-20260831-1055-verify-report-20260831-1810.md`
+- Scope: `docs/impl-guides/operator-findings-20260831-1007-buildable-brands-and-account-surface-impl-guide-20260831-1055-verify-report-20260831-1810.md#IV-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/neutral-account-IV-01-impl-guide-20260906-0010.md`
+"""
+
+    SOURCE_REPORT = """# Review
+
+## Findings
+| ID | Severity | Area | Finding |
+|---|---|---|---|
+| CR-01 | high | behavior | first finding |
+| CR-02 | medium | behavior | second finding |
+
+## Handoff
+- Source: `operator request`
+- Scope: CR-01, CR-02
+- State: `reviewed`
+- Evidence: `fixture`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_consumer_guide_shapes_parse_with_their_exact_sources(self) -> None:
+        fixtures = (
+            (
+                "docs/impl-guides/production-composition-impl-guide-20260906-0025.md",
+                self.PRODUCTION_GUIDE,
+                {
+                    "IMPL-01": (
+                        "docs/audits/operator-findings-20260906-0010-production-composition.md#OP-01",
+                    ),
+                    "IMPL-02": (
+                        "docs/audits/operator-findings-20260906-0010-production-composition.md#OP-02",
+                    ),
+                },
+            ),
+            (
+                "docs/impl-guides/neutral-account-IV-01-impl-guide-20260906-0010.md",
+                self.NEUTRAL_ACCOUNT_GUIDE,
+                {
+                    "IMPL-01": (
+                        "docs/impl-guides/operator-findings-20260831-1007-buildable-brands-and-account-surface-impl-guide-20260831-1055-verify-report-20260831-1810.md#IV-01",
+                    )
+                },
+            ),
+            (
+                "docs/impl-guides/chained-verify-report-replan-impl-guide-20261020-2240.md",
+                self.NEUTRAL_ACCOUNT_GUIDE,
+                {
+                    "IMPL-01": (
+                        "docs/impl-guides/operator-findings-20260831-1007-buildable-brands-and-account-surface-impl-guide-20260831-1055-verify-report-20260831-1810.md#IV-01",
+                    )
+                },
+            ),
+        )
+        for path, content, expected in fixtures:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write(root, path, content)
+
+                artifact = GUARD.parse_artifact(root, root / path)
+                staged, _shape = GUARD._artifact_from_text(path, content)
+
+                self.assertEqual(artifact.errors, [])
+                self.assertEqual(staged.errors, [])
+                self.assertEqual(
+                    {
+                        card.key.rsplit("#", 1)[1]: card.sources
+                        for card in artifact.cards
+                    },
+                    expected,
+                )
+                self.assertEqual(
+                    [(card.key, card.sources) for card in staged.cards],
+                    [(card.key, card.sources) for card in artifact.cards],
+                )
+
+    def legacy_guide(self, cards: str, scope: str) -> str:
+        return f"""# Legacy guide
+
+{cards}
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: {scope}
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/legacy-guide.md`
+"""
+
+    def local_production_guide(self) -> str:
+        return (
+            self.PRODUCTION_GUIDE.replace(
+                "docs/audits/operator-findings-20260906-0010-production-composition.md#OP-01",
+                "docs/audits/review.md#CR-01",
+            )
+            .replace(
+                "docs/audits/operator-findings-20260906-0010-production-composition.md#OP-02",
+                "docs/audits/review.md#CR-02",
+            )
+            .replace(
+                "docs/audits/operator-findings-20260906-0010-production-composition.md",
+                "docs/audits/review.md",
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_legacy_refusals_name_cards_and_plan_no_sources(self) -> None:
+        source_one = "- Source: `docs/audits/review.md#CR-01`"
+        source_two = "- Source: `docs/audits/review.md#CR-02`"
+        fixtures = (
+            (
+                "mixed",
+                self.legacy_guide(
+                    "### IMPL-01: Current grammar\n**Source:** `docs/audits/review.md#CR-01`\n\n"
+                    "### IMPL-02 — Legacy grammar\n- Source: `docs/audits/review.md#CR-02`",
+                    "`docs/audits/review.md#CR-01`, `docs/audits/review.md#CR-02`",
+                ),
+                "IMPL-02",
+                "IMPL-02",
+            ),
+            (
+                "duplicate",
+                self.legacy_guide(
+                    f"### IMPL-01 — First\n{source_one}\n\n### IMPL-01 — Second\n{source_two}",
+                    "`docs/audits/review.md#CR-01`, `docs/audits/review.md#CR-02`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "missing-source",
+                self.legacy_guide(
+                    "### IMPL-01 — Missing source", "`docs/audits/review.md#CR-01`"
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "two-sources",
+                self.legacy_guide(
+                    f"### IMPL-01 — Two source bullets\n{source_one}\n{source_two}",
+                    "`docs/audits/review.md#CR-01`, `docs/audits/review.md#CR-02`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "inexact-source",
+                self.legacy_guide(
+                    "### IMPL-01 — Inexact source\n- Source: CR-01 of the review",
+                    "`docs/audits/review.md#CR-01`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "abbreviated-source",
+                self.legacy_guide(
+                    "### IMPL-01 — Abbreviated source\n- Source: `#CR-01`",
+                    "`docs/audits/review.md#CR-01`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "card-ref-source",
+                self.legacy_guide(
+                    "### IMPL-01 — Card ref source\n- Source: `docs/impl-guides/legacy-guide.md#IMPL-01`",
+                    "`docs/audits/review.md#CR-01`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "grouped-source",
+                self.legacy_guide(
+                    "### IMPL-01 — Grouped source\n- Source: `docs/audits/review.md#{CR-01,CR-02}`",
+                    "`docs/audits/review.md#{CR-01,CR-02}`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "two-refs",
+                self.legacy_guide(
+                    "### IMPL-01 — Two refs\n- Source: `docs/audits/review.md#CR-01`, `docs/audits/review.md#CR-02`",
+                    "`docs/audits/review.md#CR-01`, `docs/audits/review.md#CR-02`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+            (
+                "contradicting-fields",
+                self.legacy_guide(
+                    f"### IMPL-01 — Contradicting sources\n{source_one}\n**Source:** `docs/audits/other.md#CR-02`",
+                    "`docs/audits/review.md#CR-01`",
+                ),
+                "IMPL-01",
+                "IMPL-01",
+            ),
+        )
+        for name, content, refused_id, source_id in fixtures:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = "docs/impl-guides/legacy-guide.md"
+                self.write(root, path, content)
+
+                artifact = GUARD.parse_artifact(root, root / path)
+
+                self.assertTrue(
+                    any(refused_id in error for error in artifact.errors),
+                    artifact.errors,
+                )
+                refused = [
+                    card
+                    for card in artifact.cards
+                    if card.key.endswith(f"#{source_id}")
+                ]
+                self.assertTrue(refused)
+                self.assertTrue(all(card.sources == () for card in refused))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = "docs/impl-guides/legacy-guide.md"
+            self.write(root, "docs/audits/review.md", self.SOURCE_REPORT)
+            mismatch = self.legacy_guide(
+                "### IMPL-01 — Scope mismatch\n- Source: `docs/audits/review.md#CR-02`",
+                "`docs/audits/review.md#CR-01`",
+            )
+            self.write(root, path, mismatch)
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any(path in error and "IMPL-01" in error for error in errors), errors
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = "docs/impl-guides/legacy-guide.md"
+            source_one = self.SOURCE_REPORT.replace(
+                "| CR-02 | medium | behavior | second finding |\n", ""
+            ).replace("CR-01, CR-02", "CR-01")
+            self.write(root, "docs/audits/review.md", source_one)
+            unknown = self.legacy_guide(
+                "### IMPL-01 — Unknown finding\n- Source: `docs/audits/review.md#CR-02`",
+                "`docs/audits/review.md#CR-02`",
+            )
+            self.write(root, path, unknown)
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any(
+                    "legacy-guide.md#IMPL-01: missing source finding" in error
+                    for error in errors
+                ),
+                errors,
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_non_guide_role_shapes_do_not_mint_legacy_cards(self) -> None:
+        legacy = "### IMPL-01 — A section, not a card\n- Source: `docs/audits/review.md#CR-01`\n"
+        handoff = """## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `reviewed`
+- Evidence: `fixture`
+- Next: `none`
+"""
+        role_shapes = (
+            "## Card results\n| Card | Outcome |\n|---|---|\n",
+            "## Card verification\n| Card | Outcome |\n|---|---|\n",
+            "## Findings\n| ID | Severity | Area | Finding |\n|---|---|---|---|\n| CR-01 | high | behavior | finding |\n",
+            "## Finding decisions\n| Finding | Decision |\n|---|---|\n",
+            "## Finding projection\n| Finding | Evidence |\n|---|---|\n",
+            "## Expected effects\n| Finding | Observable | Read how | Value at emission |\n|---|---|---|---|\n",
+            "- **Mode:** not-read-recovery\n\n## Recovery evidence\n",
+        )
+        fixtures = [
+            (f"role-{index}", f"# Report\n\n{legacy}\n{handoff}\n{shape}")
+            for index, shape in enumerate(role_shapes)
+        ]
+        fixtures.append(("handoff-less", f"# Document\n\n{legacy}"))
+        for name, content in fixtures:
+            with self.subTest(shape=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = "docs/impl-guides/document.md"
+                self.write(root, path, content)
+
+                artifact = GUARD.parse_artifact(root, root / path)
+
+                self.assertEqual(artifact.cards, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_open_attributes_valid_legacy_cards_and_refuses_mixed_grammar(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", self.SOURCE_REPORT)
+            self.write(
+                root,
+                "docs/impl-guides/legacy-guide.md",
+                self.local_production_guide(),
+            )
+
+            opened = self.run_guard(root, "open")
+
+            self.assertEqual(opened.returncode, 0, opened.stdout + opened.stderr)
+            for finding, card in (
+                ("docs/audits/review.md#CR-01", "IMPL-01"),
+                ("docs/audits/review.md#CR-02", "IMPL-02"),
+            ):
+                rows = [
+                    line
+                    for line in opened.stdout.splitlines()
+                    if f"`{finding}`" in line
+                ]
+                self.assertEqual(len(rows), 1, opened.stdout)
+                self.assertIn(f"docs/impl-guides/legacy-guide.md#{card}", rows[0])
+
+            mixed = self.legacy_guide(
+                "### IMPL-01: Current grammar\n**Source:** `docs/audits/review.md#CR-01`\n\n"
+                "### IMPL-02 — Legacy grammar\n- Source: `docs/audits/review.md#CR-02`",
+                "`docs/audits/review.md#CR-01`, `docs/audits/review.md#CR-02`",
+            )
+            self.write(root, "docs/impl-guides/legacy-guide.md", mixed)
+
+            refused = self.run_guard(root, "open")
+
+            self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+            self.assertIn("IMPL-02", refused.stdout + refused.stderr)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_check_accepts_a_committed_legacy_guide(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", self.SOURCE_REPORT)
+            guide = self.local_production_guide()
+            self.write(root, "docs/impl-guides/legacy-guide.md", guide)
+            self.git(root, "add", "-A")
+            self.git(root, "commit", "-qm", "commit legacy guide fixture")
+
+            checked = self.run_guard(root, "check", "--base", "HEAD")
+
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+
+@test_level(E2E_LEVEL)
 class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_role_protected_git_context_strips_ambient_routing(self) -> None:
