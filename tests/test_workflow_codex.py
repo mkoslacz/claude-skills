@@ -502,6 +502,24 @@ class WorkflowCodexTests(DelegatedRunFixture):
         duplicate = self.wrapper(spec_path, spec["interpreter"])
         self.assertNotEqual(duplicate.returncode, 0)
 
+    def test_a_raw_line_separator_inside_an_event_string_keeps_the_receipt(self):
+        # Codex writes U+2028 raw inside a JSON string when a command prints it;
+        # measured on the legacy-card-grammar wave, whose test file carries one.
+        prepared = self.prepare()
+        event = '{"type":"item.completed","item":{"text":"a\u2028b"}}'
+        self.assertIn("\u2028", event)
+        spec_path, spec, result = self.execute(prepared, FIXTURE_EXTRA_EVENT=event)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        receipt = subject.completed(spec, result.stdout)
+        self.assertEqual(
+            (receipt["model"], receipt["effort"], receipt["exit"]),
+            ("gpt-6-luna", "max", 0),
+        )
+        self.assertEqual(
+            json.loads(receipt["usage"])["usage"],
+            {"input_tokens": 7, "output_tokens": 3},
+        )
+
     def test_the_rollout_binding_survives_the_removal_of_the_launchers_directory(self):
         prepared = self.prepare()
         spec_path = Path(prepared["agents"][0]["workflow_executor"])

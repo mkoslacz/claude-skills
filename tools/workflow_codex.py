@@ -1675,7 +1675,9 @@ def rebind(spec_path: Path) -> str:
         raise ValueError("DELEGATED_REBIND_REFUSED: native usage is absent")
     events = [
         json.loads(line)
-        for line in Path(str(prefix) + ".events.jsonl").read_text().splitlines()
+        for line in Path(str(prefix) + ".events.jsonl")
+        .read_text(encoding="utf-8")
+        .split("\n")
         if line.strip()
     ]
     old_cwd = Path.cwd()
@@ -1791,15 +1793,18 @@ def run(spec_path: Path) -> int:
                 start_new_session=True,
             )
         exit_code = result.returncode
-        events = [
-            json.loads(line)
-            for line in Path(prefix + ".events.jsonl").read_text().splitlines()
+        # A JSONL record ends only at "\n"; str.splitlines() would also split
+        # on the U+2028 and U+2029 that JSON keeps raw inside strings.
+        lines = [
+            line
+            for line in Path(prefix + ".events.jsonl")
+            .read_text(encoding="utf-8")
+            .split("\n")
             if line.strip()
         ]
+        events = [json.loads(line) for line in lines]
         usages = [
-            line
-            for line in Path(prefix + ".events.jsonl").read_text().splitlines()
-            if json.loads(line).get("type") == "turn.completed"
+            line for line in lines if json.loads(line).get("type") == "turn.completed"
         ]
         usage = usages[-1] if len(usages) == 1 else "unavailable"
         final = (
@@ -2026,7 +2031,7 @@ def threads(spec_path: Path) -> int:
     )
     for event_file in event_files:
         thread_id = None
-        for line in event_file.read_text(encoding="utf-8").splitlines():
+        for line in event_file.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             try:
