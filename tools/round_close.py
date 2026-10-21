@@ -5926,6 +5926,21 @@ def resume_machine(
     stopped: list[Any] = []
     observation_commit = None
     history_head = git(root, "resume/head", "rev-parse", "HEAD")
+    # The one predicate that attributes a ref to this cycle, for the replayed
+    # observations and for the final reconcile alike.
+    member = cycle_membership(
+        root,
+        frozenset(
+            [
+                canonical_ref(ref).rpartition("#")[0]
+                for segment in segments
+                for ref in REF_TOKEN.findall(segment.text)
+            ]
+            + list(roots)
+        ),
+        parent,
+        package["Goal doc"],
+    )
 
     def refuse_after_stop(what: str) -> None:
         if stopped:
@@ -6030,12 +6045,25 @@ def resume_machine(
                     observation_commit,
                     where="effect verification/observation",
                 )
+            # An entering ref outside the cycle (an unrelated report's finding
+            # committed while it runs) is carried in O(n) and reported, never
+            # target work, so it owes no entering accounting and fires no scope
+            # gate. Every ref of the cycle's own lineage keeps both.
+            outside = frozenset(
+                ref
+                for ref in snapshot.entered
+                if ref not in snapshot.target_subset
+                and ref not in machine.terminal_target_lineage
+                and ref not in outcome_history.scoped_emitted
+                and not member(ref)
+            )
             handover = machine.record_iteration(
                 snapshot,
+                outside_cycle_refs=outside,
                 entering_ref_accounting=_entering_accounting(
                     contract,
                     root,
-                    snapshot.entered,
+                    snapshot.entered - outside,
                     number,
                     scoped_emitted=frozenset(outcome_history.scoped_emitted),
                     scoped_accounting=outcome_history.typed,
@@ -6348,19 +6376,6 @@ def resume_machine(
     # `cycle_membership` attributes to it and every target its replay admitted.
     # A ref outside the cycle never refuses, whether it opened or closed since the
     # last observation, and each one still open is reported.
-    member = cycle_membership(
-        root,
-        frozenset(
-            [
-                canonical_ref(ref).rpartition("#")[0]
-                for segment in segments
-                for ref in REF_TOKEN.findall(segment.text)
-            ]
-            + list(roots)
-        ),
-        parent,
-        package["Goal doc"],
-    )
     lineage = machine.terminal_target_lineage
     own = {
         ref: ref in lineage or member(ref)

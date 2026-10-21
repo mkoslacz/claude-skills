@@ -12170,6 +12170,42 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         self.assertIn(foreign, handover.snapshot.global_open_set)
         self.assertNotIn(foreign, handover.snapshot.target_subset)
 
+    def test_a_declared_outside_entering_ref_owes_no_accounting_or_gate(
+        self,
+    ) -> None:
+        subject = self.make_machine()
+        foreign = "docs/audits/legacy-backlog.md#CR-99"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=FORWARD_TARGET_REFS,
+            current_open=FORWARD_TARGET_REFS | frozenset({foreign}),
+            target_subset=FORWARD_TARGET_REFS,
+        )
+        self.assertIsNone(
+            subject.record_iteration(snapshot, outside_cycle_refs=frozenset({foreign}))
+        )
+        self.assertNotEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(subject.pointers.global_entered, frozenset({foreign}))
+        self.assertEqual(subject.pointers.outside_entered, frozenset({foreign}))
+        self.assertEqual(subject.pointers.entering_ref_accounting, ())
+        self.assertIn("outside_entered: [" + foreign, subject.pointers.render())
+        self.assertNotIn(foreign, subject.terminal_target_lineage)
+
+    def test_a_cycle_ref_cannot_be_declared_outside_the_cycle(self) -> None:
+        subject = self.make_machine()
+        # A new row of the cycle's own source report is never outside it.
+        own = f"{FORWARD_ROOT_A}#OP-09"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=FORWARD_TARGET_REFS,
+            current_open=FORWARD_TARGET_REFS | frozenset({own}),
+            target_subset=FORWARD_TARGET_REFS,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "cannot be declared outside it"
+        ):
+            subject.record_iteration(snapshot, outside_cycle_refs=frozenset({own}))
+
 
 class ArtifactFreshnessTests(unittest.TestCase):
     """Every delivery artifact has one fresh role inside one phase machine."""

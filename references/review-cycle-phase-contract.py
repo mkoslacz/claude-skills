@@ -1793,6 +1793,9 @@ class PhasePointers:
     severity_floor: SeverityFloor | None = None
     delivery_round: int = 0
     round_bound: int = DEFAULT_ROUND_BOUND
+    # Entering refs the observation attributed outside the cycle: carried in the
+    # global sets and reported, never target work, so they owe no accounting row.
+    outside_entered: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.entry_projection is not None:
@@ -1892,8 +1895,13 @@ class PhasePointers:
             | self.global_left
             | self.global_entered
             | self.target_subset
+            | self.outside_entered
         ):
             _exact_ref(ref)
+        if not self.outside_entered <= self.global_entered:
+            raise ScopeViolation("outside-cycle refs must be globally entering refs")
+        if self.outside_entered & self.target_subset:
+            raise ScopeViolation("an outside-cycle ref cannot be in the target subset")
         if self.target_open_refs != self.target_subset:
             raise ScopeViolation(
                 "target_open_refs must equal the current target subset"
@@ -1915,7 +1923,7 @@ class PhasePointers:
         accounting_refs = tuple(item.ref for item in entering_ref_accounting)
         if len(set(accounting_refs)) != len(accounting_refs):
             raise EvidenceViolation("entering-ref accounting contains duplicate refs")
-        if set(accounting_refs) != set(self.global_entered):
+        if set(accounting_refs) != set(self.global_entered - self.outside_entered):
             raise EvidenceViolation(
                 "every globally entering ref requires exactly one accounting row"
             )
@@ -1980,7 +1988,10 @@ class PhasePointers:
             ("severity_floor", self.severity_floor),
             ("delivery_round", f"{self.delivery_round}/{self.round_bound}"),
         )
-        return "\n".join(f"{label}: {shown(value)}" for label, value in rows)
+        lines = [f"{label}: {shown(value)}" for label, value in rows]
+        if self.outside_entered:
+            lines.append(f"outside_entered: {shown(self.outside_entered)}")
+        return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -3854,6 +3865,7 @@ def _normalise_phase_pointers(
     severity_floor = pointers.severity_floor
     delivery_round = pointers.delivery_round
     round_bound = pointers.round_bound
+    outside_entered = pointers.outside_entered
 
     def exact_path(value: object, *, label: str, marker: str | None = None) -> str:
         if type(value) is not str:
@@ -4008,6 +4020,7 @@ def _normalise_phase_pointers(
         severity_floor=severity_floor,
         delivery_round=delivery_round,
         round_bound=round_bound,
+        outside_entered=exact_refs(outside_entered, label="outside entered"),
     )
 
 
@@ -4466,6 +4479,7 @@ class DeliveryPhaseMachine:
             pointers.global_left
             or pointers.global_entered
             or pointers.entering_ref_accounting
+            or pointers.outside_entered
         ):
             raise EvidenceViolation(
                 "committed ledger cost rehydration requires a fresh O(0)"
@@ -4593,6 +4607,7 @@ class DeliveryPhaseMachine:
             pointers.global_left
             or pointers.global_entered
             or pointers.entering_ref_accounting
+            or pointers.outside_entered
         ):
             raise EvidenceViolation(
                 "continuation rehydration requires a fresh O(0) without prior deltas"
@@ -4692,6 +4707,9 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "authoritative delivery round must be between zero and the configured round bound"
             )
+        if "global_entered" in changes:
+            # Only the observation that attributed them may keep outside refs.
+            changes.setdefault("outside_entered", frozenset())
         next_pointers = replace(
             self._pointers,
             delivery_round=delivery_round,
@@ -5160,6 +5178,7 @@ class DeliveryPhaseMachine:
         repair_cards: frozenset[str] = frozenset(),
         recurrence_refs: frozenset[str] = frozenset(),
         decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
+        outside_cycle_refs: frozenset[str] = frozenset(),
     ) -> BlockedHandover | None:
         """Record one global ledger observation and apply automatic terminators.
 
@@ -5172,6 +5191,14 @@ class DeliveryPhaseMachine:
         whose O(n) omits them, each through a committed operator decision. The
         IV stays in the cycle's lineage and leaves only the open target refs; it
         verifies no card and spends or refunds no round.
+
+        ``outside_cycle_refs`` names entering refs the caller attributed to no
+        part of this cycle, such as a finding of an unrelated report committed
+        while the cycle runs. They stay in the global sets and are reported, never
+        adopted: they owe no entering accounting and do not fire the scope gate.
+        A ref of the cycle's target lineage, target subset, decision closures or
+        any of its own sources, guides and reports can never be declared outside;
+        every other entering ref keeps the exact accounting and the scope gate.
         """
 
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
@@ -5199,10 +5226,38 @@ class DeliveryPhaseMachine:
             decision_closures,
             boundary="record_iteration decision closures",
         )
+        exact_outside_refs = frozenset(
+            _canonical_artifact_ref(ref)
+            for ref in _normalise_ref_set(
+                outside_cycle_refs,
+                boundary="record_iteration",
+                label="outside-cycle refs",
+            )
+        )
         decision_closed = self._check_decision_closures(exact_decision_closures)
         snapshot = self._require_next_snapshot(
             snapshot, decision_closed=decision_closed
         )
+        if exact_outside_refs - snapshot.entered:
+            raise EvidenceViolation(
+                "outside-cycle refs must be entering refs in this iteration"
+            )
+        own_artifacts = self._used_artifact_paths | self._active_artifact_role_paths()
+        claimed = frozenset(
+            ref
+            for ref in exact_outside_refs
+            if ref in snapshot.target_subset
+            or ref in self._cycle_target_lineage
+            or ref in self.target_findings
+            or ref in self._decision_closures
+            or ref in exact_recurrence_refs
+            or ref.rpartition("#")[0] in own_artifacts
+        )
+        if claimed:
+            raise ScopeViolation(
+                "a ref of the cycle's own lineage cannot be declared outside it: "
+                + ", ".join(sorted(claimed))
+            )
         if decision_closed & snapshot.open_set:
             raise EvidenceViolation(
                 "a decision closure applies only at the observation whose O(n) "
@@ -5218,7 +5273,7 @@ class DeliveryPhaseMachine:
                 "target lineage: " + ", ".join(sorted(reentered))
             )
         accounting_refs = {item.ref for item in exact_entering_ref_accounting}
-        if accounting_refs != set(snapshot.entered):
+        if accounting_refs != set(snapshot.entered - exact_outside_refs):
             raise EvidenceViolation(
                 "every globally entering ref requires exact subject/cycle/cost accounting"
             )
@@ -5234,6 +5289,7 @@ class DeliveryPhaseMachine:
             global_entered=snapshot.entered,
             target_subset=snapshot.target_subset,
             entering_ref_accounting=exact_entering_ref_accounting,
+            outside_entered=exact_outside_refs,
         )
         self._last_ledger_iteration = snapshot.iteration
         self._record_decision_closures(exact_decision_closures)
@@ -5259,7 +5315,7 @@ class DeliveryPhaseMachine:
             )
         ):
             self.phase = Phase.VERIFY_CLEAN
-        entered_legacy = snapshot.entered - snapshot.target_subset
+        entered_legacy = snapshot.entered - snapshot.target_subset - exact_outside_refs
         if entered_legacy:
             return self.stop(
                 StopReason.SCOPE_GATE,

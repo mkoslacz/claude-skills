@@ -598,6 +598,34 @@ class BacklogResumeFixture(OutcomeResumeFixture):
         self.commit("an operator decision closes the backlog finding")
 
 
+class MidCycleEntryFixture(OutcomeResumeFixture):
+    """Findings committed while the cycle runs enter its post-verification O(1).
+
+    ``entering`` maps each report the verification commit adds to its text; every
+    finding of those reports enters O(1) without being a target ref.
+    """
+
+    def __init__(self, root: Path, entering: dict[str, str]) -> None:
+        self.entering = entering
+        super().__init__(root)
+
+    def observation(
+        self, number: int, delivery: int, opened: set[str], left: set[str]
+    ) -> None:
+        if number == 1:
+            for path, text in self.entering.items():
+                self.write(path, text)
+            identity = re.compile(r"^\| ((?:OP|IV|EFF)-\d+) \|", re.MULTILINE)
+            self.backlog = tuple(
+                sorted(
+                    f"{path}#{found}"
+                    for path, text in self.entering.items()
+                    for found in identity.findall(text)
+                )
+            )
+        super().observation(number, delivery, opened, left)
+
+
 class ScopedOutcomeReplayTests(unittest.TestCase):
     def fixture(self, *, scoped: str, with_closing: bool = False):
         temporary = tempfile.TemporaryDirectory()
@@ -1002,6 +1030,46 @@ class CycleScopedReconcileTests(unittest.TestCase):
             subject.RoundCloseError, "current canonical open set"
         ):
             fixture.resume_with_open_set(frozenset())
+
+    def test_a_foreign_finding_entering_mid_cycle_is_reported_not_refused(self):
+        foreign = {
+            "docs/audits/unrelated-source.md": REPORT.format(
+                name="unrelated-source.md"
+            ),
+            "docs/audits/other-guide-verify.md": iv_report(
+                "other-guide-verify.md", "docs/impl-guides/another-goal.md"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = MidCycleEntryFixture(Path(directory), foreign)
+            status, out, err = fixture.cli()
+            machine, _ = fixture.resume()
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        outside = [
+            "docs/audits/other-guide-verify.md#IV-01",
+            "docs/audits/unrelated-source.md#OP-01",
+        ]
+        self.assertEqual(result["open_outside_cycle"], outside)
+        self.assertIsNone(result["stop_reason"])
+        self.assertEqual(result["ledger_iteration"], 1)
+        # Carried in the global set and never adopted as target work.
+        self.assertLessEqual(frozenset(outside), machine.pointers.global_open_set)
+        self.assertFalse(frozenset(outside) & machine.terminal_target_lineage)
+
+    def test_a_cycle_own_entering_non_iv_ref_still_needs_its_accounting(self):
+        own = "docs/audits/own-outcome.md"
+        text = iv_report("own-outcome.md", OutcomeResumeFixture.goal).replace(
+            "IV-01", "EFF-01"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = MidCycleEntryFixture(Path(directory), {own: text})
+            status, _, err = fixture.cli()
+        self.assertEqual(status, 1)
+        self.assertIn(
+            f"entering subject needs explicit IV finding evidence: {own}#EFF-01",
+            err,
+        )
 
     def test_achieved_closing_outcomes_end_the_cycle_without_a_terminal(self):
         fixture = self.fixture
