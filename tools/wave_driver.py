@@ -4943,12 +4943,14 @@ def close_round(
                     transcript.append(f"{card}: {command}")
                     continue
                 done = run_guide_reading(command, cwd=clone)
+                printed = done.stdout.strip()
+                if printed and done.returncode:
+                    printed += f" (exit {done.returncode})"
                 rows.append(
                     {
                         "card": f"{guide}#{card}",
                         "command": command,
-                        "result": done.stdout.strip()
-                        or f"(no stdout; exit {done.returncode})",
+                        "result": printed or f"(no stdout; exit {done.returncode})",
                     }
                 )
                 transcript.append(f"{card}: exit {done.returncode}: {command}")

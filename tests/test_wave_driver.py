@@ -5484,7 +5484,7 @@ class CloseRoundTests(StubToolkitFixture):
         readings = json.loads(
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
-        self.assertEqual("READING_OUTPUT", readings[0]["result"])
+        self.assertEqual("READING_OUTPUT (exit 7)", readings[0]["result"])
         self.assertEqual({"card", "command", "result"}, set(readings[0]))
         reading_log = Path(result["steps"][-1]["log"] + ".out").read_text()
         self.assertEqual(
