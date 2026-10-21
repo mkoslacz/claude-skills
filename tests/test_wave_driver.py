@@ -5132,7 +5132,6 @@ class CloseRoundTests(StubToolkitFixture):
                     "card": f"{GUIDE_PATH}#IMPL-{n}",
                     "command": f"echo reading-{n}",
                     "result": f"reading-{n}",
-                    "exit": 0,
                 }
                 for n in (1, 2)
             ],
@@ -5421,6 +5420,10 @@ class CloseRoundTests(StubToolkitFixture):
             ["echo reading-1", "manual — inspect the result manually"],
             [row["command"] for row in readings],
         )
+        self.assertEqual(
+            [{"card", "command", "result"}, {"card", "command", "result"}],
+            [set(row) for row in readings],
+        )
         self.assertEqual("inspect the result manually", readings[1]["result"])
 
     def test_close_round_deduplicates_readings_before_preflight(self) -> None:
@@ -5463,8 +5466,11 @@ class CloseRoundTests(StubToolkitFixture):
         readings = json.loads(
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
-        self.assertEqual([1, 0], [row["exit"] for row in readings])
-        self.assertEqual("", readings[0]["result"])
+        self.assertEqual(
+            [{"card", "command", "result"}, {"card", "command", "result"}],
+            [set(row) for row in readings],
+        )
+        self.assertEqual("(no stdout; exit 1)", readings[0]["result"])
         self.assertEqual("SECOND_READING", readings[1]["result"])
 
     def test_close_round_final_records_nonzero_reading_output(self) -> None:
@@ -5479,7 +5485,7 @@ class CloseRoundTests(StubToolkitFixture):
             (self.run_dir / "close-round" / "required-readings.json").read_text()
         )
         self.assertEqual("READING_OUTPUT", readings[0]["result"])
-        self.assertEqual(7, readings[0]["exit"])
+        self.assertEqual({"card", "command", "result"}, set(readings[0]))
         reading_log = Path(result["steps"][-1]["log"] + ".out").read_text()
         self.assertEqual(
             1, len([line for line in reading_log.splitlines() if "exit 7" in line])
@@ -6590,7 +6596,7 @@ class SelfClosingWaveTests(StubToolkitFixture):
         os.environ.pop("WAVE_DRIVER_STUB_KEEP_HEAD", None)
 
         self.REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
-        LaunchVerifyTests.write_report_cards(self, ("IMPL-1", "IMPL-2", "IMPL-3"))
+        LaunchVerifyTests.write_report_cards(self, ("IMPL-2", "IMPL-3"))
         git(self.root, "add", "--", self.REPORT)
         git(self.root, "commit", "--quiet", "--message", "implementation report")
         self.head = git(self.root, "rev-parse", "HEAD")
@@ -6598,15 +6604,17 @@ class SelfClosingWaveTests(StubToolkitFixture):
         self.target = self.directory / "verify-target"
         self.target.mkdir()
         self.earlier = prior_collection
-        self.readings = self.durable_root / "required-readings.json"
-        self.readings.write_text(
-            json.dumps(
-                [
-                    {"card": f"{GUIDE_PATH}#{card}", "command": "echo 1", "result": "1"}
-                    for card in ("IMPL-1", "IMPL-2", "IMPL-3")
-                ]
-            ),
-            encoding="utf-8",
+        self.readings = (
+            self.records_root / "retry-1" / "close-round" / "required-readings.json"
+        )
+        final_readings = json.loads(self.readings.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [f"{GUIDE_PATH}#IMPL-{number}" for number in (2, 3)],
+            [row["card"] for row in final_readings],
+        )
+        self.assertEqual(
+            [{"card", "command", "result"} for _ in final_readings],
+            [set(row) for row in final_readings],
         )
         (self.directory / "capture-1.json").write_text("{}")
         collect_output = self.durable_root / "collect-output.json"
@@ -6626,7 +6634,7 @@ class SelfClosingWaveTests(StubToolkitFixture):
         code, result, err = LaunchVerifyTests.launch_verify(
             self,
             "--cards",
-            "IMPL-1,IMPL-2,IMPL-3",
+            "IMPL-2,IMPL-3",
             wave="1",
             integration_base=str(result["integration_head"]),
             collections=(

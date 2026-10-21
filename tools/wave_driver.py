@@ -4938,7 +4938,6 @@ def close_round(
                             "card": f"{guide}#{card}",
                             "command": command,
                             "result": command.removeprefix("manual — ").strip(),
-                            "exit": None,
                         }
                     )
                     transcript.append(f"{card}: {command}")
@@ -4948,8 +4947,8 @@ def close_round(
                     {
                         "card": f"{guide}#{card}",
                         "command": command,
-                        "result": done.stdout.strip(),
-                        "exit": done.returncode,
+                        "result": done.stdout.strip()
+                        or f"(no stdout; exit {done.returncode})",
                     }
                 )
                 transcript.append(f"{card}: exit {done.returncode}: {command}")
