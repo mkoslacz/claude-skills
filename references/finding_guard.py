@@ -1735,7 +1735,7 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
                 "mixed card grammars; legacy card IDs: "
                 + ", ".join(dict.fromkeys(legacy_ids))
             )
-        duplicates = {
+        duplicate_legacy_ids = {
             card_id for card_id in set(legacy_ids) if legacy_ids.count(card_id) > 1
         }
         legacy_cards: list[Card] = []
@@ -1749,7 +1749,7 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
                 len(lines),
             )
             sources = _legacy_card_sources(lines[start:end], card_id, artifact)
-            if mixed or card_id in duplicates:
+            if mixed or card_id in duplicate_legacy_ids:
                 sources = ()
             legacy_cards.append(Card(f"{artifact.ref_path}#{card_id}", sources))
         artifact.cards.extend(legacy_cards)
