@@ -81,8 +81,9 @@ measurement; a caller assertion cannot replace this native adjudication.
 The fresh owner returns a new `Mode: not-read-recovery` report with full protected admission and
 `## Recovery evidence`. Collection retains the actual command, output, validity and closeout, native
 owner/adjudication/measurement events, exact source binding, permission and measured reading cost.
-Keep the native originals available: embedded copies aid review but cannot authenticate themselves;
-missing or changed native proof makes validation refuse.
+The native originals authenticate the draft before publication: embedded copies aid review but
+cannot authenticate themselves, so missing or changed native proof refuses a draft. A published
+report unchanged since its first write validates from its committed bytes alone.
 
 Collection produces an external draft. Validate it through the ordinary staged lifecycle gate and
 commit it as a new report; never rewrite the original outcome, guide, verification, ledger or retained

@@ -229,7 +229,7 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
             fixture.prepare()
 
     @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
-    def test_published_recovery_reads_zst_only_consent_and_detects_activity_change(
+    def test_zst_only_consent_validates_and_a_changed_activity_refuses_only_the_draft(
         self,
     ) -> None:
         assert ZSTD is not None
@@ -252,8 +252,8 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         sibling.write_bytes(ZSTD.compress(content))
         path.unlink()
 
-        fixture.publish_recovery()
-        report = (fixture.root / fixture.recovered_report).read_text()
+        _, draft = fixture.report_draft()
+        report = draft.read_text()
         proof = recovery.validate_report(fixture.root, fixture.recovered_report, report)
         self.assertEqual(proof.achieved_refs, {fixture.effect})
 
@@ -267,82 +267,34 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "native activity changed"):
             recovery.validate_report(fixture.root, fixture.recovered_report, report)
+        fixture.write(fixture.recovered_report, report)
+        fixture.commit("publish the independent recovery reading")
+        proof = recovery.validate_report(fixture.root, fixture.recovered_report, report)
+        self.assertEqual(proof.achieved_refs, {fixture.effect})
 
     @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
-    def test_recovery_scope_cascade_requires_both_rollout_and_retained_toolkit_fixes(
+    def test_a_published_recovery_needs_neither_rollout_reader_nor_retained_toolkit(
         self,
     ) -> None:
         assert ZSTD is not None
         fixture = self.fixture
-        fixture.publish_recovery()
+        _, draft = fixture.report_draft()
         rollout = Path(fixture.original_native)
-        sibling = rollout.with_name(rollout.name + ".zst")
-        sibling.write_bytes(ZSTD.compress(rollout.read_bytes()))
+        rollout.with_name(rollout.name + ".zst").write_bytes(
+            ZSTD.compress(rollout.read_bytes())
+        )
         rollout.unlink()
         alternate = Path(self.directory.name) / "other-checkout" / "round_evidence.py"
         alternate.parent.mkdir()
-
-        with patch.object(round_evidence, "__file__", str(alternate)):
-            analysis = finding_guard.analyze(fixture.root)
-        self.assertEqual(analysis.errors, [])
-        self.assertIn(fixture.effect, analysis.accepted_recovery_closures)
-        opened = {ref for _, ref, _ in finding_guard.open_findings(analysis)}
-        self.assertNotIn(fixture.effect, opened)
-
-        def assert_cascade(errors: list[str]) -> None:
-            recovery_errors = [
-                error for error in errors if "not-read recovery:" in error
-            ]
-            self.assertTrue(recovery_errors)
-            self.assertTrue(
-                all(fixture.recovered_report in error for error in recovery_errors)
-            )
-            scope_errors = [
-                error for error in errors if "Handoff Scope exact refs differ" in error
-            ]
-            self.assertTrue(scope_errors)
-            self.assertTrue(
-                all(
-                    fixture.recovered_report in error and fixture.effect in error
-                    for error in scope_errors
-                )
-            )
-            opened = {
-                ref
-                for _, ref, _ in finding_guard.open_findings(
-                    finding_guard.analyze(fixture.root)
-                )
-            }
-            self.assertIn(fixture.effect, opened)
+        read_calls = round_evidence.read_calls
 
         def plain_only_reader(path: Path, **kwargs) -> bytes:
             return Path(path).read_bytes()
 
-        with patch.object(
-            codex_native,
-            "read_rollout_bytes",
-            side_effect=plain_only_reader,
-            create=True,
-        ):
-            assert_cascade(finding_guard.analyze(fixture.root).errors)
-
-        rollout.write_bytes(ZSTD.decompress(sibling.read_bytes()))
-        sibling.unlink()
-        read_calls = round_evidence.read_calls
-
         def running_checkout_only(path: Path, **kwargs):
             return read_calls(path)
 
-        with (
-            patch.object(round_evidence, "__file__", str(alternate)),
-            patch.object(
-                round_evidence, "read_calls", side_effect=running_checkout_only
-            ),
-        ):
-            assert_cascade(finding_guard.analyze(fixture.root).errors)
-
-        sibling.write_bytes(ZSTD.compress(rollout.read_bytes()))
-        rollout.unlink()
+        fixture.write(fixture.recovered_report, draft.read_text())
         with (
             patch.object(
                 codex_native,
@@ -355,7 +307,35 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
                 round_evidence, "read_calls", side_effect=running_checkout_only
             ),
         ):
-            assert_cascade(finding_guard.analyze(fixture.root).errors)
+            drafted = finding_guard.analyze(fixture.root)
+            fixture.commit("publish the independent recovery reading")
+            published = finding_guard.analyze(fixture.root)
+
+        recovery_errors = [
+            error for error in drafted.errors if "not-read recovery:" in error
+        ]
+        self.assertTrue(recovery_errors)
+        self.assertTrue(
+            all(fixture.recovered_report in error for error in recovery_errors)
+        )
+        scope_errors = [
+            error
+            for error in drafted.errors
+            if "Handoff Scope exact refs differ" in error
+        ]
+        self.assertTrue(scope_errors)
+        self.assertTrue(
+            all(
+                fixture.recovered_report in error and fixture.effect in error
+                for error in scope_errors
+            )
+        )
+        opened = {ref for _, ref, _ in finding_guard.open_findings(drafted)}
+        self.assertIn(fixture.effect, opened)
+        self.assertEqual(published.errors, [])
+        self.assertIn(fixture.effect, published.accepted_recovery_closures)
+        opened = {ref for _, ref, _ in finding_guard.open_findings(published)}
+        self.assertNotIn(fixture.effect, opened)
 
     def test_cancellation_between_admission_and_measurement_blocks_child(self) -> None:
         fixture = self.fixture
