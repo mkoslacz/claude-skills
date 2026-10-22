@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts-impl-guide-20261022-0956.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:1d003cafa2dc466ae7cd199b40b251a03b02c424a4f771fc311a49102818732a |
+| docs/impl-guides/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts-impl-guide-20261022-0956.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-wave1-repair1 | launch:75fa3744b99cf4eef0315ca1ca95cc39c2e9a07027fd5efe3a0d25167921684d |
