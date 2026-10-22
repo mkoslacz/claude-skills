@@ -109,3 +109,69 @@ class WaveDriverRouteTests(unittest.TestCase):
             self.assertEqual(("ok", 0), (passed.status, passed.exit_code))
             self.assertEqual(("failed", 1), (failed.status, failed.exit_code))
 
+    def test_context_fixture_absence_auto_skips_and_explicit_conflict_refuses(
+        self,
+    ) -> None:
+        fixture = self.fixture(CloseRoundAutomaticSkipTests)
+        self.assertFalse((fixture.root / subject.CONTEXT_BUDGET_FIXTURE).exists())
+        result = subject.close_round(
+            root=fixture.root,
+            records_root=fixture.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                final=True,
+                has_context_budget=False,
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=fixture.toolkit,
+        )
+        inner = fixture.inner_close(result)
+        context = next(row for row in inner["steps"] if row["step"] == "context")
+        self.assertEqual(
+            ("skipped", "the target declares no context budget"),
+            (context["status"], context["skip_reason"]),
+        )
+        conflict = subject.close_round(
+            root=fixture.root,
+            records_root=fixture.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                final=True,
+                has_context_budget=False,
+                no_context_budget=True,
+                skip_declarations=(
+                    "retain=fixture has no Workflow",
+                    "context=operator chose this reason",
+                ),
+            ),
+            workflow_dir=None,
+            toolkit=fixture.toolkit,
+        )
+        self.assertEqual("failed", conflict["status"])
+        close = next(row for row in conflict["steps"] if row["step"] == "close")
+        self.assertIn(
+            "--no-context-budget conflicts with --skip context", close["detail"]
+        )
+        explicit_skip = subject.close_round(
+            root=fixture.root,
+            records_root=fixture.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                final=True,
+                has_context_budget=False,
+                skip_declarations=(
+                    "retain=fixture has no Workflow",
+                    "context=operator recorded this omission",
+                ),
+            ),
+            workflow_dir=None,
+            toolkit=fixture.toolkit,
+        )
+        inner = fixture.inner_close(explicit_skip)
+        context = next(row for row in inner["steps"] if row["step"] == "context")
+        self.assertEqual("operator recorded this omission", context["skip_reason"])
+

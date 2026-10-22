@@ -91,6 +91,7 @@ CLOSE_STEPS = (
     "gate",
     "honouring",
 )
+CONTEXT_BUDGET_FIXTURE = Path("tests/fixtures/skill-behaviour/context-budget.json")
 
 #: The harness refuses a launch script larger than this.  Measured on round-15
 #: wave 1: the hand-written script that inlined its four briefs — 233,217,
@@ -2970,6 +2971,7 @@ class CloseInputs:
     sibling_runs: tuple[str, ...] = ()
     target_gate: tuple[str, ...] = ()
     has_context_budget: bool = True
+    no_context_budget: bool = False
 
 
 def integration_flags(paths: Sequence[str], repairs: Sequence[str]) -> list[str]:
@@ -4713,12 +4715,15 @@ def close_round(
                     for step in ("context", "commit")
                     if step not in operator_skips
                 )
-            if inputs.final and not inputs.has_context_budget:
-                if "context" in operator_skips:
+            if inputs.final and (
+                not inputs.has_context_budget or inputs.no_context_budget
+            ):
+                if inputs.no_context_budget and "context" in operator_skips:
                     raise WaveDriverError(
                         "WAVE_DRIVER_CLOSE: --no-context-budget conflicts with --skip context"
                     )
-                close_skips += ("context=the target declares no context budget",)
+                if "context" not in operator_skips:
+                    close_skips += ("context=the target declares no context budget",)
             prior_record: Mapping[str, Any] | None = None
             prior_path = run_dir / "close.json"
             try:
@@ -7609,7 +7614,8 @@ def main(
             integration_repairs=tuple(args.integration_repair),
             sibling_runs=tuple(args.sibling_runs),
             target_gate=tuple(getattr(args, "gate_command", None) or ()),
-            has_context_budget=not getattr(args, "no_context_budget", False),
+            has_context_budget=(args.root.resolve() / CONTEXT_BUDGET_FIXTURE).is_file(),
+            no_context_budget=getattr(args, "no_context_budget", False),
         )
         if args.command == "close-round":
             result = close_round(
