@@ -4,12 +4,16 @@ import hashlib
 import importlib
 import io
 import json
+import re
 import shutil
 import sys
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from tools import workflow_codex
 
@@ -29,10 +33,118 @@ def _main_output(arguments: list[str]) -> tuple[int, str]:
     return code, stdout.getvalue()
 
 
-def _close_fixture(root: Path, final: str):
+def _close_fixture(
+    root: Path,
+    final: str,
+    *,
+    cards: tuple[str, ...] = ("IMPL-8", "IMPL-9"),
+):
     from tests.test_delegated_pipeline_integrity import _close_fixture as build
 
-    return build(root, final, cards=("IMPL-8", "IMPL-9"))
+    return build(root, final, cards=cards)
+
+
+def _write_table(prefix: str, rows: list[str]) -> None:
+    table = (
+        "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+        "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+    )
+    Path(prefix + ".integration.md").write_text(table, encoding="utf-8")
+
+
+def _no_delivery_fixture(
+    root: Path,
+    final: str,
+    *,
+    cards: tuple[str, ...] = ("IMPL-8",),
+    measure_only: tuple[str, ...] = (),
+    malformed_measure_only: bool = False,
+) -> tuple[dict[str, object], str]:
+    from tests.test_delegated_pipeline_integrity import _close_fixture as build
+
+    agent, original_table = build(root, final, cards=cards)
+    spec_path = Path(agent["workflow_executor"])
+    spec = workflow_codex.read_spec(spec_path)
+    original_rows = workflow_codex._table_rows(original_table)
+    base = original_rows[-1][5]
+    spec["base"] = base
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    prefix = spec["prefix"]
+    output_path = Path(prefix + ".out")
+    output_lines = [
+        "CODEX-DELIVERY=[]" if line.startswith("CODEX-DELIVERY=") else line
+        for line in output_path.read_text(encoding="utf-8").splitlines()
+    ]
+    output_path.write_text("\n".join(output_lines) + "\n", encoding="utf-8")
+    digest = hashlib.sha256(output_path.read_bytes()).hexdigest()
+    Path(prefix + ".done").write_text(digest + "\n", encoding="utf-8")
+    Path(prefix + ".launcher-return.txt").unlink()
+
+    rows = []
+    for card in cards:
+        rows.extend(
+            [
+                f"| {card} | test | focused test | 0 | PASS | none | {base} |",
+                f"| {card} | reading | focused reading | 0 | PASS | none | {base} |",
+            ]
+        )
+        if card in measure_only:
+            commit = base if malformed_measure_only else "none"
+            rows.append(
+                f"| {card} | measure-only | no delivered paths | 0 | unchanged | {commit} | {base} |"
+            )
+    _write_table(prefix, rows)
+    return agent, base
+
+
+def _launcher_return(final: str) -> str:
+    return (
+        f"CODEX-OUT-SHA256={'0' * 64}\n"
+        "CODEX-EXIT=0\nWRAPPER-EXIT=0\nCODEX-DELIVERY=[]\n"
+        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
+    )
+
+
+def _workflow_script(cards: tuple[str, ...]) -> str:
+    stages = [
+        {
+            "role": role,
+            "label": f"{role}:test",
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "model_evidence": {},
+            "prompt": role,
+        }
+        for role in workflow_codex.STAGE_ROLES
+    ]
+    with (
+        patch("tools.claude_models.require_pair"),
+        patch("tools.claude_models.expires_at", return_value=3_000_000_000_000),
+    ):
+        return workflow_codex.render_workflow(
+            guide=Path("guide.md"),
+            wave=2,
+            agents=[{"cards": list(cards), "stages": stages}],
+        )
+
+
+def _node_workflow_result(script: str, responses: list[str]) -> dict[str, object]:
+    harness = (
+        "const args = {launchedAt: 1000000000000};\n"
+        "const phase = () => {};\n"
+        "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
+        f"const responses = {json.dumps(responses)}; let index = 0; const seen = [];\n"
+        "const agent = async (prompt, options) => { seen.push(options); return responses[index++]; };\n"
+        "(async () => {\n"
+        + script.replace("export const meta =", "const meta =")
+        + "\n})().then((value) => console.log(JSON.stringify({value, seen})))"
+        ".catch((error) => { console.error(error); process.exitCode = 1; });\n"
+    )
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise AssertionError(result.stderr + result.stdout)
+    return json.loads(result.stdout)
 
 
 class ExecutorReportTests(unittest.TestCase):
@@ -98,6 +210,199 @@ class ExecutorReportTests(unittest.TestCase):
 
 
 class DelegatedCardAdmissionTests(unittest.TestCase):
+    def test_no_delivery_all_measure_only_is_admitted_and_recorded(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, base = _no_delivery_fixture(
+                Path(directory),
+                "IMPL-8: OK — measure-only\nTerminal state: complete",
+                measure_only=("IMPL-8",),
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+            close_path = workflow_codex.write_close_record(
+                Path(agent["workflow_executor"]).parent, closed
+            )
+            record = json.loads(close_path.read_text(encoding="utf-8"))
+
+        self.assertEqual((len(closed), closed.refusals), (1, []))
+        receipt = closed[0]
+        self.assertEqual(receipt["delivery_paths"], [])
+        self.assertEqual(receipt["commits"], [])
+        rows = [
+            row
+            for row in workflow_codex._table_rows(receipt["remeasurement_table"])
+            if row[0] == "IMPL-8"
+        ]
+        self.assertEqual(
+            [row[1] for row in rows],
+            ["test", "reading", "measure-only"],
+        )
+        self.assertEqual([row[6] for row in rows], [base, base, base])
+        self.assertTrue(receipt["out_sha256"])
+        self.assertEqual(record["partial_result"]["status"], "complete")
+        self.assertEqual(
+            record["partial_result"]["admitted_workstreams"],
+            ["Agent 2 — Workstream B"],
+        )
+        self.assertIn(
+            "| IMPL-8 | measure-only |",
+            record["delegated_execution"][0]["remeasurement_table"],
+        )
+
+    def test_no_delivery_refusals_keep_mixed_malformed_and_failed_rules(self):
+        cases = (
+            (
+                "mixed cards",
+                "IMPL-8: OK — measure-only\nIMPL-9: OK\nTerminal state: complete",
+                ("IMPL-8", "IMPL-9"),
+                ("IMPL-8",),
+                False,
+                "DELEGATED_NO_DELIVERY",
+            ),
+            (
+                "malformed declaration",
+                "IMPL-8: OK\nTerminal state: complete",
+                ("IMPL-8",),
+                ("IMPL-8",),
+                True,
+                "has a malformed measure-only declaration",
+            ),
+            (
+                "failed executor",
+                "IMPL-8: FAILED\nTerminal state: complete",
+                ("IMPL-8",),
+                ("IMPL-8",),
+                False,
+                "has no Fixed-by commit",
+            ),
+        )
+        for name, final, cards, measure_only, malformed, expected in cases:
+            with (
+                self.subTest(case=name),
+                tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory,
+            ):
+                agent, _ = _no_delivery_fixture(
+                    Path(directory),
+                    final,
+                    cards=cards,
+                    measure_only=measure_only,
+                    malformed_measure_only=malformed,
+                )
+                closed = workflow_codex.close_receipts({"agents": [agent]})
+
+            self.assertEqual(len(closed), 0)
+            self.assertIn(expected, closed.refusals[0]["reason"])
+            if name == "failed executor":
+                self.assertIn("DELEGATED_CARD_COMMIT", closed.refusals[0]["reason"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_generated_workflow_continues_only_for_all_measure_only_cards(self):
+        cases = (
+            (
+                ("IMPL-8", "IMPL-9"),
+                "IMPL-8: OK — measure-only\n"
+                "IMPL-9: OK — measure-only\n"
+                "Terminal state: complete",
+                ["launcher:test", "integrator:test"],
+            ),
+            (
+                ("IMPL-8", "IMPL-9"),
+                "IMPL-8: OK — measure-only\nIMPL-9: OK\nTerminal state: complete",
+                ["launcher:test"],
+            ),
+        )
+        for cards, final, expected_stages in cases:
+            with self.subTest(final=final):
+                output = _node_workflow_result(
+                    _workflow_script(cards),
+                    [_launcher_return(final), "integrated\nREMEASUREMENT=PASS"],
+                )
+                seen = [stage["label"] for stage in output["seen"]]
+                self.assertEqual(seen, expected_stages)
+                if len(expected_stages) == 1:
+                    self.assertEqual(
+                        output["value"][0]["status"], "DELEGATED_NO_DELIVERY"
+                    )
+                else:
+                    self.assertEqual(len(output["value"][0]), 2)
+
+    def test_no_delivery_measure_only_resume_reaches_the_integrator(self):
+        from tools import wave_driver
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _no_delivery_fixture(
+                Path(directory),
+                "IMPL-8: OK — measure-only\nTerminal state: complete",
+                measure_only=("IMPL-8",),
+            )
+            spec_path = Path(agent["workflow_executor"])
+            spec = workflow_codex.read_spec(spec_path)
+            spec.update(
+                {
+                    "guide": str(spec_path.parent / "guide.md"),
+                    "wave": 2,
+                    "agent": "Agent 2 — Workstream B",
+                }
+            )
+            Path(spec["guide"]).write_text("guide fixture\n", encoding="utf-8")
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+            routes = []
+            for role in workflow_codex.STAGE_ROLES:
+                brief = spec_path.parent / f"{role}.md"
+                brief.write_text(role, encoding="utf-8")
+                routes.append(
+                    {
+                        "role": role,
+                        "label": f"{role}:test",
+                        "model": "gpt-6-luna",
+                        "effort": "max",
+                        "model_evidence": {},
+                        "brief": str(brief),
+                        "brief_sha256": hashlib.sha256(brief.read_bytes()).hexdigest(),
+                        "prompt": role,
+                    }
+                )
+            (spec_path.parent / wave_driver.CALLS_NAME).write_text(
+                json.dumps(
+                    [
+                        {
+                            "workflow_executor": str(spec_path),
+                            "workflow_stages": routes,
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            fake_agent = SimpleNamespace(plan=SimpleNamespace(name=spec["agent"]))
+            with (
+                patch("tools.claude_models.capture", return_value={}),
+                patch("tools.claude_models.require_pair"),
+                patch("tools.claude_models.expires_at", return_value=3_000_000_000_000),
+                patch("tools.wave_driver.read_wave_agents", return_value=(fake_agent,)),
+                patch.object(workflow_codex, "stages", return_value=routes),
+            ):
+                resumed = workflow_codex.resume_workflow(
+                    spec_path, from_role="integrator", catalogue=Path("unused")
+                )
+
+            script = resumed.read_text(encoding="utf-8")
+            pipeline = json.loads(
+                re.search(
+                    r"const PIPELINES = (\[.*?\]);\nconst INITIAL_RETURNS",
+                    script,
+                    re.DOTALL,
+                ).group(1)
+            )
+            returns = json.loads(
+                re.search(
+                    r"^const INITIAL_RETURNS = (.*);$", script, re.MULTILINE
+                ).group(1)
+            )
+            self.assertEqual(
+                [stage["role"] for stage in pipeline[0]], ["integrator", "fix"]
+            )
+            self.assertIn("IMPL-8: OK — measure-only", returns[0])
+
     def test_close_receipts_admits_ok_card_and_refuses_only_failed_card(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(
