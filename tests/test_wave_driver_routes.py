@@ -175,3 +175,25 @@ class WaveDriverRouteTests(unittest.TestCase):
         context = next(row for row in inner["steps"] if row["step"] == "context")
         self.assertEqual("operator recorded this omission", context["skip_reason"])
 
+    def test_reading_grammar_accepts_all_three_leads_inside_reading_blocks(
+        self,
+    ) -> None:
+        guide = "\n\n".join(
+            (
+                "### IMPL-1: old form\n\n#### Reading at guide time\n\n"
+                "`docs/a.md#IV-01` — From the toolkit repository root: `echo old`",
+                "### IMPL-2: bare form\n\n#### Reading at guide time\n\n"
+                "Read how: `echo bare`; proxy: x\nRead how: `echo bare`; proxy: x",
+                "### IMPL-3: SPA form\n\n#### Reading at guide time\n\n"
+                "- **Read how (verbatim):** the operator opens the page",
+            )
+        )
+        self.assertEqual(
+            [
+                ("IMPL-1", "echo old"),
+                ("IMPL-2", "echo bare"),
+                ("IMPL-3", "manual — the operator opens the page"),
+            ],
+            subject.guide_readings(guide),
+        )
+

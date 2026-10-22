@@ -3677,7 +3677,8 @@ READING_BLOCK = re.compile(
 )
 #: The `Read how:` label or a colon-ended `From the … root …:` lead a copied cell opens with.
 READING_LEAD = re.compile(
-    r"^\s*`[^`]+`\s+—\s+(?:From the [^`:]*root[^`:]*:|Read how:)\s*(.*)$"
+    r"^\s*(?:`[^`]+`\s+—\s+(?:From the [^`:]*root[^`:]*:|Read how:)"
+    r"|Read how:|-\s+\*\*Read how \(verbatim\):\*\*)\s*(.*)$"
 )
 READING_TIMEOUT_SECONDS = 1800
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
