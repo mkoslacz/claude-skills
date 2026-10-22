@@ -197,3 +197,30 @@ class WaveDriverRouteTests(unittest.TestCase):
             subject.guide_readings(guide),
         )
 
+    def test_gate_artifacts_are_archived_without_changing_their_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = {
+                ".log": b"first log",
+                ".record.json": b"first record",
+                ".log.environment.json": b"first environment",
+            }
+            for suffix, value in first.items():
+                (root / f"target-gate{suffix}").write_bytes(value)
+            subject._archive_gate_artifacts(root, "target-gate")
+            self.assertEqual(
+                first,
+                {
+                    path.name.removeprefix("target-gate.run-1"): path.read_bytes()
+                    for path in root.glob("target-gate.run-1.*")
+                },
+            )
+            (root / "target-gate.log").write_bytes(b"second log")
+            subject._archive_gate_artifacts(root, "target-gate")
+            self.assertEqual(
+                b"first log", (root / "target-gate.run-1.log").read_bytes()
+            )
+            self.assertEqual(
+                b"second log", (root / "target-gate.run-2.log").read_bytes()
+            )
+

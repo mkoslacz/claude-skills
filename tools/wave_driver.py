@@ -4570,6 +4570,27 @@ def _table_cell(text: str) -> str:
     return first.replace("|", "/").strip()
 
 
+def _archive_gate_artifacts(directory: Path, name: str) -> None:
+    paths = (
+        directory / f"{name}.log",
+        directory / f"{name}.record.json",
+        directory / f"{name}.log.environment.json",
+        directory / f"{name}.environment.json",
+    )
+    present = [path for path in paths if path.exists()]
+    if not present:
+        return
+    archived = [
+        int(match.group(1))
+        for path in directory.glob(f"{name}.run-*-*")
+        if (match := re.match(rf"{re.escape(name)}\.run-(\d+)\.", path.name))
+    ]
+    run_number = max(archived, default=0) + 1
+    for path in present:
+        suffix = path.name.removeprefix(name)
+        os.replace(path, directory / f"{name}.run-{run_number}{suffix}")
+
+
 def close_round(
     *,
     root: Path,
@@ -4870,6 +4891,7 @@ def close_round(
                 stderr,
             )
         elif name in {"full-gate", "quality-gate"}:
+            _archive_gate_artifacts(log.directory, name)
             full = name == "full-gate"
             gate = ["python3", "tools/concurrent_test_run.py"]
             if not full:
@@ -4901,6 +4923,7 @@ def close_round(
                 artifact=log.directory / f"{name}.record.json",
             )
         elif name == "target-gate":
+            _archive_gate_artifacts(log.directory, name)
             gate_argv = [
                 *evidence,
                 "gate-run",
