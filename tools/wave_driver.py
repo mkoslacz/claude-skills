@@ -3446,10 +3446,8 @@ def close(
                 else deferred(name, "not the final wave; pass --final")
             )
         elif name == "commit":
-            if inputs.message_file is None or not inputs.final:
-                step = deferred(
-                    name, "round_close.py integrate owns the writer commits"
-                )
+            if not inputs.final:
+                step = deferred(name, "not the final wave; pass --final")
             elif not _git(root, "diff", "--cached", "--name-only"):
                 # A resumed close finds this step's commit already in the tree; an
                 # empty index is that state, reported done rather than re-committed.
@@ -3458,6 +3456,17 @@ def close(
                     "ok",
                     exit_code=0,
                     detail="done: nothing is staged, the commit is already in the tree",
+                )
+            elif inputs.message_file is None:
+                staged = _git(root, "diff", "--cached", "--name-only").splitlines()
+                step = StepResult(
+                    name,
+                    "failed",
+                    exit_code=1,
+                    detail=(
+                        "a message file is required for staged paths: "
+                        + ", ".join(staged)
+                    ),
                 )
             else:
                 step = python_tool(
