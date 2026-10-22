@@ -152,6 +152,19 @@ def _git(root: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
+def _git_show_optional(root: Path, revision_path: str) -> str | None:
+    """`git show` text, or None when the path does not exist at that revision."""
+
+    result = subprocess.run(
+        ["git", "show", revision_path],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
 def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
     """True when *commit* is an ancestor of *upstream*; false, not an error, on exit 1."""
 
@@ -1272,8 +1285,8 @@ def _initial_target_iv_feedback(
     )
     if len(source_refs) != 1:
         return None
-    feedback = source_refs[0].partition("#")[0]
-    feedback_text = _git(root, "show", f"HEAD:{feedback}", optional=True)
+    feedback = str(source_refs[0].partition("#")[0])
+    feedback_text = _git_show_optional(root, f"HEAD:{feedback}")
     if not feedback_text or report_preflight.source_errors(
         feedback_text, "verification"
     ):
@@ -1281,7 +1294,7 @@ def _initial_target_iv_feedback(
     record = execution_budget.get("record")
     if not isinstance(record, str):
         return None
-    committed = _git(root, "show", f"HEAD:{record}", optional=True)
+    committed = _git_show_optional(root, f"HEAD:{record}") or ""
     guide_ref = guide_path.resolve().relative_to(root.resolve()).as_posix()
     if any(row[0] == guide_ref for row in inner_redispatch._rows(committed)):
         return None
@@ -1344,6 +1357,15 @@ def prepare(
         raise WaveDriverError(f"WAVE_DRIVER_GUIDE: {error}") from error
     from tools import inner_redispatch, round_evidence
 
+    if verification is None and isinstance(execution_budget, Mapping):
+        # A direct target-IV replan's first pass: resolve `initial` to the
+        # verification report the guide's Source names, as the hand recipe types it.
+        feedback = _initial_target_iv_feedback(root, guide_path, text, execution_budget)
+        if feedback is not None:
+            execution_budget = {**execution_budget, "feedback": feedback}
+            verification = feedback
+            if cards is None:
+                cards = tuple(round_evidence.card_sections(text))
     if verification is None and (
         measurement_repairs is not None or attempt_context is not None
     ):
@@ -1363,10 +1385,6 @@ def prepare(
             root, guide_path, measurement_repairs, verification
         )
     agents = read_wave_agents(text, wave, cards)
-    if isinstance(execution_budget, Mapping):
-        feedback = _initial_target_iv_feedback(root, guide_path, text, execution_budget)
-        if feedback is not None:
-            execution_budget = {**execution_budget, "feedback": feedback}
     from tools import workflow_codex
 
     delegated: set[str] = set()
@@ -2360,6 +2378,8 @@ def retain_workflow_records(
             return max(numbers, default=0) + 1
         return max(numbers, default=0)
 
+    resumed_launchers: set[str] = set()
+
     def has_candidate(prompt: str) -> bool:
         return any(prompt in launched for _index, launched in launches)
 
@@ -2489,6 +2509,10 @@ def retain_workflow_records(
                 and kept[2] != starting[0][1][2]
                 else None
             )
+            if resumed_start is not None or any(
+                attempt > 1 for attempt, _transcript in attempts
+            ):
+                resumed_launchers.add(agent)
             primary = (
                 kept
                 if resumed_start is not None
@@ -2629,21 +2653,10 @@ def retain_workflow_records(
             if role == "launcher":
                 continue
             attempts = unique_attempts(agent, role, prompt)
-            resumed_launcher_dirs = {
-                directory_index
-                for directory_index, launched in launches
-                if directory_index > 0 and launcher_prompt in launched
-            }
-            resumed_launcher = role == "integrator" and any(
-                transcript[5] in resumed_launcher_dirs
-                for _attempt, transcript in attempts
-            )
-            resumed = (
-                any(
-                    attempt > 1 or transcript[5] > 0 for attempt, transcript in attempts
-                )
-                or resumed_launcher
-            )
+            # A stage that follows a resumed launcher is owed by that attempt.
+            resumed = any(
+                attempt > 1 or transcript[5] > 0 for attempt, transcript in attempts
+            ) or (role == "integrator" and agent in resumed_launchers)
             if ended is None:
                 if role == "fix" and not has_candidate(prompt) and not target.exists():
                     # The fix stage starts only on the integrator's failing
@@ -3899,7 +3912,9 @@ def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> li
     return [reached] if reached is not None else []
 
 
-def _collection_expected_base(path: Path) -> str | None:
+def _collection_expected_base(root: Path, path: Path) -> str | None:
+    """The collection's starting base: the one writer base every other base descends from."""
+
     try:
         collection = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -3923,11 +3938,24 @@ def _collection_expected_base(path: Path) -> str | None:
             for row in receipts or ()
             if isinstance(row, Mapping) and isinstance(row.get("expected_base"), str)
         }
-    if len(bases) > 1:
-        raise WaveDriverError(
-            f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
+    named = sorted(str(value) for value in bases)
+    base = next(iter(named), None)
+    if len(named) > 1:
+        base = next(
+            (
+                candidate
+                for candidate in named
+                if all(
+                    other == candidate or _is_ancestor(root, candidate, other)
+                    for other in named
+                )
+            ),
+            None,
         )
-    base = next(iter(bases), None)
+        if base is None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
+            )
     if base is not None and FULL_SHA.fullmatch(base) is None:
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer base"
@@ -3952,7 +3980,7 @@ def _collect_between_collections(
     for index, path in enumerate(collections):
         if index:
             previous = _collection_reached_head(root, collected)
-            next_base = _collection_expected_base(path)
+            next_base = _collection_expected_base(root, path)
             if previous is not None and next_base is not None and previous != next_base:
                 if not _is_ancestor(root, previous, next_base):
                     raise WaveDriverError(
@@ -4060,7 +4088,7 @@ def _collect_between_collections(
                         "--wave",
                         str(wave),
                         "--admitted-head",
-                        admitted_head,
+                        next_base,
                         "--capture",
                         str(capture_path),
                         "--integration-only",
@@ -4109,7 +4137,9 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
         )
     if target.exists():
         if target.is_dir() and not any(target.iterdir()):
-            pass
+            # A directory the caller created is theirs to fill; the payload step
+            # judges it as it always did.
+            return
         else:
             try:
                 current_root = Path(
@@ -4795,7 +4825,10 @@ def run_integration_lane(
     """Run selected integration readers in a child under the host gate lock."""
 
     runner = root / "tools" / "concurrent_test_run.py"
-    if runner.is_file():
+    consumer_gate = bool(gate_command) and not runner.is_file()
+    if consumer_gate:
+        argv = list(gate_command)
+    else:
         from tools import concurrent_test_run
 
         modules = concurrent_test_run.integration_modules(root, changed_paths)
@@ -4806,17 +4839,6 @@ def run_integration_lane(
             str(root),
             *(argument for module in modules for argument in ("--module", module)),
         ]
-    elif gate_command:
-        argv = list(gate_command)
-    else:
-        reason = "the target declares no integration lane"
-        return (
-            StepResult(
-                "integration-lane", "skipped", detail=reason, skip_reason=reason
-            ),
-            "",
-            "",
-        )
 
     finished: list[subprocess.CompletedProcess[str]] = []
 
@@ -4850,6 +4872,17 @@ def run_integration_lane(
             reason,
         )
     completed = finished[0]
+    if completed.returncode == 2 and not runner.exists() and not consumer_gate:
+        # The interpreter could not open the toolkit's runner: this target
+        # declares no integration lane, which is not a failure of the close.
+        reason = "the target declares no integration lane"
+        return (
+            StepResult(
+                "integration-lane", "skipped", detail=reason, skip_reason=reason
+            ),
+            "",
+            "",
+        )
     lines = (completed.stderr or completed.stdout).strip().splitlines()
     detail = lines[-1] if lines else ""
     step = StepResult(
@@ -4904,7 +4937,7 @@ def _archive_gate_artifacts(directory: Path, name: str) -> None:
         return
     archived = [
         int(match.group(1))
-        for path in directory.glob(f"{name}.run-*-*")
+        for path in directory.glob(f"{name}.run-*")
         if (match := re.match(rf"{re.escape(name)}\.run-(\d+)\.", path.name))
     ]
     run_number = max(archived, default=0) + 1

@@ -10,12 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from tests import test_wave_driver as wave_driver_tests
 from tests.test_wave_driver import (
     GUIDE_PATH,
-    CloseRoundAutomaticSkipTests,
-    LaunchVerifyTests,
-    NativeRecordRetentionTests,
-    StubToolkitFixture,
     drive,
     git,
     launcher_receipt,
@@ -26,7 +23,9 @@ from tools import wave_driver as subject
 
 
 class WaveDriverRouteTests(unittest.TestCase):
-    def fixture(self, fixture_type=StubToolkitFixture, method="runTest"):
+    def fixture(
+        self, fixture_type=wave_driver_tests.StubToolkitFixture, method="runTest"
+    ):
         value = fixture_type(method)
         value.setUp()
         self.addCleanup(value.doCleanups)
@@ -35,6 +34,9 @@ class WaveDriverRouteTests(unittest.TestCase):
 
     def test_final_commit_route_handles_empty_staged_and_skipped_indexes(self) -> None:
         fixture = self.fixture()
+        # prepare leaves the ledger reservation staged; an empty index starts clean.
+        git(fixture.root, "reset", "--quiet", "--", "execution.md")
+        self.assertEqual("", git(fixture.root, "diff", "--cached", "--name-only"))
         skipped_steps = tuple(
             f"{name}=fixture omission"
             for name in subject.CLOSE_STEPS
@@ -86,7 +88,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
 
     def test_close_round_writes_one_argv_record_for_each_run(self) -> None:
-        fixture = self.fixture(CloseRoundAutomaticSkipTests)
+        fixture = self.fixture(wave_driver_tests.CloseRoundAutomaticSkipTests)
         common = ("retain=fixture has no Workflow",)
 
         def run(invocation: tuple[str, ...], skips: tuple[str, ...]) -> dict:
@@ -157,7 +159,7 @@ class WaveDriverRouteTests(unittest.TestCase):
     def test_context_fixture_absence_auto_skips_and_explicit_conflict_refuses(
         self,
     ) -> None:
-        fixture = self.fixture(CloseRoundAutomaticSkipTests)
+        fixture = self.fixture(wave_driver_tests.CloseRoundAutomaticSkipTests)
         self.assertFalse((fixture.root / subject.CONTEXT_BUDGET_FIXTURE).exists())
         result = subject.close_round(
             root=fixture.root,
@@ -293,7 +295,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self,
     ) -> None:
         fixture = self.fixture(
-            NativeRecordRetentionTests,
+            wave_driver_tests.NativeRecordRetentionTests,
             "test_a_launcher_resume_reads_both_workflow_dirs_and_keeps_its_starting_record",
         )
         call = fixture.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
@@ -325,20 +327,68 @@ class WaveDriverRouteTests(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
+        record = Path(call["record"])
+        current = record.with_name(f"{record.stem}.integrator.jsonl")
+        first_bytes = current.read_bytes()
         result = subject.retain_workflow_records(
             fixture.run_dir, [fixture.workflow, resumed]
         )
-        attempt_two = Path(call["record"]).with_name(
-            f"{Path(call['record']).stem}.integrator.attempt-2.jsonl"
+        # The resumed launcher's integrator is the current record; the first run's
+        # integrator moves to its history name, and nothing is refused.
+        self.assertEqual(integrator_bytes, current.read_bytes())
+        self.assertNotEqual(integrator_source, current)
+        self.assertEqual(
+            first_bytes,
+            record.with_name(f"{record.stem}.integrator.attempt-1.jsonl").read_bytes(),
         )
-        self.assertEqual(integrator_bytes, attempt_two.read_bytes())
-        self.assertNotEqual(integrator_source, attempt_two)
-        self.assertIn(
-            "Agent 1/integrator attempt 2",
-            {row["owner"] for row in result["retained"]},
+        owners = {row["owner"] for row in result["retained"]}
+        self.assertIn("Agent 1/integrator attempt 1", owners)
+        self.assertIn("Agent 1/launcher attempt 2", owners)
+
+    def test_a_launcher_resume_read_from_its_own_workflow_directory_keeps_its_integrator(
+        self,
+    ) -> None:
+        fixture = self.fixture(
+            wave_driver_tests.NativeRecordRetentionTests,
+            "test_retain_records_a_fix_stage_a_passing_integrator_never_started",
         )
-        self.assertIn(
-            "Agent 1/launcher attempt 2", {row["owner"] for row in result["retained"]}
+        call = fixture.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
+        subject.retain_workflow_records(fixture.run_dir, fixture.workflow)
+        resumed = fixture.directory / "workflow-launcher-resume"
+        resumed.mkdir()
+        events = []
+        for index, stage in enumerate(call["workflow_stages"], start=1):
+            if stage["role"] not in {"launcher", "integrator"}:
+                continue
+            identity = f"resume-{index}"
+            task = (
+                stage["prompt"]
+                if stage["role"] == "launcher"
+                else stage_task(stage["prompt"], "launcher returned\n\nblank line")
+            )
+            path, _raw, _meta = fixture.transcript(identity, task, workflow_dir=resumed)
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            rows[1]["message"]["content"][0]["text"] = "resumed: launcher-resume"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            events.append(fixture.result_event(identity))
+        fixture.transcript(
+            "writer-2", fixture.calls[1]["arguments"]["prompt"], workflow_dir=resumed
+        )
+        events.append(fixture.result_event("writer-2"))
+        (resumed / "journal.jsonl").write_text(
+            "\n".join(events) + "\n", encoding="utf-8"
+        )
+
+        result = subject.retain_workflow_records(fixture.run_dir, resumed)
+        self.assertEqual(
+            [
+                "Agent 1/integrator",
+                "Agent 1/integrator attempt 1",
+                "Agent 1/launcher",
+                "Agent 1/launcher attempt 2",
+                "Agent 2/writer",
+            ],
+            sorted(row["owner"] for row in result["retained"]),
         )
 
     def launch_verify(self, fixture, out: Path, *extra: str, effort: str = "max"):
@@ -375,7 +425,7 @@ class WaveDriverRouteTests(unittest.TestCase):
 
     def test_launch_verify_derives_attempted_cards_base_and_target(self) -> None:
         fixture = self.fixture(
-            LaunchVerifyTests,
+            wave_driver_tests.LaunchVerifyTests,
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
         )
         fixture.write_report_cards(("IMPL-2",))
@@ -424,7 +474,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self,
     ) -> None:
         fixture = self.fixture(
-            LaunchVerifyTests,
+            wave_driver_tests.LaunchVerifyTests,
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
         )
         out = fixture.directory / "route-floor"
@@ -440,7 +490,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self,
     ) -> None:
         fixture = self.fixture(
-            LaunchVerifyTests,
+            wave_driver_tests.LaunchVerifyTests,
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
         )
         first_head = fixture.head
@@ -531,6 +581,46 @@ class WaveDriverRouteTests(unittest.TestCase):
         middle = json.loads(collected[1].read_text(encoding="utf-8"))
         self.assertEqual("integration", middle["manifest"]["workers"][0]["role"])
         self.assertEqual(intervening_head, middle["receipts"][0]["final_head"])
+
+    def test_collection_start_base_is_the_ancestor_of_every_writer_base(self) -> None:
+        fixture = self.fixture(wave_driver_tests.GitFixture)
+        later = fixture.root / "src" / "later.py"
+        later.write_text("later\n", encoding="utf-8")
+        git(fixture.root, "add", "--", "src/later.py")
+        git(fixture.root, "commit", "--quiet", "--message", "later")
+        later_head = git(fixture.root, "rev-parse", "HEAD")
+        git(fixture.root, "checkout", "--quiet", "--detach", fixture.base)
+        fork = fixture.root / "src" / "fork.py"
+        fork.write_text("fork\n", encoding="utf-8")
+        git(fixture.root, "add", "--", "src/fork.py")
+        git(fixture.root, "commit", "--quiet", "--message", "fork")
+        fork_head = git(fixture.root, "rev-parse", "HEAD")
+
+        def collection(*bases: str) -> Path:
+            path = fixture.directory / f"collection-{len(bases)}-{bases[-1][:7]}.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "terminal_records": [
+                            {"owner": f"writer-{index}", "expected_base": base}
+                            for index, base in enumerate(bases)
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return path
+
+        self.assertEqual(
+            fixture.base,
+            subject._collection_expected_base(
+                fixture.root, collection(later_head, fixture.base)
+            ),
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "multiple writer bases"):
+            subject._collection_expected_base(
+                fixture.root, collection(later_head, fork_head)
+            )
 
     def test_target_iv_replan_initial_feedback_resolves_only_with_unspent_verification(
         self,
@@ -640,7 +730,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
 
     def test_prepare_reports_model_evidence_expiry_used_by_launch_script(self) -> None:
-        fixture = self.fixture()
+        fixture = self.fixture(wave_driver_tests.GitFixture)
         result = fixture.prepare(run_id="route-stale-evidence", cards=("IMPL-1",))
         script = Path(result["launch_script"]).read_text(encoding="utf-8")
         expires = launch_entries(script)[0]["modelEvidenceExpiresAt"]
