@@ -450,6 +450,45 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         )
         self.assertNotIn("previous_measured_max_skill", spec[writer.RECEIPT])
 
+    def handover_from(self, start):
+        target = "legal-review"
+        recorded = self.live.maxima["experience"][1]
+
+        def name_ends(budget):
+            receipt = budget["families"]["experience"][writer.RECEIPT]
+            receipt["previous_measured_max_skill"] = start
+            receipt["current_measured_max_skill"] = recorded
+
+        self.edit_budget(name_ends)
+        target_size = sum(self.live.paths[target].values())
+        self.grow(
+            f"{target}/SKILL.md", self.live.maxima["experience"][0] - target_size + 1
+        )
+        status, result = self.invoke("apply", "--allow-handover")
+        self.assertEqual(status, 0, result)
+        current = json.loads((self.root / writer.FIXTURE).read_bytes())
+        return current["families"]["experience"][writer.RECEIPT]
+
+    def test_a_second_handover_moves_the_receipts_current_skill(self):
+        receipt = self.handover_from("ux-review")
+        self.assertEqual(
+            (
+                receipt["previous_measured_max_skill"],
+                receipt["current_measured_max_skill"],
+            ),
+            ("ux-review", "legal-review"),
+        )
+
+    def test_a_handover_back_to_the_receipts_start_drops_both_skill_ends(self):
+        receipt = self.handover_from("legal-review")
+        self.assertEqual(
+            sorted(
+                set(receipt)
+                & {"previous_measured_max_skill", "current_measured_max_skill"}
+            ),
+            [],
+        )
+
     def test_stale_provenance_with_a_resolved_head_refuses(self):
         # IV-02: every other sandbox in this module leaves `HEAD` unresolved
         # (a fresh `git init` with no commit), so the guard's `head_commit(root)

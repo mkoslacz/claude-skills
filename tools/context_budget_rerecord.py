@@ -610,6 +610,15 @@ def updated_budget(
                 components.get(label, 0) + sum(previous_paths.values()) - recorded[0]
             )
         spec["measured_max_bytes"], spec["measured_max_skill"] = size, skill
+        # A receipt that already records a handover names its two ends; a later
+        # handover moves the current end, and one back to the receipt's starting
+        # skill leaves no handover to name.
+        if skill != recorded[1] and "previous_measured_max_skill" in record:
+            if record["previous_measured_max_skill"] == skill:
+                del record["previous_measured_max_skill"]
+                record.pop("current_measured_max_skill", None)
+            else:
+                record["current_measured_max_skill"] = skill
         # An acknowledgement already bound to the previous measured maximum
         # keeps its authored explanation; only its current figures move. Missing
         # or unrelated stale acknowledgements still fail the ordinary policy gate.
