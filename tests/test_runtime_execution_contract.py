@@ -3741,18 +3741,30 @@ def guide_subject_text(root: Path, path: str) -> str:
 
 
 def cut_reading_cards(guide_text: str) -> list[str]:
-    from tools.wave_driver import guide_readings
+    import tools.wave_driver
+    from tools.round_evidence import card_sections
 
-    cards = []
-    for card, reading in guide_readings(guide_text):
+    sections = card_sections(guide_text)
+    readings = tools.wave_driver.guide_readings(guide_text)
+    readable_cards = {card for card, _reading in readings}
+    cut_cards = set()
+    for card, reading in readings:
         if reading.startswith("manual — "):
             continue
         try:
             shlex.split(reading)
         except ValueError:
-            if card not in cards:
-                cards.append(card)
-    return cards
+            cut_cards.add(card)
+
+    missing_reading_cards = {
+        card
+        for card, body in sections.items()
+        if tools.wave_driver.READING_BLOCK.search(body) is not None
+        and card not in readable_cards
+    }
+    return [
+        card for card in sections if card in cut_cards or card in missing_reading_cards
+    ]
 
 
 class IndexedLifecycleSnapshot(NamedTuple):
@@ -13095,6 +13107,11 @@ class CutGuideReadingTests(unittest.TestCase):
         empty = self.guide_card("IMPL-2")
         self.assertEqual(cut_reading_cards(f"{manual}\n\n{empty}"), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_cut_reading_cards_names_reading_blocks_without_readings(self) -> None:
+        unreadable = self.guide_card("IMPL-1", "Prose with no recognized reading lead.")
+        self.assertEqual(cut_reading_cards(unreadable), ["IMPL-1"])
+
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_staged_new_guides_refuse_cut_readings(self) -> None:
         target = artifact_target_root()
@@ -13150,7 +13167,9 @@ class CutGuideReadingTests(unittest.TestCase):
             staged_guide = target / path
             staged_guide.parent.mkdir(parents=True)
             staged_guide.write_text(
-                self.guide_card(
+                self.guide_card("IMPL-1", "Prose with no recognized reading lead.")
+                + "\n\n"
+                + self.guide_card(
                     "IMPL-2",
                     self.command_reading("OP-02", "python3 -c 'print(`x`)'"),
                 )
@@ -13172,6 +13191,7 @@ class CutGuideReadingTests(unittest.TestCase):
                 self.test_staged_new_guides_refuse_cut_readings()
 
         self.assertIn(f"{path}: card IMPL-2", str(raised.exception))
+        self.assertIn(f"{path}: card IMPL-1", str(raised.exception))
         self.assertIn(
             "backtick run longer than any run inside it", str(raised.exception)
         )
