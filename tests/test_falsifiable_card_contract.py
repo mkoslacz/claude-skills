@@ -5659,12 +5659,15 @@ class DoDBulletScopeTests(unittest.TestCase):
         self,
     ) -> None:
         step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
-        self.assertIn("DoD bullets measure card files or a rule", step)
-        self.assertIn("moving repository-global count", step)
         self.assertIn(
-            "later rounds can change and prevent convergence",
+            "A DoD bullet measures the card's own files or states a rule", step
+        )
+        self.assertIn("repository-global count no card can hold still", step)
+        self.assertIn(
+            "the card can then never converge",
             step,
-            "the rule states why a moving count prevents convergence",
+            "the rule states the prohibition without the consequence that makes it "
+            "a rule rather than a preference",
         )
 
 

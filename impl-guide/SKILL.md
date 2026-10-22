@@ -154,8 +154,7 @@ reading already returns its target changes no byte, and one that does not is rep
    the operator, in this conversation, with its reason and its `Revisit when` trigger; an `IV-nn`
    whose `Reach:` is `synthetic` or `none` is proposed `rejected` by default, its declared trigger
    as `Revisit when`. An `IV-nn` with `Reach:` `pipeline` is proposed a decision row routing it to
-   the next release's source report, with that release as `Revisit when`; it opens no repair card or
-   round. A finding whose work already went in as a direct commit is proposed as a
+   the next release's source report (`Revisit when` that release), never a repair card. A finding whose work already went in as a direct commit is proposed as a
    `landed` row instead — but only after you run that finding's own observable yourself, now, and
    record the commit, the command and what it printed; a number recalled from a report is not a
    reading. Neither proposal reaches a finding an active card plans: name that card, add no card.
@@ -205,11 +204,10 @@ reading already returns its target changes no byte, and one that does not is rep
    cycles stops the loop and asks whether to attempt this subject, drop it, or keep writing about
    it** — a different question with a different answer, so it is reported under its own name and
    never folded into the gate above: it fires on subjects with zero attempted cycles, and a subject
-   that resists implementation is often spinning no paperwork at all. Two consecutive such cycles is
-   a shape this family has already paid for — a lineage that spent six rounds on the accuracy of its
-   own reports, and on machinery to police that accuracy which shipped two defects of its own before
-   being deleted. The first two arms cannot see it, because that lineage converged every subject it
-   named. This gate is self-clearing and takes no ratification: one cycle that changes a test, tool
+   that resists implementation is often spinning no paperwork at all. Two consecutive such cycles
+   is a shape this family has already paid for: a lineage that spent six rounds on the accuracy of
+   its own reports. The first two arms cannot see it, because that lineage converged every subject
+   it named. This gate is self-clearing and takes no ratification: one cycle that changes a test, tool
    or product file for the subject ends the run, and the count starts again from zero.
 9. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
@@ -252,16 +250,19 @@ known counterexample is itself a DoD bullet.
 When a card implements a package-derived OP finding, follow Rule 17 in
 `references/impl-guide-areas-10-18.md`.
 
-A card quoting a gate-run record admits its base when `python3 <toolkit>/tools/round_evidence.py
-gate-reuse --measured <record's measured> --head HEAD` exits 0, not by commit equality. Its
-consumer declares lifecycle roots unread in `.plumbrule/full-gate-boundary.json`.
+A card quoting a gate-run record admits its base by `python3 <toolkit>/tools/round_evidence.py
+gate-reuse --measured <record's measured> --head HEAD` exiting 0, not commit equality; the consumer
+declares lifecycle roots unread in `.plumbrule/full-gate-boundary.json`.
 
-Unix-socket fixture DoDs record kernel path bytes against `sun_path`'s 104-byte limit and the
-contained managed-probe root; use a short relative path from a `chdir`-ed temp directory, never
-system temp or home.
+A card whose fixture binds a Unix socket names, in its DoD, the bytes the kernel is handed measured
+against `sun_path` (104 bytes) and against the managed probe's contained temp root; a short relative
+path from a `chdir`-ed temporary directory is the shape that fits everywhere, and neither the system
+temporary directory nor the operator's home is a root a fixture may fall back to.
 
-DoD bullets measure card files or a rule, never a moving repository-global count (guard `open`,
-reports, grants, whole sweeps) that later rounds can change and prevent convergence.
+A DoD bullet measures the card's own files or states a rule; it never pins a repository-global count
+no card can hold still — a guard `open` count, a glob over every report, a grant total, a whole
+acceptance-sweep total — because a later round legitimately moves that population and the card can
+then never converge.
 
 A card that creates a minute-stamped artifact declares its Scope Files entry as a directory boundary
 with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` or `NN-NN` placeholder run no writer
@@ -321,9 +322,8 @@ that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMD
 An agent line's `files:` field is the union of its final cards' `- Files:`, `- New files:`, and
 required removal paths; a trailing-slash directory admits its prefix. A narrower line is a plan defect.
 
-Say which of the three relations a step means in either derivation below, because only one is a
-change: a path a step merely cites as its source, or forbids touching, is neither a required change
-nor a required creation, and is unioned into neither `#### Scope` nor the agent line.
+In either derivation below, a path a step merely cites as its source, or forbids touching, is
+neither a required change nor a required creation, and joins neither `#### Scope` nor the agent line.
 
 A card's `- New files:` list and any path its own `#### What to do` requires deleted or removed are
 derived from the card's own instruction, not from what is on disk, and unioned into both the card's
@@ -376,8 +376,7 @@ resolves at execution is the adapter's rule (`references/runtime-execution.md` S
 boundary** — one more serialization point and one more orchestrator gate pass — and is justified
 only when the chosen call has one session-wide tier. A plan keeping a mixed bundle states that
 boundary cost and names the cards paying the uplift. It may **not** cite file ownership as the
-reason; cards can move to ordered waves. Duplicated context is weak too: a split card re-reads it at
-the cheaper tier's input rate.
+reason; cards can move to ordered waves.
 
 ### Step 5: Identify new patterns this guide will introduce
 
