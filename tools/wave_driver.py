@@ -1991,6 +1991,11 @@ def prepare(
             "tier_resolution": str(resolution),
             "tier_resolution_exit": declared,
             "launched": False,
+            **(
+                {"model_evidence_stale_at": claude_models.validity(model_evidence)[0]}
+                if model_evidence is not None
+                else {}
+            ),
         }
     except BaseException:
         # A refusal after the first write leaves nothing a retry trips on.

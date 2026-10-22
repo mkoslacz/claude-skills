@@ -639,3 +639,17 @@ class WaveDriverRouteTests(unittest.TestCase):
             )
         )
 
+    def test_prepare_reports_model_evidence_expiry_used_by_launch_script(self) -> None:
+        fixture = self.fixture()
+        result = fixture.prepare(run_id="route-stale-evidence", cards=("IMPL-1",))
+        script = Path(result["launch_script"]).read_text(encoding="utf-8")
+        expires = launch_entries(script)[0]["modelEvidenceExpiresAt"]
+        expected = datetime.fromtimestamp(expires / 1000, UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        self.assertEqual(expected, result["model_evidence_stale_at"])
+        self.assertRegex(result["model_evidence_stale_at"], re.compile(r"Z$"))
+
+
+if __name__ == "__main__":
+    unittest.main()
