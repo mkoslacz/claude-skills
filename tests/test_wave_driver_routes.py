@@ -289,3 +289,87 @@ class WaveDriverRouteTests(unittest.TestCase):
             )
             self.assertEqual(second, sorted(root.glob("close-round-2-run-*.json"))[-1])
 
+    def test_launcher_resume_and_following_integrator_from_second_workflow_are_retained(
+        self,
+    ) -> None:
+        fixture = self.fixture(
+            NativeRecordRetentionTests,
+            "test_a_launcher_resume_reads_both_workflow_dirs_and_keeps_its_starting_record",
+        )
+        call = fixture.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
+        subject.retain_workflow_records(fixture.run_dir, fixture.workflow)
+        launcher_prompt = call["workflow_stages"][0]["prompt"]
+        integrator_prompt = next(
+            stage["prompt"]
+            for stage in call["workflow_stages"]
+            if stage["role"] == "integrator"
+        )
+        resumed = fixture.directory / "workflow-launcher-and-integrator-resume"
+        resumed.mkdir()
+        fixture.transcript(
+            "launcher-resume",
+            launcher_prompt,
+            workflow_dir=resumed,
+            wrapper_result="wrapper already started or complete",
+            launcher_return=launcher_receipt(["delivered.txt"]),
+        )
+        integrator_source, integrator_bytes, _ = fixture.transcript(
+            "integrator-resume",
+            stage_task(integrator_prompt, "launcher returned"),
+            workflow_dir=resumed,
+        )
+        (resumed / "journal.jsonl").write_text(
+            fixture.result_event("launcher-resume")
+            + "\n"
+            + fixture.result_event("integrator-resume")
+            + "\n",
+            encoding="utf-8",
+        )
+        result = subject.retain_workflow_records(
+            fixture.run_dir, [fixture.workflow, resumed]
+        )
+        attempt_two = Path(call["record"]).with_name(
+            f"{Path(call['record']).stem}.integrator.attempt-2.jsonl"
+        )
+        self.assertEqual(integrator_bytes, attempt_two.read_bytes())
+        self.assertNotEqual(integrator_source, attempt_two)
+        self.assertIn(
+            "Agent 1/integrator attempt 2",
+            {row["owner"] for row in result["retained"]},
+        )
+        self.assertIn(
+            "Agent 1/launcher attempt 2", {row["owner"] for row in result["retained"]}
+        )
+
+    def launch_verify(self, fixture, out: Path, *extra: str, effort: str = "max"):
+        return drive(
+            "launch-verify",
+            "--root",
+            str(fixture.root),
+            "--toolkit",
+            str(fixture.toolkit),
+            "--guide",
+            GUIDE_PATH,
+            "--report",
+            fixture.REPORT,
+            "--head",
+            fixture.head,
+            "--wave",
+            "2",
+            "--collection",
+            str(fixture.earlier),
+            "--required-readings",
+            str(fixture.readings),
+            "--model",
+            "opus",
+            "--effort",
+            effort,
+            "--run-nonce",
+            "route-test",
+            "--out",
+            str(out),
+            "--claude-catalogue",
+            str(fixture.claude_catalogue),
+            *extra,
+        )
+

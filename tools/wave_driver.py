@@ -2589,8 +2589,20 @@ def retain_workflow_records(
             if role == "launcher":
                 continue
             attempts = unique_attempts(agent, role, prompt)
-            resumed = any(
-                attempt > 1 or transcript[5] > 0 for attempt, transcript in attempts
+            resumed_launcher_dirs = {
+                directory_index
+                for directory_index, launched in launches
+                if directory_index > 0 and launcher_prompt in launched
+            }
+            resumed_launcher = role == "integrator" and any(
+                transcript[5] in resumed_launcher_dirs
+                for _attempt, transcript in attempts
+            )
+            resumed = (
+                any(
+                    attempt > 1 or transcript[5] > 0 for attempt, transcript in attempts
+                )
+                or resumed_launcher
             )
             if ended is None:
                 if role == "fix" and not has_candidate(prompt) and not target.exists():
