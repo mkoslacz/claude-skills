@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sys
 import tempfile
 import unittest
@@ -750,7 +749,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             "%Y-%m-%dT%H:%M:%SZ"
         )
         self.assertEqual(expected, result["model_evidence_stale_at"])
-        self.assertRegex(result["model_evidence_stale_at"], re.compile(r"Z$"))
+        self.assertEqual("Z", result["model_evidence_stale_at"][-1])
 
 
 if __name__ == "__main__":
