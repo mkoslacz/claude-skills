@@ -582,12 +582,25 @@ def updated_budget(
         # the outgoing receipt against the incoming path refuses a receipt that was
         # correct when recorded — `F-127`, measured as `conversion-review/SKILL.md
         # (+554 B) off legal-review's path` while `legal-review` was taking over.
-        recorded_paths = live.paths.get(recorded[1], current_paths)
+        # A receipt spanning several handovers carries components of every skill
+        # that held the maximum while it was open, each named by a handover label.
+        handover_label = (
+            rf"the {re.escape(family)} maximum changing hands from "
+            r"([a-z0-9-]+) to ([a-z0-9-]+)"
+        )
+        holders = [recorded[1]] + [
+            skill_name
+            for label in components
+            if (named := re.fullmatch(handover_label, label))
+            for skill_name in named.groups()
+        ]
+        recorded_paths = {
+            path: size
+            for holder in reversed(holders)
+            for path, size in live.paths.get(holder, {}).items()
+        } or current_paths
         for path, delta in components.items():
-            handover = re.fullmatch(
-                rf"the {re.escape(family)} maximum changing hands from [a-z0-9-]+ to [a-z0-9-]+",
-                path,
-            )
+            handover = re.fullmatch(handover_label, path)
             if not handover and path not in recorded_paths:
                 raise Refusal(
                     f"{family}: component {path} ({delta:+,} B) off {recorded[1]}'s "

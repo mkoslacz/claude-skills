@@ -3698,7 +3698,7 @@ class ContextCostTests(unittest.TestCase):
             ].__setitem__("vault-review/SKILL.md", 0),
             lambda budget: budget["families"]["delivery"][
                 "flow_speed_remeasurement"
-            ].__setitem__("current_measured_max_skill", "impl-verify"),
+            ].__setitem__("previous_measured_max_skill", "impl-guide"),
         )
         for mutation in mutations:
             with self.subTest(mutation=mutation):
@@ -3871,7 +3871,8 @@ class ContextCostTests(unittest.TestCase):
         )
         current = self.budget["families"]["delivery"]["flow_speed_remeasurement"]
         self.assertEqual(
-            current["current_measured_max_bytes"], invocation_bytes("start-impl")
+            current["current_measured_max_bytes"],
+            invocation_bytes(self.budget["families"]["delivery"]["measured_max_skill"]),
         )
 
     def test_green_control_receipts_are_mutation_sensitive(self) -> None:
