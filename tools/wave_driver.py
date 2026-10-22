@@ -4465,6 +4465,27 @@ def close_round_plan(
     return [*names, *final_steps]
 
 
+def _write_close_round_record(
+    run_dir: Path, wave: int, result: Mapping[str, Any], invocation: Sequence[str]
+) -> Path:
+    runs = [
+        int(match.group(1))
+        for path in run_dir.glob(f"close-round-{wave}-run-*.json")
+        if (match := re.fullmatch(rf"close-round-{wave}-run-(\d+)\.json", path.name))
+    ]
+    run_number = max(runs, default=0) + 1
+    record_path = run_dir / f"close-round-{wave}-run-{run_number}.json"
+    with record_path.open("x", encoding="utf-8") as stream:
+        json.dump(
+            {**result, "argv": list(invocation), "run": run_number},
+            stream,
+            indent=2,
+            sort_keys=True,
+        )
+        stream.write("\n")
+    return record_path
+
+
 def run_integration_lane(
     root: Path,
     changed_paths: Sequence[str],
@@ -5392,7 +5413,7 @@ def close_round(
         f"{sibling_retention}",
         encoding="utf-8",
     )
-    return {
+    result = {
         "command": "close-round",
         "wave": wave,
         "run_id": run_id,
@@ -5407,6 +5428,8 @@ def close_round(
         "handover_refusals": admission_refusals,
         "replaced_prior_complete": bool(closed.get("replaced_prior_complete")),
     }
+    _write_close_round_record(run_dir, wave, result, invocation)
+    return result
 
 
 @dataclass(frozen=True)

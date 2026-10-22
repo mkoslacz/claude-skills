@@ -85,6 +85,51 @@ class WaveDriverRouteTests(unittest.TestCase):
             ("skipped", "legacy"), (commit["status"], commit["skip_reason"])
         )
 
+    def test_close_round_writes_one_argv_record_for_each_run(self) -> None:
+        fixture = self.fixture(CloseRoundAutomaticSkipTests)
+        common = ("retain=fixture has no Workflow",)
+
+        def run(invocation: tuple[str, ...], skips: tuple[str, ...]) -> dict:
+            return subject.close_round(
+                root=fixture.root,
+                records_root=fixture.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(
+                    skip_declarations=(*common, *skips),
+                ),
+                workflow_dir=None,
+                invocation=invocation,
+                toolkit=fixture.toolkit,
+            )
+
+        first_argv = (
+            "python3",
+            "tools/wave_driver.py",
+            "close-round",
+            "1",
+            "run-1",
+            "--skip",
+            common[0],
+        )
+        second_argv = (*first_argv, "--skip", "readings=record this invocation")
+        first = run(first_argv, ())
+        first_record = fixture.records_root / "run-1" / "close-round-1-run-1.json"
+        first_bytes = first_record.read_bytes()
+        second = run(second_argv, ("readings=record this invocation",))
+        second_record = fixture.records_root / "run-1" / "close-round-1-run-2.json"
+
+        self.assertEqual(("ok", "ok"), (first["status"], second["status"]))
+        self.assertEqual(first_bytes, first_record.read_bytes())
+        self.assertEqual(
+            first_argv, tuple(json.loads(first_record.read_text())["argv"])
+        )
+        self.assertEqual(
+            second_argv, tuple(json.loads(second_record.read_text())["argv"])
+        )
+        self.assertEqual(1, json.loads(first_record.read_text())["run"])
+        self.assertEqual(2, json.loads(second_record.read_text())["run"])
+
     def test_consumer_integration_lane_skips_without_a_runner_and_honours_a_gate(
         self,
     ) -> None:
@@ -223,4 +268,24 @@ class WaveDriverRouteTests(unittest.TestCase):
             self.assertEqual(
                 b"second log", (root / "target-gate.run-2.log").read_bytes()
             )
+
+    def test_close_round_record_writer_counts_runs_and_preserves_argv(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = {"command": "close-round", "steps": [{"step": "close"}]}
+            first = subject._write_close_round_record(
+                root, 2, result, ("close", "first")
+            )
+            first_bytes = first.read_bytes()
+            second = subject._write_close_round_record(
+                root, 2, result, ("close", "second")
+            )
+            self.assertEqual("close-round-2-run-1.json", first.name)
+            self.assertEqual("close-round-2-run-2.json", second.name)
+            self.assertEqual(first_bytes, first.read_bytes())
+            self.assertEqual(1, json.loads(first.read_text())["run"])
+            self.assertEqual(
+                ["close", "second"], json.loads(second.read_text())["argv"]
+            )
+            self.assertEqual(second, sorted(root.glob("close-round-2-run-*.json"))[-1])
 
