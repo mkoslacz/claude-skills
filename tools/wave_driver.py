@@ -5403,6 +5403,7 @@ class OutcomeLaunchInputs:
     captures: tuple[Path, ...] = ()
     collections: tuple[Path, ...] = ()
     ledger: Path | None = None
+    outcome_accounting: Path | None = None
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
     codex_catalogue: Path | None = None
@@ -5416,7 +5417,15 @@ def outcome_launch_plan() -> tuple[str, ...]:
 
 
 def _validate_outcome_observation(
-    root: Path, head: str, ledger_path: Path
+    root: Path,
+    head: str,
+    ledger_path: Path,
+    *,
+    source: str,
+    guide: str,
+    verification: str,
+    outcome_accounting: Any = None,
+    outcome_accounting_supplied: bool = False,
 ) -> dict[str, Any]:
     from tools import round_close
 
@@ -5454,10 +5463,7 @@ def _validate_outcome_observation(
         )
     latest = records[-1]
     iteration = iterations[-1]
-    if round_close._ledger_refs(latest["exact target subset"]):
-        raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset"
-        )
+    latest_refs = round_close._ledger_refs(latest["exact target subset"])
     try:
         first_commit = round_close._row_commit(
             root, head, ledger=relative, iteration=iteration
@@ -5470,6 +5476,50 @@ def _validate_outcome_observation(
         )
     except round_close.RoundCloseError as error:
         raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+    if latest_refs and (
+        not outcome_accounting_supplied
+        or any(re.fullmatch(r".+\.md#EFF-\d+", ref) is None for ref in latest_refs)
+    ):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset"
+        )
+    if outcome_accounting_supplied:
+        source_ref = round_close.canonical_ref(source)
+        outcomes = [
+            path
+            for path, text in round_close._head_texts(
+                root, round_close.OUTCOME_REPORT_PATTERNS
+            ).items()
+            if round_close.canonical_ref(
+                round_close._unquoted(round_close._field(text, "Source report")) or ""
+            )
+            == source_ref
+            and round_close._unquoted(round_close._package_field(text, "Mode"))
+            == "scoped"
+        ]
+        try:
+            machine, _summary = round_close.resume_machine(
+                root=root,
+                guide=guide,
+                verification=verification,
+                ledger=ledger,
+                outcomes=outcomes,
+                outcome_accounting=outcome_accounting,
+                _effect_pending_only=True,
+            )
+            effect_refs = round_close.effect_pending_refs(machine)
+        except (
+            round_close.RoundCloseError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as error:
+            raise WaveDriverError(f"round close blocked: {error}") from error
+        if latest_refs and not latest_refs <= effect_refs:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset"
+            )
     return {
         "iteration": iteration,
         "first_commit": first_commit,
@@ -6356,6 +6406,8 @@ def launch_outcome(
         raise refuse(f"{root} is not at --head {inputs.head}")
     if inputs.collections and inputs.captures:
         return refused_before_steps("--collection cannot be combined with --capture")
+    if inputs.outcome_accounting is not None and inputs.ledger is None:
+        raise refuse("--outcome-accounting requires --ledger")
     if inputs.runtime not in {"claude-code", "codex"}:
         raise refuse(f"--runtime is unsupported: {inputs.runtime!r}")
     if inputs.runtime == "claude-code" and (
@@ -6533,8 +6585,25 @@ def launch_outcome(
         except claude_models.ModelRefusal as error:
             return refused_before_steps(str(error))
 
+    outcome_accounting: Any = None
+    if inputs.outcome_accounting is not None:
+        try:
+            outcome_accounting = json.loads(
+                inputs.outcome_accounting.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError) as error:
+            raise WaveDriverError(f"round close blocked: {error}") from error
     observation = (
-        _validate_outcome_observation(root, inputs.head, inputs.ledger)
+        _validate_outcome_observation(
+            root,
+            inputs.head,
+            inputs.ledger,
+            source=inputs.source,
+            guide=inputs.guide,
+            verification=inputs.verification,
+            outcome_accounting=outcome_accounting,
+            outcome_accounting_supplied=inputs.outcome_accounting is not None,
+        )
         if inputs.ledger is not None
         else None
     )
@@ -7204,6 +7273,7 @@ def _parser() -> argparse.ArgumentParser:
         "--runtime", choices=("claude-code", "codex"), default="claude-code"
     )
     outcome.add_argument("--ledger", type=Path)
+    outcome.add_argument("--outcome-accounting", type=Path)
     outcome.add_argument("--capture", action="append", type=Path, default=[])
     outcome.add_argument("--collection", action="append", type=Path, default=[])
     outcome.add_argument("--model", required=True)
@@ -7483,6 +7553,7 @@ def main(
                     captures=tuple(args.capture),
                     collections=tuple(args.collection),
                     ledger=args.ledger,
+                    outcome_accounting=args.outcome_accounting,
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
                     codex_catalogue=args.codex_catalogue,

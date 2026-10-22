@@ -3060,6 +3060,14 @@ def _outcome_accounting(
     return result, sorted(paths), retained
 
 
+def effect_pending_refs(machine: Any) -> frozenset[str]:
+    """Name every ref the replayed phase machine still holds in its effect queue."""
+
+    return frozenset(
+        ref for item in machine.outcomes.effect_pending for ref in item.refs
+    )
+
+
 class _ClosingOutcomeReplay:
     """Invocation-local evidence bookkeeping, never imported phase-machine state."""
 
@@ -5732,6 +5740,7 @@ def resume_machine(
     _prospective_observation: tuple[str, ...] | None = None,
     _prospective_open_set: frozenset[str] | None = None,
     _prospective_correction: Mapping[str, Any] | None = None,
+    _effect_pending_only: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
     """Reconstruct a committed Goal-package delivery through the oracle.
 
@@ -5743,6 +5752,8 @@ def resume_machine(
     admission preserves the existing budget. No verdict is imported from a
     bootstrap facts file. An automatic terminator the replay itself returns (a
     stall) leaves the machine BLOCKED with that reason; history after it refuses.
+    `_effect_pending_only` retains replay and accounting checks while leaving the
+    final current-open-set reconciliation to consumers that need a resume verdict.
     """
     root = root.resolve()
     guard, contract = report_preflight._guard(), _phase_contract()
@@ -6552,7 +6563,9 @@ def resume_machine(
         for ref in opened | machine.pointers.global_open_set
     }
     outside = frozenset(ref for ref in opened if not own[ref])
-    if any(own[ref] for ref in opened ^ machine.pointers.global_open_set):
+    if not _effect_pending_only and any(
+        own[ref] for ref in opened ^ machine.pointers.global_open_set
+    ):
         raise RoundCloseError(
             "resume/outcome: replay does not reconcile the current canonical open set"
         )
@@ -6600,6 +6613,7 @@ def resume_machine(
         and not dirty
         and not stopped
     )
+    effect_refs = effect_pending_refs(machine)
     return machine, {
         "schema": "round-close-resume-v1",
         **outcome_summary,
@@ -6616,9 +6630,10 @@ def resume_machine(
             {
                 "branch_origin": item.branch_origin,
                 "source_report": item.source_report,
-                "refs": list(item.refs),
+                "refs": [ref for ref in item.refs if ref in effect_refs],
             }
             for item in machine.outcomes.effect_pending
+            if any(ref in effect_refs for ref in item.refs)
         ],
         "guide": guide,
         "phase": str(machine.phase),
