@@ -4463,20 +4463,35 @@ def close_round_plan(
 
 
 def run_integration_lane(
-    root: Path, changed_paths: Sequence[str]
+    root: Path,
+    changed_paths: Sequence[str],
+    gate_command: Sequence[str] = (),
 ) -> tuple[StepResult, str, str]:
     """Run selected integration readers in a child under the host gate lock."""
 
-    from tools import concurrent_test_run
+    runner = root / "tools" / "concurrent_test_run.py"
+    if runner.is_file():
+        from tools import concurrent_test_run
 
-    modules = concurrent_test_run.integration_modules(root, changed_paths)
-    argv = [
-        sys.executable,
-        str(root / "tools" / "concurrent_test_run.py"),
-        "--root",
-        str(root),
-        *(argument for module in modules for argument in ("--module", module)),
-    ]
+        modules = concurrent_test_run.integration_modules(root, changed_paths)
+        argv = [
+            sys.executable,
+            str(runner),
+            "--root",
+            str(root),
+            *(argument for module in modules for argument in ("--module", module)),
+        ]
+    elif gate_command:
+        argv = list(gate_command)
+    else:
+        reason = "the target declares no integration lane"
+        return (
+            StepResult(
+                "integration-lane", "skipped", detail=reason, skip_reason=reason
+            ),
+            "",
+            "",
+        )
 
     finished: list[subprocess.CompletedProcess[str]] = []
 
@@ -4820,7 +4835,9 @@ def close_round(
                 )
                 return
             changed_paths = lane_inventory(root, base, final_head)
-            step, stdout, stderr = run_integration_lane(clone, changed_paths)
+            step, stdout, stderr = run_integration_lane(
+                clone, changed_paths, inputs.target_gate
+            )
             step.detail = (
                 f"integration readers selected from {len(changed_paths)} changed path(s)"
                 + (f"; {step.detail}" if step.detail else "")

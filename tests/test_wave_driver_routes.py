@@ -85,3 +85,27 @@ class WaveDriverRouteTests(unittest.TestCase):
             ("skipped", "legacy"), (commit["status"], commit["skip_reason"])
         )
 
+    def test_consumer_integration_lane_skips_without_a_runner_and_honours_a_gate(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skipped, _, _ = subject.run_integration_lane(root, ("src/a.py",))
+            self.assertEqual(
+                ("skipped", "the target declares no integration lane"),
+                (skipped.status, skipped.skip_reason),
+            )
+            with patch.object(
+                subject.host_gate_lock, "call", side_effect=lambda _name, run: run()
+            ):
+                passed, _, _ = subject.run_integration_lane(
+                    root, ("src/a.py",), (sys.executable, "-c", "pass")
+                )
+                failed, _, _ = subject.run_integration_lane(
+                    root,
+                    ("src/a.py",),
+                    (sys.executable, "-c", "raise SystemExit(1)"),
+                )
+            self.assertEqual(("ok", 0), (passed.status, passed.exit_code))
+            self.assertEqual(("failed", 1), (failed.status, failed.exit_code))
+
