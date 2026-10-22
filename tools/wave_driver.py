@@ -6307,7 +6307,13 @@ def _outcome_wave_captures(
             for path in before.keys() | after.keys()
             if before.get(path) != after.get(path)
         }
-        if changed == entries:
+        produced = {
+            path: value
+            for path, value in changed.items()
+            if path in entries
+            or not path.startswith(round_evidence.INTEGRATION_BOUNDARY)
+        }
+        if produced == entries:
             return [path for path, _snapshot in captured.values()], candidate
     raise WaveDriverError(
         f"WAVE_DRIVER_OUTCOME: wave {wave} has no producing head matching its captures"
@@ -6437,6 +6443,11 @@ def launch_outcome(
             raise refuse(f"--capture {capture_path} names no guide agent")
         if capture_wave in captures_by_wave:
             captures_by_wave[capture_wave].append(capture_path)
+    collection_head = (
+        _collection_reached_head(root, inputs.collections)
+        if inputs.collections
+        else None
+    )
     wave_heads: dict[int, str] = {}
     for card_wave, wave_cards in verified_by_wave.items():
         selected_captures, wave_head = _outcome_wave_captures(
@@ -6447,6 +6458,8 @@ def launch_outcome(
             wave_cards,
             captures_by_wave[card_wave],
         )
+        if not selected_captures and collection_head is not None:
+            wave_head = collection_head
         captures_by_wave[card_wave] = selected_captures
         wave_heads[card_wave] = wave_head
     out = inputs.out
@@ -6572,8 +6585,15 @@ def launch_outcome(
         for card_wave in sorted(verified_by_wave)
     }
     collect_argvs: dict[int, list[str]] = {}
+    integration_only_waves: set[int] = set()
     for card_wave in sorted(verified_by_wave):
         wave_captures = list(captures_by_wave[card_wave])
+        agents = read_wave_agents(guide_text, card_wave, verified_by_wave[card_wave])
+        if (inputs.ledger is not None or inputs.collections) and len(
+            wave_captures
+        ) < len(agents):
+            integration_only_waves.add(card_wave)
+            wave_captures = []
         if card_wave == wave:
             wave_captures.append(paths["capture"])
         collect_argvs[card_wave] = [
@@ -6593,6 +6613,8 @@ def launch_outcome(
             "--verification",
             physical_verification,
         ]
+        if card_wave in integration_only_waves:
+            collect_argvs[card_wave].append("--integration-only")
     collected = [str(path) for path in (*inputs.collections, *collect_paths.values())]
     collected_flags = [part for path in collected for part in ("--collected", path)]
     observation_step = (
