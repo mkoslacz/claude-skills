@@ -252,6 +252,10 @@ known counterexample is itself a DoD bullet.
 When a card implements a package-derived OP finding, follow Rule 17 in
 `references/impl-guide-areas-10-18.md`.
 
+A card quoting a gate-run record admits its base when `python3 <toolkit>/tools/round_evidence.py
+gate-reuse --measured <record's measured> --head HEAD` exits 0, not by commit equality. Its
+consumer declares lifecycle roots unread in `.plumbrule/full-gate-boundary.json`.
+
 Unix-socket fixture DoDs record kernel path bytes against `sun_path`'s 104-byte limit and the
 contained managed-probe root; use a short relative path from a `chdir`-ed temp directory, never
 system temp or home.
