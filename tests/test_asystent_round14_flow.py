@@ -19,7 +19,13 @@ from pathlib import Path
 from tests.claude_model_fixture import evidence as model_evidence
 
 from tests import test_protected_runtime_record as protected_fixtures
-from tools import context_packet, round_close, round_evidence, wave_driver
+from tools import (
+    context_packet,
+    inner_redispatch,
+    round_close,
+    round_evidence,
+    wave_driver,
+)
 from tools.protected_runtime_record import produce_record
 from tools.reader_adjudications import PRESERVED, read_reader_adjudications
 from tools.reader_dependencies import report_dependencies
@@ -45,9 +51,21 @@ def synthetic_writer_call(
     """Generate real admission inputs without launching a product worker."""
 
     agent = wave_driver.read_wave_agents(guide_text, 1, ["IMPL-108"])[0]
-    base = subprocess.check_output(
-        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
-    ).strip()
+    execution_budget = {
+        "record": LIVE_LEDGER,
+        "feedback": feedback,
+        "kind": "planned",
+        "cycle": 0,
+        "dispatch": "synthetic-split-writer",
+    }
+    # As prepare does: the reservation is a commit, and the writer starts at it.
+    base = inner_redispatch.admit(
+        root=root,
+        guide=root / GUIDE,
+        wave=1,
+        agents=[agent.plan.name],
+        request=execution_budget,
+    )["commit"]
     # prepare's native shape: <run>/briefs/<brief> and <run>/worktrees/<workstream>.
     brief = records / "briefs" / "SYNTHETIC-writer-brief.txt"
     brief.parent.mkdir()
@@ -82,13 +100,7 @@ def synthetic_writer_call(
             ),
         },
         "writer_dispatch": wave_driver.writer_dispatch(agent, brief, base),
-        "execution_budget": {
-            "record": LIVE_LEDGER,
-            "feedback": feedback,
-            "kind": "planned",
-            "cycle": 0,
-            "dispatch": "synthetic-split-writer",
-        },
+        "execution_budget": execution_budget,
     }
 
 

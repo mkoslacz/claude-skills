@@ -152,6 +152,9 @@ class AsystentRound16FlowTests(unittest.TestCase):
             )
             self.assertEqual(cloned.returncode, 0, cloned.stderr)
             git(root, "checkout", "--quiet", "--detach", historical_pin)
+            # The synthetic writer's reservation is a commit in this clone.
+            git(root, "config", "user.name", "synthetic fixture")
+            git(root, "config", "user.email", "fixture@example.invalid")
             evidence = (str(sys.executable), str(TOOLKIT / "tools/round_evidence.py"))
             preflight = command(
                 *evidence,
@@ -216,8 +219,8 @@ class AsystentRound16FlowTests(unittest.TestCase):
                 "--attempt-context",
                 str(context),
             )
-            # Exercise the missing-subset control while its attempt context is
-            # still fresh; a successful launch below reserves cost in the ledger.
+            # Exercise the missing-subset control against the same reservation the
+            # successful launch below reads.
             refused = command(*arguments)
             self.assertNotEqual(refused.returncode, 0)
             self.assertEqual(
@@ -229,8 +232,12 @@ class AsystentRound16FlowTests(unittest.TestCase):
             self.assertEqual(declared.returncode, 0, declared.stderr)
             result = json.loads(output.read_text())
             self.assertEqual([row["agent"] for row in result["agents"]], ["Agent 1"])
-            self.assertEqual(git(root, "rev-parse", "HEAD"), historical_pin)
-            self.assertEqual(git(root, "status", "--porcelain=v1"), f"M  {LIVE_LEDGER}")
+            # The writer starts at the reservation commit made on the pin.
+            self.assertEqual(git(root, "rev-parse", "HEAD~1"), historical_pin)
+            self.assertEqual(
+                git(root, "diff", "--name-only", historical_pin, "HEAD"), LIVE_LEDGER
+            )
+            self.assertEqual(git(root, "status", "--porcelain=v1"), "")
         self.assertEqual(git(SOURCE_ROOT, "rev-parse", "HEAD"), source_head)
         self.assertEqual(
             git(SOURCE_ROOT, "status", "--porcelain=v1", "--untracked-files=all"),

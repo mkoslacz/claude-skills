@@ -37,8 +37,9 @@ Run the existing `wave_driver.py prepare <guide> <wave> <base> --native-capabili
 with the same cycle budget and repair arguments as other transports. It checks capabilities,
 shared-workspace HEAD, disjoint ownership, tier/profile, exact generated brief/test scope and
 budget, then writes the pre-launch declaration and reserves the existing ledger once.
-Preparation and declaration accept only clean source paths plus pending cost appends validated
-by `inner_redispatch.pending_records`; a hunt reservation remains staged through repair.
+The reservation is its own commit, made before the wave base is read: the base is that commit,
+and declaration reads it through `inner_redispatch.reserved_at` on a clean checkout. A hunt
+reservation is committed the same way before repair.
 It emits `launch.native.json`: pass each exact `arguments` object to its named host tool.
 Do not route this JSON through CLI or the Claude Workflow script. No model is launched by prepare.
 
@@ -51,13 +52,13 @@ the same agents would otherwise cover a larger set. Whole-wave preparation is un
 
 The complete brief and canonical prefix require the writer to run its generated
 `round_evidence.py start-native` command before writing. Only exit 0 permits work. This read-only
-check requires the launch HEAD and admits validated pending cost records plus changes inside
-declared siblings' disjoint ownership. The starting writer's own scope must still be untouched.
-Foreign changes, overlapping ownership and altered cost records refuse. The existing ephemeral
-declaration retains byte-prefix digests of reserved ledgers: later valid appends are allowed,
-but restoring or rewriting both the index and working ledger cannot erase earlier reservations.
-This is launch evidence, not another ledger. Never commit, discard or manually exempt pending
-work to pass startup. Isolated writers retain their clean-worktree requirement.
+check requires the launch HEAD and admits only changes inside declared siblings' disjoint
+ownership. The starting writer's own scope must still be untouched. Foreign changes, overlapping
+ownership and any uncommitted ledger change refuse. The ephemeral declaration names each
+reservation's event, which startup re-reads from the ledger committed at the base, so restoring
+or rewriting the ledger cannot erase it. This is launch evidence, not another ledger. Never
+commit, discard or manually exempt work to pass startup. Isolated writers retain their
+clean-worktree requirement.
 
 Collect each child through the native wait tool. Locate its own rollout by the returned task path
 and parent identity, then run `round_evidence.py bind-native --declaration <tier-resolution.json>

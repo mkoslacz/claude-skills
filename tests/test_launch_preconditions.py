@@ -2179,6 +2179,8 @@ class CardlessRungTests(unittest.TestCase):
 
 def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path]:
     """No account access: a standalone fixture only reports version or argv."""
+    from tools import inner_redispatch
+
     binary = directory / "packages/standalone/current/bin/codex"
     binary.parent.mkdir(parents=True)
     binary.write_text(
@@ -2193,6 +2195,21 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
         "- **Agent 1 — Workstream B: fixture** — IMPL-3 — files: `a.py` — complexity: L — "
         f"reasoning: {reasoning}\n"
     )
+    budget = {
+        "record": "execution.md",
+        "feedback": "initial",
+        "kind": "planned",
+        "cycle": 0,
+        "dispatch": "fixture-batch-1",
+    }
+    _init_repo(directory)
+    (directory / "execution.md").write_text("# Execution\n\nSource guide: `guide.md`\n")
+    _git(directory, "add", "guide.md", "execution.md")
+    _git(directory, "commit", "-q", "-m", "fixture execution plan")
+    # The wave base is the reservation commit, which every writer starts from.
+    base = inner_redispatch.admit(
+        root=directory, guide=guide, wave=1, agents=["Agent 1"], request=budget
+    )["commit"]
     brief = directory / "writer-brief.txt"
     agent = wave_driver.read_wave_agents(guide.read_text(), 1)[0]
     brief.write_text(
@@ -2200,7 +2217,7 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
             guide_path=guide.resolve(),
             guide=guide.read_text(),
             wave=1,
-            base="a" * 40,
+            base=base,
             agent=agent,
             prefix=context_packet.full_worker_prefix().decode(),
             brief=brief,
@@ -2213,14 +2230,8 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
         json.dumps(
             {
                 "agent": "Agent 1",
-                "writer_dispatch": wave_driver.writer_dispatch(agent, brief, "a" * 40),
-                "execution_budget": {
-                    "record": "execution.md",
-                    "feedback": "initial",
-                    "kind": "planned",
-                    "cycle": 0,
-                    "dispatch": "fixture-batch-1",
-                },
+                "writer_dispatch": wave_driver.writer_dispatch(agent, brief, base),
+                "execution_budget": budget,
                 "guide": str(guide),
                 "wave": 1,
                 "record": "native.jsonl",
@@ -2230,10 +2241,6 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
             }
         )
     )
-    _init_repo(directory)
-    (directory / "execution.md").write_text("# Execution\n\nSource guide: `guide.md`\n")
-    _git(directory, "add", "guide.md", "execution.md")
-    _git(directory, "commit", "-q", "-m", "fixture execution plan")
     return binary.resolve(), context
 
 

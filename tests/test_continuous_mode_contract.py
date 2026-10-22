@@ -167,6 +167,8 @@ DELIVERY_SECTION_DIGESTS = {
     # The asystent-2 repair aligns prose with the existing dirty-card-first oracle;
     # the delivery arrow chain and every unrelated clause remain unchanged.
     "ceac0e4": "9b24238e700ae1b6b87b9d7e19c94f6edde18399f8a60a35d7f349ae08e27c42",
+    # IMPL-17 adds one sentence: a `Reach: pipeline` IV opens no repair attempt.
+    "8806d94": "48bdaae4af23fef19f05ead4d6f04b49b4aa355721f4b7548fa75bb059768cc8",
 }
 
 
@@ -889,7 +891,7 @@ class SkillPointerTests(unittest.TestCase):
         digest = hashlib.sha256(delivery_section(self.text).encode("utf-8")).hexdigest()
         self.assertEqual(
             digest,
-            DELIVERY_SECTION_DIGESTS["ceac0e4"],
+            DELIVERY_SECTION_DIGESTS["8806d94"],
             "review-cycle/SKILL.md's `### delivery` section changed; "
             "mandated_delivery_chain() in tests/test_skill_behaviour.py derives a "
             "recorded figure from its arrow sentences",
@@ -912,7 +914,7 @@ class SkillPointerTests(unittest.TestCase):
         self.assertNotEqual(mutated, self.text)
         self.assertNotEqual(
             hashlib.sha256(delivery_section(mutated).encode("utf-8")).hexdigest(),
-            DELIVERY_SECTION_DIGESTS["ceac0e4"],
+            DELIVERY_SECTION_DIGESTS["8806d94"],
         )
 
 

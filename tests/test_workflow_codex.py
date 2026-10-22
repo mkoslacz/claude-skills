@@ -478,8 +478,13 @@ class WorkflowCodexTests(DelegatedRunFixture):
             (self.directory / "executed-stdin.txt").read_bytes(),
             Path(spec["brief_source"]).read_bytes(),
         )
+        # The executor starts at the reservation commit prepare made on the base.
+        launch = json.loads(Path(prepared["launch_input"]).read_text())
         self.assertEqual(
-            fixtures.git(Path(spec["worktree"]), "rev-parse", "HEAD"), self.base
+            fixtures.git(self.root, "rev-parse", f"{launch['base']}~1"), self.base
+        )
+        self.assertEqual(
+            fixtures.git(Path(spec["worktree"]), "rev-parse", "HEAD"), launch["base"]
         )
         flags = subject.exec_flags(
             round_evidence.read_calls(Path(prepared["calls"]))[0]["launcher"]
@@ -1410,7 +1415,9 @@ class WorkflowCodexTests(DelegatedRunFixture):
         fixtures.git(self.root, "add", "docs/cycle-state/decisions.md")
         fixtures.git(self.root, "commit", "-qm", "all-tier cycle scope")
         self.base = fixtures.git(self.root, "rev-parse", "HEAD")
-        self.prepare(run_id="first")
+        first = self.prepare(run_id="first")
+        # The second wave starts at the first wave's reservation commit.
+        self.base = json.loads(Path(first["launch_input"]).read_text())["base"]
         second = self.prepare(run_id="second", wave=2)
         self.assertEqual(
             [
