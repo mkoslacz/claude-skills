@@ -373,3 +373,146 @@ class WaveDriverRouteTests(unittest.TestCase):
             *extra,
         )
 
+    def test_launch_verify_derives_attempted_cards_base_and_target(self) -> None:
+        fixture = self.fixture(
+            LaunchVerifyTests,
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
+        )
+        fixture.write_report_cards(("IMPL-2",))
+        report_path = fixture.root / fixture.REPORT
+        report_table = report_path.read_text(encoding="utf-8").split(
+            "## Card results", 1
+        )[1]
+        verification = "docs/impl-guides/previous-verification.md"
+        report_path.write_text(
+            f"# report\n\n## Summary\n\n- **Source guide:** `{GUIDE_PATH}`\n"
+            f"- **Previous verification-chain head:** `{verification}`\n\n"
+            f"## Card results{report_table}",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", fixture.REPORT)
+        git(fixture.root, "commit", "--quiet", "--message", "repair subset report")
+        fixture.head = git(fixture.root, "rev-parse", "HEAD")
+        fixture.readings.write_text(
+            json.dumps(
+                [{"card": f"{GUIDE_PATH}#IMPL-2", "command": "echo 2", "result": "2"}]
+            ),
+            encoding="utf-8",
+        )
+        out = fixture.directory / "route-defaults"
+        code, stdout, stderr = self.launch_verify(fixture, out)
+        self.assertEqual(0, code, (stdout, stderr))
+        collect = next(
+            call["argv"]
+            for call in fixture.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        )
+        self.assertEqual("IMPL-2", collect[collect.index("--cards") + 1])
+        self.assertEqual(verification, collect[collect.index("--verification") + 1])
+        capture = next(
+            call["argv"]
+            for call in fixture.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["capture"]
+        )
+        self.assertEqual(fixture.head, capture[capture.index("--expected-base") + 1])
+        target = out / "target"
+        self.assertEqual(fixture.head, git(target, "rev-parse", "HEAD"))
+        with self.assertRaisesRegex(subject.WaveDriverError, "--target is at"):
+            subject._ensure_verify_target(fixture.root, target, fixture.base)
+
+    def test_between_collection_commit_uses_integration_only_collect_route(
+        self,
+    ) -> None:
+        fixture = self.fixture(
+            LaunchVerifyTests,
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
+        )
+        first_head = fixture.head
+        inter_wave = fixture.root / "docs" / "impl-guides" / "commit-index-note.md"
+        inter_wave.write_text("index commit\n", encoding="utf-8")
+        git(fixture.root, "add", "--", str(inter_wave.relative_to(fixture.root)))
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "commit-index between collections",
+        )
+        intervening_head = git(fixture.root, "rev-parse", "HEAD")
+        writer = fixture.root / "src" / "writer-route.py"
+        writer.write_text("writer\n", encoding="utf-8")
+        git(fixture.root, "add", "--", "src/writer-route.py")
+        git(fixture.root, "commit", "--quiet", "--message", "next writer")
+        writer_head = git(fixture.root, "rev-parse", "HEAD")
+        first = fixture.directory / "collection-first.json"
+        second = fixture.directory / "collection-second.json"
+        first.write_text(
+            json.dumps(
+                {
+                    "writers": [
+                        {"owner": "integration-first", "final_head": first_head}
+                    ],
+                    "receipts": [
+                        {
+                            "owner": "integration-first",
+                            "expected_base": fixture.base,
+                            "final_head": first_head,
+                        }
+                    ],
+                    "terminal_records": [
+                        {
+                            "owner": "integration-first",
+                            "expected_base": fixture.base,
+                            "final_head": first_head,
+                        }
+                    ],
+                    "manifest": {
+                        "workers": [
+                            {"owner": "integration-first", "role": "integration"}
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        second.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "writer-next", "final_head": writer_head}],
+                    "receipts": [
+                        {
+                            "owner": "writer-next",
+                            "expected_base": intervening_head,
+                            "final_head": writer_head,
+                        }
+                    ],
+                    "terminal_records": [
+                        {
+                            "owner": "writer-next",
+                            "expected_base": intervening_head,
+                            "final_head": writer_head,
+                        }
+                    ],
+                    "manifest": {
+                        "workers": [{"owner": "writer-next", "role": "writer"}]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        collected = subject._collect_between_collections(
+            root=fixture.root,
+            collections=(first, second),
+            guide=GUIDE_PATH,
+            wave=2,
+            admitted_head=writer_head,
+            output=fixture.directory / "between-collections",
+            toolkit=Path(
+                "/Users/botmateusz/workspaces/claude/claude-skills-overhead-cuts"
+            ),
+        )
+        self.assertEqual(3, len(collected))
+        middle = json.loads(collected[1].read_text(encoding="utf-8"))
+        self.assertEqual("integration", middle["manifest"]["workers"][0]["role"])
+        self.assertEqual(intervening_head, middle["receipts"][0]["final_head"])
+

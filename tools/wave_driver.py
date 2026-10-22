@@ -3859,6 +3859,255 @@ def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> li
     return [reached] if reached is not None else []
 
 
+def _collection_expected_base(path: Path) -> str | None:
+    try:
+        collection = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+        ) from error
+    records = (
+        collection.get("terminal_records") if isinstance(collection, Mapping) else None
+    )
+    bases = {
+        row.get("expected_base")
+        for row in records or ()
+        if isinstance(row, Mapping) and isinstance(row.get("expected_base"), str)
+    }
+    if not bases:
+        receipts = (
+            collection.get("receipts") if isinstance(collection, Mapping) else None
+        )
+        bases = {
+            row.get("expected_base")
+            for row in receipts or ()
+            if isinstance(row, Mapping) and isinstance(row.get("expected_base"), str)
+        }
+    if len(bases) > 1:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
+        )
+    base = next(iter(bases), None)
+    if base is not None and FULL_SHA.fullmatch(base) is None:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer base"
+        )
+    return base
+
+
+def _collect_between_collections(
+    *,
+    root: Path,
+    collections: Sequence[Path],
+    guide: str,
+    wave: int,
+    admitted_head: str,
+    output: Path,
+    toolkit: Path,
+) -> list[Path]:
+    if len(collections) < 2:
+        return list(collections)
+    output.mkdir(parents=True, exist_ok=True)
+    collected: list[Path] = []
+    for index, path in enumerate(collections):
+        if index:
+            previous = _collection_reached_head(root, collected)
+            next_base = _collection_expected_base(path)
+            if previous is not None and next_base is not None and previous != next_base:
+                if not _is_ancestor(root, previous, next_base):
+                    raise WaveDriverError(
+                        "WAVE_DRIVER_VERIFY: collections have no sequential base "
+                        f"between {previous} and {next_base}"
+                    )
+                changed = _git(
+                    root,
+                    "diff",
+                    "--name-only",
+                    "--no-renames",
+                    "-z",
+                    previous,
+                    next_base,
+                ).split("\0")
+                changed_paths = sorted(path for path in changed if path)
+                if changed_paths:
+                    gap_index = len(collected)
+                    gap_root = output / f"between-collections-{gap_index}"
+                    capture_path = (
+                        output / f"capture-between-collections-{gap_index}.json"
+                    )
+                    collection_path = (
+                        output / f"collection-between-collections-{gap_index}.json"
+                    )
+                    if (
+                        gap_root.exists()
+                        or capture_path.exists()
+                        or collection_path.exists()
+                    ):
+                        raise WaveDriverError(
+                            "WAVE_DRIVER_VERIFY: refusing to replace an existing "
+                            f"between-collections artifact at {gap_root}"
+                        )
+                    cloned = subprocess.run(
+                        [
+                            "git",
+                            "clone",
+                            "--shared",
+                            "--no-checkout",
+                            str(root),
+                            str(gap_root),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if cloned.returncode:
+                        detail = (cloned.stderr or cloned.stdout).strip()
+                        raise WaveDriverError(
+                            f"WAVE_DRIVER_VERIFY: between-collections clone failed: {detail}"
+                        )
+                    checkout = subprocess.run(
+                        ["git", "-C", str(gap_root), "checkout", "--detach", next_base],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if checkout.returncode:
+                        detail = (checkout.stderr or checkout.stdout).strip()
+                        raise WaveDriverError(
+                            f"WAVE_DRIVER_VERIFY: between-collections checkout failed: {detail}"
+                        )
+                    evidence = toolkit / "tools" / "round_evidence.py"
+                    capture = subprocess.run(
+                        [
+                            sys.executable,
+                            str(evidence),
+                            "capture",
+                            "--root",
+                            str(gap_root),
+                            "--expected-base",
+                            previous,
+                            "--integration-owner",
+                            f"orchestrator:launch-verify-gap-{gap_index}",
+                        ],
+                        cwd=root,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if capture.returncode:
+                        detail = (capture.stderr or capture.stdout).strip()
+                        raise WaveDriverError(
+                            f"WAVE_DRIVER_VERIFY: between-collections capture failed: {detail}"
+                        )
+                    try:
+                        capture_document = json.loads(capture.stdout)
+                    except json.JSONDecodeError as error:
+                        raise WaveDriverError(
+                            "WAVE_DRIVER_VERIFY: between-collections capture returned invalid JSON"
+                        ) from error
+                    capture_path.write_text(
+                        json.dumps(capture_document, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
+                    collect_argv = [
+                        sys.executable,
+                        str(evidence),
+                        "collect",
+                        "--root",
+                        str(root),
+                        "--guide",
+                        guide,
+                        "--wave",
+                        str(wave),
+                        "--admitted-head",
+                        admitted_head,
+                        "--capture",
+                        str(capture_path),
+                        "--integration-only",
+                    ]
+                    for changed_path in changed_paths:
+                        collect_argv.extend(("--integration-path", changed_path))
+                        collect_argv.extend(
+                            (
+                                "--integration-repair",
+                                f"{changed_path}=captured between admitted collections",
+                            )
+                        )
+                    collect = subprocess.run(
+                        collect_argv,
+                        cwd=root,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if collect.returncode:
+                        detail = (collect.stderr or collect.stdout).strip()
+                        raise WaveDriverError(
+                            f"WAVE_DRIVER_VERIFY: between-collections collect failed: {detail}"
+                        )
+                    try:
+                        collection_document = json.loads(collect.stdout)
+                    except json.JSONDecodeError as error:
+                        raise WaveDriverError(
+                            "WAVE_DRIVER_VERIFY: between-collections collect returned invalid JSON"
+                        ) from error
+                    collection_path.write_text(
+                        json.dumps(collection_document, indent=2, sort_keys=True)
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                    collected.append(collection_path)
+        collected.append(path)
+    return collected
+
+
+def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
+    root, target = root.resolve(), target.resolve()
+    if target == root or target.is_relative_to(root):
+        raise WaveDriverError(
+            "WAVE_DRIVER_VERIFY: --target must be outside the source repository"
+        )
+    if target.exists():
+        if target.is_dir() and not any(target.iterdir()):
+            pass
+        else:
+            try:
+                current_root = Path(
+                    _git(target, "rev-parse", "--show-toplevel")
+                ).resolve()
+                current_head = _git(target, "rev-parse", "HEAD")
+            except WaveDriverError as error:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: --target exists but is not a Git checkout: {target}"
+                ) from error
+            if current_root != target or current_head != head:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: --target is at {current_head}, not {head}"
+                )
+            if _git(target, "status", "--porcelain"):
+                raise WaveDriverError("WAVE_DRIVER_VERIFY: --target is not clean")
+            return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cloned = subprocess.run(
+        ["git", "clone", "--shared", "--no-checkout", str(root), str(target)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if cloned.returncode:
+        detail = (cloned.stderr or cloned.stdout).strip()
+        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --target clone failed: {detail}")
+    checkout = subprocess.run(
+        ["git", "-C", str(target), "checkout", "--detach", head],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if checkout.returncode:
+        detail = (checkout.stderr or checkout.stdout).strip()
+        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --target checkout failed: {detail}")
+
+
 def operator_act_commits(
     root: Path, previous_head: str, base: str
 ) -> list[dict[str, Any]]:
@@ -5452,7 +5701,7 @@ class LaunchVerifyInputs:
     report: str
     head: str
     wave: int
-    integration_base: str
+    integration_base: str | None
     captures: tuple[Path, ...]
     collections: tuple[Path, ...]
     required_readings: Path
@@ -5460,7 +5709,7 @@ class LaunchVerifyInputs:
     effort: str
     run_nonce: str
     out: Path
-    target: Path
+    target: Path | None
     cards: tuple[str, ...] = ()
     closed_by: tuple[str, ...] = ()
     claude_catalogue: Path | None = None
@@ -5818,7 +6067,6 @@ def launch_verify(
     from tools.round_evidence import (
         FULL_GATE_RUNS_HEADING,
         RoundEvidenceError,
-        card_sections,
         full_gate_records,
         merge_collections,
         parse_integration_repairs,
@@ -5834,12 +6082,6 @@ def launch_verify(
             "WAVE_DRIVER_VERIFY: every --integration-repair needs its matching "
             "--integration-path and every path its repair"
         )
-    for flag, repair_input in (
-        ("--measurement-repairs", inputs.measurement_repairs),
-        ("--attempt-context", inputs.attempt_context),
-    ):
-        if repair_input and not inputs.verification:
-            raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {flag} needs --verification")
     host_facts = None
     if inputs.host_facts is not None:
         try:
@@ -5865,7 +6107,7 @@ def launch_verify(
     canonical_report = guard._canonical_artifact_path(inputs.report)
     physical_guide = _physical(root, inputs.head, canonical_guide)
     physical_report = _physical(root, inputs.head, canonical_report)
-    physical_verification = inputs.verification
+    physical_verification: str | None = None
     gate_environment: bytes | None = None
     if inputs.gate_environment is not None:
         try:
@@ -5902,7 +6144,30 @@ def launch_verify(
                 f"name ({', '.join(named) or 'none'})"
             )
     collection_head = _collection_reached_head(root, inputs.collections)
-    if collection_head is not None and inputs.integration_base != collection_head:
+    integration_base = inputs.integration_base
+    if integration_base is None:
+        integration_base = collection_head
+        if integration_base is None and inputs.captures:
+            try:
+                first_capture = json.loads(
+                    inputs.captures[0].read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError) as error:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: --capture {inputs.captures[0]}: {error}"
+                ) from error
+            candidate = (
+                first_capture.get("expected_base")
+                if isinstance(first_capture, Mapping)
+                else None
+            )
+            integration_base = candidate if isinstance(candidate, str) else None
+        integration_base = integration_base or inputs.head
+    if (
+        collection_head is not None
+        and inputs.integration_base is not None
+        and inputs.integration_base != collection_head
+    ):
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --integration-base {inputs.integration_base} is not "
             f"{collection_head}, the head the last --collection reaches"
@@ -5919,14 +6184,35 @@ def launch_verify(
         report_artifact, committed=True
     )
     attempted_cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
+    selected_cards = inputs.cards or tuple(attempted_cards)
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
+    from tools import round_close
+
+    previous_verification = round_close._unquoted(
+        round_close._field(report_text, "Previous verification-chain head")
+    )
+    explicit_verification = round_close._unquoted(inputs.verification)
+    verification = explicit_verification or (
+        previous_verification if previous_verification not in {None, "none"} else None
+    )
+    for flag, repair_input in (
+        ("--measurement-repairs", inputs.measurement_repairs),
+        ("--attempt-context", inputs.attempt_context),
+    ):
+        if repair_input and not verification:
+            raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {flag} needs --verification")
+    if verification is not None:
+        verification = report_preflight._guard()._canonical_artifact_path(verification)
+    physical_verification = verification
+    target = inputs.target or (out / "target")
+
     sources = [
         canonical_guide,
         canonical_report,
         *guide_source_paths(guide_text, exclude=(canonical_guide, canonical_report)),
     ]
 
-    cards = ",".join(inputs.cards or tuple(card_sections(guide_text)))
+    cards = ",".join(selected_cards)
     paths = {
         key: out / f"{key}.json"
         for key in (
@@ -5977,7 +6263,7 @@ def launch_verify(
     # verification's dispatch context requires them, and the card subset may span
     # every wave the collections already hold.
     collect_argv += collect_flags(
-        inputs.cards,
+        selected_cards,
         inputs.closed_by,
         inputs.integration_paths,
         inputs.integration_repairs,
@@ -5992,7 +6278,7 @@ def launch_verify(
     launch: dict[str, Any] = {}
 
     def perform(name: str) -> None:
-        nonlocal bundle
+        nonlocal bundle, collected, collected_flags
         if name == "capture":
             current = _git(root, "rev-parse", "HEAD")
             if current != inputs.head:
@@ -6007,7 +6293,7 @@ def launch_verify(
                     "--root",
                     str(root),
                     "--expected-base",
-                    inputs.integration_base,
+                    integration_base,
                     "--integration-owner",
                     FINAL_INTEGRATION_OWNER,
                 ],
@@ -6024,11 +6310,26 @@ def launch_verify(
                 parse=True,
             )
         elif name == "merge":
+            collection_paths = _collect_between_collections(
+                root=root,
+                collections=inputs.collections,
+                guide=physical_guide,
+                wave=inputs.wave,
+                admitted_head=inputs.head,
+                output=out / "integration-collections",
+                toolkit=toolkit,
+            )
+            collected = [
+                str(path) for path in (*collection_paths, paths["collect-final"])
+            ]
+            collected_flags = [
+                part for path in collected for part in ("--collected", path)
+            ]
             merged = merge_collections(
                 [
                     *(
-                        json.loads(path.read_text(encoding="utf-8"))
-                        for path in inputs.collections
+                        json.loads(Path(path).read_text(encoding="utf-8"))
+                        for path in collected[:-1]
                     ),
                     json.loads(paths["collect-final"].read_text(encoding="utf-8")),
                 ]
@@ -6038,7 +6339,12 @@ def launch_verify(
             )
             log.keep(
                 StepResult(
-                    name, "ok", 0, f"{len(merged['writers'])} writer(s) admitted"
+                    name,
+                    "ok",
+                    0,
+                    f"{len(merged['writers'])} writer(s) admitted; "
+                    f"{len(collection_paths) - len(inputs.collections)} "
+                    "integration-only inter-wave collection(s)",
                 ),
                 json.dumps(sorted(w["owner"] for w in merged["writers"])),
             )
@@ -6162,7 +6468,7 @@ def launch_verify(
                     "input": str(paths["readiness"]),
                     "result": str(paths["before-verifier"]),
                 },
-                "canonical_cwd": str(inputs.target),
+                "canonical_cwd": str(target),
                 "collection_commands": [shlex.join(collect_argv)],
                 "collections": collected,
                 "dispatch_calls": str(paths["dispatch-calls"]),
@@ -6223,7 +6529,7 @@ def launch_verify(
             }
             bundle = build_protected_launch_bundle(
                 role="verify",
-                root=inputs.target,
+                root=target,
                 inventory_root=root,
                 toolkit=toolkit,
                 expected_base=inputs.head,
@@ -6299,6 +6605,7 @@ def launch_verify(
                 )
             )
         elif name == "payload":
+            _ensure_verify_target(root, target, inputs.head)
             log.command(
                 name,
                 [
@@ -7302,7 +7609,7 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--report", required=True)
     verifying.add_argument("--head", required=True)
     verifying.add_argument("--wave", type=int, required=True)
-    verifying.add_argument("--integration-base", required=True)
+    verifying.add_argument("--integration-base")
     verifying.add_argument("--capture", action="append", type=Path, default=[])
     verifying.add_argument("--collection", action="append", type=Path, default=[])
     verifying.add_argument("--required-readings", type=Path, required=True)
@@ -7313,7 +7620,7 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--model", required=True)
     verifying.add_argument("--effort", required=True)
     verifying.add_argument("--run-nonce", required=True)
-    verifying.add_argument("--target", type=Path, required=True)
+    verifying.add_argument("--target", type=Path)
     verifying.add_argument("--out", type=Path, required=True)
     verifying.add_argument("--claude-catalogue", type=Path)
     verifying.add_argument("--claude-probes", type=Path)
@@ -7606,7 +7913,7 @@ def main(
                     effort=args.effort,
                     run_nonce=args.run_nonce,
                     out=args.out.resolve(),
-                    target=args.target.resolve(),
+                    target=args.target.resolve() if args.target else None,
                     cards=selected_cards,
                     closed_by=tuple(args.closed_by),
                     claude_catalogue=args.claude_catalogue,
