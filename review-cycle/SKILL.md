@@ -118,6 +118,7 @@ Before every `/start-impl`, print `begin_implementation_attempt` admission: phas
 pass before agents. `accept_implementation` attaches its report without another round. Cumulatively
 dirty cards take precedence over target-IV replan: same-guide repair carries every IV through
 verification. Once clean, admit the required IV guide before another attempt.
+A `Reach: pipeline` IV opens no repair attempt.
 
 **Delivery-round identity.** `delivery_round` is one executable implementation → fresh independent
 verification attempt for one admitted topic/subject/branch: the initial guide's `/start-impl` → verify,

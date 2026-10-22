@@ -102,7 +102,7 @@ BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
 COVERAGE_FLOOR = re.compile(r"coverage report[^\n]*--fail-under")
 COVERAGE_INCLUDE = re.compile(r"--include=(?:'([^']*)'|\"([^\"]*)\"|(\S+))")
 TEST_PATH = re.compile(r"(?i)(^|/)tests?(/|$)|(^|/)test_")
-IV_REACH_CLASSES = ("production", "reachable", "synthetic", "none")
+IV_REACH_CLASSES = ("production", "reachable", "synthetic", "none", "pipeline")
 IV_REACH_LABEL = re.compile(r"(?i)\breach:")
 IV_REACH_DECLARATION = re.compile(
     r"(?i)\breach:\s*(?P<reach>[^;]*?)\s*;\s*trigger:\s*(?P<trigger>.*?)\s*;"
@@ -5659,15 +5659,12 @@ class DoDBulletScopeTests(unittest.TestCase):
         self,
     ) -> None:
         step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
+        self.assertIn("DoD bullets measure card files or a rule", step)
+        self.assertIn("moving repository-global count", step)
         self.assertIn(
-            "A DoD bullet measures the card's own files or states a rule", step
-        )
-        self.assertIn("repository-global count no card can hold still", step)
-        self.assertIn(
-            "the card can then never converge",
+            "later rounds can change and prevent convergence",
             step,
-            "the rule states the prohibition without the consequence that makes it "
-            "a rule rather than a preference",
+            "the rule states why a moving count prevents convergence",
         )
 
 
@@ -6913,6 +6910,12 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
                 self.assertEqual(iv_problem_cells(report), [("IV-01", problem)])
                 self.assertEqual(iv_reach_defects(report), [])
 
+    def test_pipeline_reach_is_known_and_typo_is_not(self) -> None:
+        self.assertIsNone(iv_reach_declaration_defect(self.declaration("pipeline")))
+        self.assert_defect(
+            "IV-01", self.declaration("pipline"), "unknown reach class `pipline`"
+        )
+
     def test_hidden_clauses_and_non_iv_rows_do_not_supply_reach(self) -> None:
         report = iv_findings_table(
             (
@@ -6965,6 +6968,11 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
             r"\(live input exists, defect unseen\), `synthetic` \(only built or "
             r"misbehaving-agent input, or a fail-closed refusal\) or `none` "
             r"\(no runtime effect; never text an agent or tool acts on\)\.",
+        )
+        self.assertRegex(
+            text,
+            r"`pipeline` \(only the toolkit's own delivery machinery; no consumer "
+            r"repository or product behaviour\)\.",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7091,7 +7099,7 @@ class StagedIvReachTests(unittest.TestCase):
                         (
                             (
                                 "IV-01",
-                                "Missing validation. Reach: reachable; trigger: malformed JSON; evidence: access log",
+                                "Missing validation. Reach: pipeline; trigger: toolkit delivery; evidence: delivery report",
                             ),
                         )
                     ),

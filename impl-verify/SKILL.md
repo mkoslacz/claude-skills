@@ -644,7 +644,8 @@ A Recommendation proposing a mechanism names the inherited requirement it must m
 included. End each Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`:
 `production` (seen live), `reachable` (live input exists, defect unseen), `synthetic` (only built or
 misbehaving-agent input, or a fail-closed refusal) or `none` (no runtime effect; never text an agent
-or tool acts on).
+or tool acts on). `pipeline` (only the toolkit's own delivery machinery; no consumer repository or
+product behaviour).
 
 For each new `Probe defect`, emit `## Reader adjudications` as specified in
 `references/measurement-corrections.md`: exact finding → unchanged source → guide card → reader

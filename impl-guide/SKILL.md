@@ -153,7 +153,9 @@ reading already returns its target changes no byte, and one that does not is rep
    proposed `landed` row — never silent prose.** A finding you judge not worth doing is proposed to
    the operator, in this conversation, with its reason and its `Revisit when` trigger; an `IV-nn`
    whose `Reach:` is `synthetic` or `none` is proposed `rejected` by default, its declared trigger
-   as `Revisit when`. A finding whose work already went in as a direct commit is proposed as a
+   as `Revisit when`. An `IV-nn` with `Reach:` `pipeline` is proposed a decision row routing it to
+   the next release's source report, with that release as `Revisit when`; it opens no repair card or
+   round. A finding whose work already went in as a direct commit is proposed as a
    `landed` row instead — but only after you run that finding's own observable yourself, now, and
    record the commit, the command and what it printed; a number recalled from a report is not a
    reading. Neither proposal reaches a finding an active card plans: name that card, add no card.
@@ -250,15 +252,12 @@ known counterexample is itself a DoD bullet.
 When a card implements a package-derived OP finding, follow Rule 17 in
 `references/impl-guide-areas-10-18.md`.
 
-A card whose fixture binds a Unix socket names, in its DoD, the bytes the kernel is handed measured
-against `sun_path` (104 bytes) and against the managed probe's contained temp root; a short relative
-path from a `chdir`-ed temporary directory is the shape that fits everywhere, and neither the system
-temporary directory nor the operator's home is a root a fixture may fall back to.
+Unix-socket fixture DoDs record kernel path bytes against `sun_path`'s 104-byte limit and the
+contained managed-probe root; use a short relative path from a `chdir`-ed temp directory, never
+system temp or home.
 
-A DoD bullet measures the card's own files or states a rule; it never pins a repository-global count
-no card can hold still — a guard `open` count, a glob over every report, a grant total, a whole
-acceptance-sweep total — because a later round legitimately moves that population and the card can
-then never converge.
+DoD bullets measure card files or a rule, never a moving repository-global count (guard `open`,
+reports, grants, whole sweeps) that later rounds can change and prevent convergence.
 
 A card that creates a minute-stamped artifact declares its Scope Files entry as a directory boundary
 with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` or `NN-NN` placeholder run no writer
