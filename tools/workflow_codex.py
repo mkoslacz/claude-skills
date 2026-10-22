@@ -101,9 +101,6 @@ def executor_text(text: str) -> str:
         "Run them through the Test scope runner; report any refused command and its refusal verbatim, "
         "never silently skip it or request orchestrator-tool parameters. "
         "Do not commit, spawn agents, change sandbox settings or run whole-tree gates.\n"
-        "If a card's source supports a measure-only disposition and it needs no delivered paths, "
-        "end its final status line with exactly ` — measure-only` (for example, `IMPL-14: OK — measure-only`). "
-        "Use the suffix only for that card; every assigned card needs it for an empty-delivery run to continue to the integrator.\n"
     )
 
 
@@ -598,31 +595,6 @@ def _executor_result(
     return failed_cards, terminal_state
 
 
-def _all_measure_only(text: str, cards: Sequence[str]) -> bool:
-    """Whether a complete executor report marks every expected card measure-only."""
-    try:
-        statuses, terminal_state = _executor_report(text, cards)
-    except ValueError:
-        return False
-    if terminal_state != "complete" or any(
-        status != "OK" for status in statuses.values()
-    ):
-        return False
-
-    final = text.split("CODEX-FINAL-BEGIN\n", 1)[1].split("\nCODEX-FINAL-END\n", 1)[0]
-    declared: list[str] = []
-    for raw in _JS_LINE_TERMINATOR.split(final):
-        line = re.sub(r"^#{1,6}[ \t]+", "", raw.strip(" \t"))
-        line = re.sub(r"^[-*+][ \t]+", "", line).replace("**", "")
-        match = re.fullmatch(
-            r"(IMPL-\d+)\s*(?::|\u2014|\u2013|\s-\s)\s*OK\s+\u2014 measure-only",
-            line,
-        )
-        if match:
-            declared.append(match.group(1))
-    return len(declared) == len(cards) and set(declared) == set(cards)
-
-
 def completed(
     spec: Mapping[str, Any],
     returned: str | None = None,
@@ -985,7 +957,6 @@ def render_workflow(
     from tools.wave_driver import LAUNCH_INSTANT_SCRIPT
 
     entries = []
-    pipeline_cards = []
     previous_returns = list(initial_returns or [None] * len(agents))
     if len(previous_returns) != len(agents):
         raise ValueError(
@@ -1001,10 +972,6 @@ def render_workflow(
             "DELEGATED_RESUME_INPUT: one executor outcome is required per pipeline"
         )
     for owner in agents:
-        cards = owner.get("cards")
-        if cards is None and owner.get("workflow_executor"):
-            cards = read_spec(Path(owner["workflow_executor"])).get("cards", [])
-        pipeline_cards.append(list(cards or []))
         steps = owner.get("stages", [owner])
         rendered = []
         for stage in steps:
@@ -1037,9 +1004,6 @@ def render_workflow(
         + ";\n"
         + "const INITIAL_RETURNS = "
         + json.dumps(previous_returns)
-        + ";\n"
-        + "const PIPELINE_CARDS = "
-        + json.dumps(pipeline_cards)
         + ";\n"
         + "const INITIAL_EXECUTOR_FAILURES = "
         + json.dumps(executor_failures)
@@ -1088,14 +1052,9 @@ def render_workflow(
         "        const explicitStates = lines.map((line) => line.match(/^Terminal state: (complete|blocked)\\b/)).filter(Boolean);\n"
         "        const headerStates = lines.map((line) => line.match(/^#*\\s*Agent \\d+ \\u2014 Workstream\\b.*?(?:\\u2014|\\u2013|:)\\s*(complete|blocked)$/)).filter(Boolean);\n"
         "        const terminalState = explicitStates.length ? explicitStates[0][1] : headerStates.length === 1 ? headerStates[0][1] : null;\n"
-        "        const completeTerminal = explicitStates.length === 1 ? explicitStates[0][1] === 'complete' : explicitStates.length === 0 && headerStates.length > 0 && headerStates.every((state) => state[1] === 'complete');\n"
         "        executorRequiresFix = finalBlock === null || lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line)) || terminalState === 'blocked';\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
-        "        const cardRows = lines.map((line) => line.match(/^(IMPL-\\d+)\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*(OK|FAILED)(.*)$/)).filter(Boolean);\n"
-        "        const declaredMeasureOnly = new Set(cardRows.filter((row) => row[2] === 'OK' && row[3].trim() === '\\u2014 measure-only').map((row) => row[1]));\n"
-        "        const expectedCards = PIPELINE_CARDS[pipelineIndex] || [];\n"
-        "        const allMeasureOnly = completeTerminal && !executorRequiresFix && expectedCards.length > 0 && cardRows.length === expectedCards.length && new Set(cardRows.map((row) => row[1])).size === expectedCards.length && expectedCards.every((card) => declaredMeasureOnly.has(card));\n"
-        "        if (delivery.length === 0 && !allMeasureOnly) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
+        "        if (delivery.length === 0) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
         "      } else {\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "      }\n"
@@ -1201,6 +1160,14 @@ def fixed_by_cards(
     return credited
 
 
+def _published_no_delivery(spec: Mapping[str, Any]) -> bool:
+    """Whether the wrapper's own published receipt records an unchanged worktree."""
+    try:
+        return bool(completed(spec)["no_delivery"])
+    except ValueError:
+        return False
+
+
 def _close_agent(
     agent: Mapping[str, Any],
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -1210,14 +1177,17 @@ def _close_agent(
         "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths"
     )
     returned = Path(spec["prefix"] + ".launcher-return.txt")
+    # A no-delivery pipeline ends at its launcher, before any stage saves the return.
+    if not returned.is_file() and _published_no_delivery(spec):
+        raise ValueError(no_delivery)
+    receipt = collect(spec_path)
+    if receipt["no_delivery"]:
+        raise ValueError(no_delivery)
     path = Path(spec["prefix"] + ".integration.md")
     if not path.is_file():
         raise ValueError("DELEGATED_REMEASUREMENT_REQUIRED: integrator table is absent")
     table = path.read_text()
     rows = _table_rows(table)
-    receipt = collect(spec_path) if returned.is_file() else completed(spec)
-    if not returned.is_file() and not receipt["no_delivery"]:
-        raise ValueError("DELEGATED_RETURN_INCOMPLETE: no verbatim launcher return")
     # Every commit integration would pick, oldest first, is attribution-checked.
     integrated = subprocess.check_output(
         ["git", "rev-list", "--reverse", f"{spec['base']}..HEAD"],
@@ -1278,9 +1248,9 @@ def _close_agent(
                             f"DELEGATED_CONTROL_ROW: {card} needs an integer exit"
                         )
                     continue
-                if not re.fullmatch(r"[0-9a-f]{40}", measured_at) or (
-                    measured_at not in integrated
-                    and not (card in measure_only_cards and measured_at == spec["base"])
+                if (
+                    not re.fullmatch(r"[0-9a-f]{40}", measured_at)
+                    or measured_at not in integrated
                 ):
                     raise ValueError(
                         f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
@@ -1347,15 +1317,6 @@ def _close_agent(
                 card,
                 f"DELEGATED_CARD_COMMIT: {card} failed in the executor and has no Fixed-by commit",
             )
-    if receipt["no_delivery"] and measure_only_cards != set(cards):
-        preserved_errors = [
-            f"{card}: {reason}"
-            for card, reason in card_errors.items()
-            if "has a malformed measure-only declaration" in reason
-            or "failed in the executor and has no Fixed-by commit" in reason
-        ]
-        detail = f"; {'; '.join(preserved_errors)}" if preserved_errors else ""
-        raise ValueError(no_delivery + detail)
     # A stage's own commit never stands in for the executor's delivery of a card.
     delivered = {
         row["card"] for row in commit_records if row["attribution"] == executor
@@ -1972,9 +1933,7 @@ def resume_workflow(
         if previous_role == "launcher":
             initial_return = _published(str(spec["prefix"]))
             receipt = completed(spec, initial_return)
-            if receipt["no_delivery"] and not _all_measure_only(
-                initial_return, spec["cards"]
-            ):
+            if receipt["no_delivery"]:
                 raise ValueError("DELEGATED_NO_DELIVERY: later stages cannot resume")
             initial_executor_failure = bool(receipt["failed_cards"]) or (
                 receipt["terminal_state"] == "blocked"
@@ -1994,7 +1953,7 @@ def resume_workflow(
     script = render_workflow(
         guide=guide,
         wave=int(spec["wave"]),
-        agents=[{"stages": fresh[start : end + 1], "cards": spec["cards"]}],
+        agents=[{"stages": fresh[start : end + 1]}],
         initial_returns=[initial_return],
         initial_executor_failures=[initial_executor_failure],
     )
