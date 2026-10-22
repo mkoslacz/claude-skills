@@ -628,9 +628,10 @@ class WaveDriverRouteTests(unittest.TestCase):
         from tools import inner_redispatch
 
         fixture = self.fixture()
-        guide_path = fixture.root / "docs" / "impl-guides" / "replan-guide.md"
+        guide_path = (
+            fixture.root / "docs" / "impl-guides" / "replan-impl-guide-20261022-0956.md"
+        )
         verification_ref = "docs/impl-guides/replan-verify.md"
-        guide_text = f"# Replan\n\n**Source:** `{verification_ref}`\n"
         verification_text = (
             "# Verification report\n\n"
             f"**Source:** `{GUIDE_PATH}`, `docs/impl-guides/impl-report.md`, `none`\n\n"
@@ -642,7 +643,18 @@ class WaveDriverRouteTests(unittest.TestCase):
             f"- Source: `{GUIDE_PATH}`, `docs/impl-guides/impl-report.md`, `none`\n"
         )
         guide_path.parent.mkdir(parents=True, exist_ok=True)
-        guide_path.write_text(guide_text, encoding="utf-8")
+        guide_path.write_text(
+            "# Replan\n\n"
+            "**Source:** `docs/impl-guides/replan-verify.md`\n\n"
+            "## Handoff\n"
+            "- Source: `docs/impl-guides/replan-verify.md`\n"
+            "- Scope: target-IV replan fixture\n"
+            "- State: reviewed\n"
+            "- Evidence: fixture\n"
+            "- Next: none\n",
+            encoding="utf-8",
+        )
+        guide_text = guide_path.read_text(encoding="utf-8")
         (fixture.root / verification_ref).write_text(
             verification_text, encoding="utf-8"
         )
@@ -650,7 +662,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             fixture.root,
             "add",
             "--",
-            "docs/impl-guides/replan-guide.md",
+            "docs/impl-guides/replan-impl-guide-20261022-0956.md",
             verification_ref,
         )
         git(fixture.root, "commit", "--quiet", "--message", "target IV replan fixture")
@@ -696,7 +708,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         ledger.parent.mkdir(parents=True, exist_ok=True)
         columns = inner_redispatch.COLUMNS
         cells = [
-            "docs/impl-guides/replan-guide.md",
+            "docs/impl-guides/replan-impl-guide-20261022-0956.md",
             verification_ref,
             "1",
             "0",
