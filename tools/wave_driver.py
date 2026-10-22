@@ -6173,7 +6173,6 @@ def launch_verify(
             f"{collection_head}, the head the last --collection reaches"
         )
     out = inputs.out
-    log = StepLog(out)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
     guide_text = _git(root, "show", f"{inputs.head}:{physical_guide}")
@@ -6206,6 +6205,47 @@ def launch_verify(
     physical_verification = verification
     target = inputs.target or (out / "target")
 
+    model_evidence = claude_models.capture(
+        inputs.claude_catalogue, inputs.claude_probes
+    )
+    canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
+    claude_models.require_pair(canonical, inputs.effort, model_evidence)
+    resolved: dict[str, Any] = {
+        "model": canonical,
+        "efforts": list(claude_models.models(model_evidence)[canonical]),
+    }
+    from tools import protected_runtime_record
+
+    launch_call = workflow_agent_launch_call(canonical, inputs.effort, model_evidence)
+    judgment_context = {
+        "execution_runtime": "claude-code",
+        "start_profile": "promoted",
+        **judgment_fields,
+        "protected_dispatch": {
+            "envelope": {
+                "start_profile": "promoted",
+                **judgment_fields,
+                "model": canonical,
+                "effort": inputs.effort,
+            }
+        },
+    }
+    try:
+        protected_runtime_record._admit_judgment_pair(
+            {**launch_call, "model_evidence": model_evidence}, judgment_context
+        )
+    except protected_runtime_record.JudgmentRefusal as error:
+        return {
+            "command": "launch-verify",
+            "guide": inputs.guide,
+            "head": inputs.head,
+            "steps": [],
+            "status": "failed",
+            "failed_step": "preflight",
+            "refusal": str(error),
+            "launch": None,
+        }
+    log = StepLog(out)
     sources = [
         canonical_guide,
         canonical_report,
@@ -6273,7 +6313,6 @@ def launch_verify(
     )
     collected = [str(path) for path in (*inputs.collections, paths["collect-final"])]
     collected_flags = [part for path in collected for part in ("--collected", path)]
-    resolved: dict[str, Any] = {}
     bundle: dict[str, Any] | None = None
     launch: dict[str, Any] = {}
 
@@ -6424,15 +6463,6 @@ def launch_verify(
                 artifact=paths["probe"],
             )
         elif name == "preflight":
-            model_evidence = claude_models.capture(
-                inputs.claude_catalogue, inputs.claude_probes
-            )
-            canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
-            claude_models.require_pair(canonical, inputs.effort, model_evidence)
-            resolved.update(
-                model=canonical,
-                efforts=list(claude_models.models(model_evidence)[canonical]),
-            )
             probe = {
                 "command": shlex.join(
                     [

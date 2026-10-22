@@ -420,6 +420,22 @@ class WaveDriverRouteTests(unittest.TestCase):
         with self.assertRaisesRegex(subject.WaveDriverError, "--target is at"):
             subject._ensure_verify_target(fixture.root, target, fixture.base)
 
+    def test_launch_verify_checks_the_judgment_floor_before_creating_step_artifacts(
+        self,
+    ) -> None:
+        fixture = self.fixture(
+            LaunchVerifyTests,
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
+        )
+        out = fixture.directory / "route-floor"
+        code, stdout, stderr = self.launch_verify(fixture, out, effort="high")
+        result = json.loads(stdout)
+        self.assertEqual(1, code, stderr)
+        self.assertEqual([], result["steps"])
+        self.assertEqual("preflight", result["failed_step"])
+        self.assertIn("claude-opus-5-5/max", result["refusal"])
+        self.assertFalse(out.exists())
+
     def test_between_collection_commit_uses_integration_only_collect_route(
         self,
     ) -> None:
