@@ -850,11 +850,9 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 238_777,
-        "delta_bytes": 111_186,
+        "current_measured_max_bytes": 238_847,
+        "delta_bytes": 111_256,
         "trim_action": "none",
-        "previous_measured_max_skill": "impl-verify",
-        "current_measured_max_skill": "start-impl",
         "component_deltas": {
             "start-impl/SKILL.md": 19_420,
             "references/gate-depth.md": 2_988,
@@ -868,6 +866,8 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
             "references/ponytail-integration.md": 1_793,
             "references/judgment-routing.md": 3_394,
             "references/untrusted-content.md": 103,
+            "impl-verify/SKILL.md": 101,
+            "the delivery maximum changing hands from start-impl to impl-verify": -31,
         },
     },
     "experience": {
