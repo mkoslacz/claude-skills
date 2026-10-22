@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import io
 import importlib
-from contextlib import redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.outcome_recovery_fixture import RecoveryFixture
+from tests.outcome_recovery_fixture import TOOLKIT, RecoveryFixture
 from tests.test_round_close import git
 from references import finding_guard
 from tools import (
@@ -27,6 +27,16 @@ try:
     ZSTD = importlib.import_module("compression.zstd")
 except ImportError:
     ZSTD = None
+
+
+@contextmanager
+def moved(path: Path):
+    saved = path.with_name(path.name + ".moved")
+    path.rename(saved)
+    try:
+        yield
+    finally:
+        saved.rename(path)
 
 
 class PlumbruleRecoveryFixture(RecoveryFixture):
@@ -467,6 +477,104 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         fixture._collection(fixture.collection)
         with self.assertRaisesRegex(ValueError, "queued effect product scope changed"):
             fixture.prepare()
+
+
+class RecoveryCommittedEvidenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.directory.cleanup)
+        base = Path(cls.directory.name).resolve()
+        root = base / "consumer"
+        root.mkdir()
+        with redirect_stdout(io.StringIO()):
+            cls.fixture = RecoveryFixture(root, base / "native")
+            cls.result = cls.fixture.publish_recovery()
+        cls.text = (root / cls.fixture.recovered_report).read_text()
+        cls.proof = json.loads(
+            cls.text.split(recovery.HEADING + "\n", 1)[1]
+            .split("```json\n", 1)[1]
+            .split("\n```", 1)[0]
+        )
+
+    def test_unpublished_draft_still_refuses_a_missing_original_rollout(self) -> None:
+        fixture = self.fixture
+        published = self.result["publication_commit"]
+        try:
+            git(fixture.root, "reset", "--soft", published + "~1")
+            with moved(Path(fixture.original_native)):
+                errors = finding_guard.analyze(fixture.root).errors
+        finally:
+            git(fixture.root, "reset", "--soft", published)
+        self.assertTrue(
+            any(
+                "not-read recovery:" in error
+                and "DELEGATED_CHILDREN_UNREADABLE" in error
+                for error in errors
+            ),
+            errors,
+        )
+
+    def test_published_recovery_validates_after_temporary_evidence_is_removed(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        repair = Path(fixture.repair["root"])
+        evidence = {
+            Path(self.proof["subject"]["failed_capture"]["evidence_directory"]),
+            Path(
+                self.proof["request"]["envelope"]["protected_execution"][
+                    "evidence_directory"
+                ]
+            ),
+        }
+        values = [self.proof]
+        named = set()
+        while values:
+            value = values.pop()
+            if isinstance(value, dict):
+                values.extend(value.values())
+            elif isinstance(value, list):
+                values.extend(value)
+            elif isinstance(value, str) and value[:1] == "/":
+                named.add(Path(value))
+        host = sorted(
+            path
+            for path in named
+            if not any(path.is_relative_to(kept) for kept in (fixture.root, TOOLKIT))
+            and not path.is_relative_to(repair)
+        )
+        self.assertTrue(host)
+        # The pinned repair commit stays: its Git objects are not host evidence.
+        aside = [child for child in fixture.records.iterdir() if child != repair]
+        with ExitStack() as stack:
+            for path in sorted([*evidence, *aside]):
+                stack.enter_context(moved(path))
+            self.assertEqual([path for path in host if path.exists()], [])
+            proof = recovery.validate_report(
+                fixture.root, fixture.recovered_report, self.text
+            )
+            analysis = finding_guard.analyze(fixture.root)
+        self.assertEqual(proof.publication_commit, self.result["publication_commit"])
+        self.assertEqual(proof.achieved_refs, {fixture.effect})
+        self.assertEqual(analysis.errors, [])
+        self.assertIn(fixture.effect, analysis.accepted_recovery_closures)
+
+    def test_a_published_recovery_rewritten_after_its_first_write_refuses(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        published = self.result["publication_commit"]
+        rewritten = self.text + "\nRewritten after its first write.\n"
+        try:
+            fixture.write(fixture.recovered_report, rewritten)
+            fixture.commit("rewrite the published recovery")
+            with self.assertRaisesRegex(ValueError, "published recovery was modified"):
+                recovery.validate_report(
+                    fixture.root, fixture.recovered_report, rewritten
+                )
+        finally:
+            git(fixture.root, "reset", "--hard", "--quiet", published)
 
 
 if __name__ == "__main__":
