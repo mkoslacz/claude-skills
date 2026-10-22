@@ -1257,6 +1257,37 @@ def render_launch_script(
     )
 
 
+def _initial_target_iv_feedback(
+    root: Path,
+    guide_path: Path,
+    guide_text: str,
+    execution_budget: Mapping[str, Any],
+) -> str | None:
+    if execution_budget.get("feedback") != "initial":
+        return None
+    from tools import inner_redispatch, report_preflight, round_close
+
+    source_refs = round_close.BACKTICKED.findall(
+        round_close._field(guide_text, "Source") or ""
+    )
+    if len(source_refs) != 1:
+        return None
+    feedback = source_refs[0].partition("#")[0]
+    feedback_text = _git(root, "show", f"HEAD:{feedback}", optional=True)
+    if not feedback_text or report_preflight.source_errors(
+        feedback_text, "verification"
+    ):
+        return None
+    record = execution_budget.get("record")
+    if not isinstance(record, str):
+        return None
+    committed = _git(root, "show", f"HEAD:{record}", optional=True)
+    guide_ref = guide_path.resolve().relative_to(root.resolve()).as_posix()
+    if any(row[0] == guide_ref for row in inner_redispatch._rows(committed)):
+        return None
+    return feedback
+
+
 def prepare(
     *,
     root: Path,
@@ -1332,6 +1363,10 @@ def prepare(
             root, guide_path, measurement_repairs, verification
         )
     agents = read_wave_agents(text, wave, cards)
+    if isinstance(execution_budget, Mapping):
+        feedback = _initial_target_iv_feedback(root, guide_path, text, execution_budget)
+        if feedback is not None:
+            execution_budget = {**execution_budget, "feedback": feedback}
     from tools import workflow_codex
 
     delegated: set[str] = set()

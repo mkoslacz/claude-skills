@@ -532,3 +532,110 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual("integration", middle["manifest"]["workers"][0]["role"])
         self.assertEqual(intervening_head, middle["receipts"][0]["final_head"])
 
+    def test_target_iv_replan_initial_feedback_resolves_only_with_unspent_verification(
+        self,
+    ) -> None:
+        from tools import inner_redispatch
+
+        fixture = self.fixture()
+        guide_path = fixture.root / "docs" / "impl-guides" / "replan-guide.md"
+        verification_ref = "docs/impl-guides/replan-verify.md"
+        guide_text = f"# Replan\n\n**Source:** `{verification_ref}`\n"
+        verification_text = (
+            "# Verification report\n\n"
+            f"**Source:** `{GUIDE_PATH}`, `docs/impl-guides/impl-report.md`, `none`\n\n"
+            "## Verification moment\n"
+            f"- **Impl guide:** `{GUIDE_PATH}`\n"
+            "- **Implementation report:** `docs/impl-guides/impl-report.md`\n"
+            "- **Previous verification-chain head:** `none`\n"
+            "\n## Handoff\n"
+            f"- Source: `{GUIDE_PATH}`, `docs/impl-guides/impl-report.md`, `none`\n"
+        )
+        guide_path.parent.mkdir(parents=True, exist_ok=True)
+        guide_path.write_text(guide_text, encoding="utf-8")
+        (fixture.root / verification_ref).write_text(
+            verification_text, encoding="utf-8"
+        )
+        git(
+            fixture.root,
+            "add",
+            "--",
+            "docs/impl-guides/replan-guide.md",
+            verification_ref,
+        )
+        git(fixture.root, "commit", "--quiet", "--message", "target IV replan fixture")
+        feedback = subject._initial_target_iv_feedback(
+            fixture.root,
+            guide_path,
+            guide_text,
+            {"feedback": "initial", "record": "execution.md"},
+        )
+        self.assertEqual(verification_ref, feedback)
+        self.assertIsNone(
+            subject._initial_target_iv_feedback(
+                fixture.root,
+                guide_path,
+                guide_text,
+                {"feedback": verification_ref, "record": "execution.md"},
+            )
+        )
+
+        operator_guide = "docs/impl-guides/operator-sourced-guide.md"
+        operator_source = "docs/audits/operator-findings.md"
+        operator_guide_text = f"# Other guide\n\n**Source:** `{operator_source}`\n"
+        (fixture.root / operator_source).parent.mkdir(parents=True, exist_ok=True)
+        (fixture.root / operator_guide).write_text(
+            operator_guide_text, encoding="utf-8"
+        )
+        (fixture.root / operator_source).write_text(
+            "# Operator findings\n", encoding="utf-8"
+        )
+        git(fixture.root, "add", "--", operator_guide, operator_source)
+        git(fixture.root, "commit", "--quiet", "--message", "operator source fixture")
+        self.assertIsNone(
+            subject._initial_target_iv_feedback(
+                fixture.root,
+                fixture.root / operator_guide,
+                operator_guide_text,
+                {"feedback": "initial", "record": "execution.md"},
+            )
+        )
+
+        ledger_ref = "docs/cycle-state/inner-dispatch.md"
+        ledger = fixture.root / ledger_ref
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        columns = inner_redispatch.COLUMNS
+        cells = [
+            "docs/impl-guides/replan-guide.md",
+            verification_ref,
+            "1",
+            "0",
+            "planned",
+            "1",
+            "1",
+            "used-dispatch",
+            "",
+        ]
+        cells[-1] = (
+            "launch:"
+            + hashlib.sha256(
+                json.dumps(cells[:-1], separators=(",", ":")).encode()
+            ).hexdigest()
+        )
+        ledger.write_text(
+            f"{inner_redispatch.HEADING}\n\n{inner_redispatch.HEADER}\n"
+            f"| {' | '.join('---' for _ in columns)} |\n"
+            f"| {' | '.join(cells)} |\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", ledger_ref)
+        git(fixture.root, "commit", "--quiet", "--message", "spent replan fixture")
+        self.assertIsNone(
+            subject._initial_target_iv_feedback(
+                fixture.root,
+                guide_path,
+                guide_text,
+                {"feedback": "initial", "record": ledger_ref},
+            )
+        )
+
