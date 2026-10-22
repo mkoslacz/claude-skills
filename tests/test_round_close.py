@@ -151,8 +151,9 @@ class GitFixture(unittest.TestCase):
         git(self.root, "config", "user.name", "Close")
 
     def commit(self, message: str) -> str:
+        # A cost reservation commits itself, so a fixture commit may follow it empty.
         git(self.root, "add", "--all", "--")
-        git(self.root, "commit", "--quiet", "--message", message)
+        git(self.root, "commit", "--quiet", "--allow-empty", "--message", message)
         return git(self.root, "rev-parse", "HEAD")
 
 
@@ -238,7 +239,9 @@ class RoundCloseIntegrateTests(GitFixture):
             "orchestrator:integration-w1", json.loads(capture.read_text())["owner"]
         )
 
-    def test_reserved_cost_rows_survive_real_writer_cherry_picks(self) -> None:
+    def test_a_committed_reservation_stays_below_the_writer_cherry_picks(self) -> None:
+        # CR-04: the reservation is a commit the wave base contains, so writer
+        # picks run on a clean index and nothing is pending or restaged.
         from tools import inner_redispatch
 
         guide = self.root / "guide.md"
@@ -249,9 +252,8 @@ class RoundCloseIntegrateTests(GitFixture):
         )
         ledger = self.root / "execution.md"
         ledger.write_text("# Execution for `guide.md`\n")
-        self.base = self.commit("existing execution record")
-        self.writers = (self.produce("cost-writer", "a.py", "# paid writer\n"),)
-        inner_redispatch.admit(
+        self.commit("existing execution record")
+        self.base = inner_redispatch.admit(
             root=self.root,
             guide=guide,
             wave=1,
@@ -263,17 +265,16 @@ class RoundCloseIntegrateTests(GitFixture):
                 "cycle": 0,
                 "dispatch": "writer-batch",
             },
-        )
+        )["commit"]
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
+        self.writers = (self.produce("cost-writer", "a.py", "# paid writer\n"),)
         reserved = ledger.read_bytes()
         result = succeeds(self, *self.arguments())
         self.assertEqual(result["steps"][0]["state"], "picked")
         self.assertEqual((self.root / "src/a.py").read_text(), "# paid writer\n")
         self.assertEqual(ledger.read_bytes(), reserved)
-        self.assertEqual(
-            git(self.root, "diff", "--cached", "--name-only"), "execution.md"
-        )
-        self.assertEqual(inner_redispatch.pending_records(self.root), ("execution.md",))
-        self.commit("integrator retains cost evidence")
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD~1"))
         self.assertEqual(
             len(inner_redispatch._rows(git(self.root, "show", "HEAD:execution.md"))), 1
         )
@@ -604,11 +605,10 @@ class RoundCloseIntegrateTests(GitFixture):
                 target.write_text(text, encoding="utf-8")
                 error = refuses(self, *self.arguments())
                 self.assertEqual(
-                    "round close blocked: integrate/dirty: only reserved cost rows "
-                    "and rows appended to the cycle's own registers may be pending "
-                    "while writer commits are picked; stage the integrator's other "
-                    "bytes afterwards (INNER_REDISPATCH: unrelated or altered "
-                    f"pending paths: {path})\n",
+                    "round close blocked: integrate/dirty: only rows appended to the "
+                    "cycle's own registers may be pending while writer commits are "
+                    "picked; stage the integrator's other bytes afterwards "
+                    f"({path})\n",
                     error,
                 )
                 self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
@@ -6489,7 +6489,10 @@ class LedgerInitTests(GitFixture):
             [(self.GUIDE, "initial", "planned", "1", "Agent 1", self.DISPATCH)],
             [(row[0], row[1], row[4], row[5], row[6], row[7]) for row in reserved],
         )
-        self.assertEqual(f"M  {self.LEDGER}", git(self.root, "status", "--porcelain"))
+        # The reservation is a commit, and the run starts from it.
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        launch = json.loads(Path(prepared["launch_input"]).read_text(encoding="utf-8"))
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), launch["base"])
 
     def test_the_opened_ledger_commits_through_the_consumer_gate(self) -> None:
         # The fixture is a consumer, not this toolkit: a snapshot the dispatcher
@@ -6819,7 +6822,7 @@ class LedgerInitTests(GitFixture):
                 for row in inner_redispatch._rows(path.read_text(encoding="utf-8"))
             ],
         )
-        self.assertEqual(f"M  {successor}", git(self.root, "status", "--porcelain"))
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
         refusal = "wave driver: INNER_REDISPATCH: {}\n"
         self.assertEqual(
             (
@@ -6835,9 +6838,10 @@ class LedgerInitTests(GitFixture):
             ),
         )
 
-        # Negative controls start again from the committed successor ledger.
+        # Negative controls start again from the committed successor ledger,
+        # before the reservation commit the prepare above made.
+        git(self.root, "reset", "-q", "--hard", "HEAD~1")
         opened_at = git(self.root, "rev-parse", "HEAD")
-        git(self.root, "checkout", "HEAD", "--", successor)
         self.assertEqual(committed, path.read_bytes())
         text = committed.decode("utf-8")
         baseline = next(line for line in text.splitlines() if line.startswith("| 0 |"))
@@ -6845,7 +6849,7 @@ class LedgerInitTests(GitFixture):
             (
                 "reset",
                 text.replace(baseline, baseline.replace("| 0 | 3 |", "| 0 | 0 |", 1)),
-                False,
+                True,
                 "the ledger's O(0) records 0 delivery rounds, not the 3 its Cost "
                 "predecessor spent",
             ),
@@ -6857,7 +6861,7 @@ class LedgerInitTests(GitFixture):
                     + "\n"
                     + baseline.replace("| 0 | 3 | package |", "| 1 | 2 | spent |"),
                 ),
-                False,
+                True,
                 "ledger drops the 3 delivery rounds its Cost predecessor spent; "
                 "successor cost cannot decrease",
             ),
@@ -6869,7 +6873,7 @@ class LedgerInitTests(GitFixture):
                     + "\n"
                     + baseline.replace("| 0 | 3 | package |", "| 1 | 4 | spent |"),
                 ),
-                False,
+                True,
                 "ledger already spent this guide's initial attempt; supply its "
                 "exact verification",
             ),
@@ -6910,6 +6914,7 @@ class LedgerInitTests(GitFixture):
         self.commit("package: live ledger")
         code, _, err = self.prepare("wave-1")
         self.assertEqual(0, code, err)
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertEqual(
             (
                 2,
@@ -6919,18 +6924,19 @@ class LedgerInitTests(GitFixture):
             ),
             self.prepare("wave-1-again"),
         )
-        git(self.root, "restore", "--source=HEAD", "--worktree", "--", self.LEDGER)
+        uncommitted = (
+            2,
+            "",
+            "wave driver: INNER_REDISPATCH: the execution record has uncommitted "
+            "bytes; a reservation is its own commit, so commit or restore them first\n",
+        )
+        # The record restored to its bytes before the reservation commit, in the
+        # worktree alone and then in the index too, regains no budget.
+        git(self.root, "restore", "--source=HEAD~1", "--worktree", "--", self.LEDGER)
         self.assertEqual(
-            (
-                2,
-                "",
-                "wave driver: INNER_REDISPATCH: indexed cost reservation was removed "
-                "or changed\n",
-            ),
+            uncommitted,
             self.prepare("wave-1-restored", dispatch="attempt1-wave1-retry"),
         )
-        git(self.root, "restore", "--", self.LEDGER)
-        self.commit("checkpoint: the reservation")
         git(
             self.root,
             "restore",
@@ -6941,12 +6947,7 @@ class LedgerInitTests(GitFixture):
             self.LEDGER,
         )
         self.assertEqual(
-            (
-                2,
-                "",
-                "wave driver: INNER_REDISPATCH: committed cost history was removed "
-                "or changed\n",
-            ),
+            uncommitted,
             self.prepare("wave-1-rewound", dispatch="attempt1-wave1-retry"),
         )
 

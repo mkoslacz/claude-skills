@@ -164,15 +164,43 @@ class WaveFixture:
         self.dispatch_serial = 0
         self.refresh_prompts()
 
-    def budget(self, feedback: str = "initial") -> dict[str, object]:
+    def budget(
+        self,
+        feedback: str = "initial",
+        *,
+        wave: int = 1,
+        cards: Sequence[str] | None = None,
+    ) -> dict[str, object]:
+        """A launch request whose reservation is committed when the budget admits it.
+
+        The reservation is a commit before the wave base, so the base moves to it
+        and every brief already written names that new base.
+        """
         self.dispatch_serial += 1
-        return {
+        request: dict[str, object] = {
             "record": "docs/cycle-state/execution.md",
             "feedback": feedback,
             "kind": "planned",
             "cycle": 0,
             "dispatch": f"fixture-batch-{self.dispatch_serial}",
         }
+        from tools import inner_redispatch
+
+        agents = wave_driver.read_wave_agents(self.guide.read_text(), wave, cards)
+        try:
+            inner_redispatch.admit(
+                root=self.root,
+                guide=self.guide,
+                wave=wave,
+                agents=[agent.plan.name for agent in agents],
+                request=request,
+            )
+        except inner_redispatch.InnerRedispatchError:
+            return request
+        previous, self.base = self.base, git(self.root, "rev-parse", "HEAD")
+        for path in self.prompts:
+            path.write_text(path.read_text().replace(previous, self.base))
+        return request
 
     def budget_path(self) -> Path:
         path = self.directory / f"budget-{self.dispatch_serial + 1}.json"
@@ -215,8 +243,12 @@ class WaveFixture:
                 )
                 self.prompts.append(path)
 
-    def admission_collection(self) -> Path:
-        """A real writer collection reaching this fixture repository's HEAD."""
+    def admission_collection(self, *, reserve: bool = False) -> Path:
+        """A real writer collection reaching this fixture repository's HEAD.
+
+        With *reserve*, the next wave's reservation commit follows the writer and
+        the orchestrator's integration capture claims it, as a launch requires.
+        """
 
         previous = self.base
         (self.root / "code").mkdir()
@@ -231,18 +263,28 @@ class WaveFixture:
             "gpt-6-luna",
             "max",
         )
-        snapshot = round_evidence.capture(
-            self.root,
-            previous,
-            agent="Agent 1",
-            runtime="codex",
-            record=record,
-        )
+        snapshots = [
+            round_evidence.capture(
+                self.root,
+                previous,
+                agent="Agent 1",
+                runtime="codex",
+                record=record,
+            )
+        ]
+        if reserve:
+            writer = self.base
+            self.reserved = self.budget()
+            snapshots.append(
+                round_evidence.capture(
+                    self.root, writer, integration_owner="orchestrator:integration-w1"
+                )
+            )
         payload = round_evidence.generate_round(
             self.root,
             ADMISSION_GUIDE,
             1,
-            [snapshot],
+            snapshots,
             self.base,
         )
         path = self.directory / "admission-collection.json"
@@ -612,6 +654,7 @@ class CodexWaveTests(unittest.TestCase):
 
     def cycle_dispatch(self, fixture: WaveFixture, wave: int, invocation: str):
         return subject.prepare_wave(
+            execution_budget=fixture.budget(wave=wave),
             root=fixture.root,
             guide=fixture.guide,
             wave=wave,
@@ -620,7 +663,6 @@ class CodexWaveTests(unittest.TestCase):
             records=fixture.records / str(wave),
             worktrees=fixture.worktrees / str(wave),
             prompt_files=fixture.prompts[:2] if wave == 1 else fixture.prompts[2:],
-            execution_budget=fixture.budget(),
             executor_choice=EXECUTOR_ACT,
             cycle_invocation=invocation,
             orchestrator_runtime="claude",
@@ -683,7 +725,7 @@ class CodexWaveTests(unittest.TestCase):
         retry = {"record": str(predecessor), "reason": "targeted card failure"}
         with patch.object(tier_honouring, "read_record", return_value=previous):
             prepared = subject.prepare_wave(
-                execution_budget=fixture.budget(),
+                execution_budget=fixture.budget(cards=["IMPL-2"]),
                 root=fixture.root,
                 guide=fixture.guide,
                 wave=1,
@@ -775,7 +817,9 @@ class CodexWaveTests(unittest.TestCase):
             ),
         ):
             subject.execute_wave(
-                execution_budget=fixture.budget("docs/impl-guides/verified.md"),
+                execution_budget=fixture.budget(
+                    "docs/impl-guides/verified.md", cards=["IMPL-1"]
+                ),
                 root=fixture.root,
                 guide=fixture.guide,
                 wave=1,
@@ -834,7 +878,7 @@ class CodexWaveTests(unittest.TestCase):
                 )
             )
             prepared = subject.prepare_wave(
-                execution_budget=fixture.budget(verification),
+                execution_budget=fixture.budget(verification, cards=["IMPL-1"]),
                 root=fixture.root,
                 guide=fixture.guide,
                 wave=1,
@@ -902,12 +946,14 @@ class CodexWaveTests(unittest.TestCase):
 
     def test_a_stale_collection_refuses_before_catalogue_or_agent_launch(self) -> None:
         fixture = WaveFixture(self)
-        collection = fixture.admission_collection()
+        collection = fixture.admission_collection(reserve=True)
         (fixture.root / "code" / "a.py").write_text(
             "# after collection\n", encoding="utf-8"
         )
         git(fixture.root, "add", "code/a.py")
         git(fixture.root, "commit", "--quiet", "-m", "after collection")
+        budget = fixture.directory / "reserved-budget.json"
+        budget.write_text(json.dumps(fixture.reserved), encoding="utf-8")
         current = git(fixture.root, "rev-parse", "HEAD")
 
         error = io.StringIO()
@@ -924,7 +970,7 @@ class CodexWaveTests(unittest.TestCase):
                     "--guide",
                     str(fixture.guide),
                     "--execution-budget",
-                    str(fixture.budget_path()),
+                    str(budget),
                     "--wave",
                     "1",
                     "--base",
@@ -956,7 +1002,7 @@ class CodexWaveTests(unittest.TestCase):
 
     def test_a_fresh_collection_reaches_the_launch_and_is_reported(self) -> None:
         fixture = WaveFixture(self)
-        collection = fixture.admission_collection()
+        collection = fixture.admission_collection(reserve=True)
 
         with (
             patch.object(
@@ -965,7 +1011,7 @@ class CodexWaveTests(unittest.TestCase):
             patch.object(subject, "launch_wave", side_effect=complete_wave) as launch,
         ):
             result = subject.execute_wave(
-                execution_budget=fixture.budget(),
+                execution_budget=fixture.reserved,
                 root=fixture.root,
                 guide=fixture.guide,
                 wave=1,
@@ -1129,7 +1175,7 @@ class CodexWaveTests(unittest.TestCase):
     ) -> None:
         fixture = WaveFixture(self)
         prepared = subject.prepare_wave(
-            execution_budget=fixture.budget(),
+            execution_budget=fixture.budget(wave=2),
             root=fixture.root,
             guide=fixture.guide,
             wave=2,
@@ -1337,15 +1383,16 @@ class CodexWaveTests(unittest.TestCase):
             self.assertEqual(admitted["no_history_run_id"], native["threadId"])
         declaration = json.loads(Path(result["declaration"]).read_text())
         self.assertEqual(len(declaration["agents"]), 2)
-        self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), original_head)
+        # The launch starts at its reservation commit, and nothing is staged.
+        self.assertEqual(git(fixture.root, "rev-parse", "HEAD~1"), original_head)
+        self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), fixture.base)
         self.assertEqual(original_status, "")
+        self.assertEqual(git(fixture.root, "status", "--porcelain"), "")
         self.assertEqual(
-            git(fixture.root, "status", "--porcelain"),
-            "M  docs/cycle-state/execution.md",
-        )
-        self.assertEqual(
-            git(fixture.root, "diff", "--cached", "--name-only"),
-            "docs/cycle-state/execution.md",
+            ["docs/cycle-state/execution.md"],
+            git(
+                fixture.root, "diff", "--name-only", original_head, "HEAD"
+            ).splitlines(),
         )
 
     def test_missing_completion_blocks_only_that_agent_and_keeps_peer_record(
@@ -1461,7 +1508,7 @@ class CloseFixture:
         # subset writes the bytes its own agent line admits.
         ownership = round_evidence.plan_ownership(text, 1)
         self.prepared = subject.prepare_wave(
-            execution_budget=self.wave.budget(),
+            execution_budget=self.wave.budget(cards=cards),
             root=self.wave.root,
             guide=self.wave.guide,
             wave=1,
@@ -1641,7 +1688,7 @@ class CodexWaveCloseTests(unittest.TestCase):
     def test_final_close_forwards_argv_runs_selected_readings_and_keeps_gate_evidence(
         self,
     ) -> None:
-        fixture = self.final_fixture()
+        fixture = self._wave_two_reading_fixture()
         target = ("python3", "-c", "print(7)")
         with patch.object(subject, "_run_tool", side_effect=self.fake_gate()) as runner:
             result = subject._close_final(
@@ -1655,9 +1702,8 @@ class CodexWaveCloseTests(unittest.TestCase):
         gate_args = runner.call_args.args[1]
         self.assertEqual(target, tuple(gate_args[gate_args.index("--") + 1 :]))
         self.assertEqual(0, result["target_gate_exit"])
-        self.assertEqual(2, len(result["readings"]))
         self.assertEqual(
-            ["READ_OK", "Manual evidence is already recorded"],
+            ["READ_OK", "Manual evidence is already recorded", "READ_3"],
             [row["result"] for row in result["readings"]],
         )
         self.assertTrue(Path(result["target_gate_record"]).is_file())
@@ -1709,31 +1755,14 @@ class CodexWaveCloseTests(unittest.TestCase):
                     [row["card"] for row in result["readings"]],
                 )
 
-    def test_final_close_runs_readings_for_every_wave_through_the_close(self) -> None:
-        fixture = self.final_fixture()
-        text = fixture.guide.read_text(encoding="utf-8")
-        fixture.guide.write_text(
-            text.replace(
-                "#### Scope\n- Files: `c.py`\n",
-                "#### Scope\n- Files: `c.py`\n\n"
-                "#### Reading at guide time\n"
-                "`tools/codex_wave.py` — From the repository root: `echo READ_3`\n",
-                1,
-            ),
-            encoding="utf-8",
-        )
-        git(
-            fixture.root,
-            "add",
-            "--",
-            str(fixture.guide.relative_to(fixture.root)),
-        )
-        git(fixture.root, "commit", "--quiet", "-m", "wave two reading")
+    def test_final_close_without_cards_reads_every_guide_card(self) -> None:
+        # The Claude close's selection: wave 1 closes, yet wave 2's card is read.
+        fixture = self._wave_two_reading_fixture()
         with patch.object(subject, "_run_tool", side_effect=self.fake_gate()):
             result = subject._close_final(
                 root=fixture.root,
                 guide=fixture.guide,
-                wave=2,
+                wave=1,
                 cards=None,
                 records=fixture.records,
                 target_gate=("python3", "-c", "print(7)"),
@@ -1746,6 +1775,45 @@ class CodexWaveCloseTests(unittest.TestCase):
             ],
             [row["card"] for row in result["readings"]],
         )
+
+    def test_final_close_records_a_readings_exit_and_empty_stdout_as_claude_does(
+        self,
+    ) -> None:
+        fixture = WaveFixture(self)
+        text = fixture.guide.read_text(encoding="utf-8")
+        for name, command in (
+            ("a", "printf seven; exit 7"),
+            ("b", "true"),
+            ("c", "printf ok"),
+        ):
+            text = text.replace(
+                f"#### Scope\n- Files: `{name}.py`\n",
+                f"#### Scope\n- Files: `{name}.py`\n\n#### Reading at guide time\n"
+                f"`tools/codex_wave.py` — From the repository root: `{command}`\n",
+                1,
+            )
+        fixture.guide.write_text(text, encoding="utf-8")
+        git(fixture.root, "add", "--", str(fixture.guide.relative_to(fixture.root)))
+        git(fixture.root, "commit", "--quiet", "-m", "three readings")
+        # A real `gate-run` of the target argv `true`, as `close --final` runs it.
+        result = subject._close_final(
+            root=fixture.root,
+            guide=fixture.guide,
+            wave=2,
+            cards=None,
+            records=fixture.records,
+            target_gate=("true",),
+        )
+        self.assertEqual(0, result["target_gate_exit"])
+        written = json.loads(Path(result["readings_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            ["seven (exit 7)", "(no stdout; exit 0)", "ok"],
+            [row["result"] for row in written],
+        )
+        claude, _transcript = wave_driver.final_readings(
+            Path(result["clone"]), "docs/impl-guides/guide.md", ()
+        )
+        self.assertEqual(claude, written)
 
     def test_final_close_gate_failure_keeps_record_log_and_environment(self) -> None:
         fixture = self.final_fixture()
@@ -2109,14 +2177,7 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(path for worker in workers for path in worker["owned_paths"]),
-            sorted(
-                [
-                    "a.py",
-                    "b.py",
-                    INTEGRATION_RECORD_PATH,
-                    "docs/cycle-state/execution.md",
-                ]
-            ),
+            sorted(["a.py", "b.py", INTEGRATION_RECORD_PATH]),
         )
 
     def test_partial_close_resumes_from_journal_after_a_writer_worktree_is_gone(
@@ -2174,7 +2235,14 @@ class CodexWaveCloseTests(unittest.TestCase):
         closed = fixture.producing_commits()
         integration_base = closed["head"]
         git(fixture.root, "add", "--all", "--")
-        git(fixture.root, "commit", "--quiet", "-m", "integration fixture")
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "integration fixture",
+        )
 
         first = fixture.run("--integration", "--integration-base", integration_base)
         journal_path = subject._close_journal_path(fixture.wave.records, 1)
@@ -2408,7 +2476,14 @@ class CodexWaveCloseTests(unittest.TestCase):
     ) -> None:
         fixture = CloseFixture(self)
         fixture.producing_commits()
-        git(fixture.root, "commit", "--quiet", "-m", "fixture integration cost")
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "fixture integration commit",
+        )
         for label, base, expected in (
             ("outside the history", "0" * 40, "CODEX_WAVE_GIT"),
             ("not a full SHA", "deadbee", "CODEX_WAVE_CLOSE_SHA"),
@@ -3539,7 +3614,7 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
             self.assertRaises(round_evidence.RoundEvidenceError) as raised,
         ):
             subject.prepare_wave(
-                execution_budget=fixture.budget(),
+                execution_budget=fixture.budget(wave=2),
                 root=fixture.root,
                 guide=fixture.guide,
                 wave=2,
@@ -4291,7 +4366,7 @@ class DecisionsPromptTests(unittest.TestCase):
 
     `wave_driver.read_decisions` validates the input and `validate_writer_call`
     re-renders the decision-bearing brief, so the prompt is admitted with the
-    input and refused without it, and a key outside the selected cards is
+    input and refused without it, and a key naming no card of the guide is
     refused by name before any worktree, record or declaration exists.
     """
 
@@ -4317,8 +4392,12 @@ class DecisionsPromptTests(unittest.TestCase):
         return decisions
 
     def prepare(self, fixture: WaveFixture, **options: Any) -> subject.PreparedWave:
+        # A refused prepare launched nothing, so the reservation committed for the
+        # first attempt is the one a later attempt of the same wave spends.
+        if not hasattr(fixture, "reserved"):
+            fixture.reserved = fixture.budget()
         return subject.prepare_wave(
-            execution_budget=fixture.budget(),
+            execution_budget=fixture.reserved,
             root=fixture.root,
             guide=fixture.guide,
             wave=1,
@@ -4362,13 +4441,15 @@ class DecisionsPromptTests(unittest.TestCase):
         self.assertEqual(context["writer_dispatch"], calls[0]["writer_dispatch"])
         self.assertTrue(prepared.declaration.is_file())
 
-    def test_a_key_outside_the_selection_is_refused_before_anything_is_written(
+    def test_a_key_naming_no_guide_card_is_refused_before_anything_is_written(
         self,
     ) -> None:
         fixture = WaveFixture(self)
         outside = fixture.directory / "outside.json"
-        outside.write_text(json.dumps({"IMPL-2": ["x"]}), encoding="utf-8")
-        refusal = "WAVE_DRIVER_DECISIONS: IMPL-2 is outside the selected cards IMPL-1"
+        outside.write_text(
+            json.dumps({"IMPL-2": ["x"], "IMPL-99": ["y"]}), encoding="utf-8"
+        )
+        refusal = "WAVE_DRIVER_DECISIONS: IMPL-99 names no card of the guide"
         with self.assertRaisesRegex(subject.CodexWaveError, refusal):
             self.prepare(
                 fixture,

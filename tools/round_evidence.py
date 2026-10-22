@@ -2642,8 +2642,7 @@ def repair_preflight(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     parked: Sequence[str] = (),
-    resource_resumption: str | None = None,
-    report_readiness_resumption: str | None = None,
+    global_gate_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Reconstruct and price the real attempt before any execution is dispatched.
 
@@ -2660,8 +2659,7 @@ def repair_preflight(
         ledger=ledger,
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
-        resource_resumption=resource_resumption,
-        report_readiness_resumption=report_readiness_resumption,
+        global_gate_resumption=global_gate_resumption,
     )
     if state["stop_reason"] is not None:
         # The replay's own stop ends the cycle under its real reason, even
@@ -2748,13 +2746,8 @@ def repair_preflight(
             ),
             **({"parked": list(parked)} if parked else {}),
             **(
-                {"resource_resumption": resource_resumption}
-                if resource_resumption is not None
-                else {}
-            ),
-            **(
-                {"report_readiness_resumption": report_readiness_resumption}
-                if report_readiness_resumption is not None
+                {"global_gate_resumption": global_gate_resumption}
+                if global_gate_resumption is not None
                 else {}
             ),
         },
@@ -2770,8 +2763,7 @@ def repair_dispatch_context(
     context: Path | None,
     *,
     recheck_readers: bool = True,
-    resource_resumption: str | None = None,
-    report_readiness_resumption: str | None = None,
+    global_gate_resumption: str | None = None,
 ) -> tuple[dict[str, str], ...]:
     """Recompute the existing preflight result; it is context, never scope authority."""
     attempt_cards = None
@@ -2801,9 +2793,7 @@ def repair_dispatch_context(
             ):
                 raise ValueError("attempt context has invalid parked entries")
             resumption_inputs = {
-                key: inputs[key]
-                for key in ("resource_resumption", "report_readiness_resumption")
-                if key in inputs
+                key: inputs[key] for key in ("global_gate_resumption",) if key in inputs
             }
             if any(
                 not isinstance(reference, str) or not reference
@@ -2823,14 +2813,11 @@ def repair_dispatch_context(
                 }
                 or not value["launch_admitted"]
                 or resumption_inputs
-                != {
-                    key: reference
-                    for key, reference in (
-                        ("resource_resumption", resource_resumption),
-                        ("report_readiness_resumption", report_readiness_resumption),
-                    )
-                    if reference is not None
-                }
+                != (
+                    {"global_gate_resumption": global_gate_resumption}
+                    if global_gate_resumption is not None
+                    else {}
+                )
             ):
                 raise ValueError("attempt context differs from dispatch")
             ledger = Path(inputs["ledger"])
@@ -2852,8 +2839,7 @@ def repair_dispatch_context(
                 outcomes=outcomes,
                 outcome_accounting=accounting,
                 parked=parked,
-                resource_resumption=resource_resumption,
-                report_readiness_resumption=report_readiness_resumption,
+                global_gate_resumption=global_gate_resumption,
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
@@ -3456,8 +3442,7 @@ def declare(
     verification: str | None = None,
     attempt_context: Path | None = None,
     contract: str | None = None,
-    resource_resumption: str | None = None,
-    report_readiness_resumption: str | None = None,
+    global_gate_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Write one wave's pre-launch resolution record.
 
@@ -3482,8 +3467,7 @@ def declare(
                 measurement_repairs,
                 cards,
                 attempt_context,
-                resource_resumption=resource_resumption,
-                report_readiness_resumption=report_readiness_resumption,
+                global_gate_resumption=global_gate_resumption,
             )
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
@@ -3816,6 +3800,7 @@ def declare(
     from tools import inner_redispatch
 
     budget_request = inner_redispatch.calls_budget(calls)
+    native_cost_records: dict[str, str] | None = None
     if output.exists():
         raise FileExistsError(f"declaration already exists: {output}")
     if not output.parent.is_dir():
@@ -3857,31 +3842,39 @@ def declare(
             raise RoundEvidenceError(
                 "INNER_REDISPATCH: card writers require planned or repair scope"
             )
+        # The reservation was committed before the wave base was read, so the
+        # base is that commit: declaration reads it and never reserves again.
+        bases = {
+            dispatch.get("base")
+            for call in calls
+            if isinstance(dispatch := call.get("writer_dispatch"), Mapping)
+        } or {git(root, "rev-parse", "HEAD").decode().strip()}
+        if len(bases) != 1 or not isinstance(base := next(iter(bases)), str):
+            raise RoundEvidenceError(
+                "INNER_REDISPATCH: one wave's writers start from one reserved base"
+            )
         try:
-            inner_redispatch.admit(
-                root=root,
-                guide=guide,
+            reservation = inner_redispatch.reserved_at(
+                root,
+                base,
+                budget_request,
+                guide=guide.resolve().relative_to(root).as_posix(),
                 wave=wave,
                 agents=[agent.name for agent in plan],
-                request=budget_request,
             )
         except inner_redispatch.InnerRedispatchError as error:
             raise RoundEvidenceError(str(error)) from error
+        if native_calls:
+            # The shared checkout's writers re-read this committed reservation
+            # at their start; its event identity binds the exact row.
+            native_cost_records = {reservation[0]: reservation[1]}
     payload: dict[str, Any] = {
         "schema": tier.RESOLUTION_SCHEMA,
         "guide": str(guide),
         "agents": agents,
     }
-    if native_calls:
-        # Ephemeral launch evidence freezes the existing ledger's byte prefix,
-        # so rollback of both index and working file cannot erase spent cost.
-        payload["native_cost_records"] = {
-            path: {
-                "bytes": (root / path).stat().st_size,
-                "sha256": _file_sha256(root / path),
-            }
-            for path in inner_redispatch.pending_records(root)
-        }
+    if native_cost_records is not None:
+        payload["native_cost_records"] = native_cost_records
     # One code-owned write instant; set mtime to that same instant rather than
     # deriving a convenient timestamp from a launch that already happened.
     with output.open("x", encoding="utf-8") as stream:
@@ -3917,17 +3910,17 @@ def start_native(root: Path, declaration: Path, agent: str) -> dict[str, Any]:
         bases.add(dispatch["base"])
     if len(bases) != 1:
         raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
-    pending = codex_native.admit_workspace(
+    reserved = codex_native.admit_workspace(
         root,
         bases.pop(),
         ownership,
         starting_agent=agent,
-        cost_records=payload.get("native_cost_records"),
+        cost_records=payload.get("native_cost_records", {}),
     )
     return {
         "decision": "proceed",
         "agent": agent,
-        "pending_cost_records": list(pending),
+        "committed_cost_records": list(reserved),
     }
 
 
@@ -4989,15 +4982,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     dry_run.add_argument("--root", type=Path, default=Path.cwd())
     dry_run.add_argument("--wave", type=int, required=True)
     dry_run.add_argument("--cards", help="exact selected repair card IDs")
-    for command in (declaration, collection, dry_run):
-        command.add_argument(
-            "--resource-resumption",
-            help="exact committed RESUME-nn resource-capacity act",
-        )
-        command.add_argument(
-            "--report-readiness-resumption",
-            help="exact committed RESUME-nn report-readiness act",
-        )
     for command in (collection, dry_run):
         command.add_argument(
             "--failure-register",
@@ -5045,14 +5029,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="provenance-bound entering-ref accounting JSON",
     )
-    preflight.add_argument(
-        "--resource-resumption",
-        help="exact committed RESUME-nn resource-capacity act",
-    )
-    preflight.add_argument(
-        "--report-readiness-resumption",
-        help="exact committed RESUME-nn report-readiness act",
-    )
+    for command in (declaration, collection, dry_run, preflight):
+        command.add_argument(
+            "--global-gate-resumption",
+            help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
+        )
     preflight.add_argument(
         "--parked",
         action="append",
@@ -5210,8 +5191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 measurement_repairs=args.measurement_repairs,
                 verification=args.verification,
                 attempt_context=args.attempt_context,
-                resource_resumption=args.resource_resumption,
-                report_readiness_resumption=args.report_readiness_resumption,
+                global_gate_resumption=args.global_gate_resumption,
             )
         elif args.command == "capture":
             result = capture(
@@ -5233,8 +5213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cards,
                     args.attempt_context,
                     recheck_readers=False,
-                    resource_resumption=args.resource_resumption,
-                    report_readiness_resumption=args.report_readiness_resumption,
+                    global_gate_resumption=args.global_gate_resumption,
                 )
             result = generate_round(
                 args.root,
@@ -5266,8 +5245,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.measurement_repairs,
                     cards,
                     args.attempt_context,
-                    resource_resumption=args.resource_resumption,
-                    report_readiness_resumption=args.report_readiness_resumption,
+                    global_gate_resumption=args.global_gate_resumption,
                 )
             result = plan_admission(guide_text, args.wave)
             if "## Measurement corrections" in guide_text:
@@ -5365,8 +5343,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.outcome_accounting
                 else None,
                 parked=args.parked,
-                resource_resumption=args.resource_resumption,
-                report_readiness_resumption=args.report_readiness_resumption,
+                global_gate_resumption=args.global_gate_resumption,
             )
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")

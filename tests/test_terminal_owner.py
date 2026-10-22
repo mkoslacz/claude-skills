@@ -2234,7 +2234,8 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual((1, []), (status, lines))
         self.assertEqual(
             "round close blocked: resume: O(3) cardinality/digest does not bind the "
-            "reconstructed canonical set\n",
+            "reconstructed canonical set; the open set changed "
+            "since O(3); write O(4) with round_close.py observe first\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())
@@ -2330,7 +2331,8 @@ class TerminalOwnerLandedDecisionTests(unittest.TestCase):
         self.assertEqual((1, []), (status, lines))
         self.assertEqual(
             "round close blocked: resume: O(2) cardinality/digest does not bind the "
-            "reconstructed canonical set\n",
+            "reconstructed canonical set; the open set changed "
+            "since O(2); write O(3) with round_close.py observe first\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())

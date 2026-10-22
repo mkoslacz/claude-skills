@@ -2492,8 +2492,8 @@ def _normalise_implementation_evidence(
 
 
 @dataclass(frozen=True)
-class ResourceGlobalGateResumption:
-    """Committed operator permission to retry one resource-blocked verification.
+class GlobalGateResumption:
+    """Committed operator permission to continue one GLOBAL_GATE-blocked attempt.
 
     This is repair feedback, never an accepted semantic verification.
     """
@@ -2505,92 +2505,39 @@ class ResourceGlobalGateResumption:
     implementation_order: int
     round_bound: int
     failed_global_checks: tuple[str, ...]
-    refusal: str
 
     def __post_init__(self) -> None:
-        _exact_terminal_label(self.decision, label="resource resumption decision")
+        _exact_terminal_label(self.decision, label="global-gate resumption decision")
         path, marker, identifier = self.decision.rpartition("#")
-        _exact_markdown_path(path, kind="resource resumption decision")
+        _exact_markdown_path(path, kind="global-gate resumption decision")
         if marker != "#" or re.fullmatch(r"RESUME-\d+", identifier) is None:
             raise EvidenceViolation(
-                "resource resumption needs an exact RESUME reference"
+                "global-gate resumption needs an exact RESUME reference"
             )
-        _exact_markdown_path(self.guide, kind="resource resumption guide")
+        _exact_markdown_path(self.guide, kind="global-gate resumption guide")
         _exact_markdown_path(
-            self.report, kind="resource blocked report", marker="-verify-report-"
+            self.report, kind="global-gate blocked report", marker="-verify-report-"
         )
         _exact_markdown_path(
             self.implementation_report,
-            kind="resource blocked implementation",
+            kind="global-gate blocked implementation",
             marker="-impl-report-",
         )
         if type(self.implementation_order) is not int or self.implementation_order < 1:
             raise EvidenceViolation(
-                "resource resumption implementation order must be positive"
+                "global-gate resumption implementation order must be positive"
             )
         if type(self.round_bound) is not int or self.round_bound < 1:
-            raise EvidenceViolation("resource resumption round bound must be positive")
-        if type(
-            self.failed_global_checks
-        ) is not tuple or self.failed_global_checks != ("holistic audit",):
             raise EvidenceViolation(
-                "resource resumption covers only an incomplete holistic audit"
+                "global-gate resumption round bound must be positive"
             )
-        if type(self.refusal) is not str or self.refusal != "min-free-bytes-reserve":
+        if (
+            type(self.failed_global_checks) is not tuple
+            or not self.failed_global_checks
+            or any(type(check) is not str for check in self.failed_global_checks)
+        ):
             raise EvidenceViolation(
-                "resource resumption requires min-free-bytes-reserve"
-            )
-
-
-@dataclass(frozen=True)
-class ReportReadinessGlobalGateResumption:
-    """Committed permission to repair a narrowly blocked report-readiness stop."""
-
-    decision: str
-    guide: str
-    report: str
-    implementation_report: str
-    implementation_order: int
-    round_bound: int
-    failed_global_checks: tuple[str, ...]
-    refusal: str
-
-    def __post_init__(self) -> None:
-        _exact_terminal_label(
-            self.decision, label="report readiness resumption decision"
-        )
-        path, marker, identifier = self.decision.rpartition("#")
-        _exact_markdown_path(path, kind="report readiness resumption decision")
-        if marker != "#" or re.fullmatch(r"RESUME-\d+", identifier) is None:
-            raise EvidenceViolation(
-                "report readiness resumption needs an exact RESUME reference"
-            )
-        _exact_markdown_path(self.guide, kind="report readiness resumption guide")
-        _exact_markdown_path(
-            self.report,
-            kind="report readiness blocked verification",
-            marker="-verify-report-",
-        )
-        _exact_markdown_path(
-            self.implementation_report,
-            kind="report readiness blocked implementation",
-            marker="-impl-report-",
-        )
-        if type(self.implementation_order) is not int or self.implementation_order < 1:
-            raise EvidenceViolation(
-                "report readiness implementation order must be positive"
-            )
-        if type(self.round_bound) is not int or self.round_bound < 1:
-            raise EvidenceViolation("report readiness round bound must be positive")
-        if type(
-            self.failed_global_checks
-        ) is not tuple or self.failed_global_checks != ("holistic audit",):
-            raise EvidenceViolation(
-                "report readiness resumption covers only an incomplete holistic audit"
-            )
-        if type(self.refusal) is not str or self.refusal != "missing-wave-gate-status":
-            raise EvidenceViolation(
-                "report readiness resumption requires missing-wave-gate-status"
+                "global-gate resumption must name the failed global checks"
             )
 
 
@@ -4344,12 +4291,8 @@ class DeliveryPhaseMachine:
         self._decision_closures: dict[str, TargetIVDecisionClosure] = {}
         self._latest_implementation: ImplementationEvidence | None = None
         self._blocked_global_verification: VerificationEvidence | None = None
-        self._resource_resumptions: dict[str, ResourceGlobalGateResumption] = {}
-        self._resource_recovery_cards: frozenset[str] = frozenset()
-        self._report_readiness_resumptions: dict[
-            str, ReportReadinessGlobalGateResumption
-        ] = {}
-        self._report_readiness_recovery_cards: frozenset[str] = frozenset()
+        self._global_gate_resumptions: dict[str, GlobalGateResumption] = {}
+        self._global_gate_recovery_cards: frozenset[str] = frozenset()
         self._active_measurement_corrections: tuple[
             RepairMeasurementCorrection, ...
         ] = ()
@@ -5372,24 +5315,15 @@ class DeliveryPhaseMachine:
             label="changed declared scope",
             prefix="IMPL-",
         )
-        if self._report_readiness_recovery_cards:
+        if self._global_gate_recovery_cards:
             if parked_cards or (
                 changed_declared_scope
-                and changed_declared_scope != self._report_readiness_recovery_cards
+                and changed_declared_scope != self._global_gate_recovery_cards
             ):
                 raise ScopeViolation(
-                    "report readiness resumption must re-evidence every unverified card"
+                    "global-gate resumption must re-evidence every unverified card"
                 )
-            return self._report_readiness_recovery_cards
-        if self._resource_recovery_cards:
-            if parked_cards or (
-                changed_declared_scope
-                and changed_declared_scope != self._resource_recovery_cards
-            ):
-                raise ScopeViolation(
-                    "resource resumption must re-evidence every unverified card"
-                )
-            return self._resource_recovery_cards
+            return self._global_gate_recovery_cards
         parked = frozenset(row.card for row in _normalise_parked_cards(parked_cards))
         if parked - self.target_cards:
             raise ScopeViolation(
@@ -6076,93 +6010,22 @@ class DeliveryPhaseMachine:
             ),
         )
         self.phase = Phase.VERIFY
-        self._resource_recovery_cards = frozenset()
-        self._report_readiness_recovery_cards = frozenset()
+        self._global_gate_recovery_cards = frozenset()
         self._remember_report_path(evidence.report)
 
-    def resume_resource_global_gate(
-        self, evidence: ResourceGlobalGateResumption
+    def resume_global_gate(
+        self, evidence: GlobalGateResumption
     ) -> DeliveryPhaseMachine:
-        """Create a new repair driver while preserving this terminal object."""
-        if type(evidence) is not ResourceGlobalGateResumption:
-            raise EvidenceViolation(
-                "resource resumption requires exact ResourceGlobalGateResumption"
-            )
-        evidence = ResourceGlobalGateResumption(**vars(evidence))
-        blocked = self._blocked_global_verification
-        handover = self.blocked_handover
-        implementation = self._latest_implementation
-        if (
-            self.phase is not Phase.BLOCKED
-            or self.terminal_reason is not StopReason.GLOBAL_GATE
-            or handover is None
-            or blocked is None
-            or implementation is None
-        ):
-            raise TransitionViolation(
-                "resource resumption requires a post-admission GLOBAL_GATE stop"
-            )
-        if any(
-            prior.guide == self.pointers.current_guide
-            for prior in self._resource_resumptions.values()
-        ):
-            raise EvidenceViolation(
-                "only one resource recovery per guide is admissible"
-            )
-        if (
-            evidence.guide != self.pointers.current_guide
-            or evidence.report != blocked.report
-            or evidence.implementation_report != implementation.report
-            or evidence.implementation_order != implementation.order
-            or evidence.round_bound != self._round_bound
-            or evidence.failed_global_checks != handover.failed_global_checks
-            or self._accepted_verification_report is not None
-            or blocked.report in self._resource_resumptions
-            or any(
-                evidence.decision == prior.decision
-                for prior in self._resource_resumptions.values()
-            )
-        ):
-            raise EvidenceViolation(
-                "resource resumption is stale or differs from the exact blocked attempt"
-            )
-        resumed = copy.copy(self)
-        for name, value in vars(self).items():
-            if isinstance(value, (dict, list, set)):
-                setattr(resumed, name, value.copy())
-        resumed.outcomes = replace(
-            self.outcomes,
-            root_pending=list(self.outcomes.root_pending),
-            effect_pending=list(self.outcomes.effect_pending),
-        )
-        resumed.phase = Phase.VERIFY_DIRTY
-        resumed.terminal_reason = None
-        resumed.blocked_handover = None
-        resumed._terminal_owner = None
-        resumed._sealed_terminal_attestation = None
-        resumed._last_global_checks = None
-        resumed._resource_resumptions[blocked.report] = evidence
-        resumed._resource_recovery_cards = frozenset(
-            card
-            for card in resumed.target_cards
-            if resumed.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
-        )
-        resumed._replace_pointers(
-            verification_chain_head=blocked.report,
-            repair_cards=resumed._resource_recovery_cards,
-        )
-        return resumed
+        """Create a new repair driver while preserving this terminal object.
 
-    def resume_report_readiness_global_gate(
-        self, evidence: ReportReadinessGlobalGateResumption
-    ) -> DeliveryPhaseMachine:
-        """Create a repair driver after one exact report-readiness GLOBAL_GATE."""
-        if type(evidence) is not ReportReadinessGlobalGateResumption:
+        One act continues one blocked report, never one guide; it imports no
+        verdict and spends the next existing delivery round under the bound.
+        """
+        if type(evidence) is not GlobalGateResumption:
             raise EvidenceViolation(
-                "report readiness resumption requires exact "
-                "ReportReadinessGlobalGateResumption"
+                "global-gate resumption requires exact GlobalGateResumption"
             )
-        evidence = ReportReadinessGlobalGateResumption(**vars(evidence))
+        evidence = GlobalGateResumption(**vars(evidence))
         blocked = self._blocked_global_verification
         handover = self.blocked_handover
         implementation = self._latest_implementation
@@ -6174,14 +6037,11 @@ class DeliveryPhaseMachine:
             or implementation is None
         ):
             raise TransitionViolation(
-                "report readiness resumption requires a post-admission GLOBAL_GATE stop"
+                "global-gate resumption requires a post-admission GLOBAL_GATE stop"
             )
-        if any(
-            prior.guide == self.pointers.current_guide
-            for prior in self._report_readiness_resumptions.values()
-        ):
+        if self._spent_delivery_round >= self._round_bound:
             raise EvidenceViolation(
-                "only one report readiness recovery per guide is admissible"
+                "global-gate resumption: the round bound is exhausted"
             )
         if (
             evidence.guide != self.pointers.current_guide
@@ -6191,23 +6051,14 @@ class DeliveryPhaseMachine:
             or evidence.round_bound != self._round_bound
             or evidence.failed_global_checks != handover.failed_global_checks
             or self._accepted_verification_report is not None
-            or self.cumulative_outcomes
-            or self.latest_measured_outcomes
-            or self.open_target_ivs
-            or blocked.global_checks != GlobalChecks(True, True, False)
-            or blocked.outcomes
-            != dict.fromkeys(self.target_cards, CardOutcome.NOT_CHECKED)
-            or blocked.target_open_ivs
-            or blocked.holistic_ivs
-            or blocked.report in self._report_readiness_resumptions
+            or blocked.report in self._global_gate_resumptions
             or any(
                 evidence.decision == prior.decision
-                for prior in self._report_readiness_resumptions.values()
+                for prior in self._global_gate_resumptions.values()
             )
         ):
             raise EvidenceViolation(
-                "report readiness resumption is stale, semantic, or differs from "
-                "the exact blocked attempt"
+                "global-gate resumption is stale or differs from the exact blocked attempt"
             )
         resumed = copy.copy(self)
         for name, value in vars(self).items():
@@ -6224,16 +6075,15 @@ class DeliveryPhaseMachine:
         resumed._terminal_owner = None
         resumed._sealed_terminal_attestation = None
         resumed._last_global_checks = None
-        resumed._report_readiness_resumptions[blocked.report] = evidence
-        resumed._report_readiness_recovery_cards = frozenset(
+        resumed._global_gate_resumptions[blocked.report] = evidence
+        resumed._global_gate_recovery_cards = frozenset(
             card
             for card in resumed.target_cards
             if resumed.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
         )
-        resumed._resource_recovery_cards = frozenset()
         resumed._replace_pointers(
             verification_chain_head=blocked.report,
-            repair_cards=resumed._report_readiness_recovery_cards,
+            repair_cards=resumed._global_gate_recovery_cards,
         )
         return resumed
 
@@ -6384,7 +6234,11 @@ class DeliveryPhaseMachine:
                     + ", ".join(evidence.global_checks.missing)
                 ),
                 failed_global_checks=evidence.global_checks.missing,
-                next_action="fix the failed global gates before a new verification run",
+                next_action=(
+                    "fix the failed global gates; continue only under a committed "
+                    "operator Global-gate resumption act (round_close.py "
+                    "observe/resume --global-gate-resumption)"
+                ),
             )
             self._remember_report_path(evidence.report)
             return handover

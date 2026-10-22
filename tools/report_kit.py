@@ -5,12 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from tools import round_close
+from tools import claude_models, implementation_authorship, round_close
 
 
 def _input_path(root: Path, value: Path, *, directory: bool) -> Path:
@@ -131,7 +130,14 @@ def _workflow_script(
     digest: str,
     model: str,
     effort: str,
+    expires_at: float | None = None,
 ) -> str:
+    """One role's launch script; Claude model evidence makes it refuse once stale.
+
+    The guard repeats the one `wave_driver.py prepare` writes into its launch
+    script: the launch instant is a Workflow argument, and a launch at or after
+    the evidence's expiry throws before `agent` is called.
+    """
     phase = role.capitalize()
     prompt = (
         f"Read {brief} in full before anything else. Verify its SHA-256 is {digest} "
@@ -139,6 +145,17 @@ def _workflow_script(
         "and return its requested output."
     )
     label = f"report {role}"
+    guard = (
+        ""
+        if expires_at is None
+        else '// Launch with Workflow args {"launchedAt": <epoch milliseconds at launch>}.\n'
+        'const launchedAt = typeof args === "object" && args !== null ? args.launchedAt : undefined;\n'
+        'if (!Number.isFinite(launchedAt)) throw new Error("WORKFLOW_LAUNCH_INSTANT_REQUIRED: '
+        'pass args.launchedAt in epoch milliseconds");\n'
+        f"const MODEL_EVIDENCE_EXPIRES_AT = {json.dumps(expires_at)};\n"
+        "if (launchedAt >= MODEL_EVIDENCE_EXPIRES_AT) throw new Error("
+        '"CLAUDE_MODEL_EVIDENCE_STALE: run report-kit again before launch");\n'
+    )
     return (
         "export const meta = {\n"
         f'  "name": "report-{role}",\n'
@@ -148,7 +165,8 @@ def _workflow_script(
         f"const BRIEF = {json.dumps(str(brief))};\n"
         f"const BRIEF_SHA256 = {json.dumps(digest)};\n"
         f"const PROMPT = {json.dumps(prompt)};\n"
-        f"phase({json.dumps(phase)});\n"
+        + guard
+        + f"phase({json.dumps(phase)});\n"
         "const result = await agent(PROMPT, {"
         f" label: {json.dumps(label)}, phase: {json.dumps(phase)},"
         f" model: {json.dumps(model)}, effort: {json.dumps(effort)}"
@@ -164,23 +182,27 @@ def _route(
     root: Path,
     catalogue: Path | None,
     claude_probes: Path | None,
+    report: str | None = None,
+    outcomes: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    command = [
-        sys.executable,
-        str(round_close.TOOLKIT_ROOT / "tools" / "round_close.py"),
-        "report-route",
-        "--role",
-        role,
-        "--runtime",
-        runtime,
-    ]
-    if catalogue is not None:
-        command.extend(("--catalogue", str(catalogue)))
-    if claude_probes is not None:
-        command.extend(("--claude-probes", str(claude_probes)))
-    result: dict[str, Any] = json.loads(
-        round_close.run_step("report-kit/report-route", command, cwd=root)
-    )
+    """`report-route`'s resolution; the signer's reads its card-outcome map."""
+    try:
+        result: dict[str, Any] = json.loads(
+            json.dumps(
+                implementation_authorship.resolve_route(
+                    role,
+                    runtime,
+                    catalogue=None if catalogue is None else root / catalogue,
+                    probes=None if claude_probes is None else root / claude_probes,
+                    report=report,
+                    outcomes=outcomes,
+                )
+            )
+        )
+    except ValueError as error:
+        raise round_close.RoundCloseError(
+            f"report-kit/report-route: {role}: {error}"
+        ) from error
     arguments = result.get("arguments")
     resolved = result.get("resolved")
     model = resolved.get("model") if isinstance(resolved, Mapping) else None
@@ -213,8 +235,14 @@ def generate(
     runtime: str,
     catalogue: Path | None = None,
     claude_probes: Path | None = None,
+    report: Path | None = None,
 ) -> dict[str, Any]:
-    """Write both report briefs and their route-bound launch scripts."""
+    """Write both report briefs, their route-bound launch scripts and route files.
+
+    The signer's route binds a card-outcome map: the drafted *report*'s when one
+    is named, else the map the collections predict, each card a collection
+    admitted reading `implemented` (any other terminal state is kept as read).
+    """
     root = root.resolve()
     guide_path = _input_path(root, guide, directory=False)
     guide_text = guide_path.read_text(encoding="utf-8")
@@ -229,6 +257,7 @@ def generate(
     collection_paths = [
         _input_path(root, path, directory=False) for path in collections
     ]
+    predicted: dict[str, str] = {}
     for path in collection_paths:
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
@@ -240,6 +269,30 @@ def generate(
             raise round_close.RoundCloseError(
                 f"report-kit: collection must be a JSON object: {path}"
             )
+        for receipt in value.get("receipts") or ():
+            if not isinstance(receipt, dict):
+                continue
+            state = receipt.get("terminal_state")
+            for card in receipt.get("cards") or ():
+                if state == "complete":
+                    predicted.setdefault(f"{guide_ref}#{card}", "implemented")
+                else:
+                    predicted[f"{guide_ref}#{card}"] = str(state)
+    if report is None:
+        draft = None
+        basis: dict[str, Any] = {
+            "source": "collections",
+            "collections": [_display(path, root) for path in collection_paths],
+            "outcomes": predicted,
+        }
+    else:
+        report_path = _input_path(root, report, directory=False)
+        draft = report_path.read_text(encoding="utf-8")
+        basis = {
+            "source": "report",
+            "report": _display(report_path, root),
+            "outcomes": implementation_authorship.card_outcomes(draft),
+        }
     template_path = round_close.TOOLKIT_ROOT / "start-impl" / "SKILL.md"
     template = round_close.report_template(template_path)
     summary_labels, sections = round_close.template_shape(template)
@@ -265,7 +318,9 @@ def generate(
         for role in ("drafter", "signer")
         for suffix in (".md", ".sha256")
     ] + [
-        output / f"{role}-run" / f"{role}.workflow.js" for role in ("drafter", "signer")
+        output / f"{role}-run" / name
+        for role in ("drafter", "signer")
+        for name in (f"{role}.workflow.js", f"{role}-route.json")
     ]
     existing = [path for path in artifacts if path.exists()]
     if existing:
@@ -279,9 +334,12 @@ def generate(
             root=root,
             catalogue=catalogue,
             claude_probes=claude_probes,
+            report=draft if role == "signer" else None,
+            outcomes=predicted if role == "signer" and draft is None else None,
         )
         for role in ("drafter", "signer")
     }
+    bases = {"drafter": {"source": "role"}, "signer": basis}
     displayed_runs = [_display(path, root) for path in run_paths]
     displayed_collections = [_display(path, root) for path in collection_paths]
     briefs = {
@@ -316,7 +374,9 @@ def generate(
         run_path = output / f"{role}-run"
         run_path.mkdir()
         script_path = run_path / f"{role}.workflow.js"
+        route_path = run_path / f"{role}-route.json"
         model, effort = models[role]
+        evidence = routes[role].get("model_evidence")
         for path, content in (
             (brief_path, text),
             (digest_path, digest + "\n"),
@@ -328,7 +388,26 @@ def generate(
                     digest=digest,
                     model=model,
                     effort=effort,
+                    expires_at=None
+                    if evidence is None
+                    else claude_models.expires_at(evidence),
                 ),
+            ),
+            (
+                route_path,
+                json.dumps(
+                    {
+                        "schema": "report-kit-route-v1",
+                        "role": role,
+                        "model": model,
+                        "effort": effort,
+                        "basis": bases[role],
+                        "route": routes[role],
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
             ),
         ):
             with path.open("x", encoding="utf-8") as stream:
@@ -337,6 +416,7 @@ def generate(
             "brief": str(brief_path),
             "sha256": str(digest_path),
             "script": str(script_path),
+            "route": str(route_path),
             "digest": digest,
             "model": model,
             "effort": effort,

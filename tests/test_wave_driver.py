@@ -406,7 +406,11 @@ class GitFixture(unittest.TestCase):
             arguments.extend(("--cards", ",".join(cards)))
         code, out, err = drive(*arguments, environ=environ)
         self.assertEqual(0, code, err)
-        return dict(json.loads(out))
+        result = dict(json.loads(out))
+        # A budgeted run starts at the reservation commit its prepare made.
+        launch = json.loads(Path(result["launch_input"]).read_text(encoding="utf-8"))
+        self.base = launch["base"]
+        return result
 
 
 class ZeroPaddedCardIdentifierTests(GitFixture):
@@ -976,7 +980,9 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         )
         declared = json.loads(Path(printed).read_text(encoding="utf-8"))
         self.assertEqual(declared["wave"], 1)
-        self.assertEqual(declared["base"], self.base)
+        # The launch base is the reservation commit prepare made on the base.
+        self.assertEqual(declared["base"], git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD~1"))
         self.assertEqual(
             [agent["cards"] for agent in declared["agents"]],
             [["IMPL-1"], ["IMPL-2"]],
@@ -1069,8 +1075,33 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
             worktree = Path(agent["worktree"])
             self.assertEqual(git(worktree, "rev-parse", "HEAD"), self.base)
             self.assertEqual(git(worktree, "status", "--porcelain"), "")
-        self.assertEqual("M  execution.md", git(self.root, "status", "--porcelain"))
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
         self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
+
+    def test_prepare_commits_its_reservation_into_the_launch_base(self) -> None:
+        """CR-04: the base every writer starts from contains the reservation."""
+
+        from tools import inner_redispatch
+
+        before = self.base
+        record = self.prepare()
+        launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
+        calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+        self.assertEqual("", git(self.root, "diff", "--cached", "--name-only"))
+        self.assertEqual(launch["base"], git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            {launch["base"]}, {call["writer_dispatch"]["base"] for call in calls}
+        )
+        self.assertEqual(before, git(self.root, "rev-parse", "HEAD~1"))
+        self.assertEqual(
+            "execution.md", git(self.root, "diff", "--name-only", before, "HEAD")
+        )
+        rows = inner_redispatch._rows(git(self.root, "show", "HEAD:execution.md"))
+        self.assertEqual(
+            [("1", "Agent 1,Agent 2", "fixture-wave")],
+            [(row[5], row[6], row[7]) for row in rows],
+        )
 
     def test_a_short_base_is_refused_before_anything_is_written(self) -> None:
         code, _, err = drive(
@@ -1687,7 +1718,7 @@ class RoutingRetryPreparationTests(GitFixture):
                 "prepare",
                 GUIDE_PATH,
                 "1",
-                self.base,
+                git(self.root, "rev-parse", "HEAD"),
                 "--root",
                 str(self.root),
                 "--records-root",
@@ -1940,15 +1971,51 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             ),
             (code, err),
         )
-        self.assertEqual(before, git(self.root, "worktree", "list", "--porcelain"))
+
+        def paths(listing: str) -> list[str]:
+            return [
+                line for line in listing.splitlines() if line.startswith("worktree ")
+            ]
+
+        self.assertEqual(
+            paths(before), paths(git(self.root, "worktree", "list", "--porcelain"))
+        )
         self.assertFalse((self.records_root / "run-refused").exists())
+        # The reservation committed before the refusal stays spent, and the
+        # retry from the same base starts at that commit without a second one.
+        reservation = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD~1"))
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
         retried = self.prepare(run_id="run-refused")
+        self.assertEqual(reservation, self.base)
+        self.assertEqual(reservation, git(self.root, "rev-parse", "HEAD"))
         self.assertEqual(
             [self.base, self.base],
             [
                 git(Path(agent["worktree"]), "rev-parse", "HEAD")
                 for agent in retried["agents"]
             ],
+        )
+        # Once a run has prepared the dispatch, preparing it again is refused.
+        code, _, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            reservation,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "run-again",
+        )
+        self.assertEqual(
+            (
+                2,
+                "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
+                "existing execution, do not relaunch\n",
+            ),
+            (code, err),
         )
 
     def test_a_call_without_its_provisioned_worktree_is_refused_even_with_harness_isolation(
@@ -3980,7 +4047,14 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
     def test_a_resumed_final_close_reports_an_empty_index_commit_as_done(self) -> None:
         # Nothing staged is the state a resumed close finds after its own commit
         # landed: the step is reported done, and no dispatcher call is made for it.
-        git(self.root, "commit", "--quiet", "--message", "prior execution checkpoint")
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "prior execution checkpoint",
+        )
         code, result = self.final_close()
         self.assertEqual(0, code, result)
         step = self.commit_step(result)
@@ -4518,8 +4592,7 @@ class CloseRoundTests(StubToolkitFixture):
             "IMPL-2",
         ),
         "test_close_round_final_skip_readings_records_reason": ("IMPL-1",),
-        "test_final_close_reuses_the_nonfinal_lane_at_the_same_head": ("IMPL-1",),
-        "test_close_round_integration_lane_stops_before_the_full_gate": ("IMPL-1",),
+        "test_final_close_runs_no_integration_lane_before_its_full_gate": ("IMPL-1",),
         "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
             "IMPL-1",
         ),
@@ -4843,8 +4916,17 @@ class CloseRoundTests(StubToolkitFixture):
         operator_acts = next(
             step for step in result["steps"] if step["step"] == "operator-acts"
         )
-        self.assertIn("no first-parent operator commits", operator_acts["detail"])
-        self.assertFalse((self.run_dir / "operator-acts.json").exists())
+        # The acts start at the writer-only collection's head, so the one
+        # inter-wave commit captured is this wave's own reservation commit.
+        collection = self.run_dir / "operator-acts.json"
+        self.assertEqual(
+            f"captured inter-wave commits in {collection}", operator_acts["detail"]
+        )
+        collected = json.loads(collection.read_text())
+        self.assertEqual(
+            [["execution.md"]],
+            [receipt["actual_changed_paths"] for receipt in collected["receipts"]],
+        )
 
     def test_close_round_isolated_mode_carries_neither_shared_flag(self) -> None:
         code, result, err = self.close_round()
@@ -5083,19 +5165,9 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertIn("--skip retain=REASON", result["steps"][0]["detail"])
         self.assertEqual([], self.calls())
 
-    def test_final_close_plan_runs_the_integration_lane_before_the_full_gate(
-        self,
-    ) -> None:
+    def test_final_close_plan_runs_no_integration_lane(self) -> None:
         self.assertEqual(
-            [
-                "retain",
-                "close",
-                "clone",
-                "integration-lane",
-                "full-gate",
-                "quality-gate",
-                "readings",
-            ],
+            ["retain", "close", "clone", "full-gate", "quality-gate", "readings"],
             subject.close_round_plan(
                 {"agents": []},
                 True,
@@ -5109,7 +5181,7 @@ class CloseRoundTests(StubToolkitFixture):
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
         self.assertEqual(0, self.names(result).count("install"))
-        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-5:])
+        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-4:])
         directory = self.run_dir / "close-round"
         gates = [
             c["argv"]
@@ -5260,6 +5332,10 @@ class CloseRoundTests(StubToolkitFixture):
         )
         earlier = self.records_root / "wave-0" / "collect.json"
         earlier.parent.mkdir(parents=True)
+        # The base is the wave's reservation commit; this fixture keeps its record
+        # outside the lifecycle directories, so the earlier integration declares it.
+        reserved = git(earlier_root, "diff", "--name-only", parent, self.base)
+        self.assertEqual("execution.md", reserved)
         earlier.write_text(
             json.dumps(
                 round_evidence.generate_round(
@@ -5268,6 +5344,8 @@ class CloseRoundTests(StubToolkitFixture):
                     1,
                     [integration],
                     self.base,
+                    declared=[reserved],
+                    integration_repairs={reserved: "the wave's reservation commit"},
                     integration_only=True,
                 ),
                 indent=2,
@@ -5461,9 +5539,9 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual(
             "value=$(printf READ) && printf '%s_OK' \"$value\"", readings[0]["command"]
         )
+        clone = next(step for step in result["steps"] if step["step"] == "clone")
         self.assertEqual(
-            str(self.run_dir / "close-round" / "final-clone"),
-            self.run_integration_lane.call_args.args[0].as_posix(),
+            str(self.run_dir / "close-round" / "final-clone"), clone["argv"][-1]
         )
 
     def test_close_round_final_records_empty_reading_and_continues(self) -> None:
@@ -5531,17 +5609,19 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual((1, "readings"), (code, result["failed_step"]))
         self.assertIn("TimeoutExpired", result["steps"][-1]["detail"])
 
-    def test_close_round_integration_lane_stops_before_the_full_gate(self) -> None:
+    def test_final_close_runs_no_integration_lane_before_its_full_gate(self) -> None:
+        # The lane is a strict subset of the full gate: a final close pays only the
+        # full gate, so a lane that would fail is never even started.
         self.run_integration_lane.return_value = (
             subject.StepResult("integration-lane", "failed", 7),
             "",
             "",
         )
-        code, result, _ = self.close_round("--final")
-        self.assertEqual((1, "integration-lane"), (code, result["failed_step"]))
-        self.assertEqual("integration-lane", self.names(result)[-1])
-        self.assertNotIn("full-gate", self.names(result))
-        self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertNotIn("integration-lane", self.names(result))
+        self.assertIn("full-gate", self.names(result))
+        self.assertEqual(0, self.run_integration_lane.call_count)
 
     def test_nonfinal_close_lane_failure_stops_before_the_next_wave(self) -> None:
         self.run_integration_lane.return_value = (
@@ -5560,23 +5640,6 @@ class CloseRoundTests(StubToolkitFixture):
         )
         self.assertEqual("failed", row["status"])
 
-    def test_final_close_reuses_the_nonfinal_lane_at_the_same_head(self) -> None:
-        os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
-        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
-        code, result, err = self.close_round()
-        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        self.assertEqual(1, self.run_integration_lane.call_count)
-
-        code, final, err = self.close_round("--final")
-
-        self.assertEqual((0, "ok"), (code, final["status"]), (final, err))
-        lane = next(
-            step for step in final["steps"] if step["step"] == "integration-lane"
-        )
-        self.assertIn("reused", lane["detail"])
-        self.assertEqual(1, self.run_integration_lane.call_count)
-        self.assertIn("integration-lane-wave-1-", lane["detail"])
-
     def test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module(
         self,
     ) -> None:
@@ -5591,16 +5654,15 @@ class CloseRoundTests(StubToolkitFixture):
                 side_effect=lambda _name, run: run(),
             ),
         ):
-            code, result, err = self.close_round("--final")
+            code, result, err = self.close_round()
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+            self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+            code, final, err = self.close_round("--final")
 
-        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        self.assertLess(
-            self.names(result).index("integration-lane"),
-            self.names(result).index("full-gate"),
-        )
-        full_gate = next(
-            step for step in result["steps"] if step["step"] == "full-gate"
-        )
+        self.assertEqual((0, "ok"), (code, final["status"]), (final, err))
+        self.assertIn("integration-lane", self.names(result))
+        full_gate = next(step for step in final["steps"] if step["step"] == "full-gate")
         self.assertEqual("ok", full_gate["status"])
         self.assertTrue(selected)
         self.assertIn(
@@ -5622,7 +5684,7 @@ class CloseRoundTests(StubToolkitFixture):
                 side_effect=lambda _name, run: run(),
             ),
         ):
-            code, result, err = self.close_round("--final")
+            code, result, err = self.close_round()
 
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         paths = self.run_integration_lane.call_args.args[1]
@@ -5641,17 +5703,19 @@ class CloseRoundTests(StubToolkitFixture):
             earlier_head,
             self.base,
         )
-        self.assertEqual(2, len(commits))
+        # The wave's own reservation commit is the last inter-wave commit.
+        self.assertEqual(3, len(commits))
         self.assertEqual(
             [
                 ["docs/cycle-state/operator-act-1.md"],
                 ["docs/cycle-state/operator-act-2.md"],
+                ["execution.md"],
             ],
             [row["paths"] for row in commits],
         )
         self.assertEqual(
             [row["expected_base"] for row in commits],
-            [earlier_head, commits[0]["commit"]],
+            [earlier_head, commits[0]["commit"], commits[1]["commit"]],
         )
 
         code, result, err = self.close_round("--final", "--collection", str(earlier))
@@ -5672,7 +5736,7 @@ class CloseRoundTests(StubToolkitFixture):
             },
         )
         self.assertEqual(
-            2,
+            3,
             len(round_evidence.collection_reaches(self.root, collected, self.base)),
         )
 
@@ -5752,11 +5816,14 @@ class CloseRoundTests(StubToolkitFixture):
                 side_effect=lambda _name, run: run(),
             ),
         ):
-            code, result, err = self.close_round("--final")
+            code, result, err = self.close_round()
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+            self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+            code, final, err = self.close_round("--final")
 
-        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        names = self.names(result)
-        self.assertLess(names.index("integration-lane"), names.index("full-gate"))
+        self.assertEqual((0, "ok"), (code, final["status"]), (final, err))
+        self.assertIn("integration-lane", self.names(result))
         self.assertIn(
             "newskill/references", self.run_integration_lane.call_args.args[1]
         )
@@ -5765,9 +5832,7 @@ class CloseRoundTests(StubToolkitFixture):
             "newskill/references",
             git(selected[0][0], "ls-files", "--", "newskill/references"),
         )
-        full_gate = next(
-            step for step in result["steps"] if step["step"] == "full-gate"
-        )
+        full_gate = next(step for step in final["steps"] if step["step"] == "full-gate")
         self.assertEqual("ok", full_gate["status"])
         self.assertGreater(self.called("round_evidence.py gate-run"), 0)
 
@@ -6601,12 +6666,8 @@ class SelfClosingWaveTests(StubToolkitFixture):
             self.assertEqual("skipped", retain["status"])
             self.assertEqual("run declares no Workflow executor", retain["skip_reason"])
             if final:
-                lane = next(
-                    step
-                    for step in result["steps"]
-                    if step["step"] == "integration-lane"
-                )
-                self.assertEqual("reused", lane["detail"].split()[0])
+                names = [step["step"] for step in result["steps"]]
+                self.assertEqual(0, names.count("integration-lane"))
         os.environ.pop("WAVE_DRIVER_STUB_KEEP_HEAD", None)
 
         self.REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
@@ -8828,7 +8889,14 @@ class ReclaimWorktreesTests(StubToolkitFixture):
         git(path, "commit", "--quiet", "--message", "feat: integrated elsewhere")
         writer = git(path, "rev-parse", "HEAD")
         git(self.root, "add", "--", "execution.md")
-        git(self.root, "commit", "--quiet", "--message", "fixture reservation")
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "fixture reservation",
+        )
         git(self.root, "cherry-pick", writer)
         integration_head = git(self.root, "rev-parse", "HEAD")
 
@@ -9077,7 +9145,8 @@ class WriterTestScopeAdmissionTests(GitFixture):
         from tools import inner_redispatch
 
         with (
-            patch.object(inner_redispatch, "admit"),
+            patch.object(subject, "_unspent_reservation", return_value=None),
+            patch.object(inner_redispatch, "admit", return_value={"required": False}),
             patch.object(subject, "_run", return_value=(0, "declared")),
         ):
             subject.prepare(
@@ -9208,8 +9277,8 @@ class DecisionsSlotTests(GitFixture):
 
     `--decisions` renders them into a code-owned section the declaration
     re-renders, so the bytes a writer reads are the bytes admission compared;
-    a hand-inserted section, a dropped or altered input, or a key outside the
-    selected cards is refused by name.
+    a hand-inserted section, a dropped or altered input, or a key naming no
+    card of the guide is refused by name. One guide-level file serves every wave.
     """
 
     LINES = {
@@ -9223,12 +9292,12 @@ class DecisionsSlotTests(GitFixture):
         return path
 
     def prepare_with(
-        self, decisions: Path, *extra: str, run_id: str = "decided"
+        self, decisions: Path, *extra: str, run_id: str = "decided", wave: int = 1
     ) -> tuple[int, str, str]:
         return drive(
             "prepare",
             GUIDE_PATH,
-            "1",
+            str(wave),
             self.base,
             "--root",
             str(self.root),
@@ -9444,29 +9513,63 @@ class DecisionsSlotTests(GitFixture):
             "cards or suffix)",
         )
 
-    def test_a_key_outside_the_selection_or_a_malformed_input_writes_nothing(
+    def test_one_guide_level_decisions_file_serves_two_waves(self) -> None:
+        source = self.decisions(
+            {
+                "IMPL-1": ["G-ALPHA: A"],
+                "IMPL-2": ["G-BETA: B"],
+                "IMPL-3": ["G-GAMMA: C (gamma-7f3a)"],
+            }
+        )
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        budget = self.directory / "wave-2-budget.json"
+        budget.write_text(json.dumps({**self.budget, "dispatch": "fixture-wave-2"}))
+        lines = []
+        for wave, extra in ((1, ()), (2, ("--execution-budget", str(budget)))):
+            self.base = git(self.root, "rev-parse", "HEAD")
+            code, out, err = self.prepare_with(
+                source, *extra, run_id=f"w{wave}", wave=wave
+            )
+            self.assertEqual(0, code, err)
+            prepared = json.loads(out)
+            calls = json.loads(Path(prepared["calls"]).read_text())
+            self.assertEqual(
+                {digest},
+                {call["writer_dispatch"]["decisions"]["sha256"] for call in calls},
+            )
+            lines.append(
+                [
+                    line
+                    for agent in prepared["agents"]
+                    for line in Path(agent["brief"]).read_text().splitlines()
+                    if line.startswith("- IMPL-") and ": G-" in line
+                ]
+            )
+        self.assertEqual(
+            [
+                ["- IMPL-1: G-ALPHA: A", "- IMPL-2: G-BETA: B"],
+                ["- IMPL-3: G-GAMMA: C (gamma-7f3a)"],
+            ],
+            lines,
+        )
+
+    def test_a_key_naming_no_guide_card_or_a_malformed_input_writes_nothing(
         self,
     ) -> None:
         malformed = "must map to non-empty one-line strings"
         cases: tuple[tuple[object, tuple[str, ...], str], ...] = (
+            ({"IMPL-99": ["x"]}, (), "IMPL-99 names no card of the guide"),
             (
-                {"IMPL-1": ["x"]},
+                {"IMPL-1": ["x"], "IMPL-99": ["y"]},
                 ("--cards", "IMPL-2"),
-                "IMPL-1 is outside the selected cards IMPL-2",
-            ),
-            ({"IMPL-3": ["x"]}, (), "IMPL-3 is outside wave 1"),
-            # The wave is checked first, whatever the key order.
-            (
-                {"IMPL-1": ["x"], "IMPL-3": ["y"]},
-                ("--cards", "IMPL-2"),
-                "IMPL-3 is outside wave 1",
+                "IMPL-99 names no card of the guide",
             ),
             (
                 {"IMPL-1": ["x"], "IMPL-01": ["alias"]},
                 (),
                 "IMPL-1 and IMPL-01 name one card",
             ),
-            ({"impl-1": ["x"]}, (), "impl-1 is outside wave 1"),
+            ({"impl-1": ["x"]}, (), "impl-1 names no card of the guide"),
             (["IMPL-1"], (), "is not a JSON object of card ids"),
             ({"IMPL-1": "x"}, (), f"IMPL-1 {malformed}"),
             ({"IMPL-1": []}, (), f"IMPL-1 {malformed}"),
@@ -10365,8 +10468,8 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         native_head = self.commit_in_worktree(
             main_worktree, "src/a.py", "native sibling test\n", "native"
         )
-        # `prepare` leaves its reserved fixture ledger row staged in the primary checkout.
-        git(self.root, "commit", "--quiet", "--message", "fixture reservation")
+        # `prepare` committed its reservation into the run's base: nothing is staged.
+        self.assertEqual("", git(self.root, "diff", "--cached", "--name-only"))
 
         with self.admissions({"run-1": self.delegated_receipts({}), "run-2": receipt}):
             result = subject.close_round(

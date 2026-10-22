@@ -374,6 +374,63 @@ def _discard_refused_run(
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
+def _unspent_reservation(
+    root: Path,
+    records_root: Path,
+    guide: Path,
+    wave: int,
+    agents: Sequence[str],
+    base: str,
+    request: object,
+) -> str | None:
+    """HEAD, when it is *request*'s reservation commit and no run prepared it.
+
+    A prepare refused after its reservation commit launched nothing, and that
+    reservation stays spent: its retry, from the reservation commit or from the
+    base it was made on, starts at the same commit instead of reserving again.
+    A run under *records_root* whose calls carry the dispatch has prepared it,
+    so a second prepare of that dispatch stays refused.
+    """
+
+    if not isinstance(request, Mapping):
+        return None
+    head = _git(root, "rev-parse", "HEAD")
+    parent = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", "HEAD^"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if base not in {head, parent}:
+        return None
+    try:
+        inner_redispatch.reserved_at(
+            root,
+            head,
+            request,
+            guide=guide.resolve().relative_to(root.resolve()).as_posix(),
+            wave=wave,
+            agents=agents,
+        )
+    except inner_redispatch.InnerRedispatchError:
+        return None
+    for calls_path in sorted(records_root.glob(f"*/{CALLS_NAME}")):
+        try:
+            calls = json.loads(calls_path.read_text(encoding="utf-8"))
+            dispatches = {
+                (call.get("execution_budget") or {}).get("dispatch") for call in calls
+            }
+        except (OSError, ValueError, AttributeError, TypeError):
+            dispatches = {request.get("dispatch")}
+        if request.get("dispatch") in dispatches:
+            raise inner_redispatch.InnerRedispatchError(
+                "INNER_REDISPATCH: dispatch already reserved; use its existing "
+                "execution, do not relaunch"
+            )
+    return head
+
+
 def _session_effort_override(environ: Mapping[str, str]) -> str | None:
     """Read the one variable that replaces a Claude launch's requested effort."""
 
@@ -729,9 +786,11 @@ def read_decisions(
     """The one reader of a `--decisions` input, refusing by name before any write.
 
     A JSON object maps a card id to an ordered, non-empty list of non-empty
-    one-line strings. A key outside the wave is refused first, then one of the
-    wave outside the selected cards. ``sha256`` is the digest a dispatched call
-    recorded: changed bytes are refused, never re-rendered.
+    one-line strings. One guide-level file serves every wave: a key of another
+    wave or of an unselected card is read and left out of this wave's lines, and
+    only a key naming no card of the guide is refused. ``sha256`` is the digest a
+    dispatched call recorded over the whole file: changed bytes are refused,
+    never re-rendered.
     """
 
     def refuse(detail: str) -> WaveDriverError:
@@ -749,9 +808,11 @@ def read_decisions(
         raise refuse(f"{path} is not UTF-8 JSON: {error}") from error
     if not isinstance(decided, dict):
         raise refuse(f"{path} is not a JSON object of card ids")
-    in_wave = [
-        card for agent in read_wave_agents(guide, wave) for card in agent.plan.cards
-    ]
+    guide_cards = set(card_headings(guide)) | {
+        card
+        for agent in tier.read_plan(plan_reading_text(guide))
+        for card in agent.cards
+    }
     selected = [
         card
         for agent in read_wave_agents(guide, wave, cards)
@@ -764,11 +825,8 @@ def read_decisions(
             raise refuse(f"{normalized[card][0]} and {key} name one card")
         normalized[card] = (key, lines)
     for card, (key, _lines) in normalized.items():
-        if card not in in_wave:
-            raise refuse(f"{key} is outside wave {wave}")
-    for card, (key, _lines) in normalized.items():
-        if card not in selected:
-            raise refuse(f"{key} is outside the selected cards {', '.join(selected)}")
+        if card not in guide_cards:
+            raise refuse(f"{key} names no card of the guide")
     for key, lines in decided.items():
         if (
             not isinstance(lines, list)
@@ -784,7 +842,11 @@ def read_decisions(
     return Decisions(
         path,
         data,
-        {card: tuple(lines) for card, (_key, lines) in normalized.items()},
+        {
+            card: tuple(lines)
+            for card, (_key, lines) in normalized.items()
+            if card in selected
+        },
     )
 
 
@@ -1017,8 +1079,8 @@ def render_brief(
         startup = (
             "Before writing, run this read-only shared-workspace admission from the repository root:\n"
             f"```bash\n{command}\n```\n"
-            "PROCEED only on exit 0. It admits validated pending cost appends and declared sibling changes, "
-            "never your own pre-existing edits, foreign changes, changed HEAD or altered cost history. "
+            "PROCEED only on exit 0. It admits declared sibling changes over the reservation committed "
+            "at the base, never your own pre-existing edits, foreign changes, changed HEAD or altered cost history. "
             "On refusal STOP and report blocked; do not clean, commit or change the ledger.\n"
         )
     declared_install = install_command if install_command not in (None, "") else "none"
@@ -1595,13 +1657,26 @@ def prepare(
             else:
                 native_pairs[agent.plan.name] = initial
 
-    inner_redispatch.admit(
-        root=root,
-        guide=guide_path,
-        wave=wave,
-        agents=[agent.plan.name for agent in agents],
-        request=execution_budget,
-        reserve=False,
+    reserved = _unspent_reservation(
+        root,
+        records_root,
+        guide_path,
+        wave,
+        [agent.plan.name for agent in agents],
+        base,
+        execution_budget,
+    )
+    budget = (
+        {"required": True}
+        if reserved is not None
+        else inner_redispatch.admit(
+            root=root,
+            guide=guide_path,
+            wave=wave,
+            agents=[agent.plan.name for agent in agents],
+            request=execution_budget,
+            reserve=False,
+        )
     )
     repeated = repeated_card_headings(
         text, [card for agent in agents for card in agent.plan.cards]
@@ -1690,6 +1765,24 @@ def prepare(
                 f"{worktree_count} worktree(s) at {repository_bytes} B each need "
                 f"{required_bytes} B; {free_bytes} B are free"
             )
+
+    if reserved is not None:
+        base = reserved
+    elif budget["required"]:
+        # The reservation is a commit before the run's base is read, so every
+        # writer starts from a base that contains it and the index stays clean.
+        head = _git(root, "rev-parse", "HEAD")
+        if head != base:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_BASE: a reserved wave starts at HEAD {head}, not {base}"
+            )
+        base = inner_redispatch.admit(
+            root=root,
+            guide=guide_path,
+            wave=wave,
+            agents=[agent.plan.name for agent in agents],
+            request=execution_budget,
+        )["commit"]
 
     run_dir = records_root / run_id
     fresh_run = not run_dir.exists()
@@ -3692,7 +3785,6 @@ def close(
 CLOSE_ROUND_DIRNAME = "close-round"
 CLOSE_ROUND_FINAL_STEPS = (
     "clone",
-    "integration-lane",
     "full-gate",
     "quality-gate",
     "readings",
@@ -4307,7 +4399,20 @@ def collect_operator_acts(
         with result_path.open("x", encoding="utf-8") as stream:
             stream.write(payload)
     except FileExistsError as error:
-        if result_path.read_text(encoding="utf-8") != payload:
+        # A rerun captures the same acts again; only their join instants differ.
+        def without_join_instants(collection: dict[str, Any]) -> dict[str, Any]:
+            return {
+                **collection,
+                "writers": [
+                    {key: value for key, value in row.items() if key != "joined_at"}
+                    for row in collection.get("writers", [])
+                ],
+            }
+
+        existing = json.loads(result_path.read_text(encoding="utf-8"))
+        if without_join_instants(existing) != without_join_instants(
+            json.loads(payload)
+        ):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OPERATOR_ACT: refusing to replace existing collection {result_path}"
             ) from error
@@ -4389,6 +4494,74 @@ def run_guide_reading(
         check=False,
         timeout=timeout,
     )
+
+
+def final_readings(
+    clone: Path, guide: str, cards: Sequence[str]
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Run the selected cards' guide-time readings in *clone*: rows and transcript.
+
+    No *cards* selects every guide card. A reading that prints nothing records
+    `(no stdout; exit N)`, and a non-zero exit follows what it printed (`G-24`);
+    a selected card with no reading is refused by name. Both final closes, the
+    Claude `close-round` and `codex_wave.py close --final`, write these rows.
+    """
+    from tools.round_evidence import card_sections
+
+    guide_text = (clone / guide).read_text(encoding="utf-8")
+    readings = guide_readings(guide_text)
+    selected = {tier.normalise_card(card) for card in cards} or {
+        tier.normalise_card(card) for card in card_sections(guide_text)
+    }
+    missing = selected - {tier.normalise_card(card) for card, _ in readings}
+    if missing:
+        raise WaveDriverError(
+            f"{sorted(missing)[0]}: selected card has no command or manual reading"
+        )
+    rows: list[dict[str, str]] = []
+    transcript: list[str] = []
+    for card, command in readings:
+        if tier.normalise_card(card) not in selected:
+            continue
+        if command.startswith("manual — "):
+            result = command.removeprefix("manual — ").strip()
+            transcript.append(f"{card}: {command}")
+        else:
+            done = run_guide_reading(command, cwd=clone)
+            result = done.stdout.strip()
+            if result and done.returncode:
+                result += f" (exit {done.returncode})"
+            result = result or f"(no stdout; exit {done.returncode})"
+            transcript.append(f"{card}: exit {done.returncode}: {command}")
+        rows.append({"card": f"{guide}#{card}", "command": command, "result": result})
+    if not rows:
+        raise WaveDriverError(
+            f"{guide} holds no `#### Reading at guide time` command for the selected cards"
+        )
+    return rows, transcript
+
+
+def target_gate_arguments(clone: Path, log: Path, gate: Sequence[str]) -> list[str]:
+    """`round_evidence.py gate-run`'s arguments for a target repository's own gate."""
+
+    return [
+        "gate-run",
+        "--root",
+        str(clone),
+        "--gate",
+        "full regression",
+        "--python",
+        "python3",
+        *(
+            ("--env", "ASYSTENT_REPRO_ROOT")
+            if "ASYSTENT_REPRO_ROOT" in os.environ
+            else ()
+        ),
+        "--log",
+        str(log),
+        "--",
+        *gate,
+    ]
 
 
 def _publish_text_artifact(path: Path, text: str) -> None:
@@ -5191,31 +5364,6 @@ def close_round(
                     f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
                 )
         elif name == "integration-lane":
-            range_name = f"{base}..{final_head}"
-            lane_record = log.directory / (
-                f"integration-lane-wave-{wave}-{base[:12]}-{final_head[:12]}.json"
-            )
-            previous = {}
-            if lane_record.is_file():
-                try:
-                    previous = json.loads(lane_record.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    previous = {}
-            if (
-                inputs.final
-                and previous.get("base") == base
-                and previous.get("head") == final_head
-                and previous.get("status") == "ok"
-            ):
-                log.keep(
-                    StepResult(
-                        name,
-                        "ok",
-                        0,
-                        f"reused {range_name} from {lane_record}",
-                    )
-                )
-                return
             changed_paths = lane_inventory(root, base, final_head)
             step, stdout, stderr = run_integration_lane(
                 clone, changed_paths, inputs.target_gate
@@ -5223,22 +5371,6 @@ def close_round(
             step.detail = (
                 f"integration readers selected from {len(changed_paths)} changed path(s)"
                 + (f"; {step.detail}" if step.detail else "")
-            )
-            lane_record.write_text(
-                json.dumps(
-                    {
-                        "wave": wave,
-                        "base": base,
-                        "head": final_head,
-                        "range": range_name,
-                        "status": step.status,
-                        "exit": step.exit_code,
-                    },
-                    indent=2,
-                    sort_keys=True,
-                )
-                + "\n",
-                encoding="utf-8",
             )
             log.keep(
                 step,
@@ -5281,22 +5413,9 @@ def close_round(
             _archive_gate_artifacts(log.directory, name)
             gate_argv = [
                 *evidence,
-                "gate-run",
-                "--root",
-                str(clone),
-                "--gate",
-                "full regression",
-                "--python",
-                "python3",
-                *(
-                    ("--env", "ASYSTENT_REPRO_ROOT")
-                    if "ASYSTENT_REPRO_ROOT" in os.environ
-                    else ()
+                *target_gate_arguments(
+                    clone, log.directory / "target-gate.log", inputs.target_gate
                 ),
-                "--log",
-                str(log.directory / "target-gate.log"),
-                "--",
-                *inputs.target_gate,
             ]
             step, _ = log.command(name, gate_argv, cwd=root)
             output = Path(f"{step.log}.out") if step.log else None
@@ -5324,51 +5443,7 @@ def close_round(
                     )
                 )
                 return
-            chosen = {tier.normalise_card(card) for card in cards}
-            rows: list[dict[str, Any]] = []
-            transcript: list[str] = []
-            guide_text = (clone / guide).read_text(encoding="utf-8")
-            readings = guide_readings(guide_text)
-            from tools.round_evidence import card_sections
-
-            selected = chosen or {
-                tier.normalise_card(card) for card in card_sections(guide_text)
-            }
-            present = {tier.normalise_card(card) for card, _ in readings}
-            missing = selected - present
-            if missing:
-                raise WaveDriverError(
-                    f"{sorted(missing)[0]}: selected card has no command or manual reading"
-                )
-            for card, command in readings:
-                if tier.normalise_card(card) not in selected:
-                    continue
-                if command.startswith("manual — "):
-                    rows.append(
-                        {
-                            "card": f"{guide}#{card}",
-                            "command": command,
-                            "result": command.removeprefix("manual — ").strip(),
-                        }
-                    )
-                    transcript.append(f"{card}: {command}")
-                    continue
-                done = run_guide_reading(command, cwd=clone)
-                printed = done.stdout.strip()
-                if printed and done.returncode:
-                    printed += f" (exit {done.returncode})"
-                rows.append(
-                    {
-                        "card": f"{guide}#{card}",
-                        "command": command,
-                        "result": printed or f"(no stdout; exit {done.returncode})",
-                    }
-                )
-                transcript.append(f"{card}: exit {done.returncode}: {command}")
-            if not rows:
-                raise WaveDriverError(
-                    f"{guide} holds no `#### Reading at guide time` command for the selected cards"
-                )
+            rows, transcript = final_readings(clone, guide, cards)
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )

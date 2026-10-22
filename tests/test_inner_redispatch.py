@@ -61,9 +61,15 @@ class RedispatchFixture(unittest.TestCase):
             ["git", "-C", str(self.root), *args], text=True
         ).strip()
 
+    def assert_committed(self) -> None:
+        """A reservation is its own commit: the record carries no pending bytes."""
+        self.assertEqual("", self.git("status", "--porcelain", "--", "ledger.md"))
+        self.assertEqual("", self.git("diff", "--cached", "--name-only"))
+
     def commit(self) -> None:
+        # A reservation commits itself, so a fixture commit may follow it empty.
         self.git("add", "-A")
-        self.git("commit", "-qm", "fixture")
+        self.git("commit", "-qm", "fixture", "--allow-empty")
 
     def request(
         self, kind: str = "planned", cycle: int = 0, **overrides: object
@@ -315,7 +321,7 @@ class InnerRedispatchTests(RedispatchFixture):
             table.rstrip() + "\n| " + " | ".join(rows[1]) + " |\n" + correction,
         )
         self.assertEqual(admitted["event"]["id"], rows[1][-1])
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         self.commit()
         self.ledger.write_text(self.ledger.read_text() + "\n## Other notes\n\nprose\n")
         self.commit()
@@ -350,15 +356,13 @@ class InnerRedispatchTests(RedispatchFixture):
         grant = json.loads(stdout.getvalue())
         self.assertEqual(grant["effective_limit"], 3)
         self.assertFalse(grant["reserved"])
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "commit the operator amendment"
-        ):
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
             self.admit(self.request("repair", 2))
         self.commit()
         for cycle in (2, 3):
             admitted = self.admit(self.request("repair", cycle))
             self.assertEqual(admitted["limit"], 3)
-            self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+            self.assert_committed()
             self.commit()
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 3/3"):
             self.admit(self.request("repair", 4))
@@ -569,10 +573,8 @@ class InnerRedispatchTests(RedispatchFixture):
         self.admit(reserved)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "already reserved"):
             self.admit(reserved)
-        self.ledger.write_text(self.git("show", "HEAD:ledger.md") + "\n")
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "indexed cost reservation"
-        ):
+        self.ledger.write_text(self.git("show", "HEAD~1:ledger.md") + "\n")
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
             self.admit(self.request("repair", 2))
         self.git("restore", "--source=HEAD", "--staged", "--worktree", "ledger.md")
         text = self.ledger.read_text()
@@ -667,9 +669,7 @@ class InnerRedispatchTests(RedispatchFixture):
         self.admit(self.request("repair", 1))
         self.commit()
         self.ledger.write_text("# Ledger\n\n**Cycle plan:** `cycle.md`\n")
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "reservation was removed"
-        ):
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
             self.admit(self.request())
 
     def test_limit_is_explicit_finite_and_frozen_for_attempt(self) -> None:
@@ -721,6 +721,9 @@ class InnerRedispatchTests(RedispatchFixture):
         self.ledger.write_text(
             self.ledger.read_text().replace("| planned |", "| repair |")
         )
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
+            self.admit(self.request())
+        self.commit()
         with self.assertRaisesRegex(
             budget.InnerRedispatchError, "changed execution cost"
         ):
@@ -749,7 +752,7 @@ class InnerRedispatchTests(RedispatchFixture):
                 )
             ],
         )
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         # The relaunch spent nothing: the attempt still owns exactly one repair.
         self.assertEqual(self.admit(self.request("repair", 1))["used"], 1)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
@@ -929,83 +932,59 @@ class InnerRedispatchTests(RedispatchFixture):
             self.admit(self.request())
         row = (first["dispatch"], "legacy-1", "/tmp/run", "typed by hand")
         forged = budget._append_abandonment(committed, row)
-        backwards = budget._append_abandonment(committed, (row[1], row[0], *row[2:]))
-        for name, text, refusal in (
-            ("unstaged", forged, "only with its own staged relaunch reservation"),
-            ("reversed", backwards, "earlier planned reservation to its relaunch"),
-        ):
-            with self.subTest(row=name):
-                self.ledger.write_text(text)
-                with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+        # An abandonment typed by hand and never committed lowers nothing.
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                self.ledger.write_text(forged)
+                if staged:
+                    self.git("add", "ledger.md")
+                with self.assertRaisesRegex(
+                    budget.InnerRedispatchError, "uncommitted bytes"
+                ):
                     self.admit(self.request())
-                # Nothing was staged on the forged row's behalf.
-                self.assertEqual(self.git("show", ":ledger.md"), committed.strip())
-        self.ledger.write_text(forged)
-        self.git("add", "ledger.md")
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "only with its own staged relaunch reservation"
-        ):
-            self.admit(self.request())
-        refusal = "unrelated or altered pending paths: ledger.md"
-        with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
-            budget.pending_records(self.root)
-        with (
-            self.assertRaisesRegex(budget.InnerRedispatchError, refusal),
-            budget.suspend_pending_records(self.root, []),
-        ):
-            pass
-        # Staged beside another wave's real reservation, it is still no relaunch's.
-        self.git("restore", "--source=HEAD", "--staged", "--worktree", "ledger.md")
-        self.admit(self.request(), wave=2, agents=("Agent 2",))
-        self.ledger.write_text(budget._append_abandonment(self.ledger.read_text(), row))
-        self.git("add", "ledger.md")
-        with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
-            budget.pending_records(self.root)
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "only with its own staged relaunch reservation"
-        ):
-            self.admit(self.request("integration"), wave=3, agents=("integration",))
-        # One relaunch row typed by hand cannot retire two reservations.
-        self.git("restore", "--source=HEAD", "--staged", "--worktree", "ledger.md")
+                self.git(
+                    "restore", "--source=HEAD", "--staged", "--worktree", "ledger.md"
+                )
+        # Committed, a row still binds one earlier planned reservation to one relaunch.
+        backwards = budget._append_abandonment(committed, (row[1], row[0], *row[2:]))
         doubled = committed + self.planned_row("forged-2")
         for abandoned in (first["dispatch"], "legacy-1"):
             doubled = budget._append_abandonment(
                 doubled, (abandoned, "forged-2", "/tmp/run", "typed by hand")
             )
-        self.ledger.write_text(doubled)
-        self.git("add", "ledger.md")
-        with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
-            budget.pending_records(self.root)
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "one relaunch abandons one reservation"
+        for text, refusal in (
+            (backwards, "earlier planned reservation to its relaunch"),
+            (doubled, "one relaunch abandons one reservation"),
         ):
-            self.admit(self.request("integration"), wave=3, agents=("integration",))
+            with self.subTest(refusal=refusal):
+                self.ledger.write_text(text)
+                self.commit()
+                with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
+                    self.admit(
+                        self.request("integration"), wave=3, agents=("integration",)
+                    )
+                self.git("reset", "-q", "--hard", "HEAD~1")
 
     def test_reservations_after_a_relaunch_keep_its_abandonment(self) -> None:
         original = self.request()
         self.admit(original)
-        self.commit()
         run, _ = self.prepared_run(original)
         self.admit(self.request(abandons=self.abandons(original, run)))
         abandonment = budget._abandonments(self.ledger.read_text())
-        # A later wave reserves beside the uncommitted relaunch, then after it.
+        # Later waves reserve after the relaunch, each its own commit.
         self.admit(self.request(), wave=2, agents=("Agent 2",))
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
-        self.commit()
+        self.assert_committed()
         self.admit(self.request("integration"), wave=3, agents=("integration",))
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         text = self.ledger.read_text()
         self.assertEqual(budget._abandonments(text), abandonment)
         self.assertEqual(len(budget._rows(text)), 4)
-        self.commit()
-        # Committed abandonment history is as fixed as committed cost.
+        # An uncommitted rewrite of the abandonment history reserves nothing.
         self.ledger.write_text(
             text.split("\n" + budget.ABANDONMENT_HEADING, 1)[0].rstrip() + "\n"
         )
         self.git("add", "ledger.md")
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "abandonment history was removed"
-        ):
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
             self.admit(self.request("repair", 1))
 
     def test_nonconsecutive_cycle_and_wrong_wave_owner_refuse(self) -> None:
@@ -1290,9 +1269,9 @@ class InnerRedispatchTests(RedispatchFixture):
             ),
         )
 
-    def test_declare_reserves_and_refuses_before_output_for_extra_launch(self) -> None:
-        # OP-25: declare reserves a planned run before it launches; a run that
-        # never launched is relaunched through declare at no cost.
+    def test_declare_reads_the_committed_reservation_and_never_reserves(self) -> None:
+        # OP-25, CR-04: a planned run is reserved by a commit before it is
+        # declared; a run that never launched is relaunched at no cost.
         runs = tempfile.TemporaryDirectory()
         self.addCleanup(runs.cleanup)
         first, second = (Path(runs.name).resolve() / name for name in ("a", "b"))
@@ -1307,21 +1286,35 @@ class InnerRedispatchTests(RedispatchFixture):
         }
         first.mkdir()
         (first / "calls.json").write_text(json.dumps([call]))
+        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "reserve first"):
+            round_evidence.declare(
+                self.guide, 1, [call], first / "tier-resolution.json"
+            )
+        self.assertFalse((first / "tier-resolution.json").exists())
+        self.admit(planned)
         round_evidence.declare(self.guide, 1, [call], first / "tier-resolution.json")
         second.mkdir()
         call["record"] = str(second / "records" / "agent1.jsonl")
         call["execution_budget"] = self.request(abandons=self.abandons(planned, first))
+        self.admit(call["execution_budget"])
         round_evidence.declare(self.guide, 1, [call], second / "tier-resolution.json")
         call["execution_budget"] = self.request("repair", 1)
+        self.admit(call["execution_budget"])
         round_evidence.declare(self.guide, 1, [call], self.root / "declaration.json")
-        call["execution_budget"] = self.request("repair", 2)
-        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "exceeds 1/1"):
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            self.admit(self.request("repair", 2))
+        # A declaration names only the reservation its own base committed.
+        call["execution_budget"] = planned
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "reserved another dispatch"
+        ):
             round_evidence.declare(self.guide, 1, [call], self.root / "refused.json")
         self.assertFalse((self.root / "refused.json").exists())
         self.assertEqual(
             [row[4] for row in budget._rows(self.ledger.read_text())],
             ["planned", "planned", "repair"],
         )
+        self.assert_committed()
 
     def test_the_wave_driver_relaunches_a_run_under_any_records_root(self) -> None:
         from tests.test_wave_driver import LAUNCHABLE_GUIDE
@@ -1365,7 +1358,7 @@ class InnerRedispatchTests(RedispatchFixture):
                 )
             ],
         )
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         # Once a writer of the relaunched run has started, that run stays spent.
         calls = json.loads((records_root / "wave1-relaunch" / "calls.json").read_text())
         self.launched_transcript(calls[1]["arguments"]["prompt"])
@@ -1492,7 +1485,7 @@ class InnerRedispatchTests(RedispatchFixture):
         self.commit()
         self.assertFalse(budget.requires_budget(self.guide.read_text()))
         self.assertTrue(self.admit(self.request())["reserved"])
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         budget.protected_hunt(self.hunt(), reserve=True)
         self.admit(self.request("repair", 1))
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
@@ -1681,20 +1674,31 @@ class InnerRedispatchTests(RedispatchFixture):
         ):
             budget.protected_hunt(hunt, reserve=False)
 
-    def test_uncommitted_reservation_is_indexed_and_cannot_be_restored_away(
-        self,
-    ) -> None:
+    def test_a_reservation_is_one_commit_of_the_record_alone(self) -> None:
         original = self.ledger.read_text()
-        self.admit(self.request("repair", 1))
+        head = self.git("rev-parse", "HEAD")
+        reserved = self.admit(self.request("repair", 1))
+        self.assertEqual(self.git("rev-parse", "HEAD"), reserved["commit"])
+        self.assertEqual(self.git("rev-parse", "HEAD~1"), head)
         self.assertEqual(
-            self.git("show", ":ledger.md"), self.ledger.read_text().strip()
+            ["ledger.md"], self.git("diff", "--name-only", head, "HEAD").splitlines()
         )
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
+        # Restoring the record leaves the reservation committed and refuses.
         self.ledger.write_text(original)
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "indexed cost reservation"
-        ):
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "uncommitted bytes"):
             self.admit(self.request("repair", 1))
+        self.git("restore", "--source=HEAD", "--worktree", "ledger.md")
+        # A staged path elsewhere refuses before anything is appended.
+        (self.root / "unrelated.md").write_text("staged elsewhere\n")
+        self.git("add", "unrelated.md")
+        before = self.ledger.read_bytes()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "staged paths"):
+            self.admit(self.request(), wave=2, agents=("Agent 2",))
+        self.assertEqual(
+            (before, reserved["commit"]),
+            (self.ledger.read_bytes(), self.git("rev-parse", "HEAD")),
+        )
 
     def test_changed_owners_alternate_ledger_and_formal_prefix_do_not_bypass(
         self,
@@ -1755,7 +1759,7 @@ class InnerRedispatchTests(RedispatchFixture):
         )
         self.commit()
         self.admit(self.request("repair", 1))
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         with self.assertRaisesRegex(budget.InnerRedispatchError, "another cycle"):
             self.admit(self.request("repair", 1, record="terminal-ledger.md"))
         self.commit()
@@ -1815,7 +1819,7 @@ class InnerRedispatchTests(RedispatchFixture):
             request=self.request(feedback=report.relative_to(self.root).as_posix()),
         )
         self.assertEqual(result["used"], 0)
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
 
     def test_a_replan_guides_later_pass_is_fed_by_its_own_head(self) -> None:
         # F-01: the replan source feeds the first pass only; the guide's own
@@ -1957,7 +1961,7 @@ class InnerRedispatchTests(RedispatchFixture):
         reserved = self.eff_admit(guide, source)
         self.assertEqual((reserved["used"], reserved["reserved"]), (0, True))
         # The reserved row is the pending cost append that later reads accept.
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
+        self.assert_committed()
         # A second planned dispatch of the same guide and feedback is the
         # ordinary repeated-wave refusal, not a new allowance.
         with self.assertRaisesRegex(
@@ -2009,7 +2013,6 @@ class InnerRedispatchTests(RedispatchFixture):
                 with self.assertRaisesRegex(budget.InnerRedispatchError, refusal):
                     self.eff_admit(guide, "initial" if initial else source)
                 self.assertEqual(self.git("status", "--porcelain"), "")
-                self.assertEqual(budget.pending_records(self.root), ())
 
     def test_declare_takes_an_eff_replan_guides_source_as_first_pass_feedback(
         self,
@@ -2033,6 +2036,13 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertFalse(refused.exists())
         self.assertEqual(self.git("status", "--porcelain"), "")
         call["execution_budget"] = self.request(feedback=source)
+        budget.admit(
+            root=self.root,
+            guide=guide,
+            wave=1,
+            agents=["Agent 1"],
+            request=call["execution_budget"],
+        )
         output = Path(outputs.name) / "declaration.json"
         declared = round_evidence.declare(guide, 1, [call], output)
         self.assertEqual(declared["agents"][0]["agent"], "Agent 1")
@@ -2041,24 +2051,7 @@ class InnerRedispatchTests(RedispatchFixture):
             [row[:2] for row in budget._rows(self.ledger.read_text())],
             [("docs/plumbrule/impl-guides/eff-guide.md", source)],
         )
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
-
-    def test_pending_exception_rejects_unrelated_bytes_and_forged_ownership(
-        self,
-    ) -> None:
-        self.admit(self.request())
-        self.assertEqual(budget.pending_records(self.root), ("ledger.md",))
-        (self.root / "unrelated.txt").write_text("user change")
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "unrelated or altered"
-        ):
-            budget.pending_records(self.root)
-        (self.root / "unrelated.txt").unlink()
-        self.guide.write_text(self.guide.read_text().replace("Agent 1", "Agent 9"))
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "unrelated or altered"
-        ):
-            budget.pending_records(self.root)
+        self.assert_committed()
 
     def test_native_protected_launch_callback_cannot_cross_cap(self) -> None:
         from tools.protected_runtime_record import (
@@ -2121,6 +2114,7 @@ class InnerRedispatchTests(RedispatchFixture):
             "arguments": {"model": "claude-opus-5-5", "effort": "max"},
             "execution_budget": self.request("repair", 1),
         }
+        self.admit(call["execution_budget"])
         round_evidence.declare(self.guide, 1, [call], self.root / "first.json")
         original = self.guide.read_text()
         retained = self.ledger.read_bytes(), self.git("show", ":ledger.md")

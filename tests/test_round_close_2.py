@@ -159,7 +159,8 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         # A decision nobody observed yet leaves the ledger behind the reader.
         self.assertEqual(
             "round close blocked: resume: O(1) cardinality/digest does not bind "
-            "the reconstructed canonical set\n",
+            "the reconstructed canonical set; the open set changed "
+            "since O(1); write O(2) with round_close.py observe first\n",
             self.refused(),
         )
         observed = self.observe()
@@ -254,7 +255,8 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.helper.commit()
         self.assertEqual(
             "round close blocked: resume: O(2) cardinality/digest does not bind "
-            "the reconstructed canonical set\n",
+            "the reconstructed canonical set; the open set changed "
+            "since O(2); write O(3) with round_close.py observe first\n",
             self.refused(),
         )
         git(self.root, "reset", "--quiet", "--hard", "HEAD~1")
@@ -483,7 +485,8 @@ Independent walk: IMPL-2 still has a gap.
             (
                 None,
                 "round close blocked: resume: O(2) cardinality/digest does not bind "
-                "the reconstructed canonical set\n",
+                "the reconstructed canonical set; the open set changed "
+                "since O(2); write O(3) with round_close.py observe first\n",
             ),
             (
                 True,
@@ -3123,6 +3126,101 @@ class LegacySupersessionTests(unittest.TestCase):
             output=self.root / output,
         )
         self.assertEqual(output, result["report"])
+
+
+class ScopedOutcomeDeclaredScopeTests(unittest.TestCase):
+    """Resume replays a scoped outcome's Declared scope evidence table, or refuses it.
+
+    Moved unchanged from the retired `tests.test_resource_resumption` (`IMPL-19`),
+    which held it without its being about a resumption.
+    """
+
+    def test_scoped_outcome_replays_its_declared_scope_evidence_table(self):
+        from tests.test_round_close_outcome_resume import OutcomeResumeFixture
+
+        class TableFixture(OutcomeResumeFixture):
+            def __init__(self, root, defect=None):
+                self.defect = defect
+                super().__init__(root, scoped="not read", with_closing=False)
+
+            def write(self, path, text):
+                if path == self.verification and hasattr(self, "base"):
+                    text = text.replace(
+                        "## Global checks",
+                        f"## Verification moment\n- **Commit:** `{self.base}` — measured tree\n\n"
+                        "## Global checks",
+                    )
+                super().write(path, text)
+
+            def scoped_outcome_text(self, *, achieved):
+                text = super().scoped_outcome_text(achieved=achieved)
+                text = text.replace(
+                    f"- **Scoped card evidence:** `{self.sources[0]}#OP-01` → "
+                    f"`{self.guide}#IMPL-1` verified; Files: `src/product.py`; "
+                    "New files: none",
+                    "- **Scoped card evidence:** all one exact covering card is explicitly "
+                    "verified in the current report; the complete declared scopes are "
+                    "recorded below.",
+                )
+                if self.defect == "missing":
+                    return text
+                finding = f"{self.sources[0]}#OP-01"
+                card = f"{self.guide}#IMPL-1"
+                outcome = "verified"
+                files = "`src/product.py`"
+                if self.defect == "ref":
+                    finding = f"{self.sources[0]}#OP-02"
+                elif self.defect == "card":
+                    card = f"{self.guide}#IMPL-2"
+                elif self.defect == "outcome":
+                    outcome = "not checked"
+                elif self.defect == "scope":
+                    files = "`src/other.py`"
+                row = (
+                    f"| `{finding}` | `{card}` | `{self.verification}#IMPL-1`: "
+                    f"explicit `{outcome}` at `{self.base}` | "
+                    f"{files} | none |"
+                )
+                rows = row + (f"\n{row}" if self.defect == "duplicate" else "")
+                table = (
+                    "\n### Declared scope evidence\n\n"
+                    "| Finding | Covering card | Current verification | Files | New files |\n"
+                    "|---|---|---|---|---|\n"
+                    f"{rows}\n"
+                )
+                return text.replace("\n## Measurements", f"{table}\n## Measurements", 1)
+
+        def make_fixture(defect=None):
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            return TableFixture(Path(temporary.name), defect=defect)
+
+        valid = make_fixture()
+        machine, result = subject.resume_machine(
+            root=valid.root,
+            guide=valid.guide,
+            verification=valid.verification,
+            ledger=valid.ledger,
+            outcomes=[valid.scoped_outcome],
+            outcome_accounting=valid.accounting,
+        )
+        self.assertEqual(len(machine.scoped_outcomes), 1)
+        self.assertEqual(result["replayed_outcomes"], [valid.scoped_outcome])
+
+        for defect in ("missing", "ref", "card", "outcome", "scope", "duplicate"):
+            with self.subTest(defect=defect):
+                invalid = make_fixture(defect)
+                with self.assertRaisesRegex(
+                    subject.RoundCloseError, "Declared scope evidence"
+                ):
+                    subject.resume_machine(
+                        root=invalid.root,
+                        guide=invalid.guide,
+                        verification=invalid.verification,
+                        ledger=invalid.ledger,
+                        outcomes=[invalid.scoped_outcome],
+                        outcome_accounting=invalid.accounting,
+                    )
 
 
 if __name__ == "__main__":

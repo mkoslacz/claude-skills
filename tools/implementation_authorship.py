@@ -151,15 +151,23 @@ def resolve_route(
     probes: Path | None = None,
     contract: str | None = None,
     report: str | None = None,
+    outcomes: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    """Resolve one report role's route; a signer's class reads a card-outcome map.
+
+    The map is the *report*'s own outcomes when its text is given, else
+    *outcomes*: a map predicted before the report exists. No map keeps the floor.
+    """
     if role not in ROLES:
         raise AuthorshipError("REPORT_AUTHORSHIP_ROLE: expected drafter or signer")
+    if report is not None and outcomes is not None:
+        raise AuthorshipError(
+            "REPORT_SIGNER_DECISIONS: pass the report or its predicted outcomes, not both"
+        )
     contract = contract or routes.read_runtime_contract()
-    if (
-        role == "signer"
-        and report is not None
-        and single_author_class(card_outcomes(report))
-    ):
+    if role == "signer" and report is not None:
+        outcomes = card_outcomes(report)
+    if role == "signer" and outcomes is not None and single_author_class(outcomes):
         # The signer keeps its `final` authority; only its rung is the class floor.
         single = routes.resolve_cardless_rung(
             contract,

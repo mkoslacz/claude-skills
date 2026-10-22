@@ -18,8 +18,8 @@ import posixpath
 import re
 import subprocess
 import sys
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+import tempfile
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1191,20 +1191,16 @@ def admit(
     with (root / record).open("r+", encoding="utf-8") as stream:
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
         text = stream.read()
-        rows, prior, pending = _rows(text), _rows(committed), _rows(indexed)
-        abandonments = _abandonments(text)
-        prior_abandonments = _abandonments(committed)
-        pending_abandonments = _abandonments(indexed)
-        _validate_abandonments(rows, abandonments)
-        _validate_abandonments(prior, prior_abandonments)
-        _validate_abandonments(pending, pending_abandonments)
-        # Extensions are committed operator decisions, never dirty launch input.
-        if _amendments(text) != _amendments(committed) or _amendments(
-            indexed
-        ) != _amendments(committed):
+        # A reservation is its own commit, never a staged row: the record holds
+        # exactly its committed bytes, in the working tree and in the index.
+        if text != committed or indexed != committed:
             raise InnerRedispatchError(
-                "INNER_REDISPATCH: commit the operator amendment before dispatch"
+                "INNER_REDISPATCH: the execution record has uncommitted bytes; a "
+                "reservation is its own commit, so commit or restore them first"
             )
+        rows = _rows(committed)
+        abandonments = _abandonments(committed)
+        _validate_abandonments(rows, abandonments)
         effective = _effective_limit(committed, guide_path, str(feedback), bound)
         continued = effective > bound and _pending_implementation(committed, guide_path)
         if effective > bound and not continued:
@@ -1222,29 +1218,6 @@ def admit(
                 if row[:2] == (guide_path, str(feedback))
             )
             _pending_report(root, amendment[7], guide_path)
-        if rows[: len(pending)] != pending:
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: indexed cost reservation was removed or changed"
-            )
-        if rows[: len(prior)] != prior:
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: committed cost history was removed or changed"
-            )
-        if pending_abandonments[: len(prior_abandonments)] != prior_abandonments:
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: abandonment history was removed or changed"
-            )
-        # Each uncommitted abandonment is the staged append of its own relaunch
-        # reservation; an edited or orphaned row never lowers the budget.
-        relaunches = {row[7] for row in pending[len(prior) :]}
-        if abandonments != pending_abandonments or any(
-            row[1] not in relaunches
-            for row in pending_abandonments[len(prior_abandonments) :]
-        ):
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: an abandonment is appended only with its own staged "
-                "relaunch reservation"
-            )
         if parent is not None and rows and guide_path not in {row[0] for row in rows}:
             sources = round_close.BACKTICKED.findall(
                 round_close._field(guide_text, "Source") or ""
@@ -1396,15 +1369,12 @@ def admit(
             ).hexdigest()
         )
         row = "| " + " | ".join((*values, event)) + " |\n"
+        reservation = None
         if reserve:
-            if (
-                text.split(HEADING, 1)[0].rstrip()
-                != indexed.split(HEADING, 1)[0].rstrip()
-                or indexed.split(HEADING, 1)[0].rstrip()
-                != committed.split(HEADING, 1)[0].rstrip()
-            ):
+            if _git(root, "diff", "--cached", "--name-only").strip():
                 raise InnerRedispatchError(
-                    "INNER_REDISPATCH: commit other execution-record edits before reserving; no unrelated bytes are staged"
+                    "INNER_REDISPATCH: the index holds staged paths; a reservation "
+                    "commits its execution record alone"
                 )
             if HEADING not in text:
                 text = (
@@ -1425,17 +1395,29 @@ def admit(
             stream.write(updated)
             stream.truncate()
             stream.flush()
-            _git(root, "add", "--", record)
-            if _git(root, "show", f":{record}") != updated:
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: reservation changed while staging; launch refused"
+            try:
+                reservation = _commit_reservation(
+                    root,
+                    record,
+                    updated,
+                    f"docs: reserve {kind} dispatch {dispatch} "
+                    f"for wave {wave} of {guide_path}",
                 )
+            except InnerRedispatchError:
+                # Nothing was reserved: the record returns to its committed bytes.
+                stream.seek(0)
+                stream.write(committed)
+                stream.truncate()
+                stream.flush()
+                _git(root, "reset", "-q", "--", record, optional=True)
+                raise
 
         return {
             "required": True,
             "limit": effective,
             "used": max(used, cycle),
             "reserved": reserve,
+            "commit": reservation,
             "event": {"id": event, "kind": "launch"},
             "record": record,
             "abandoned": [
@@ -1446,33 +1428,101 @@ def admit(
         }
 
 
-@contextmanager
-def suspend_pending_records(root: Path, writers: Sequence[str]) -> Iterator[None]:
-    """Keep exact cost bytes through unrelated cherry-picks, then restore their index proof."""
-    records = pending_records(root)
-    if not records:
-        yield
-        return
-    for writer in writers:
-        changed = set(
-            _git(
-                root, "diff-tree", "--no-commit-id", "--name-only", "-r", writer
-            ).splitlines()
-        )
-        if changed & set(records):
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: writer commit touches the reserved cost record"
-            )
-    snapshots = {path: (root / path).read_bytes() for path in records}
-    _git(root, "restore", "--staged", "--", *records)
+def _commit_reservation(root: Path, record: str, updated: str, message: str) -> str:
+    """Commit the appended reservation alone, through the dispatcher's checked route.
+
+    `lifecycle_gate_dispatch.py --commit-index` commits exactly the declared path
+    with hooks disabled; the committed bytes are read back before the reservation
+    counts. The new HEAD is the base every writer of the wave starts from.
+    """
+    from tools import lifecycle_gate_dispatch
+
+    _git(root, "add", "--", record)
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", suffix=".txt", delete=False
+    ) as handle:
+        handle.write(message + "\n")
     try:
-        yield
+        head = lifecycle_gate_dispatch.admitted_commit(
+            root, Path(handle.name), declared_paths=(record,)
+        )
+    except lifecycle_gate_dispatch.DispatchRefused as error:
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: the reservation commit was refused: {error}"
+        ) from error
     finally:
-        if any((root / path).read_bytes() != data for path, data in snapshots.items()):
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: reserved cost bytes changed during integration"
-            )
-        _git(root, "add", "--", *records)
+        Path(handle.name).unlink(missing_ok=True)
+    if (
+        _git(root, "show", f"{head}:{record}") != updated
+        or _git(root, "diff", "--cached", "--name-only").strip()
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the reservation commit does not hold exactly the reserved record"
+        )
+    return head
+
+
+def reserved_at(
+    root: Path,
+    base: str,
+    request: object,
+    *,
+    guide: str,
+    wave: int,
+    agents: Sequence[str],
+) -> tuple[str, str]:
+    """``(record, event)`` of *request*'s reservation, which *base* itself committed.
+
+    A wave's base is its reservation commit: HEAD is *base*, the record holds no
+    uncommitted bytes, and *base* appended exactly one cost row to the record:
+    this guide, wave and writer batch under *request*'s dispatch, kind and cycle.
+    Anything else refuses; nothing is written.
+    """
+    root = root.resolve()
+    if (
+        not isinstance(request, Mapping)
+        or set(request) - {"abandons"} != REQUEST_FIELDS
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
+        )
+    record = _relative(root, request["record"])
+    if _git(root, "rev-parse", "HEAD").strip() != base:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the wave base is not HEAD; a wave starts at its own "
+            "reservation commit"
+        )
+    committed = _git(root, "show", f"{base}:{record}", optional=True)
+    if (
+        not committed
+        or _git(root, "show", f":{record}", optional=True) != committed
+        or (root / record).read_text(encoding="utf-8") != committed
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the execution record differs from its committed reservation"
+        )
+    before = _rows(_git(root, "show", f"{base}^:{record}", optional=True))
+    after = _rows(committed)
+    if after[: len(before)] != before or len(after) != len(before) + 1:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the wave base is not this dispatch's reservation commit; "
+            "reserve first (prepare, or inner_redispatch.py --reserve), then start "
+            "every writer at the commit it makes"
+        )
+    expected = (
+        _relative(root, guide),
+        str(request["cycle"]),
+        str(request["kind"]),
+        str(wave),
+        ",".join(sorted(agents)),
+        str(request["dispatch"]),
+    )
+    row = after[-1]
+    if (row[0], row[3], row[4], row[5], row[6], row[7]) != expected:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: the wave base reserved another dispatch"
+        )
+    return record, row[8]
 
 
 def calls_budget(calls: Sequence[Mapping[str, Any]]) -> object:
@@ -1482,167 +1532,6 @@ def calls_budget(calls: Sequence[Mapping[str, Any]]) -> object:
             "INNER_REDISPATCH: one batch needs one execution budget identity"
         )
     return requests[0] if requests else None
-
-
-def _pending_row_owner(
-    root: Path, record: str, original: str, row: tuple[str, ...]
-) -> bool:
-    from tools import tier_honouring
-
-    guide = _relative(root, row[0])
-    source = _git(root, "show", f"HEAD:{guide}", optional=True)
-    if (
-        not source
-        or (root / guide).read_text(encoding="utf-8") != source
-        or int(row[2]) != limit_from_plan(source)
-    ):
-        return False
-    parent = _parent_cycle(source)
-    if parent is not None:
-        if ledger_parent(original) != parent:
-            return False
-        if any(candidate != record for candidate in cycle_ledgers(root, parent)):
-            return False
-    elif guide not in original or not _mutable_standalone_record(record, original):
-        return False
-    if row[1] != "initial" and not eff_replan_feedback(root, guide, source, row[1]):
-        from tools.report_preflight import _guard
-        from tools import round_close
-
-        feedback = _git(root, "show", f"HEAD:{_relative(root, row[1])}", optional=True)
-        artifact, _ = _guard()._artifact_from_text(row[1], feedback)
-        sources = round_close.BACKTICKED.findall(
-            round_close._field(feedback, "Source") or ""
-        )
-        if (
-            not artifact.verifications
-            or artifact.errors
-            or len(sources) != 3
-            or (
-                round_close.canonical_ref(sources[0])
-                != round_close.canonical_ref(guide)
-                and not _feedback_source(
-                    round_close.BACKTICKED.findall(
-                        round_close._field(source, "Source") or ""
-                    ),
-                    row[1],
-                )
-            )
-        ):
-            return False
-    if int(row[3]) > _effective_limit(original, guide, row[1], int(row[2])):
-        return False
-    if row[4] in {"planned", "repair"}:
-        owners = {
-            agent.name
-            for agent in tier_honouring.read_plan(source)
-            if str(agent.wave) == row[5]
-        }
-        if not set(row[6].split(",")) <= owners:
-            return False
-    return not (
-        row[4] == "integration"
-        and (
-            row[6] != "integration"
-            or re.search(
-                rf"^### Guide execution wave {row[5]}\b[^\n]*Integration",
-                source,
-                re.MULTILINE,
-            )
-            is None
-        )
-    )
-
-
-def pending_records(root: Path, *, writer_paths: Sequence[str] = ()) -> tuple[str, ...]:
-    """The only dirty paths a wave may carry: exact indexed cost appends.
-
-    Closing may unstage these paths temporarily while preserving their working
-    bytes, then restage them with integration evidence. Native startup may also
-    name independently admitted sibling paths; cost records never get that exemption.
-    """
-    accepted = []
-    for path in _git(root, "diff", "--name-only", "HEAD", "--").splitlines():
-        if not path.endswith(".md"):
-            continue
-        try:
-            _relative(root, path)
-            original = _git(root, "show", f"HEAD:{path}", optional=True)
-            indexed = _git(root, "show", f":{path}", optional=True)
-            current = (root / path).read_text(encoding="utf-8")
-            if not original or current != indexed or HEADING not in current:
-                continue
-            before, after = _rows(original), _rows(current)
-            before_abandonments = _abandonments(original)
-            after_abandonments = _abandonments(current)
-            _validate_abandonments(before, before_abandonments)
-            _validate_abandonments(after, after_abandonments)
-            new_rows = after[len(before) :]
-            new_abandonments = after_abandonments[len(before_abandonments) :]
-            if (
-                after[: len(before)] != before
-                or after_abandonments[: len(before_abandonments)] != before_abandonments
-                or not new_rows
-                # An abandonment is appended only beside its own relaunch row.
-                or any(
-                    row[1] not in {cost[7] for cost in new_rows}
-                    for row in new_abandonments
-                )
-            ):
-                continue
-            prefix = original.split(HEADING, 1)[0].rstrip()
-            if current.split(HEADING, 1)[0].rstrip() != prefix:
-                continue
-            expected = (
-                prefix
-                + "\n\n"
-                + HEADING
-                + "\n\n"
-                + HEADER
-                + "\n| "
-                + " | ".join("---" for _ in COLUMNS)
-                + " |\n"
-            )
-            expected = _with_rows(
-                expected,
-                "".join("| " + " | ".join(row) + " |\n" for row in after),
-                original,
-            )
-            for abandonment in new_abandonments:
-                expected = _append_abandonment(expected, abandonment[:-1])
-            if current != expected:
-                continue
-            staged = _git(root, "ls-files", "--stage", "--", path).split()
-            if not staged or staged[0] != "100644":
-                continue
-            if not all(
-                _pending_row_owner(root, path, original, row) for row in new_rows
-            ):
-                continue
-            accepted.append(path)
-        except (ValueError, OSError):
-            continue
-    from tools.worker_terminal_record import git_changed_paths
-
-    dirty = git_changed_paths(root, "HEAD")
-    allowed = set(writer_paths) & dirty
-    for path in tuple(allowed):
-        if not path.endswith(".md"):
-            continue
-        versions = [
-            _git(root, "show", f"HEAD:{path}", optional=True),
-            _git(root, "show", f":{path}", optional=True),
-        ]
-        if (root / path).is_file():
-            versions.append((root / path).read_text(encoding="utf-8", errors="replace"))
-        if any(HEADING in text or _is_ledger(text) for text in versions):
-            allowed.remove(path)
-    if not dirty <= set(accepted) | allowed:
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: unrelated or altered pending paths: "
-            + ", ".join(sorted(dirty - set(accepted) - allowed))
-        )
-    return tuple(sorted(accepted))
 
 
 HUNT_BRIEF_SCHEMA = "hunt-brief-v1"

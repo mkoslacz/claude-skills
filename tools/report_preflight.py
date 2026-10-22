@@ -1407,9 +1407,9 @@ def draft_errors(
             or any(line.startswith("**Global-gate resumption:** ") for line in lines)
         )
     ):
-        from tools.resource_resumption import report_errors as resumption_errors
+        from tools.global_gate_resumption import report_errors as resumption_errors
 
-        errors.extend(resumption_errors(text, root, artifact_path=artifact_path))
+        errors.extend(resumption_errors(text, root))
     return list(dict.fromkeys(errors))
 
 
@@ -1479,7 +1479,7 @@ def verifier_readiness_errors(
     reconstructed from a report's prose.
     """
     from tools.round_evidence import RoundEvidenceError, collection_reaches, git
-    from tools.resource_resumption import report_errors as resumption_errors
+    from tools.global_gate_resumption import report_errors as resumption_errors
     from tools.worker_terminal_record import WorkerReceiptError
 
     if not isinstance(readiness, Mapping) or set(readiness) != {
@@ -1586,11 +1586,7 @@ def verifier_readiness_errors(
     )
     return [
         *errors,
-        *(
-            resumption_errors(text, root, artifact_path=artifact_path)
-            if has_resumption or not errors
-            else []
-        ),
+        *(resumption_errors(text, root) if has_resumption or not errors else []),
         *required_readings_errors(
             text, artifact_path=artifact_path, required=readiness["required_readings"]
         ),

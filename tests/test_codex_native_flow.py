@@ -150,8 +150,9 @@ class NativeFlowTests(unittest.TestCase):
         self.base = self.commit("existing guide and cycle")
 
     def commit(self, message: str) -> str:
+        # A reservation commits itself, so a fixture commit may follow it empty.
         git(self.root, "add", "-A")
-        git(self.root, "commit", "-qm", message)
+        git(self.root, "commit", "-qm", message, "--allow-empty")
         return git(self.root, "rev-parse", "HEAD")
 
     def cli(self, main, args: list[str], expected: int = 0) -> dict:
@@ -200,6 +201,11 @@ class NativeFlowTests(unittest.TestCase):
         if expected == 0:
             self.declaration = Path(result["tier_resolution"])
             self.calls = json.loads(Path(result["calls"]).read_text())
+            # The wave starts at its reservation commit, which prepare made.
+            self.base = git(self.root, "rev-parse", "HEAD")
+            self.assertEqual(
+                {self.base}, {call["writer_dispatch"]["base"] for call in self.calls}
+            )
         return result
 
     def fake_spawn(
@@ -1015,7 +1021,7 @@ class NativeFlowTests(unittest.TestCase):
             ),
         )
 
-    def test_pending_hunt_then_repair_keeps_cost_and_launch_base(self) -> None:
+    def test_a_hunt_then_repair_keeps_cost_and_launch_base(self) -> None:
         from tools import codex_wave
 
         request = {
@@ -1024,7 +1030,7 @@ class NativeFlowTests(unittest.TestCase):
             "cycle": 1,
             "dispatch": "hunt",
         }
-        inner_redispatch.admit(
+        hunted = inner_redispatch.admit(
             root=self.root,
             guide=self.guide,
             wave=1,
@@ -1032,12 +1038,16 @@ class NativeFlowTests(unittest.TestCase):
             request=request,
         )
         hunt = self.ledger.read_bytes()
+        # The hunt's reservation is a commit, so the next base is clean.
+        self.base = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(hunted["commit"], self.base)
         codex_wave._validate_source(self.root, self.base)
         self.budget.write_text(
             json.dumps({**request, "kind": "repair", "dispatch": "repair"})
         )
         self.prepare()
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD~1"), hunted["commit"])
         self.assertTrue(self.ledger.read_bytes().startswith(hunt))
         self.assertEqual(
             [r[4] for r in inner_redispatch._rows(self.ledger.read_text())],
@@ -1047,16 +1057,16 @@ class NativeFlowTests(unittest.TestCase):
         for call in self.calls:
             self.start_writer(call)
         self.assertEqual(self.ledger.read_bytes(), reserved)
-        # A well-formed rewrite that drops a pending hunt still violates launch history.
+        # A well-formed rewrite that drops the hunt still violates launch history.
         rows = self.ledger.read_text().splitlines(keepends=True)
         self.ledger.write_text(
             "".join(line for line in rows if " | hunt | " not in line)
         )
         git(self.root, "add", "ledger.md")
-        self.assertEqual(inner_redispatch.pending_records(self.root), ("ledger.md",))
         self.assertEqual(
             self.start_writer(self.calls[0], 1)["error"].strip(),
-            "round evidence blocked: CODEX_NATIVE_EVIDENCE: declared cost history was removed or changed",
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: the shared checkout "
+            "carries unrelated or altered paths: ledger.md",
         )
 
     def test_shared_start_refuses_foreign_self_ledger_and_head_changes(self) -> None:
@@ -1070,7 +1080,8 @@ class NativeFlowTests(unittest.TestCase):
                 target.write_text("unadmitted\n")
                 self.assertEqual(
                     self.start_writer(call, 1)["error"].strip(),
-                    f"round evidence blocked: INNER_REDISPATCH: unrelated or altered pending paths: {path}",
+                    "round evidence blocked: CODEX_NATIVE_EVIDENCE: the shared "
+                    f"checkout carries unrelated or altered paths: {path}",
                 )
                 if before is None:
                     target.unlink()
@@ -1079,8 +1090,9 @@ class NativeFlowTests(unittest.TestCase):
         for mutation in ("unstaged", "staged", "rollback", "valid-replacement"):
             with self.subTest(ledger=mutation):
                 if mutation == "rollback":
+                    # The ledger before the reservation commit the wave starts at.
                     self.ledger.write_text(
-                        git(self.root, "show", "HEAD:ledger.md") + "\n"
+                        git(self.root, "show", "HEAD~1:ledger.md") + "\n"
                     )
                 elif mutation == "valid-replacement":
                     row = inner_redispatch._rows(ledger.decode())[0]
@@ -1111,7 +1123,7 @@ class NativeFlowTests(unittest.TestCase):
             "round evidence blocked: CODEX_NATIVE_HEAD: shared checkout differs from expected base",
         )
 
-    def test_prepare_and_declare_reject_altered_pending_cost(self) -> None:
+    def test_prepare_and_declare_reject_an_altered_committed_reservation(self) -> None:
         prepared = self.prepare()
         self.ledger.write_text(
             self.ledger.read_text().replace("# Ledger", "# Altered Ledger")
@@ -1119,7 +1131,8 @@ class NativeFlowTests(unittest.TestCase):
         altered = self.ledger.read_bytes()
         self.assertEqual(
             self.prepare(2, "refused")["error"].strip(),
-            "wave driver: INNER_REDISPATCH: unrelated or altered pending paths: ledger.md",
+            "wave driver: CODEX_NATIVE_EVIDENCE: the shared checkout carries "
+            "unrelated or altered paths: ledger.md",
         )
         refused = self.cli(
             round_evidence.main,
@@ -1138,7 +1151,8 @@ class NativeFlowTests(unittest.TestCase):
         )
         self.assertEqual(
             refused["error"].strip(),
-            "round evidence blocked: INNER_REDISPATCH: unrelated or altered pending paths: ledger.md",
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: the shared checkout "
+            "carries unrelated or altered paths: ledger.md",
         )
         self.assertEqual(self.ledger.read_bytes(), altered)
 
@@ -1277,6 +1291,11 @@ class NativeFlowTests(unittest.TestCase):
     def test_cli_and_native_availability_remain_transport_local(self) -> None:
         from tools import codex_wave, context_packet
 
+        # The native capabilities admit the wave; the CLI catalogue launches the
+        # same committed reservation only for what model/list itself offers.
+        self.prepare()
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.transport_calls, [])
         text = self.guide.read_text()
         briefs = []
         for i, agent in enumerate(wave_driver.read_wave_agents(text, 1)):
@@ -1327,9 +1346,6 @@ class NativeFlowTests(unittest.TestCase):
             )
         self.assertEqual(self.ledger.read_bytes(), ledger)
         self.assertEqual(list((self.directory / "cli-worktrees").iterdir()), [])
-        self.prepare()
-        self.assertEqual(len(self.calls), 3)
-        self.assertEqual(self.transport_calls, [])
 
     def test_combined_writer_commit_cannot_fake_individual_provenance(self) -> None:
         self.setup_guide(["economy", "standard"])

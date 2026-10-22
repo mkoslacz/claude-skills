@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,11 +14,28 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import report_kit, round_close
+from tools import claude_models, report_kit, round_close
 
 
 ROOT = Path(__file__).resolve().parents[1]
+#: A drafted implementation report recording one card with *outcome*.
+DRAFT = """# Implementation report
+**Source:** `docs/impl-guides/fixture.md`, `none`
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/fixture.md#IMPL-2` | {outcome} | fixture |
+
+## Handoff
+- Source: `docs/impl-guides/fixture.md`
+- Scope: `docs/impl-guides/fixture.md#IMPL-2`
+- State: `implemented`
+- Evidence: `fixture`
+- Next: `none`
+"""
 
 
 class ReportKitTests(unittest.TestCase):
@@ -155,8 +174,8 @@ class ReportKitTests(unittest.TestCase):
     def test_route_refusal_writes_no_kit_files(self) -> None:
         with (
             patch.object(
-                report_kit.round_close,
-                "run_step",
+                report_kit.implementation_authorship,
+                "resolve_route",
                 side_effect=round_close.RoundCloseError("report-route refused"),
             ),
             self.assertRaisesRegex(round_close.RoundCloseError, "report-route refused"),
@@ -170,6 +189,129 @@ class ReportKitTests(unittest.TestCase):
                 runtime="codex",
             )
         self.assertFalse(self.output.exists())
+
+    def claude_kit(
+        self,
+        cards: tuple[str, ...] = ("IMPL-2",),
+        *,
+        report: str | None = None,
+        output: str = "kit",
+    ) -> tuple[dict, Path]:
+        """A Claude kit whose one collection admitted *cards*, optionally a draft."""
+        cache = write_cache(self.root / "claude-catalogue.json")
+        receipt = {"cards": list(cards), "terminal_state": "complete", "owner": "w"}
+        self.collection.write_text(
+            json.dumps({"manifest": {"workers": []}, "receipts": [receipt]}),
+            encoding="utf-8",
+        )
+        draft = None
+        if report is not None:
+            draft = self.root / "draft-report.md"
+            draft.write_text(report, encoding="utf-8")
+        result = report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root)],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.root / output,
+            runtime="claude-code",
+            catalogue=cache.relative_to(self.root),
+            report=draft,
+        )
+        return result, cache
+
+    def signer_route(self, cache: Path, **map_or_report: object) -> dict:
+        resolve = round_close.implementation_authorship.resolve_route
+        return resolve("signer", "claude-code", catalogue=cache, **map_or_report)[
+            "resolved"
+        ]
+
+    def test_an_attempt_four_shaped_kit_pins_the_standard_tier_signer(self) -> None:
+        result, cache = self.claude_kit()
+        signer = result["roles"]["signer"]
+        pinned = {"model": signer["model"], "effort": signer["effort"]}
+        one_card = self.signer_route(cache, report=DRAFT.format(outcome="implemented"))
+        self.assertEqual(one_card, pinned)
+        self.assertNotEqual(self.signer_route(cache), pinned)
+        script = Path(signer["script"]).read_text(encoding="utf-8")
+        self.assertEqual(
+            [(pinned["model"], pinned["effort"])],
+            re.findall(r'model: "([^"]+)", effort: "([^"]+)"', script),
+        )
+        routes = sorted((self.root / "kit").rglob("*-route.json"))
+        self.assertEqual(
+            ["drafter-route.json", "signer-route.json"], [path.name for path in routes]
+        )
+        written = json.loads(routes[1].read_text(encoding="utf-8"))
+        self.assertEqual(
+            (pinned, {"docs/impl-guides/fixture.md#IMPL-2": "implemented"}),
+            (written["route"]["resolved"], written["basis"]["outcomes"]),
+        )
+        self.assertEqual("collections", written["basis"]["source"])
+
+    def test_the_signer_route_reads_a_card_outcome_map(self) -> None:
+        cache = write_cache(self.root / "claude-catalogue.json")
+        floor = self.signer_route(cache)
+        single = self.signer_route(cache, outcomes={"g.md#IMPL-2": "implemented"})
+        self.assertNotEqual(floor, single)
+        self.assertEqual(
+            floor, self.signer_route(cache, outcomes={"g.md#IMPL-2": "failed"})
+        )
+        three, _ = self.claude_kit(("IMPL-1", "IMPL-2", "IMPL-3"), output="three")
+        failed, _ = self.claude_kit(
+            report=DRAFT.format(outcome="failed"), output="failed"
+        )
+        for kit in (three, failed):
+            signer = kit["roles"]["signer"]
+            self.assertEqual(
+                floor, {"model": signer["model"], "effort": signer["effort"]}
+            )
+        route = json.loads(Path(failed["roles"]["signer"]["route"]).read_text())
+        self.assertEqual(
+            ("report", "draft-report.md"),
+            (route["basis"]["source"], route["basis"]["report"]),
+        )
+        parsed = round_close._parser().parse_args(
+            ["report-kit", *self._arguments(), "--report", "draft-report.md"]
+        )
+        self.assertEqual(Path("draft-report.md"), parsed.report)
+
+    def test_a_kit_script_launched_after_its_evidence_expires_throws_before_agent(
+        self,
+    ) -> None:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("the Workflow script needs Node")
+        result, _ = self.claude_kit()
+        for role, paths in result["roles"].items():
+            route = json.loads(Path(paths["route"]).read_text(encoding="utf-8"))
+            expires = claude_models.expires_at(route["route"]["model_evidence"])
+            script = Path(paths["script"]).read_text(encoding="utf-8")
+            for at, expected in (
+                (expires - 1, {"model": paths["model"], "effort": paths["effort"]}),
+                (
+                    expires,
+                    "CLAUDE_MODEL_EVIDENCE_STALE: run report-kit again before launch",
+                ),
+            ):
+                program = (
+                    f"const args = {{launchedAt: {at}}}; const calls = []; "
+                    "const phase = () => {}; const agent = (prompt, options) => "
+                    "{ calls.push({model: options.model, effort: options.effort}); }; "
+                    "try { await (async () => {"
+                    + script.replace("export const meta", "const meta")
+                    + "})(); console.log(JSON.stringify(calls[0])); } catch (e) "
+                    "{ console.log(JSON.stringify(e.message)); if (calls.length) process.exit(2); }"
+                )
+                done = subprocess.run(
+                    [node, "--input-type=module"],
+                    input=program,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+                with self.subTest(role=role, at=at):
+                    self.assertEqual(expected, json.loads(done.stdout))
 
 
 if __name__ == "__main__":

@@ -448,7 +448,7 @@ Every shipped tool needs a step.
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
 | stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
-| terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py`; global-gate resumption `<resolved-toolkit>/tools/resource_resumption.py`, `<resolved-toolkit>/tools/readiness_resumption.py` |
+| terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py`; global-gate resumption `<resolved-toolkit>/tools/global_gate_resumption.py` |
 | bind four round behavioural judgments and comment decisions to reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit writer/integrator/final-wave verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
 | retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |

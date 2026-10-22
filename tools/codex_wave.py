@@ -254,14 +254,51 @@ def _validate_source(root: Path, base: str) -> None:
         raise CodexWaveError(f"CODEX_WAVE_BASE: expected {base}, HEAD is {head}")
     status = _git(root, "status", "--porcelain")
     if status:
-        from tools import inner_redispatch
+        raise CodexWaveError(
+            f"CODEX_WAVE_DIRTY: primary checkout is not clean: {status.splitlines()[0]}"
+        )
 
+
+def _require_reservation(
+    root: Path,
+    guide: Path,
+    wave: int,
+    agents: Sequence[WaveAgent],
+    base: str,
+    execution_budget: Mapping[str, Any] | None,
+) -> None:
+    """A budgeted wave launches only from its own committed reservation.
+
+    The reservation is a commit before the wave base (`inner_redispatch.py
+    --reserve`, or `wave_driver.py prepare`), and the briefs are rendered at it.
+    """
+    from tools import inner_redispatch
+
+    if execution_budget is not None or inner_redispatch.requires_budget(
+        inner_redispatch.read_guide_identity(guide)
+    ):
+        names = [agent.plan.name for agent in agents]
         try:
-            inner_redispatch.pending_records(root)
-        except inner_redispatch.InnerRedispatchError as error:
-            raise CodexWaveError(
-                f"CODEX_WAVE_DIRTY: primary checkout is not clean: {error}"
-            ) from error
+            inner_redispatch.reserved_at(
+                root,
+                base,
+                execution_budget,
+                guide=guide.relative_to(root).as_posix(),
+                wave=wave,
+                agents=names,
+            )
+        except inner_redispatch.InnerRedispatchError:
+            # A request the budget itself refuses is named by that refusal,
+            # never by the reservation it could not have made.
+            inner_redispatch.admit(
+                root=root,
+                guide=guide,
+                wave=wave,
+                agents=names,
+                request=execution_budget,
+                reserve=False,
+            )
+            raise
 
 
 def _agent_label(index: int) -> str:
@@ -429,16 +466,7 @@ def prepare_wave(
             call={"runtime": "codex", **executor_context},
         )
     decided = _read_decisions(decisions, guide_text, wave, cards)
-    from tools import inner_redispatch
-
-    inner_redispatch.admit(
-        root=root,
-        guide=guide,
-        wave=wave,
-        agents=[agent.plan.name for agent in wave_agents],
-        request=execution_budget,
-        reserve=False,
-    )
+    _require_reservation(root, guide, wave, wave_agents, base, execution_budget)
     prompts = _read_prompts(
         prompt_files,
         wave_agents,
@@ -862,16 +890,7 @@ def execute_wave(
         verification=root / verification if verification is not None else None,
         decisions=_read_decisions(decisions, guide_text, wave, cards),
     )
-    from tools import inner_redispatch
-
-    inner_redispatch.admit(
-        root=root,
-        guide=guide,
-        wave=wave,
-        agents=[agent.plan.name for agent in agents],
-        request=execution_budget,
-        reserve=False,
-    )
+    _require_reservation(root, guide, wave, agents, base, execution_budget)
     path = control_socket() if socket_path is None else socket_path
     catalogue = read_live_catalogue(path, min(timeout, 30))
     prepared = prepare_wave(
@@ -1267,8 +1286,6 @@ def close_wave(
                 changed_paths=tuple(sorted(entries)),
             )
         )
-    from tools import inner_redispatch
-
     pending = [
         writer.producing_commit for writer in writers if writer.producing_commit != base
     ]
@@ -1281,20 +1298,16 @@ def close_wave(
             raise CodexWaveError(
                 "CODEX_WAVE_CLOSE_BASE: applied cherry-picks are not the writer sequence in this invocation"
             )
-    try:
-        with inner_redispatch.suspend_pending_records(root, pending):
-            for producing_commit in pending[len(applied) :]:
-                _require_journal_prefix(root, base, journal)
-                _git(root, "cherry-pick", producing_commit)
-                journal["cherry_picks"].append(
-                    {
-                        "producing_commit": producing_commit,
-                        "resulting_commit": _git(root, "rev-parse", "HEAD"),
-                    }
-                )
-                _write_close_journal(journal_path, journal)
-    except inner_redispatch.InnerRedispatchError as error:
-        raise CodexWaveError(str(error)) from error
+    for producing_commit in pending[len(applied) :]:
+        _require_journal_prefix(root, base, journal)
+        _git(root, "cherry-pick", producing_commit)
+        journal["cherry_picks"].append(
+            {
+                "producing_commit": producing_commit,
+                "resulting_commit": _git(root, "rev-parse", "HEAD"),
+            }
+        )
+        _write_close_journal(journal_path, journal)
     return {
         "schema": "codex-wave-close-v1",
         "guide": str(guide),
@@ -1857,19 +1870,7 @@ def _close_final(
         )
     gate = _run_tool(
         "round_evidence.py",
-        (
-            "gate-run",
-            "--root",
-            str(clone),
-            "--gate",
-            "full regression",
-            "--python",
-            "python3",
-            "--log",
-            str(log),
-            "--",
-            *target_gate,
-        ),
+        tuple(wave_driver.target_gate_arguments(clone, log, target_gate)),
     )
     try:
         gate_record = json.loads(gate.stdout)
@@ -1891,62 +1892,13 @@ def _close_final(
         raise CodexWaveError(
             f"CODEX_WAVE_TARGET_GATE: exit {gate.returncode}; record={record_path}; log={log}"
         )
-    guide_path = guide.relative_to(root)
-    guide_text = (clone / guide_path).read_text(encoding="utf-8")
-    # A card subset names exactly the readings to run, as the Claude final close's
-    # selection does; without one, every wave through the closing wave is read.
-    if cards:
-        selected = {tier.normalise_card(card) for card in cards}
-    else:
-        guide_waves = {
-            agent.wave
-            for agent in tier.read_plan(wave_driver.plan_reading_text(guide_text))
-            if agent.wave <= wave
-        }
-        selected = {
-            card
-            for selected_wave in guide_waves
-            for agent in read_wave_agents(guide_text, selected_wave)
-            for card in agent.plan.cards
-        }
-    readings = wave_driver.guide_readings(guide_text)
-    present = {tier.normalise_card(card) for card, _command in readings}
-    missing = {tier.normalise_card(card) for card in selected} - present
-    if missing:
-        raise CodexWaveError(
-            f"CODEX_WAVE_READING: selected card {sorted(missing)[0]} has no command or manual reading"
+    # The Claude final close's one readings step: its card selection and rows.
+    try:
+        rows, _transcript = wave_driver.final_readings(
+            clone, guide.relative_to(root).as_posix(), cards or ()
         )
-    rows: list[dict[str, str]] = []
-    for card, command in readings:
-        if tier.normalise_card(card) not in {
-            tier.normalise_card(value) for value in selected
-        }:
-            continue
-        if command.startswith("manual — "):
-            rows.append(
-                {
-                    "card": f"{guide_path.as_posix()}#{card}",
-                    "command": command,
-                    "result": command.removeprefix("manual — ").strip(),
-                }
-            )
-            continue
-        done = wave_driver.run_guide_reading(command, cwd=clone)
-        if not done.stdout.strip():
-            raise CodexWaveError(
-                f"CODEX_WAVE_READING: {card} printed nothing (exit {done.returncode})"
-            )
-        rows.append(
-            {
-                "card": f"{guide_path.as_posix()}#{card}",
-                "command": command,
-                "result": done.stdout.strip(),
-            }
-        )
-    if not rows:
-        raise CodexWaveError(
-            f"CODEX_WAVE_READING: {guide_path} has no reading for the selected cards"
-        )
+    except wave_driver.WaveDriverError as error:
+        raise CodexWaveError(f"CODEX_WAVE_READING: {error}") from error
     readings_path = final_dir / "readings.json"
     readings_path.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     return {

@@ -37,12 +37,14 @@ carries (`package-intake.md`). With a real `Parent cycle` and no committed ledge
 launch writers by hand around the refusal. The live ledger stays the input the terminal owner
 reads; the terminal ledger it writes under `docs/impl-guides/` is a separate immutable output.
 The existing committed cycle ledger owns the visible `## Internal dispatch cost` table. `tools/inner_redispatch.py` locks that
-file, appends each reservation and stages only that record before launch; its event ID joins
-the existing receipt's `launch` events. Resume compares both HEAD and index, so a restored file
-cannot erase a reservation. Aborted reservations stay spent. Keep this section last (only the
+file, appends each reservation and commits only that record through `lifecycle_gate_dispatch.py
+--commit-index` before the wave base is read, so the base contains it; its event ID joins
+the existing receipt's `launch` events. Aborted reservations stay spent. A `prepare` refused after
+its reservation commit launched nothing: its retry, from that commit or the base it was made on,
+starts at the same commit without reserving again, while a run under the records root whose calls
+already carry the dispatch keeps a second `prepare` refused. Keep this section last (only the
 code-owned `## Observation metadata correction` and `## Planned dispatch abandonments` appendices
-may follow it) and commit it with the next existing execution checkpoint. Integration preserves
-only validated cost appends; other pending changes still refuse. Never create a second ledger or remove
+may follow it). Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
 
 #### Planned reservation relaunch
@@ -58,19 +60,21 @@ the `execution_budget` request:
 `abandons` has exactly `dispatch`, `run`, and `reason`: the earlier planned reservation, its absolute
 prepared run directory, and the reason for replacing it. The guard verifies that exactly one live
 planned reservation for the same writer batch is named and that its run has no launch evidence. It
-stages the replacement and one row in the `## Planned dispatch abandonments` table, which the first
+commits the replacement and one row in the `## Planned dispatch abandonments` table, which the first
 abandonment appends to the ledger: `Abandoned dispatch`, `Relaunch dispatch`, `Abandoned run`,
 `Reason`, `Abandonment event`. A started or aborted launch stays spent; its dispatch ID is never
 reused. The table is cost evidence, not a second ledger.
 
 Native shared writers use the generated `start-native` check instead of global cleanliness:
-validated cost appends and declared disjoint sibling writes are admissible, while their own
-pre-existing edits and foreign changes refuse. The launch declaration retains ledger-prefix
-digests to detect rollback through both index and working file. This read-only startup check
-neither reserves again nor changes HEAD; the existing ledger remains the only cost authority.
+declared disjoint sibling writes are admissible, while their own pre-existing edits and foreign
+changes refuse. The launch declaration names the reservation's event, re-read from the ledger
+committed at the base. This read-only startup check neither reserves again nor changes HEAD; the
+existing ledger remains the only cost authority.
 
-`round_evidence.py declare` reserves actual writer batches; the native and Codex wave preparers
-check before provisioning, and Codex checks before catalogue access. Every writer launch and
+`wave_driver.py prepare` reserves actual writer batches and `round_evidence.py declare` reads that
+reservation at the base; the native and Codex wave preparers check before provisioning, and Codex
+checks before catalogue access. A Codex wave launched by `codex_wave.py` starts at a reservation
+already committed (`tools/inner_redispatch.py --reserve`, below) with its briefs rendered there. Every writer launch and
 protected hunt bound to a real `Parent cycle` requires this request; omitting the plan limit
 still means 1. Absent parent or `none` / `none — standalone goal` means standalone execution,
 which retains its existing launch path without a mandatory budget record. A final immutable

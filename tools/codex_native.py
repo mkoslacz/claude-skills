@@ -172,7 +172,12 @@ def admit_workspace(
     starting_agent: str | None = None,
     cost_records: Mapping[str, Any] | None = None,
 ) -> tuple[str, ...]:
-    """Admit pending cost before dispatch, plus declared siblings at writer start."""
+    """Admit a clean shared checkout at its base, plus declared siblings at writer start.
+
+    The wave's cost reservation is a commit the base contains, never a pending
+    path: at writer start each declared *cost_records* entry (record → event) is
+    re-read from the record committed at *base*.
+    """
     from tools import inner_redispatch
     from tools.launch_preconditions import ownership_errors
     from tools.round_evidence import outside_ownership
@@ -197,6 +202,7 @@ def admit_workspace(
                 errors.append(f"overlapping ownership: {owner} and {other}")
     if errors:
         raise ValueError("CODEX_NATIVE_OWNERSHIP: " + "; ".join(errors))
+    dirty = git_changed_paths(root, base)
     allowed: set[str] = set()
     if starting_agent is not None:
         if starting_agent not in ownership or cost_records is None:
@@ -204,19 +210,19 @@ def admit_workspace(
         siblings = [
             p for owner, paths in scopes if owner != starting_agent for p in paths
         ]
-        dirty = git_changed_paths(root, base)
         allowed = dirty - set(outside_ownership(siblings, sorted(dirty)))
-    pending = inner_redispatch.pending_records(root, writer_paths=sorted(allowed))
-    for path, expected in (cost_records or {}).items():
-        if path not in pending:
-            raise refuse("declared cost reservation is no longer pending")
-        current = (root / path).read_bytes()
-        if (
-            hashlib.sha256(current[: expected["bytes"]]).hexdigest()
-            != expected["sha256"]
-        ):
-            raise refuse("declared cost history was removed or changed")
-    return pending
+    if not dirty <= allowed:
+        raise refuse(
+            "the shared checkout carries unrelated or altered paths: "
+            + ", ".join(sorted(dirty - allowed))
+        )
+    for record, event in (cost_records or {}).items():
+        committed = inner_redispatch._git(
+            root, "show", f"{base}:{record}", optional=True
+        )
+        if event not in {row[8] for row in inner_redispatch._rows(committed)}:
+            raise refuse("declared cost reservation is not committed at the base")
+    return tuple(sorted(cost_records or {}))
 
 
 def validate_call(call: Mapping[str, Any], root: Path | None = None) -> dict[str, Any]:
