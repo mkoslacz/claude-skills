@@ -174,7 +174,7 @@ source. Closing retains its common-head dispatch: only one clean common verifica
 conditionally dispatches one fresh outcome measurement per original report. Each closing session
 accounts for its root through fresh readings and permitted reused scoped achievements.
 An earlier scoped entry may measure the current verification
-report's explicitly verified subset beside repair; its ordinary EFF work remains queued, and it
+report's eligible subset beside repair; its ordinary EFF work remains queued, and it
 never removes an original root from the mandatory closing measurement. Only an `EFF-nn` emitted by one of those measurements may become
 that branch's next `work_source` and `effect_source`; it replaces only its own queued branch, and
 an achieved reading emits nothing. Use `references/prototype-delivery-phase-machine.md` for this

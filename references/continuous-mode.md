@@ -200,7 +200,7 @@ exactly the gap `R14/P4` closes for the one behaviour that matters most.
 guide still owes, and reporting completion while one is outstanding is illegal.** The order is
 fixed: implementation, then independent verification against a newer implementation report, then
 closing outcome review on the source and its closing report. After any verification, the scoped
-entry may measure its explicitly verified subset beside dirty-card repair; it does not discharge
+entry may measure its eligible subset beside dirty-card repair; it does not discharge
 the owed closing stage. Closing accounts for every root and reuses scoped achievements only under
 the existing declared-scope change rule. A guide with an implementation and no
 verification is not done; a floor met by verified findings whose expected effects were never

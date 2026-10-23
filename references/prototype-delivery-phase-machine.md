@@ -279,7 +279,7 @@ corrections retain their already-verified route. Neither route edits an immutabl
 Fold the verification chain in order. `not checked` is an abstention: it changes neither the latest
 measured outcome nor cumulative closure. `verified` remains cumulative closure even if a later report
 abstains. A later `partial`, `failed`, or `blocked` observation cannot erase that optimistic Markdown
-union; it must carry a target `IV-nn` naming the downgraded card, and that open IV blocks closing outcome. Scoped eligibility still requires every own card to be explicitly verified in the current report.
+union; it must carry a target `IV-nn` naming the downgraded card, and that open IV blocks closing outcome.
 
 After a dirty pass, select exactly:
 
@@ -407,9 +407,10 @@ queue: `DeliveryPhaseMachine` remains the only conditional dispatch model.
 
 After verification, `begin_scoped_outcome` binds one exact source, the current accepted verification
 report, the complete current guide card-source map, selected finding refs, a fresh outcome-report
-path and the measured commit. Every covering card must be explicitly `verified` in that report;
-the refusal names any blocking card and its recorded outcome. Historic closure or `not checked`
-is insufficient for this entry. No verification, an empty subset, a foreign ref, stale report,
+path and the measured commit. Every covering card must be `verified` in that report, or `not checked`
+there with `UnchangedScopeEvidence`: chain outcome `verified` and no declared scope file changed
+since it was measured `verified`. The refusal names any blocking card and its recorded outcome.
+No verification, an empty subset, a foreign ref, stale report,
 or missing covering card refuses before admission changes state.
 
 The returned admission supplies the exact `/outcome-review {source} {current verification}

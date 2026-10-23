@@ -122,8 +122,9 @@ The integration capture is taken after every orchestrator commit the delegation 
 For `--scoped`, the second input above is the current verification report, not a closing head.
 The additive scoped form is `/outcome-review {source report} {current verification report}
 --scoped {comma-separated exact finding refs}`. It always retains the verification report as its
-second argument. Admission requires every card covering every selected finding to be explicitly
-`verified` in that current report. Refuse the invocation if any selected finding is ineligible,
+second argument. Admission requires every card covering every selected finding to be `verified`
+in that current report, or `not checked` there while its chain outcome is `verified` and no file
+of its declared scope changed since the verification that measured it `verified`. Refuse the invocation if any selected finding is ineligible,
 naming each blocking card and its outcome; never silently shrink an explicitly requested subset.
 An absent verification report is refused before measurement. An empty automatic eligible set
 creates no invocation and therefore no synthetic EFF work.
@@ -159,9 +160,8 @@ finding. Measure every other finding fresh.
    report still listed there is **open** and out of scope. What remains is the closed set: the
    findings this skill measures.
 4. Read the verification report's card table and the guide it names. For scoped admission, select
-   only the exact requested findings whose every covering card that report explicitly marks
-   `verified`; `partial`, `failed`, `blocked`, or `not checked` refuses that selection with the card
-   outcome named. For closing admission, fold the exact verification chain: `not checked` abstains
+   only the exact requested findings `## Scoped admission` admits; any other refuses that selection
+   with the card outcome named. For closing admission, fold the exact verification chain: `not checked` abstains
    and preserves an earlier verified result, while a dirty card or unresolved downgrade IV remains
    forbidden. Repository-wide optimistic closure alone does not establish either admission.
 5. Apply closing scope reuse only at admission, under the phase reference: the fresh-reading set
@@ -437,8 +437,8 @@ like a measurement.
   closes work that was done and carries its own reading, so its `Read how` and `Value at decision`
   cells are re-read here exactly like an `## Expected effects` row. That consumer is what makes
   those cells structural rather than a claim nobody checks — the same job `Value at emission` does.
-- **A card the scoped verification marks `not checked`.** That report makes no new verified claim,
-  so scoped admission refuses it. At closing, abstention preserves an earlier verified result in the
+- **A card the scoped verification marks `not checked`** that `## Scoped admission` does not
+  admit. At closing, abstention preserves an earlier verified result in the
   exact cumulative chain; it does not by itself exclude that finding.
 - **A card marked `partial`, `failed`, or `blocked`.** The work is still open at the lifecycle level
   and already travels forward there.
@@ -475,7 +475,7 @@ prospective card plus the independent verification ref required by the shared li
 - **Closing report:** {exact closing report path | none — scoped}
 - **Guide:** {exact path, read from the verification report's Handoff}
 - **Scoped findings:** {every exact measured finding ref | none — closing}
-- **Scoped card evidence:** {each finding's covering card refs, explicit verified rows and declared Files/New files scopes | none — closing}
+- **Scoped card evidence:** {each finding's covering card refs, each one's `verified` row, or its `not checked` row and the report that last verified it, and declared Files/New files scopes | none — closing}
 - **Findings:** {M} in source — {N} freshly measured, {R} reused achieved, {K} excluded ({reason: count, ...})
 - **Reviewer:** Claude (outcome-review skill)
 - **Toolkit version:** {version from version.txt}
