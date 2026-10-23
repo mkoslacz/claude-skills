@@ -1552,6 +1552,38 @@ class RoundCloseReportTests(unittest.TestCase):
         self.assertIn("| `docs/impl-guides/guide.md#IMPL-1` | implemented |", rendered)
         self.assertTrue(self.labels and self.sections, "the template must publish both")
 
+    def test_report_author_unwraps_report_kit_route_resolution(self) -> None:
+        resolution = self.directory / "resolution.json"
+        route = {"runtime": "codex", "model": "gpt-6-luna", "effort": "max"}
+        resolution.write_text(
+            json.dumps(
+                {
+                    "schema": "report-kit-route-v1",
+                    "role": "drafter",
+                    "route": route,
+                }
+            ),
+            encoding="utf-8",
+        )
+        native = self.directory / "native.jsonl"
+        author = {"role": "drafter"}
+        with patch.object(
+            subject.implementation_authorship,
+            "record_author",
+            return_value=author,
+        ) as record_author:
+            result = subject.report_author(
+                role="drafter",
+                resolution=resolution,
+                native=native,
+                root=self.directory,
+            )
+        record_author.assert_called_once_with("drafter", route, native, report=None)
+        self.assertEqual(
+            {"schema": subject.implementation_authorship.SCHEMA, "drafter": author},
+            result,
+        )
+
     def test_render_report_supplies_the_template_card_walk_table(self) -> None:
         from tests.test_report_content_contract_2 import (
             PRODUCED_SECTION_CONTRACTS,

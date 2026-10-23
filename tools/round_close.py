@@ -1013,8 +1013,14 @@ def report_author(
             implementation_authorship.card_outcomes(floor_report)
         except implementation_authorship.AuthorshipError:
             floor_report = None
+    resolution_data = json.loads(resolution.read_text())
+    if (
+        isinstance(resolution_data, Mapping)
+        and resolution_data.get("schema") == "report-kit-route-v1"
+    ):
+        resolution_data = resolution_data["route"]
     author = implementation_authorship.record_author(
-        role, json.loads(resolution.read_text()), native, report=floor_report
+        role, resolution_data, native, report=floor_report
     )
     if role == "drafter":
         if any(
