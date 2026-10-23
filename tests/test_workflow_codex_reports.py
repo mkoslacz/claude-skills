@@ -586,6 +586,67 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             ],
         )
 
+    def test_lightweight_corpus_row_is_required_for_test_path_delivery(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nTerminal state: complete",
+                cards=("IMPL-8",),
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
+            test_module.parent.mkdir()
+            test_module.write_text("class Fixture: pass\n", encoding="utf-8")
+            original_rows = workflow_codex._table_rows(original_table)
+            row = original_rows[0]
+            original_collect = workflow_codex.collect
+
+            def collect_test_delivery(spec_path):
+                receipt = original_collect(spec_path)
+                receipt["delivery_paths"] = ["tests/changed.py"]
+                receipt["no_delivery"] = False
+                return receipt
+
+            def write_rows(extra_rows):
+                _write_table(
+                    spec["prefix"],
+                    [
+                        *extra_rows,
+                        *("| " + " | ".join(item) + " |" for item in original_rows),
+                    ],
+                )
+
+            successful_row = (
+                f"| IMPL-8 | test | {workflow_codex.CORPUS_CHECK} | 0 | PASS | "
+                f"{row[5]} | {row[6]} |"
+            )
+            failed_row = (
+                f"| IMPL-8 | test | {workflow_codex.CORPUS_CHECK} | 1 | FAIL | "
+                f"{row[5]} | {row[6]} |"
+            )
+            with patch.object(
+                workflow_codex, "collect", side_effect=collect_test_delivery
+            ):
+                write_rows([successful_row])
+                passed = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual((len(passed), passed.refusals), (1, []))
+
+                write_rows([failed_row])
+                failed = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(len(failed), 0)
+                self.assertEqual(
+                    failed.refusals[0]["reason"],
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
+                )
+
+                write_rows([])
+                missing = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(len(missing), 0)
+                self.assertEqual(
+                    missing.refusals[0]["reason"],
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
+                )
+
     def test_close_receipts_admits_ok_card_and_refuses_only_failed_card(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(

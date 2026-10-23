@@ -44,6 +44,7 @@ STAGE_ROLES = ("launcher", "integrator", "fix")
 #: The line an integrator ends its return with when a re-run misses its card's
 #: expectation. Executor-declared failures and blocked states also start `fix`.
 REMEASUREMENT_FAILED = "REMEASUREMENT=FAIL"
+CORPUS_CHECK = "python3 -m unittest tests.test_lightweight_contract"
 _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 # A card status may follow the card with a colon, an em or en dash, or a spaced
 # hyphen: the 16.3.0 extended wave's executor wrote `IMPL-1 \u2014 OK. Root cause/fix: \u2026`.
@@ -888,6 +889,14 @@ def stages(
                     "or missed its card's expectation, else `REMEASUREMENT=PASS`; an executor-declared `FAILED` card or `blocked` state also starts a fix stage. "
                     "Return the card commits, table path and unresolved claims.\n"
                 )
+                if (
+                    Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
+                ).is_file() and any(
+                    str(file).startswith("tests/")
+                    for file in getattr(agent, "files", ())
+                ):
+                    last_card = (spec.get("cards") or agent.plan.cards)[-1]
+                    text += f"If your delivery changes a path under `tests/`, add one `test` row on the last card `{last_card}` for `{CORPUS_CHECK}` at that card's commit; close refuses the card if the row is absent or its exit is non-zero.\n"
             else:
                 text += (
                     "You run when the executor declared a `FAILED` card or `blocked` state, or the integrator's re-measurement failed. Make at most one fix pass over the failing "
@@ -1242,6 +1251,11 @@ def _close_agent(
         cards.append(normalised)
     measure_only_cards: set[str] = set()
     card_errors: dict[str, str] = {}
+    corpus_sweep_required = (
+        bool(cards)
+        and (Path(spec["worktree"]) / "tests/test_lightweight_contract.py").is_file()
+        and any(path.startswith("tests/") for path in receipt["delivery_paths"])
+    )
     for card in cards:
         own = [
             row
@@ -1252,10 +1266,30 @@ def _close_agent(
             kinds = {row[1] for row in own}
             test_rows = [row for row in own if row[1] == "test"]
             no_test_owed_rows = [row for row in own if row[1] == "no-test-owed"]
+            if corpus_sweep_required and card == cards[-1]:
+                sweep_rows = [row for row in test_rows if row[2] == CORPUS_CHECK]
+                if len(sweep_rows) != 1 or sweep_rows[0][3] != "0":
+                    raise ValueError(
+                        f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks a successful test row for {CORPUS_CHECK}"
+                    )
             if (
                 not (test_rows or no_test_owed_rows)
                 or "reading" not in kinds
-                or (no_test_owed_rows and (len(no_test_owed_rows) != 1 or test_rows))
+                or (
+                    no_test_owed_rows
+                    and (
+                        len(no_test_owed_rows) != 1
+                        or (
+                            test_rows
+                            and not (
+                                corpus_sweep_required
+                                and card == cards[-1]
+                                and len(test_rows) == 1
+                                and test_rows[0][2] == CORPUS_CHECK
+                            )
+                        )
+                    )
+                )
                 or any(not all(row) for row in own)
             ):
                 raise ValueError(
@@ -1342,6 +1376,30 @@ def _close_agent(
         if len(named_cards) > 1:
             record["cards"] = named_cards
         commit_records.append(record)
+    if corpus_sweep_required:
+        last_card = cards[-1]
+        sweep_rows = [
+            row
+            for row in rows
+            if len(row) == 7
+            and _normalise_card_cell(row[0]) == last_card
+            and row[1] == "test"
+            and row[2] == CORPUS_CHECK
+        ]
+        if len(sweep_rows) == 1 and not any(
+            record["commit"] == sweep_rows[0][6]
+            and last_card
+            in (
+                record.get("cards")
+                if isinstance(record.get("cards"), list)
+                else [record.get("card")]
+            )
+            for record in commit_records
+        ):
+            card_errors.setdefault(
+                last_card,
+                f"DELEGATED_REMEASUREMENT_REQUIRED: {last_card} {CORPUS_CHECK} row was not measured at that card's commit",
+            )
     fixed = fixed_by_cards(commit_records, receipt["failed_cards"])
     for card in receipt["failed_cards"]:
         if card not in fixed:
