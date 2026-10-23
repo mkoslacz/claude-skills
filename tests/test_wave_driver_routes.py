@@ -572,9 +572,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             wave=2,
             admitted_head=writer_head,
             output=fixture.directory / "between-collections",
-            toolkit=Path(
-                "/Users/botmateusz/workspaces/claude/claude-skills-overhead-cuts"
-            ),
+            toolkit=subject.TOOLKIT_ROOT,
         )
         self.assertEqual(3, len(collected))
         middle = json.loads(collected[1].read_text(encoding="utf-8"))
