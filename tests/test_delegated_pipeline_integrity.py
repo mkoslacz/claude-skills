@@ -620,7 +620,12 @@ def _close_fixture(
         delivery_paths.append("delivered.txt")
         (worktree / "delivered.txt").write_text("delivered\n")
         _git(worktree, "add", "delivered.txt")
-        _git(worktree, "commit", "-qm", f"deliver cards\n\n{EXECUTED_BY}")
+        _git(
+            worktree,
+            "commit",
+            "-qm",
+            f"deliver cards [{', '.join(cards)}]\n\n{EXECUTED_BY}",
+        )
         commit = _git(worktree, "rev-parse", "HEAD")
         delivery_commits.update(dict.fromkeys(cards, commit))
     else:
@@ -629,7 +634,7 @@ def _close_fixture(
             delivery_paths.append(path)
             (worktree / path).write_text("delivered\n")
             _git(worktree, "add", path)
-            _git(worktree, "commit", "-qm", f"deliver {card}\n\n{EXECUTED_BY}")
+            _git(worktree, "commit", "-qm", f"deliver {card} [{card}]\n\n{EXECUTED_BY}")
             delivery_commits[card] = _git(worktree, "rev-parse", "HEAD")
     fixed_commit = None
     if shared_fix_commit:
@@ -639,7 +644,7 @@ def _close_fixture(
             "commit",
             "--allow-empty",
             "-qm",
-            f"fix shared cards\n\n{trailer}",
+            f"fix shared cards [{', '.join(cards)}]\n\n{trailer}",
         )
         fixed_commit = _git(worktree, "rev-parse", "HEAD")
 

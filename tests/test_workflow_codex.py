@@ -983,7 +983,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             "commit",
             "--amend",
             "-qm",
-            "integrate IMPL-1\n\nExecuted-by: codex gpt-6-luna max (delegated)",
+            "integrate IMPL-1 [IMPL-1]\n\nExecuted-by: codex gpt-6-luna max (delegated)",
         )
         commit = fixtures.git(worktree, "rev-parse", "HEAD")
         table_path.write_text(table(commit))
@@ -998,9 +998,26 @@ class WorkflowCodexTests(DelegatedRunFixture):
             ("claude-haiku-5-5", "gpt-6-luna", "max", 0),
         )
         self.assertEqual(receipt["remeasurement_table"], table(commit))
+        # The Commit cell is display only (v6 CR-02): naming base there changes
+        # nothing, because attribution is read from the commit's own subject.
         table_path.write_text(table(self.base, commit))
+        self.assertEqual(subject.close_receipts(launch).refusals, [])
+        # A card whose executor commit's subject names no card has no card commit.
+        fixtures.git(
+            worktree,
+            "commit",
+            "--amend",
+            "-qm",
+            "integrate IMPL-1\n\nExecuted-by: codex gpt-6-luna max (delegated)",
+        )
+        commit = fixtures.git(worktree, "rev-parse", "HEAD")
+        table_path.write_text(table(commit))
         refused = subject.close_receipts(launch)
-        self.assertIn("DELEGATED_CARD_COMMIT", refused.refusals[0]["reason"])
+        self.assertEqual(
+            refused.refusals[0]["reason"],
+            "DELEGATED_CARD_COMMIT: IMPL-1 has no executor-attributed card commit; "
+            "declare measure-only explicitly",
+        )
 
     def test_a_fix_stage_commit_is_attributed_to_its_claude_stage_not_the_executor(
         self,
@@ -1012,7 +1029,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         fix = next(stage for stage in agent["stages"] if stage["role"] == "fix")
         trailer = f"Fixed-by: {fix['model']} {fix['effort']} (delegated fix stage)"
         delivered = self.card_commit(spec, "IMPL-1", EXECUTED_BY)
-        repaired = self.card_commit(spec, "IMPL-1-repair", trailer)
+        repaired = self.card_commit(spec, "IMPL-1-repair", trailer, cards=("IMPL-1",))
         table_path = Path(spec["prefix"] + ".integration.md")
 
         def table(repair):
@@ -1040,7 +1057,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
             "commit",
             "--amend",
             "-qm",
-            f"repair IMPL-1\n\n{trailer}\n{EXECUTED_BY}",
+            f"repair IMPL-1 [IMPL-1]\n\n{trailer}\n{EXECUTED_BY}",
         )
         amended = fixtures.git(Path(spec["worktree"]), "rev-parse", "HEAD")
         table_path.write_text(table(amended))
@@ -1218,7 +1235,10 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.declare_cards(spec_path, spec, ["IMPL-1", "IMPL-2"])
         commit = self.card_commit(
-            spec, "IMPL-1", "Executed-by: codex gpt-6-luna max (delegated)"
+            spec,
+            "IMPL-1",
+            "Executed-by: codex gpt-6-luna max (delegated)",
+            cards=("IMPL-1", "IMPL-2"),
         )
         rows = [
             f"| {card} | test | test | 0 | PASS | {commit} | {commit} |"
@@ -1790,12 +1810,18 @@ class WorkflowCodexTests(DelegatedRunFixture):
             subject._published(spec["prefix"])
         )
 
-    def card_commit(self, spec, card, trailer=None):
+    def card_commit(self, spec, card, trailer=None, *, cards=None):
+        """Commit *card*'s bytes; the subject ends with its card list, as close reads it.
+
+        *cards* defaults to *card* itself when that is a card id, else to no list.
+        """
         worktree = Path(spec["worktree"])
         path = f"card-{card.lower()}.txt"
         (worktree / path).write_text(f"{card} delivery\n")
         fixtures.git(worktree, "add", path)
-        message = f"integrate {card}"
+        if cards is None:
+            cards = (card,) if re.fullmatch(r"IMPL-\d+", card) else ()
+        message = f"integrate {card}" + (f" [{', '.join(cards)}]" if cards else "")
         if trailer:
             message += f"\n\n{trailer}"
         fixtures.git(worktree, "commit", "-qm", message)
