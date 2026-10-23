@@ -9765,7 +9765,7 @@ def deviation_plan_literals(text: str) -> list[str]:
     literals: list[str] = []
     body = " ".join(_visible_section_lines(text, DEVIATIONS_HEADING))
     for sentence in SENTENCE_BOUNDARY.split(body):
-        if not PLAN_ATTRIBUTION.search(sentence):
+        if not PLAN_ATTRIBUTION.search(re.sub(r"`[^`]*`", "", sentence)):
             continue
         for match in QUOTED_PATH.finditer(sentence):
             if match.group("path") not in literals:
@@ -10140,6 +10140,22 @@ class DeviationGuideClaimTests(unittest.TestCase):
                 )
             ),
             [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_code_span_words_do_not_establish_plan_attribution(self) -> None:
+        path_only = (
+            "## Deviations from plan\n\n"
+            "1. This report supersedes `reports/a-impl-guide-20261022-0956.md` "
+            "with no product change.\n"
+        )
+        prose = (
+            "## Deviations from plan\n\n"
+            "1. The guide named `docs/cycle-state/evidence/round-13/` for the record.\n"
+        )
+        self.assertEqual(
+            ([], ["docs/cycle-state/evidence/round-13/"]),
+            (deviation_plan_literals(path_only), deviation_plan_literals(prose)),
         )
 
 
