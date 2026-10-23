@@ -230,7 +230,9 @@ def _already_applied(root: Path, writer: str, head: str) -> bool:
 
     lines = [
         line
-        for line in git(root, "integrate/applied", "cherry", head, writer).splitlines()
+        for line in git(
+            root, "integrate/applied", "cherry", head, writer, f"{writer}^"
+        ).splitlines()
         if line.strip()
     ]
     return all(

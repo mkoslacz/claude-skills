@@ -5283,7 +5283,7 @@ def close_round(
                     wave=wave,
                     inputs=replace(
                         inputs,
-                        writers=(*inputs.writers, *heads),
+                        writers=(*heads, *inputs.writers),
                         captures=(*inputs.captures, *captures),
                         skip_declarations=close_skips,
                     ),
@@ -5498,7 +5498,15 @@ def close_round(
                 if kind == "capture":
                     captures.append(artifact)
                     if payload.get("committed"):
-                        heads.append(str(payload["observed_head"]))
+                        heads.extend(
+                            _git(
+                                root,
+                                "rev-list",
+                                "--reverse",
+                                f"{base}..{payload['observed_head']}",
+                            ).split()
+                            or [str(payload["observed_head"])]
+                        )
                 log.keep(
                     StepResult(
                         name,
@@ -5540,7 +5548,15 @@ def close_round(
                     return
                 captures.append(artifact)
                 if payload.get("committed"):
-                    heads.append(str(payload["observed_head"]))
+                    heads.extend(
+                        _git(
+                            root,
+                            "rev-list",
+                            "--reverse",
+                            f"{base}..{payload['observed_head']}",
+                        ).split()
+                        or [str(payload["observed_head"])]
+                    )
                 elif paths:
                     log.reject(
                         step,

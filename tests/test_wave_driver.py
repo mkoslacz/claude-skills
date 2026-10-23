@@ -10706,6 +10706,81 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
 
 
+class NativeWriterWithoutCommitTests(StubToolkitFixture):
+    """v9 CR-01: a native writer that committed nothing still declares its head.
+
+    Its `base..head` stack is empty, and a wave of measure-only native writers
+    would otherwise hand `close` no writer to integrate.
+    """
+
+    def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        guide = self.root / GUIDE_PATH
+        guide.write_text(
+            guide.read_text(encoding="utf-8")
+            .replace("- Files: `src/a.py`", "- Files: none")
+            .replace("- Files: `src/b.py`", "- Files: none"),
+            encoding="utf-8",
+        )
+        git(self.root, "commit", "--quiet", "--all", "--message", "measure-only")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        return super().prepare(*args, **kwargs)
+
+    def test_a_reclaimed_writer_without_a_commit_declares_its_head(self) -> None:
+        run_dir = self.records_root / "run-1"
+        launch_path = run_dir / "launch-input.json"
+        launch = json.loads(launch_path.read_text(encoding="utf-8"))
+        agent = next(row for row in launch["agents"] if row["name"] == "Agent 1")
+        launch["agents"] = [agent]
+        launch["cards"] = ["IMPL-1"]
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        Path(launch["calls"]).write_text(
+            json.dumps([row for row in calls if row["agent"] == "Agent 1"]),
+            encoding="utf-8",
+        )
+        launch_path.write_text(json.dumps(launch, indent=2) + "\n", encoding="utf-8")
+        git(self.root, "worktree", "remove", str(agent["worktree"]))
+        (run_dir / "close-round").mkdir(exist_ok=True)
+        (run_dir / "close-round" / "capture-agent-1.json").write_text(
+            json.dumps(
+                {
+                    "agent": "Agent 1",
+                    "expected_base": self.base,
+                    "observed_head": self.base,
+                    "committed": True,
+                    "produced_entries": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with patch.object(
+            subject,
+            "run_integration_lane",
+            return_value=(subject.StepResult("integration-lane", "ok", 0), "", ""),
+        ):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(
+                    skip_declarations=("retain=fixture has no Workflow",),
+                ),
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual(
+            [self.base], round_close._parser().parse_args(integrate).writers
+        )
+
+
 class VerifyInventoryInstructionRoutingTests(GitFixture):
     """The verify inventory keeps its instruction through the real hunt reader."""
 
