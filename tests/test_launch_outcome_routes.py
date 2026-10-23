@@ -172,7 +172,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         reservation_one = fixture.root / "docs/cycle-state/round-one.md"
         reservation_one.parent.mkdir(parents=True, exist_ok=True)
         reservation_one.write_text("# first reservation\n", encoding="utf-8")
-        git(fixture.root, "add", "--", "docs/cycle-state/round-one.md")
+        git(fixture.root, "add", "--", str(reservation_one.relative_to(fixture.root)))
         git(
             fixture.root,
             "commit",
@@ -186,7 +186,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         capture_c, writer_c = writer_capture("Agent 3", 3, first_close_head, "src/c.py")
         reservation_two = fixture.root / "docs/cycle-state/round-two.md"
         reservation_two.write_text("# second reservation\n", encoding="utf-8")
-        git(fixture.root, "add", "--", "docs/cycle-state/round-two.md")
+        git(fixture.root, "add", "--", str(reservation_two.relative_to(fixture.root)))
         git(
             fixture.root,
             "commit",

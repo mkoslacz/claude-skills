@@ -2124,7 +2124,7 @@ class RoundEvidenceTests(unittest.TestCase):
 
         agent_b = Path(self.directory.name) / "codex-agent-b"
         self.git("worktree", "add", "--detach", str(agent_b), reservation_head)
-        (agent_b / "src").mkdir()
+        (agent_b / "src").mkdir(exist_ok=True)
         (agent_b / "src/b.py").write_text("agent B\n", encoding="utf-8")
         evidence.git(agent_b, "add", "--", "src/b.py")
         evidence.git(agent_b, "commit", "-qm", "Codex writer B")
