@@ -3387,7 +3387,24 @@ def close(
             "--admitted-head",
             integration_head or "",
         ]
-        for capture in (*inputs.captures, integration_capture):
+        writer_captures = list(inputs.captures)
+        if inputs.cards:
+            selected_agents = {
+                agent.plan.name for agent in read_wave_agents(guide_text, wave, cards)
+            }
+            writer_captures = []
+            for capture in inputs.captures:
+                try:
+                    snapshot = json.loads(capture.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    writer_captures.append(capture)
+                    continue
+                if (
+                    isinstance(snapshot, Mapping)
+                    and snapshot.get("agent") in selected_agents
+                ):
+                    writer_captures.append(capture)
+        for capture in (*writer_captures, integration_capture):
             arguments.extend(("--capture", str(capture)))
         arguments.extend(
             collect_flags(

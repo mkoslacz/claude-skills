@@ -4256,6 +4256,58 @@ class CloseRunsTheOrderedStepsTests(StubToolkitFixture):
         ):
             self.assertIn(value, collect[collect.index(flag) + 1 :])
 
+    def test_a_close_filters_writer_captures_to_the_selected_card_subset(self) -> None:
+        (self.directory / "capture.json").write_text(
+            json.dumps({"agent": "Agent 1"}), encoding="utf-8"
+        )
+        selected = self.directory / "agent-2-capture.json"
+        selected.write_text(
+            json.dumps(
+                {
+                    "agent": "Agent 2",
+                    "produced_entries": {"src/b.py": "100644 blob " + "a" * 40},
+                }
+            ),
+            encoding="utf-8",
+        )
+        unreadable = self.directory / "unreadable-capture.json"
+        worktree = self.records_root / "run-1" / "worktrees" / "B"
+        (worktree / "src/b.py").write_text("selected writer\n", encoding="utf-8")
+        git(worktree, "add", "--", "src/b.py")
+        git(worktree, "commit", "--quiet", "--message", "selected writer")
+        writer = git(worktree, "rev-parse", "HEAD")
+
+        _, result = self.close(
+            "--cards",
+            "IMPL-2",
+            "--writer",
+            writer,
+            "--capture",
+            str(selected),
+            "--capture",
+            str(unreadable),
+        )
+
+        self.assertEqual("ok", result["status"], result)
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        )
+        captures = [
+            value
+            for flag, value in zip(collect, collect[1:], strict=False)
+            if flag == "--capture"
+        ]
+        self.assertEqual(
+            [
+                str(selected),
+                str(unreadable),
+                str(self.records_root / "run-1" / "capture-integration.json"),
+            ],
+            captures,
+        )
+
     def test_a_repair_wave_close_collects_the_subset_its_prepare_declared(self) -> None:
         launch_input = self.records_root / "run-1" / "launch-input.json"
         self.assertEqual(["IMPL-1"], json.loads(launch_input.read_text())["cards"])
