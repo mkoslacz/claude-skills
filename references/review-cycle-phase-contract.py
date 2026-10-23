@@ -1282,6 +1282,71 @@ def _normalise_target_iv_decision_closures(
 
 
 @dataclass(frozen=True)
+class DischargedCardClosure:
+    """One target card whose every Source a committed `discharged` row closed on it.
+
+    The caller derives it from committed Markdown: rows the canonical finding
+    reader admits, each naming this card as the sole planning card, in decision
+    reports that already held their committed bytes at ``observation_commit``,
+    the commit that first wrote the observation whose O(n) omits every closed
+    finding. The card leaves the dirty set and the clean-phase test; it keeps its
+    recorded outcome, so it is never verified, and no round is refunded.
+    """
+
+    card: str
+    discharges: tuple[tuple[str, str], ...]
+    observation_commit: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.card, prefix="IMPL-")
+        if (
+            type(self.discharges) is not tuple
+            or not self.discharges
+            or any(type(row) is not tuple or len(row) != 2 for row in self.discharges)
+        ):
+            raise EvidenceViolation(
+                "a discharged-card closure pairs each closed Source with its decision report"
+            )
+        for finding, report in self.discharges:
+            _exact_ref(finding)
+            _exact_markdown_path(report, kind="decision report")
+            if _canonical_artifact_ref(finding) != finding or not report.startswith(
+                "docs/audits/"
+            ):
+                raise EvidenceViolation(
+                    "a discharged-card closure names canonical findings and canonical "
+                    "docs/audits/ decision reports"
+                )
+        if len({finding for finding, _ in self.discharges}) != len(self.discharges):
+            raise EvidenceViolation("a discharged-card closure names each Source once")
+        object.__setattr__(self, "discharges", tuple(sorted(self.discharges)))
+        if (
+            type(self.observation_commit) is not str
+            or GIT_COMMIT_HEX.fullmatch(self.observation_commit) is None
+        ):
+            raise EvidenceViolation(
+                "discharged-card closure observation commit must be one full lowercase commit SHA"
+            )
+
+
+def _normalise_discharged_card_closures(
+    rows: tuple[DischargedCardClosure, ...], *, boundary: str
+) -> tuple[DischargedCardClosure, ...]:
+    """Rebuild exact discharged-card closures before they leave the dirty set."""
+
+    if type(rows) is not tuple or any(
+        type(row) is not DischargedCardClosure for row in rows
+    ):
+        raise EvidenceViolation(
+            f"{boundary} must be a tuple of exact DischargedCardClosure rows"
+        )
+    normalised = tuple(replace(row) for row in rows)
+    if len({row.card for row in normalised}) != len(normalised):
+        raise EvidenceViolation(f"{boundary} closes one card at most once")
+    return normalised
+
+
+@dataclass(frozen=True)
 class FreshCRSeverity:
     """One exact fresh-CR row and its normalised source severity."""
 
@@ -3399,8 +3464,64 @@ def select_repair_cards(
 
 
 @dataclass(frozen=True)
+class UnchangedScopeEvidence:
+    """A `not checked` card the chain holds verified over an unchanged declared scope.
+
+    The caller derives it from Git, which this oracle never reads: no file the
+    card's `- Files:` or `- New files:` entries name changed between
+    ``verified_commit``, the commit read by ``verified_report`` (the verification
+    that last measured the card `verified`), and ``measured_commit``, the commit
+    read by ``verification_report``, the current report that abstained on it.
+    """
+
+    card: str
+    verification_report: str
+    measured_commit: str
+    verified_report: str
+    verified_commit: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.card, prefix="IMPL-")
+        for report in (self.verification_report, self.verified_report):
+            _exact_markdown_path(
+                report, kind="unchanged-scope verification", marker="-verify-report-"
+            )
+        if self.verified_report == self.verification_report:
+            raise EvidenceViolation(
+                "unchanged-scope evidence needs an earlier verified measurement"
+            )
+        if any(
+            type(commit) is not str or GIT_COMMIT_HEX.fullmatch(commit) is None
+            for commit in (self.measured_commit, self.verified_commit)
+        ):
+            raise EvidenceViolation(
+                "unchanged-scope evidence requires two exact Git commits"
+            )
+
+
+def _normalise_unchanged_scope(
+    rows: tuple[UnchangedScopeEvidence, ...], *, boundary: str
+) -> tuple[UnchangedScopeEvidence, ...]:
+    if type(rows) is not tuple or any(
+        type(row) is not UnchangedScopeEvidence for row in rows
+    ):
+        raise EvidenceViolation(
+            f"{boundary} must be a tuple of exact UnchangedScopeEvidence rows"
+        )
+    normalised = tuple(sorted((replace(row) for row in rows), key=lambda row: row.card))
+    if len({row.card for row in normalised}) != len(normalised):
+        raise EvidenceViolation(f"{boundary} names each card once")
+    return normalised
+
+
+@dataclass(frozen=True)
 class ScopedOutcomeAdmission:
-    """Frozen Markdown rows for one measurement, independent of the repair cursor."""
+    """Frozen Markdown rows for one measurement, independent of the repair cursor.
+
+    A mapped card the current report marks `not checked` is admitted only where
+    ``unchanged_scope`` names it for that report; every other outcome but
+    `verified` blocks the finding.
+    """
 
     source_report: str
     verification_report: str
@@ -3409,6 +3530,7 @@ class ScopedOutcomeAdmission:
     finding_refs: frozenset[str]
     card_sources: tuple[tuple[str, frozenset[str]], ...]
     verification_rows: tuple[tuple[str, CardOutcome], ...]
+    unchanged_scope: tuple[UnchangedScopeEvidence, ...] = ()
 
     def __post_init__(self) -> None:
         for path in (self.source_report, self.outcome_report):
@@ -3457,14 +3579,31 @@ class ScopedOutcomeAdmission:
             raise EvidenceViolation("scoped mapping must cover every verification card")
         if not refs <= frozenset(ref for values in sources.values() for ref in values):
             raise ScopeViolation("scoped findings have no mapped cards")
+        unchanged = _normalise_unchanged_scope(
+            self.unchanged_scope, boundary="scoped unchanged-scope evidence"
+        )
+        if any(
+            row.verification_report != self.verification_report
+            or outcomes.get(row.card) is not CardOutcome.NOT_CHECKED
+            for row in unchanged
+        ):
+            raise EvidenceViolation(
+                "unchanged-scope evidence must name not checked cards of the scoped verification"
+            )
+        admitted = {row.card for row in unchanged}
         for card, values in sources.items():
-            if values & refs and outcomes[card] is not CardOutcome.VERIFIED:
+            if (
+                values & refs
+                and outcomes[card] is not CardOutcome.VERIFIED
+                and card not in admitted
+            ):
                 raise EvidenceViolation(
                     f"scoped finding blocked by {card}: {outcomes[card]}"
                 )
         object.__setattr__(self, "finding_refs", refs)
         object.__setattr__(self, "card_sources", tuple(sorted(sources.items())))
         object.__setattr__(self, "verification_rows", tuple(sorted(outcomes.items())))
+        object.__setattr__(self, "unchanged_scope", unchanged)
 
     @property
     def command(self) -> str:
@@ -4289,6 +4428,7 @@ class DeliveryPhaseMachine:
         # for this cycle: a carry row still naming one is history written before
         # the decision, never a reopening.
         self._decision_closures: dict[str, TargetIVDecisionClosure] = {}
+        self._card_closures: dict[str, DischargedCardClosure] = {}
         self._latest_implementation: ImplementationEvidence | None = None
         self._blocked_global_verification: VerificationEvidence | None = None
         self._global_gate_resumptions: dict[str, GlobalGateResumption] = {}
@@ -4301,6 +4441,7 @@ class DeliveryPhaseMachine:
         self._outcome_closing_head: str | None = None
         self._accepted_verification_report: str | None = None
         self._current_verification_rows: tuple[tuple[str, CardOutcome], ...] = ()
+        self._unchanged_scope: tuple[UnchangedScopeEvidence, ...] = ()
         self._scoped_admissions: dict[str, ScopedOutcomeAdmission] = {}
         self._scoped_results: dict[str, ScopedOutcomeEvidence] = {}
         self._not_read_recoveries: dict[str, NotReadRecoveryEvidence] = {}
@@ -5025,6 +5166,7 @@ class DeliveryPhaseMachine:
         self._outcome_closing_head = None
         self._accepted_verification_report = None
         self._current_verification_rows = ()
+        self._unchanged_scope = ()
         self._replace_pointers(
             work_source=work_source,
             effect_source=effect_source,
@@ -5055,15 +5197,25 @@ class DeliveryPhaseMachine:
                 "a decision closure must name a held target IV; not held: "
                 + ", ".join(sorted(not_held))
             )
-        role_paths = self._active_artifact_role_paths() | (
-            self._used_artifact_paths
-            - {row.decision_report for row in self._decision_closures.values()}
-        )
+        role_paths = self._decision_role_paths()
         if any(row.decision_report in role_paths for row in closures):
             raise EvidenceViolation(
                 "a decision report cannot also be a source, guide or delivery report"
             )
         return closed
+
+    def _decision_role_paths(self) -> frozenset[str]:
+        """Paths a decision report may not share: every role but another decision."""
+
+        decisions = {row.decision_report for row in self._decision_closures.values()}
+        decisions.update(
+            report
+            for row in self._card_closures.values()
+            for _, report in row.discharges
+        )
+        return frozenset(
+            self._active_artifact_role_paths() | (self._used_artifact_paths - decisions)
+        )
 
     def _record_decision_closures(
         self, closures: tuple[TargetIVDecisionClosure, ...]
@@ -5077,6 +5229,69 @@ class DeliveryPhaseMachine:
         for row in closures:
             self._decision_closures[row.ref] = row
             self._remember_report_path(row.decision_report)
+
+    def _check_card_closures(
+        self, closures: tuple[DischargedCardClosure, ...], open_set: frozenset[str]
+    ) -> None:
+        """Bind exact discharged-card closures to partial target cards and O(n)."""
+
+        outsiders = sorted(
+            row.card for row in closures if row.card not in self.target_cards
+        )
+        if outsiders:
+            raise EvidenceViolation(
+                "a discharged-card closure must name a target card; not target: "
+                + ", ".join(outsiders)
+            )
+        unsettled = sorted(
+            row.card
+            for row in closures
+            if row.card in self._card_closures
+            or self.cumulative_outcomes.get(row.card) is not CardOutcome.PARTIAL
+        )
+        if unsettled:
+            raise EvidenceViolation(
+                "a discharged-card closure closes a card recorded partial, once; got "
+                + ", ".join(unsettled)
+            )
+        findings = {finding for row in closures for finding, _ in row.discharges}
+        targets = {_canonical_artifact_ref(ref) for ref in self.target_findings}
+        if not findings <= targets:
+            raise EvidenceViolation(
+                "a discharged-card closure closes only target findings; got "
+                + ", ".join(sorted(findings - targets))
+            )
+        still_open = findings & {_canonical_artifact_ref(ref) for ref in open_set}
+        if still_open:
+            raise EvidenceViolation(
+                "a discharged-card closure applies only at the observation whose "
+                "O(n) omits every finding it closes; still open: "
+                + ", ".join(sorted(still_open))
+            )
+        role_paths = self._decision_role_paths()
+        if any(
+            report in role_paths for row in closures for _, report in row.discharges
+        ):
+            raise EvidenceViolation(
+                "a decision report cannot also be a source, guide or delivery report"
+            )
+
+    def _record_card_closures(
+        self, closures: tuple[DischargedCardClosure, ...]
+    ) -> None:
+        for row in closures:
+            self._card_closures[row.card] = row
+            for _, report in row.discharges:
+                self._remember_report_path(report)
+
+    def _cards_settled(self) -> bool:
+        """Every target card is verified or closed by a discharged-card closure."""
+
+        return all(
+            self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
+            or card in self._card_closures
+            for card in self.target_cards
+        )
 
     def _released_before(
         self,
@@ -5122,6 +5337,7 @@ class DeliveryPhaseMachine:
         recurrence_refs: frozenset[str] = frozenset(),
         decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
         outside_cycle_refs: frozenset[str] = frozenset(),
+        card_closures: tuple[DischargedCardClosure, ...] = (),
     ) -> BlockedHandover | None:
         """Record one global ledger observation and apply automatic terminators.
 
@@ -5142,6 +5358,11 @@ class DeliveryPhaseMachine:
         A ref of the cycle's target lineage, target subset, decision closures or
         any of its own sources, guides and reports can never be declared outside;
         every other entering ref keeps the exact accounting and the scope gate.
+
+        ``card_closures`` takes a partial target card out of the dirty set at the
+        first observation whose O(n) omits every Source a committed `discharged`
+        row closed on it, so a chain whose only unverified cards are closed this
+        way is clean. The card keeps its outcome and leaves every repair selection.
         """
 
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
@@ -5150,6 +5371,9 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "cannot record a ledger observation while an implementation attempt is pending"
             )
+        exact_card_closures = _normalise_discharged_card_closures(
+            card_closures, boundary="record_iteration card closures"
+        )
         exact_entering_ref_accounting = _normalise_entering_ref_accounting(
             entering_ref_accounting,
             boundary="record_iteration entering-ref accounting",
@@ -5224,8 +5448,12 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "recurrence refs must be entering refs in this iteration"
             )
+        self._check_card_closures(exact_card_closures, snapshot.open_set)
+        closed_cards = frozenset(self._card_closures) | {
+            row.card for row in exact_card_closures
+        }
         self._replace_pointers(
-            repair_cards=exact_repair_cards,
+            repair_cards=exact_repair_cards - closed_cards,
             target_open_refs=snapshot.target_subset,
             global_open_set=snapshot.open_set,
             global_left=snapshot.left,
@@ -5236,6 +5464,7 @@ class DeliveryPhaseMachine:
         )
         self._last_ledger_iteration = snapshot.iteration
         self._record_decision_closures(exact_decision_closures)
+        self._record_card_closures(exact_card_closures)
         # An observed historical adjudication IV is cycle target lineage from the
         # moment it is target-open, so a stop before its replan still hands it over.
         self._cycle_target_lineage = frozenset(
@@ -5252,10 +5481,7 @@ class DeliveryPhaseMachine:
             == self._accepted_verification_report
             and not self.open_target_ivs
             and not self._open_historical_ivs()
-            and all(
-                self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
-                for card in self.target_cards
-            )
+            and self._cards_settled()
         ):
             self.phase = Phase.VERIFY_CLEAN
         entered_legacy = snapshot.entered - snapshot.target_subset - exact_outside_refs
@@ -5350,6 +5576,7 @@ class DeliveryPhaseMachine:
                 changed_declared_scope=changed_declared_scope,
             )
             - parked
+            - frozenset(self._card_closures)
         )
 
     def finish_not_read_recovery(self, *, evidence: NotReadRecoveryEvidence) -> None:
@@ -5915,13 +6142,15 @@ class DeliveryPhaseMachine:
         Keyed on ``cumulative_outcomes`` rather than the latest measurement: the
         union is what decides whether a card is still open, and a card that was
         ever ``verified`` carries a later downgrade through its mandatory
-        ``IV-nn`` row instead of through this set.
+        ``IV-nn`` row instead of through this set. A card a discharged-card
+        closure closed is no longer open work either, whatever its outcome.
         """
 
         return frozenset(
             card
             for card in self.target_cards
             if self.cumulative_outcomes.get(card) in REPAIRABLE_OUTCOMES
+            and card not in self._card_closures
         )
 
     def _open_historical_ivs(self) -> frozenset[str]:
@@ -5946,15 +6175,13 @@ class DeliveryPhaseMachine:
         """Whether only a target-IV replan may follow on the current guide.
 
         Dirty cards come first.  An emitted target IV requires its replan once
-        no card is dirty; an open historical IV once every card is verified.
+        no card is dirty; an open historical IV once every card is verified or
+        discharge-closed.
         """
 
         if self.open_target_ivs and not self._dirty_target_cards():
             return True
-        return bool(self._open_historical_ivs()) and all(
-            self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
-            for card in self.target_cards
-        )
+        return bool(self._open_historical_ivs()) and self._cards_settled()
 
     def accept_implementation(
         self,
@@ -6158,19 +6385,25 @@ class DeliveryPhaseMachine:
         evidence: VerificationEvidence,
         *,
         decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
+        unchanged_scope: tuple[UnchangedScopeEvidence, ...] = (),
     ) -> BlockedHandover | None:
         """Accept a fresh verification; ``decision_closures`` covers its omissions.
 
         A held IV this verification does not carry is admissible only when a
         committed operator decision closed it before the verification ran.
+        ``unchanged_scope`` names the cards it marks `not checked` that a scoped
+        outcome may still measure while it is the current report.
         """
 
         exact_closures = _normalise_target_iv_decision_closures(
             decision_closures,
             boundary="accept_verification decision closures",
         )
+        exact_unchanged = _normalise_unchanged_scope(
+            unchanged_scope, boundary="accept_verification unchanged scope"
+        )
         if not exact_closures:
-            return self._accept_verification(evidence)
+            return self._accept_verification(evidence, exact_unchanged)
         evidence = _normalise_verification_evidence(
             evidence,
             boundary="accept_verification",
@@ -6184,11 +6417,14 @@ class DeliveryPhaseMachine:
                 "omits; carried: " + ", ".join(sorted(carried))
             )
         return self._released_before(
-            exact_closures, lambda: self._accept_verification(evidence)
+            exact_closures,
+            lambda: self._accept_verification(evidence, exact_unchanged),
         )
 
     def _accept_verification(
-        self, evidence: VerificationEvidence
+        self,
+        evidence: VerificationEvidence,
+        unchanged_scope: tuple[UnchangedScopeEvidence, ...] = (),
     ) -> BlockedHandover | None:
         evidence = _normalise_verification_evidence(
             evidence,
@@ -6362,6 +6598,16 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "a downgrade of a cumulatively verified card requires a target IV naming it"
             )
+        if any(
+            row.verification_report != evidence.report
+            or outcomes.get(row.card) is not CardOutcome.NOT_CHECKED
+            or self.cumulative_outcomes.get(row.card) is not CardOutcome.VERIFIED
+            for row in unchanged_scope
+        ):
+            raise EvidenceViolation(
+                "unchanged-scope evidence must name cumulatively verified cards this "
+                "verification marks not checked"
+            )
         for card, outcome in outcomes.items():
             if outcome is CardOutcome.NOT_CHECKED:
                 continue
@@ -6381,20 +6627,23 @@ class DeliveryPhaseMachine:
         self._last_global_checks = evidence.global_checks
         self._accepted_verification_report = evidence.report
         self._current_verification_rows = tuple(sorted(outcomes.items()))
+        self._unchanged_scope = unchanged_scope
         self._replace_pointers(verification_chain_head=evidence.report)
-        clean_cards = all(
-            self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
-            for card in self.target_cards
-        )
         self.phase = (
             Phase.VERIFY_CLEAN
-            if clean_cards
+            if self._cards_settled()
             and not self.open_target_ivs
             and not self._open_historical_ivs()
             else Phase.VERIFY_DIRTY
         )
         self._remember_report_path(evidence.report)
         return None
+
+    @property
+    def unchanged_scope_cards(self) -> frozenset[str]:
+        """`not checked` cards of the current report a scoped outcome may measure."""
+
+        return frozenset(row.card for row in self._unchanged_scope)
 
     @property
     def pending_scoped_outcomes(self) -> tuple[ScopedOutcomeAdmission, ...]:
@@ -6482,6 +6731,7 @@ class DeliveryPhaseMachine:
             finding_refs=finding_refs,
             card_sources=tuple(sources.items()),
             verification_rows=self._current_verification_rows,
+            unchanged_scope=self._unchanged_scope,
         )
         if not admission.finding_refs <= self.target_findings:
             raise ScopeViolation(
@@ -6627,10 +6877,7 @@ class DeliveryPhaseMachine:
         if self._last_global_checks is None:
             raise EvidenceViolation("outcome requires verification evidence")
         self._last_global_checks.require_complete()
-        if any(
-            self.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
-            for card in self.target_cards
-        ):
+        if not self._cards_settled():
             raise TransitionViolation(
                 "outcome requires every target card to be verified"
             )

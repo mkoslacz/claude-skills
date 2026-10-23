@@ -3475,8 +3475,13 @@ def _replay_scoped_outcome(
                 declared_paths = round_evidence.card_scope_paths(
                     card_sections.get(card.rpartition("#")[2], "")
                 )
+                # The admission's own rule: `verified` here, or `not checked`
+                # here and named by the replay's unchanged-scope evidence.
                 if (
-                    verification_rows.get(card) is not contract.CardOutcome.VERIFIED
+                    not (
+                        verification_rows.get(card) is contract.CardOutcome.VERIFIED
+                        or card in machine.unchanged_scope_cards
+                    )
                     or "verified" not in card_claim.casefold()
                     or any(declared not in card_evidence for declared in declared_paths)
                 ):
@@ -4125,22 +4130,6 @@ def scoped_scope_changes(
             closing_commit,
             where="scoped measurement/closing verification",
         )
-        changed = set(
-            run_step(
-                "resume/scoped-scope-diff",
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "diff",
-                    "--name-only",
-                    "-z",
-                    "--no-renames",
-                    measured_commit,
-                    closing_commit,
-                ],
-            ).split("\0")
-        ) - {""}
         covered_cards = {
             card
             for card, refs in admission.card_sources
@@ -4150,26 +4139,130 @@ def scoped_scope_changes(
             raise RoundCloseError(
                 f"resume/outcome: scoped report has no covering cards: {admission.outcome_report}"
             )
-        changed_cards = set()
-        for card in covered_cards:
-            card_id = card.rpartition("#")[2]
-            declared_paths = round_evidence.card_scope_paths(sections.get(card_id, ""))
-            if any(
-                path == declared
-                or (declared.endswith("/") and path.startswith(declared))
-                for path in changed
-                for declared in declared_paths
-            ):
-                changed_cards.add(card)
         rows.append(
             contract.ScopedScopeChange(
                 outcome_report=admission.outcome_report,
                 measurement_commit=measured_commit,
                 closing_verification_report=closing_path,
-                changed_declared_scope=frozenset(changed_cards),
+                changed_declared_scope=frozenset(
+                    _changed_declared_scope(
+                        root, sections, covered_cards, measured_commit, closing_commit
+                    )
+                ),
             )
         )
     return tuple(rows)
+
+
+def _changed_declared_scope(
+    root: Path,
+    sections: Mapping[str, str],
+    cards: Iterable[str],
+    start: str,
+    end: str,
+) -> set[str]:
+    """The card re-measurement rule: cards whose declared scope changed in start..end.
+
+    A card's scope is its own `- Files:` and `- New files:` paths (a trailing `/`
+    covers a directory); ``sections`` holds each card body by its normalised id.
+    """
+    from tools import round_evidence, tier_honouring
+
+    changed = set(
+        run_step(
+            "resume/scoped-scope-diff",
+            [
+                "git",
+                "-C",
+                str(root),
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                start,
+                end,
+            ],
+        ).split("\0")
+    ) - {""}
+    return {
+        card
+        for card in cards
+        if any(
+            path == declared or (declared.endswith("/") and path.startswith(declared))
+            for path in changed
+            for declared in round_evidence.card_scope_paths(
+                sections.get(tier_honouring.normalise_card(card.rpartition("#")[2]), "")
+            )
+        )
+    }
+
+
+def _measured_commit(verification_text: str) -> str | None:
+    """The commit a verification report says it measured, when it names one."""
+    match = re.match(
+        r"`?([0-9a-f]{40})(?:`|\s|$)", _field(verification_text, "Commit") or ""
+    )
+    return match[1] if match else None
+
+
+def _unchanged_scope_evidence(
+    contract: Any,
+    root: Path,
+    guide_text: str,
+    report: str,
+    measured_commit: str | None,
+    rows: Mapping[str, str],
+    cumulative: Mapping[str, Any],
+    last_verified: Mapping[str, tuple[str, str | None]],
+) -> tuple[Any, ...]:
+    """The scoped-admission predicate's `not checked` half, as typed evidence.
+
+    A card is admissible for a scoped outcome when its current verification row
+    is `verified`. It also is when that row is `not checked`, its cumulative
+    chain outcome is `verified`, and none of its declared scope files changed
+    between the commit the verification that last measured it `verified` read
+    (``last_verified``) and ``measured_commit``: the card re-measurement rule
+    closing reuse applies. This returns that second kind; a commit that is not
+    named or cannot be read admits nothing.
+    """
+    by_commit: dict[str, list[tuple[str, str]]] = {}
+    for card, outcome in sorted(rows.items()):
+        verified_report, verified_commit = last_verified.get(card, ("", None))
+        if (
+            outcome == str(contract.CardOutcome.NOT_CHECKED)
+            and cumulative.get(card) is contract.CardOutcome.VERIFIED
+            and verified_commit is not None
+        ):
+            by_commit.setdefault(verified_commit, []).append((card, verified_report))
+    if measured_commit is None or not by_commit:
+        return ()
+    from tools import round_evidence
+
+    sections = round_evidence.card_sections(guide_text)
+    evidence: list[Any] = []
+    for verified_commit, cards in sorted(by_commit.items()):
+        try:
+            changed = _changed_declared_scope(
+                root,
+                sections,
+                [card for card, _ in cards],
+                verified_commit,
+                measured_commit,
+            )
+        except RoundCloseError:
+            continue
+        evidence.extend(
+            contract.UnchangedScopeEvidence(
+                card=card,
+                verification_report=report,
+                measured_commit=measured_commit,
+                verified_report=verified_report,
+                verified_commit=verified_commit,
+            )
+            for card, verified_report in cards
+            if card not in changed
+        )
+    return tuple(evidence)
 
 
 def closing_outcome_owner_errors(
@@ -4243,6 +4336,26 @@ def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
                 (artifact.path, word)
             )
     return decided
+
+
+def _sole_card_discharges(analysis: Any) -> dict[str, list[tuple[str, str]]]:
+    """Every admitted `discharged` row naming one card: identity -> (report, card).
+
+    A one-card row is the sole-planning-card shape the canonical reader admits
+    only for a card recorded `partial`; a two-card row names a verified card
+    beside the one that cannot converge and closes no card.
+    """
+    discharged: dict[str, list[tuple[str, str]]] = {}
+    for artifact in analysis.artifacts:
+        if not artifact.active:
+            continue
+        for ref in artifact.decisions:
+            cited = artifact.discharges.get(ref, ())
+            if len(cited) == 1:
+                discharged.setdefault(analysis.canonical_finding(ref), []).append(
+                    (artifact.path, cited[0])
+                )
+    return discharged
 
 
 def _blob_at(root: Path, commit: str, identity: str) -> bytes | None:
@@ -4466,6 +4579,84 @@ def _decision_closures(
                 omitting_commit=written,
             )
         )
+    return tuple(closures)
+
+
+def _card_closures(
+    contract: Any,
+    root: Path,
+    machine: Any,
+    sources: Mapping[str, tuple[str, ...]],
+    discharged: Mapping[str, list[tuple[str, str]]],
+    analysis: Any,
+    *,
+    open_set: frozenset[str],
+    anchor: Callable[[str], str],
+) -> tuple[Any, ...]:
+    """Typed closures for the dirty cards every Source of which is discharged on them.
+
+    Read under the held-IV rule: from a lifecycle corpus identical to HEAD, and
+    only from decision reports that already held their committed bytes at
+    ``anchor(head)``, the commit that first wrote the observation. A Source this
+    O(n) still lists, or a decision committed after the observation, closes
+    nothing yet; a later observation may admit it.
+    """
+    candidates = {}
+    for card in sorted(machine._dirty_target_cards()):
+        refs = sources.get(card, ())
+        reports = [
+            [
+                path
+                for path, cited in discharged.get(analysis.canonical_finding(ref), ())
+                if canonical_ref(cited) == canonical_ref(card)
+            ]
+            for ref in refs
+        ]
+        if refs and all(reports):
+            candidates[card] = list(zip(refs, reports, strict=True))
+    if not candidates:
+        return ()
+    _require_committed_lifecycle_corpus(
+        root, boundary="resume: a discharged-card closure"
+    )
+    listed = {canonical_ref(ref) for ref in open_set}
+    candidates = {
+        card: pairs
+        for card, pairs in candidates.items()
+        if not any(canonical_ref(ref) in listed for ref, _ in pairs)
+    }
+    if not candidates:
+        return ()
+    if (
+        git(root, "resume/decision-corpus", "rev-parse", "--is-shallow-repository")
+        == "true"
+    ):
+        raise RoundCloseError(
+            "resume: a discharged-card closure reads first writes from the whole "
+            "history; this clone is shallow"
+        )
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    written = anchor(head)
+    closures = []
+    for card, pairs in candidates.items():
+        discharges = []
+        for ref, paths in pairs:
+            committed = [
+                path
+                for path in paths
+                if (blob := _blob_at(root, head, canonical_ref(path))) is not None
+                and _blob_at(root, written, canonical_ref(path)) == blob
+            ]
+            if committed:
+                discharges.append((canonical_ref(ref), canonical_ref(committed[0])))
+        if len(discharges) == len(pairs):
+            closures.append(
+                contract.DischargedCardClosure(
+                    card=card,
+                    discharges=tuple(discharges),
+                    observation_commit=written,
+                )
+            )
     return tuple(closures)
 
 
@@ -5933,6 +6124,7 @@ def resume_machine(
         )
     aliases = analysis.finding_aliases
     decided = _decisions_by_identity(analysis)
+    discharged = _sole_card_discharges(analysis)
     historical_opened = opened
     snapshot_history = None
     has_scoped_history = any(
@@ -6109,6 +6301,10 @@ def resume_machine(
     # it is kept with its real reason and nothing may follow it in the history.
     stopped: list[Any] = []
     observation_commit = None
+    # Each guide's own card -> Source mapping, read once for the card closures.
+    segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}
+    # Per card, the verification that last measured it `verified` and its commit.
+    last_verified: dict[str, tuple[str, str | None]] = {}
     history_head = git(root, "resume/head", "rev-parse", "HEAD")
     # The one predicate that attributes a ref to this cycle, for the replayed
     # observations and for the final reconcile alike.
@@ -6241,6 +6437,27 @@ def resume_machine(
                 and ref not in outcome_history.scoped_emitted
                 and not member(ref)
             )
+            row_anchor: Callable[[str], str] = (
+                (lambda head: head)
+                if _prospective_observation is not None
+                and observation.get("original_iteration", observation["iteration"])
+                == int(_prospective_observation[0])
+                else partial(
+                    _row_commit,
+                    root,
+                    ledger=ledger_path,
+                    iteration=observation.get(
+                        "original_iteration", observation["iteration"]
+                    ),
+                )
+            )
+            if where not in segment_sources:
+                guide_cards, _ = guard._artifact_from_text(
+                    segments[where].physical, segments[where].text
+                )
+                segment_sources[where] = {
+                    card.key: card.sources for card in guide_cards.cards
+                }
             handover = machine.record_iteration(
                 snapshot,
                 outside_cycle_refs=outside,
@@ -6259,23 +6476,18 @@ def resume_machine(
                     frozenset(machine.open_target_ivs) - observation["open_set"],
                     decided,
                     analysis,
-                    anchor=(
-                        (lambda head: head)
-                        if _prospective_observation is not None
-                        and observation.get(
-                            "original_iteration", observation["iteration"]
-                        )
-                        == int(_prospective_observation[0])
-                        else partial(
-                            _row_commit,
-                            root,
-                            ledger=ledger_path,
-                            iteration=observation.get(
-                                "original_iteration", observation["iteration"]
-                            ),
-                        )
-                    ),
+                    anchor=row_anchor,
                     where=f"O({observation['iteration']})",
+                ),
+                card_closures=_card_closures(
+                    contract,
+                    root,
+                    machine,
+                    segment_sources[where],
+                    discharged,
+                    analysis,
+                    open_set=observation["open_set"],
+                    anchor=row_anchor,
                 ),
             )
             if handover is not None:
@@ -6434,6 +6646,7 @@ def resume_machine(
                 anchor=partial(_adding_commit, root, path=report),
                 where=f"verification {report}",
             )
+            measured = _measured_commit(verify_text)
             blocked = machine.accept_verification(
                 contract.VerificationEvidence(
                     report=canonical_ref(report),
@@ -6456,8 +6669,24 @@ def resume_machine(
                     remeasured_cards=_remeasured_cards(check, selection),
                 ),
                 decision_closures=closures,
+                unchanged_scope=_unchanged_scope_evidence(
+                    contract,
+                    root,
+                    segment.text,
+                    canonical_ref(report),
+                    measured,
+                    check.verifications,
+                    machine.cumulative_outcomes,
+                    last_verified,
+                ),
             )
-            if blocked is not None:
+            if blocked is None:
+                last_verified.update(
+                    (card, (canonical_ref(report), measured))
+                    for card, outcome in check.verifications.items()
+                    if outcome == str(contract.CardOutcome.VERIFIED)
+                )
+            else:
                 recovery_act = acts.pop(canonical_ref(report), None)
                 if recovery_act is None:
                     raise RoundCloseError("resume: " + blocked.render())

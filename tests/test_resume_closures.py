@@ -1,0 +1,1052 @@
+"""Resume closes a card its discharged sole Source settles and admits an unchanged one.
+
+Two defects of the 16.6.0 cycle, measured on its own history (root 1 of
+`docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md`):
+
+- `#OP-02`: G-66 discharged OP-17 on its sole partial card IMPL-8, yet `resume`
+  still read `phase=verify dirty` with IMPL-8 dirty, so the closing outcome was
+  never legal. A `DischargedCardClosure` now leaves such a card out of the dirty
+  set and the clean-phase test, keeping its `partial` outcome and spent rounds.
+- `#OP-04`: after the repair round, five findings whose cards one verification
+  measured `verified` and the next recorded `not checked` (no declared scope file
+  changed) could be measured by no scoped outcome. `UnchangedScopeEvidence`, the
+  replay's reading of that unchanged scope, now admits them.
+
+This module imports `tools.round_close` and no other tool at module scope, and
+loads the phase contract through `round_close`'s own loader: the wave plan keeps
+it free of the tools the parallel workstream changes.
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+from tools import round_close as subject
+
+CONTRACT = subject._phase_contract()
+
+SOURCE = "docs/audits/source.md"
+GUIDE = "docs/impl-guides/guide.md"
+GOAL = "docs/impl-guides/guide-goal.md"
+DECISION = "docs/audits/operator-decisions-20260101-1500.md"
+OP_1, OP_2, OP_3 = (f"{SOURCE}#OP-0{number}" for number in (1, 2, 3))
+CARD_A, CARD_B, CARD_C = (f"{GUIDE}#IMPL-{number}" for number in (1, 2, 3))
+IMPL_1 = "docs/impl-guides/guide-impl-report-20260101-1100.md"
+VERIFY_1 = "docs/impl-guides/guide-verify-report-20260101-1130.md"
+IMPL_2 = "docs/impl-guides/guide-impl-report-20260101-1200.md"
+VERIFY_2 = "docs/impl-guides/guide-verify-report-20260101-1230.md"
+SCOPED = "docs/audits/outcome-review-source-20260101-1600.md"
+CHECKS = CONTRACT.GlobalChecks(True, True, True)
+COMMIT_1, COMMIT_2 = "1" * 40, "2" * 40
+
+
+# --- the phase contract, driven directly ---------------------------------------
+
+
+def machine(cards: frozenset[str], findings: frozenset[str]) -> Any:
+    return CONTRACT.DeliveryPhaseMachine(
+        pointers=CONTRACT.PhasePointers(
+            entry_projection=None,
+            root_sources=(SOURCE,),
+            work_source=SOURCE,
+            effect_source=None,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            target_open_refs=findings,
+            global_open_set=findings,
+            target_subset=findings,
+            round_bound=5,
+        ),
+        target_cards=cards,
+        target_findings=findings,
+        terminal_context=CONTRACT.TerminalPackageContext(
+            goal_doc=GOAL,
+            goal_sha256="9" * 64,
+            first_guide=GUIDE,
+            parent_cycle="none — standalone goal",
+            entry_guide=GUIDE,
+            severity_floor=CONTRACT.SeverityFloor.MEDIUM,
+            start_profile="default",
+            business_criterion_ids=("BC-1",),
+        ),
+    )
+
+
+def attempt(
+    subject_: Any,
+    report: str,
+    order: int,
+    cards: frozenset[str],
+    feedback: str | None,
+) -> None:
+    subject_.begin_implementation_attempt(guide=GUIDE, attempted_cards=cards)
+    subject_.accept_implementation(
+        CONTRACT.ImplementationEvidence(
+            report=report,
+            guide=GUIDE,
+            order=order,
+            attempted_cards=cards,
+            feedback_verification=feedback,
+        )
+    )
+
+
+def verification(
+    report: str,
+    implementation: str,
+    order: int,
+    previous: str | None,
+    outcomes: dict[str, str],
+    checks: Any = CHECKS,
+) -> Any:
+    return CONTRACT.VerificationEvidence(
+        report=report,
+        guide=GUIDE,
+        implementation_report=implementation,
+        implementation_order=order,
+        previous_verification_report=previous,
+        outcomes=outcomes,
+        target_open_ivs={},
+        global_checks=checks,
+    )
+
+
+def observe(subject_: Any, opened: set[str], **closures: Any) -> Any:
+    """The next O(n), listing ``opened`` as both the global and the target set."""
+
+    return subject_.record_iteration(
+        CONTRACT.IterationSnapshot.derive(
+            iteration=subject_._last_ledger_iteration + 1,
+            previous_open=subject_.pointers.global_open_set,
+            current_open=frozenset(opened),
+            target_subset=frozenset(opened),
+        ),
+        **closures,
+    )
+
+
+def closure(card: str, *findings: str, **changes: Any) -> Any:
+    fields = {
+        "card": card,
+        "discharges": tuple((finding, DECISION) for finding in findings),
+        "observation_commit": COMMIT_1,
+        **changes,
+    }
+    return CONTRACT.DischargedCardClosure(**fields)
+
+
+def round_one(outcomes: dict[str, str]) -> Any:
+    """Round 1 over every card, then O(1) listing the findings of unverified cards."""
+
+    sources = {CARD_A: OP_1, CARD_B: OP_2, CARD_C: OP_3}
+    cards = frozenset(outcomes)
+    subject_ = machine(cards, frozenset(sources[card] for card in cards))
+    attempt(subject_, IMPL_1, 1, cards, None)
+    subject_.accept_verification(verification(VERIFY_1, IMPL_1, 1, None, outcomes))
+    observe(
+        subject_,
+        {sources[card] for card, outcome in outcomes.items() if outcome != "verified"},
+    )
+    return subject_
+
+
+class DischargedCardClosureContractTests(unittest.TestCase):
+    """A discharged-card closure is exact typed evidence the oracle validates."""
+
+    def assert_refused(
+        self, subject_: Any, call: Callable[[], object], message: str
+    ) -> None:
+        before = copy.deepcopy(subject_.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+            call()
+        self.assertEqual(subject_.__dict__, before)
+
+    def test_a_closed_partial_card_leaves_dirty_and_the_chain_reaches_verify_clean(
+        self,
+    ) -> None:
+        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
+        self.assertEqual(
+            (subject_.phase, subject_._dirty_target_cards()),
+            (CONTRACT.Phase.VERIFY_DIRTY, frozenset({CARD_B})),
+        )
+        # The replay hands over the repair selection it read before the closure.
+        self.assertIsNone(
+            observe(
+                subject_,
+                set(),
+                repair_cards=frozenset({CARD_B}),
+                card_closures=(closure(CARD_B, OP_2),),
+            )
+        )
+        self.assertIs(subject_.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        # The card keeps its recorded outcome: nothing is verified or refunded.
+        self.assertEqual(
+            subject_.cumulative_outcomes,
+            {
+                CARD_A: CONTRACT.CardOutcome.VERIFIED,
+                CARD_B: CONTRACT.CardOutcome.PARTIAL,
+            },
+        )
+        self.assertEqual(subject_._dirty_target_cards(), frozenset())
+        self.assertEqual(subject_.required_implementation_cards(), frozenset())
+        self.assertEqual(subject_.pointers.repair_cards, frozenset())
+        self.assertEqual(subject_._spent_delivery_round, 1)
+        self.assertTrue(DECISION in subject_.terminal_report_inventory)
+        subject_.enter_outcome()
+        self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
+
+    def test_without_the_closure_the_same_observation_leaves_the_chain_dirty(
+        self,
+    ) -> None:
+        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
+        self.assertIsNone(observe(subject_, set()))
+        self.assertEqual(
+            (subject_.phase, subject_._dirty_target_cards()),
+            (CONTRACT.Phase.VERIFY_DIRTY, frozenset({CARD_B})),
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation, "outcome requires a cumulative clean"
+        ):
+            subject_.enter_outcome()
+
+    def test_a_closure_naming_a_card_outside_the_target_cards_is_refused(self) -> None:
+        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
+        stranger = f"{GUIDE}#IMPL-9"
+        self.assert_refused(
+            subject_,
+            lambda: observe(subject_, set(), card_closures=(closure(stranger, OP_2),)),
+            f"must name a target card; not target: {stranger}",
+        )
+
+    def test_a_closure_the_observation_or_the_card_does_not_bear_out_is_refused(
+        self,
+    ) -> None:
+        subject_ = round_one({CARD_A: "verified", CARD_B: "partial", CARD_C: "partial"})
+        cases = (
+            # O(n) still lists the finding the decision closed.
+            ({OP_3}, (closure(CARD_C, OP_3),), f"still open: {OP_3}"),
+            # A verified card is closed by its verification, never by a decision.
+            (set(), (closure(CARD_A, OP_1),), "recorded partial, once"),
+            (set(), (closure(CARD_B, f"{SOURCE}#OP-07"),), "only target findings"),
+            (
+                set(),
+                (closure(CARD_B, OP_2, discharges=((OP_2, SOURCE),)),),
+                "cannot also be",
+            ),
+            (set(), (closure(CARD_B, OP_2), closure(CARD_B, OP_2)), "at most once"),
+            (set(), [closure(CARD_B, OP_2)], "exact DischargedCardClosure"),
+        )
+        for opened, closures, message in cases:
+            with self.subTest(message=message):
+                self.assert_refused(
+                    subject_,
+                    lambda opened=opened, closures=closures: observe(
+                        subject_, opened, card_closures=closures
+                    ),
+                    message,
+                )
+        # One closure leaves the other partial card dirty; a second one for the
+        # already closed card is refused.
+        self.assertIsNone(
+            observe(subject_, {OP_3}, card_closures=(closure(CARD_B, OP_2),))
+        )
+        self.assertEqual(
+            (subject_.phase, subject_._dirty_target_cards()),
+            (CONTRACT.Phase.VERIFY_DIRTY, frozenset({CARD_C})),
+        )
+        self.assertEqual(subject_.required_implementation_cards(), frozenset({CARD_C}))
+        self.assert_refused(
+            subject_,
+            lambda: observe(subject_, {OP_3}, card_closures=(closure(CARD_B, OP_2),)),
+            "recorded partial, once",
+        )
+
+    def test_the_closure_rows_are_exact(self) -> None:
+        cases = (
+            ({"observation_commit": "abc"}, "full lowercase commit"),
+            ({"discharges": ()}, "pairs each closed Source"),
+            ({"discharges": ((OP_2,),)}, "pairs each closed Source"),
+            (
+                {"discharges": (("docs/plumbrule/audits/source.md#OP-02", DECISION),)},
+                "canonical findings",
+            ),
+            ({"discharges": ((OP_2, "docs/impl-guides/decision.md"),)}, "docs/audits/"),
+            ({"discharges": ((OP_2, DECISION), (OP_2, DECISION))}, "each Source once"),
+            ({"card": OP_2}, "IMPL- identity"),
+        )
+        for changes, message in cases:
+            fields = {
+                "card": CARD_B,
+                "discharges": ((OP_2, DECISION),),
+                "observation_commit": COMMIT_1,
+                **changes,
+            }
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
+            ):
+                CONTRACT.DischargedCardClosure(**fields)
+        self.assertEqual(
+            closure(CARD_B, OP_3, OP_2).discharges,
+            ((OP_2, DECISION), (OP_3, DECISION)),
+        )
+
+
+class UnchangedScopeContractTests(unittest.TestCase):
+    """A `not checked` card is admitted for a scoped outcome only by typed evidence."""
+
+    OUTCOME = SCOPED
+
+    def evidence(self, card: str = CARD_A, **changes: Any) -> Any:
+        fields = {
+            "card": card,
+            "verification_report": VERIFY_2,
+            "measured_commit": COMMIT_2,
+            "verified_report": VERIFY_1,
+            "verified_commit": COMMIT_1,
+            **changes,
+        }
+        return CONTRACT.UnchangedScopeEvidence(**fields)
+
+    def repaired(self, *, unchanged: tuple[Any, ...] = ()) -> Any:
+        """VERIFY_2 repairs CARD_B and abstains on CARD_A, verified by VERIFY_1."""
+
+        subject_ = round_one({CARD_A: "verified", CARD_B: "partial"})
+        attempt(subject_, IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        subject_.accept_verification(
+            verification(
+                VERIFY_2,
+                IMPL_2,
+                2,
+                VERIFY_1,
+                {CARD_A: "not checked", CARD_B: "verified"},
+            ),
+            unchanged_scope=unchanged,
+        )
+        return subject_
+
+    def begin(self, subject_: Any, ref: str = OP_1) -> Any:
+        return subject_.begin_scoped_outcome(
+            source_report=SOURCE,
+            verification_report=VERIFY_2,
+            measurement_commit=COMMIT_2,
+            outcome_report=self.OUTCOME,
+            finding_refs=frozenset({ref}),
+            card_sources={CARD_A: frozenset({OP_1}), CARD_B: frozenset({OP_2})},
+        )
+
+    def test_evidence_admits_the_not_checked_card_and_its_absence_refuses_it(
+        self,
+    ) -> None:
+        refused = self.repaired()
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            f"scoped finding blocked by {CARD_A}: not checked",
+        ):
+            self.begin(refused)
+        admitted = self.repaired(unchanged=(self.evidence(),))
+        self.assertEqual(admitted.unchanged_scope_cards, frozenset({CARD_A}))
+        admission = self.begin(admitted)
+        self.assertEqual(
+            (admission.finding_refs, admission.unchanged_scope),
+            (frozenset({OP_1}), (self.evidence(),)),
+        )
+
+    def test_the_evidence_binds_this_verifications_abstention_on_a_verified_card(
+        self,
+    ) -> None:
+        cases = (
+            # CARD_B is this verification's own `verified` repair.
+            ((self.evidence(CARD_B),), "cumulatively verified cards"),
+            (
+                (self.evidence(verification_report=f"{VERIFY_2[:-7]}1999.md"),),
+                "cumulatively verified cards",
+            ),
+            ((self.evidence(), self.evidence()), "each card once"),
+            ([self.evidence()], "exact UnchangedScopeEvidence"),
+        )
+        for unchanged, message in cases:
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
+            ):
+                self.repaired(unchanged=unchanged)
+        for changes, message in (
+            ({"verification_report": VERIFY_1}, "earlier verified measurement"),
+            ({"measured_commit": "b" * 7}, "two exact Git commits"),
+            ({"verified_report": SOURCE}, "-verify-report-"),
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
+            ):
+                self.evidence(**changes)
+
+    def test_a_not_checked_card_cumulatively_partial_is_never_admitted(self) -> None:
+        # CARD_B was discharged while partial, so the repair of CARD_C skips it.
+        subject_ = round_one({CARD_A: "verified", CARD_B: "partial", CARD_C: "partial"})
+        observe(subject_, {OP_3}, card_closures=(closure(CARD_B, OP_2),))
+        attempt(subject_, IMPL_2, 2, frozenset({CARD_C}), VERIFY_1)
+        evidence = verification(
+            VERIFY_2,
+            IMPL_2,
+            2,
+            VERIFY_1,
+            {CARD_A: "not checked", CARD_B: "not checked", CARD_C: "verified"},
+        )
+        before = copy.deepcopy(subject_.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "cumulatively verified cards"
+        ):
+            subject_.accept_verification(
+                evidence, unchanged_scope=(self.evidence(CARD_B),)
+            )
+        self.assertEqual(subject_.__dict__, before)
+        subject_.accept_verification(evidence, unchanged_scope=(self.evidence(),))
+        self.assertIs(subject_.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertEqual(subject_.unchanged_scope_cards, frozenset({CARD_A}))
+
+    def test_the_admission_admits_only_a_not_checked_row_of_its_own_report(
+        self,
+    ) -> None:
+        def admission(rows: dict[str, str], *unchanged: Any) -> Any:
+            return CONTRACT.ScopedOutcomeAdmission(
+                source_report=SOURCE,
+                verification_report=VERIFY_2,
+                measurement_commit=COMMIT_2,
+                outcome_report=self.OUTCOME,
+                finding_refs=frozenset({OP_1}),
+                card_sources=((CARD_A, frozenset({OP_1})), (CARD_B, frozenset({OP_2}))),
+                verification_rows=tuple(
+                    (card, CONTRACT.CardOutcome(outcome))
+                    for card, outcome in rows.items()
+                ),
+                unchanged_scope=unchanged,
+            )
+
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "name not checked cards"
+        ):
+            admission({CARD_A: "partial", CARD_B: "verified"}, self.evidence())
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, f"blocked by {CARD_A}: partial"
+        ):
+            admission({CARD_A: "partial", CARD_B: "verified"})
+        self.assertEqual(
+            admission(
+                {CARD_A: "not checked", CARD_B: "verified"}, self.evidence()
+            ).unchanged_scope,
+            (self.evidence(),),
+        )
+
+
+# --- resume over a committed fixture cycle --------------------------------------
+
+
+def git(root: Path, *argv: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *argv],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def canonical_json(record: dict[str, Any]) -> str:
+    return json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def handoff(source: str, state: str, scope: str) -> str:
+    return (
+        f"\n## Handoff\n- Source: `{source}`\n- Scope: {scope}\n- State: `{state}`\n"
+        "- Evidence: `fixture`\n- Next: `none`\n"
+    )
+
+
+class Cycle:
+    """A committed Goal package on one guide, each round a real Git history."""
+
+    LEDGER_HEADER = (
+        "| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | "
+        "exact entered(n) | exact target subset | Current guide | Round cost | "
+        "Progress | Gate | Terminator |\n|---|---|---|---|---|---|---|---|---|---|---|---|"
+    )
+
+    def __init__(self, root: Path, sources: dict[str, tuple[str, ...]]) -> None:
+        self.root = root
+        self.sources = sources
+        self.ledger = root / "ledger.md"
+        self.rows: list[str] = []
+        self.opened: set[str] = set()
+        self.head: str | None = None
+        self.package = (
+            f"**Goal doc:** `{GOAL}`\n**First guide:** `{GUIDE}`\n"
+            "**Parent cycle:** `none — standalone goal`\n**Severity floor:** medium\n"
+            "**Start profile:** default\n"
+        )
+        git(root, "init", "--quiet")
+        git(root, "config", "user.email", "closures@example.invalid")
+        git(root, "config", "user.name", "Closures fixture")
+        findings = sorted({ref for refs in sources.values() for ref in refs})
+        self.write(
+            GOAL,
+            f"# Goal\n\n{self.package}**Source reports:** `{SOURCE}`\n"
+            "**Round bound:** 3\n\n## Business acceptance criteria\n\n"
+            "| ID | Criterion | How to verify |\n|---|---|---|\n"
+            "| BC-1 | delivered | independent reading |\n",
+        )
+        self.write(
+            SOURCE,
+            "# Source\n\n## Findings\n\n| ID | Severity | Description |\n|---|---|---|\n"
+            + "".join(
+                f"| {ref.rpartition('#')[2]} | medium | requirement {ref[-2:]} |\n"
+                for ref in findings
+            )
+            + handoff(
+                "operator",
+                "open",
+                ", ".join(ref.rpartition("#")[2] for ref in findings),
+            ),
+        )
+        self.write(
+            GUIDE,
+            f"# Implementation guide\n\n{self.package}\n## Cards\n\n"
+            + "".join(
+                f"### {card.rpartition('#')[2]}: Card {card[-1]}\n\n"
+                f"**Source:** {', '.join(f'`{ref}`' for ref in refs)}\n\n"
+                f"#### Scope\n- Files: `src/{card[-1]}.py`\n\n"
+                for card, refs in sources.items()
+            )
+            + handoff(SOURCE, "planned", ", ".join(f"`{ref}`" for ref in findings)),
+        )
+        for card in sources:
+            self.write(f"src/{card[-1]}.py", "original\n")
+        self.observe(0, 0, set(findings))
+        self.commit("package")
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "--quiet", "--message", message)
+        return git(self.root, "rev-parse", "HEAD")
+
+    def observe(self, number: int, delivery: int, opened: set[str]) -> None:
+        """Append O(number) and its open-refs snapshot; the caller commits them."""
+
+        left = sorted(self.opened - opened) if number else []
+        entered = sorted(opened - self.opened) if number else []
+        digest = subject.open_set_digest(opened)
+        self.rows.append(
+            f"| {number} | {delivery} | {'intake' if not number else 'verify-complete'} | "
+            f"`{digest}` · {len(opened)} | {subject._ref_cell(left)} | "
+            f"{subject._ref_cell(entered)} | {subject._ref_cell(sorted(opened))} | "
+            f"`{GUIDE}` | {delivery} | measured | none | none |"
+        )
+        self.opened = set(opened)
+        self.ledger.write_text(
+            "**Cycle plan:** `none — standalone goal`\n\n# Iteration ledger\n\n"
+            + self.LEDGER_HEADER
+            + "\n"
+            + "\n".join(self.rows)
+            + "\n",
+            encoding="utf-8",
+        )
+        self.write(
+            (
+                subject.EVIDENCE_ROOT
+                / f"round-{delivery}"
+                / f"ledger-open-refs-{number}.json"
+            ).as_posix(),
+            canonical_json(
+                {
+                    "schema": "round-close-open-refs-v1",
+                    "iteration": number,
+                    "delivery_round": delivery,
+                    "digest": digest,
+                    "cardinality": len(opened),
+                    "refs": sorted(opened),
+                }
+            ),
+        )
+
+    @staticmethod
+    def admission(owner: str, base: str) -> str:
+        record = {
+            "schema": "direct-protected-admission-v1",
+            "admission_started_at": "2026-01-01T02:00:00Z",
+            "verifier_resolved_model": "fixture",
+            "verifier_resolved_effort": "high",
+            "direct_launch_receipt": {
+                "accepted_model": "fixture",
+                "accepted_effort": "high",
+                "admitted_writer_owners": ["fixture-writer"],
+                "no_history_run_id": owner,
+                "execution_owner": owner,
+                "verdict_owner": owner,
+                "expected_base": base,
+                "issued_at": "2026-01-01T02:00:00Z",
+            },
+            "admitted_writer_rows": [
+                {
+                    "owner": "fixture-writer",
+                    "final_head": base,
+                    "joined_at": "2026-01-01T01:00:00Z",
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                }
+            ],
+        }
+        return (
+            "\n## Protected independent admission\n\n```json\n"
+            + canonical_json(record)
+            + "\n```\n"
+        )
+
+    def delivery(
+        self, number: int, outcomes: dict[str, str], *, touch: tuple[str, ...]
+    ) -> str:
+        """One delivery round: the writers' change, the report and its verification.
+
+        Returns the verification report; the round's O(n) is the caller's.
+        """
+
+        for path in touch:
+            self.write(path, f"round {number}\n")
+        measured = self.commit(f"round {number} product change")
+        attempted = [
+            card for card, outcome in outcomes.items() if outcome != "not checked"
+        ]
+        impl = f"docs/impl-guides/guide-impl-report-20260101-1{number}00.md"
+        verify = f"docs/impl-guides/guide-verify-report-20260101-1{number}30.md"
+        previous = self.head or "none"
+        self.write(
+            impl,
+            f"# Implementation report\n**Delivery round:** {number} of 3\n"
+            f"**Source:** `{GUIDE}`, `{previous}`\n{self.package}"
+            "\n## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + "".join(
+                f"| `{card}` | implemented | product change |\n" for card in attempted
+            )
+            + handoff(
+                GUIDE, "implemented", ", ".join(f"`{card}`" for card in attempted)
+            ),
+        )
+        self.write(
+            verify,
+            f"# Verification\n**Delivery round:** {number} of 3\n"
+            f"**Source:** `{GUIDE}`, `{impl}`, `{previous}`\n{self.package}"
+            f"**Previous verification-chain head:** `{previous}`\n\n"
+            f"## Verification moment\n- **Commit:** `{measured}` — measured tree\n\n"
+            "## Global checks\n| Check | Outcome | Evidence |\n|---|---|---|\n"
+            "| full regression | PASS | `python3 -m unittest` exit 0; tests 2/2 |\n"
+            "| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |\n"
+            "| holistic audit | PASS | See `## Holistic audit`; completed independent walk |\n"
+            "\n## Holistic audit\nIndependent fixture walk.\n\n"
+            "## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + "".join(
+                f"| `{card}` | {outcome} | independently read |\n"
+                for card, outcome in outcomes.items()
+            )
+            + self.admission(f"verifier-{number}", measured)
+            + handoff(GUIDE, "verified", ", ".join(f"`{card}`" for card in outcomes)),
+        )
+        self.head = verify
+        self.commit(f"round {number} reports")
+        return verify
+
+    def discharge(self, finding: str, *cards: str) -> None:
+        """A `discharged` row: one card is the sole planning card, partial.
+
+        Two cards are the verified card that carried the finding and the one that
+        cannot converge.
+        """
+
+        self.write(
+            DECISION,
+            "# Operator decisions — fixture\n\n## Finding decisions\n\n"
+            "| Finding | Decision | Confirmed by | Reason | Revisit when | "
+            "Convergence evidence |\n|---|---|---|---|---|---|\n"
+            f"| `{finding}` | discharged | operator, fixture session | its planned work "
+            "landed; the card's DoD reads recorded history | the reading turns | "
+            + " and ".join(f"`{card}`" for card in cards)
+            + f" as recorded in `{self.head}` |\n"
+            + handoff("operator", "decided", f"`{finding}`"),
+        )
+
+    def resume(self, **options: Any) -> tuple[Any, dict[str, Any]]:
+        return subject.resume_machine(
+            root=self.root,
+            guide=GUIDE,
+            verification=self.head or "",
+            ledger=self.ledger,
+            **options,
+        )
+
+    def cli(self) -> dict[str, Any]:
+        """The shipped `round_close.py resume` command, as its JSON."""
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = subject.main(
+                [
+                    "resume",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    GUIDE,
+                    "--verification",
+                    self.head or "",
+                    "--ledger",
+                    str(self.ledger),
+                ]
+            )
+        if code != 0:
+            raise AssertionError(err.getvalue())
+        return dict(json.loads(out.getvalue()))
+
+
+class CycleTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:  # pragma: no cover - host without git
+            raise unittest.SkipTest("git is not available")
+
+    def cycle(self, sources: dict[str, tuple[str, ...]]) -> Cycle:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        return Cycle(Path(scratch.name), sources)
+
+
+class DischargedCardResumeTests(CycleTestCase):
+    """`resume` replays a committed discharge at the observation that omits its Source."""
+
+    def partial_round(
+        self,
+        sources: dict[str, tuple[str, ...]],
+        verified: frozenset[str] = frozenset(),
+    ) -> Cycle:
+        """Round 1: IMPL-1 and ``verified`` verified, every other card partial; O(1)."""
+
+        verified = verified | {CARD_A}
+        cycle = self.cycle(sources)
+        cycle.delivery(
+            1,
+            {card: "verified" if card in verified else "partial" for card in sources},
+            touch=tuple(f"src/{card[-1]}.py" for card in sources),
+        )
+        cycle.observe(
+            1,
+            1,
+            {
+                ref
+                for card, refs in sources.items()
+                if card not in verified
+                for ref in refs
+            },
+        )
+        cycle.commit("O(1)")
+        return cycle
+
+    def test_a_discharged_sole_source_closes_its_partial_card(self) -> None:
+        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
+        before = git(cycle.root, "rev-parse", "HEAD")
+        cycle.discharge(OP_2, CARD_B)
+        cycle.commit("discharge OP-02 on its sole partial card")
+        cycle.observe(2, 1, set())
+        cycle.commit("O(2) after the discharge")
+
+        after = cycle.cli()
+        self.assertEqual(
+            {
+                key: after[key]
+                for key in ("phase", "dirty", "verified", "repair_selection")
+            },
+            {
+                "phase": "verify clean",
+                "dirty": [],
+                "verified": [CARD_A],
+                "repair_selection": [],
+            },
+        )
+        self.assertEqual(
+            (after["spent_rounds"], after["next_attempt"], after["repair_invocation"]),
+            (1, 2, None),
+        )
+        machine_, _ = cycle.resume()
+        self.assertIs(
+            machine_.cumulative_outcomes[CARD_B], CONTRACT.CardOutcome.PARTIAL
+        )
+
+        # The control arm: the same history at the commit before the decision.
+        git(cycle.root, "checkout", "--quiet", before)
+        control = cycle.cli()
+        self.assertEqual(
+            {key: control[key] for key in ("phase", "dirty", "repair_selection")},
+            {"phase": "verify dirty", "dirty": [CARD_B], "repair_selection": [CARD_B]},
+        )
+        self.assertEqual(control["spent_rounds"], after["spent_rounds"])
+
+    def test_a_partial_card_with_an_open_source_stays_dirty(self) -> None:
+        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2, OP_3)})
+        cycle.discharge(OP_2, CARD_B)
+        cycle.observe(2, 1, {OP_3})
+        cycle.commit("discharge one of two Sources")
+        result = cycle.cli()
+        self.assertEqual(
+            (
+                result["phase"],
+                result["dirty"],
+                result["verified"],
+                result["spent_rounds"],
+            ),
+            ("verify dirty", [CARD_B], [CARD_A], 1),
+        )
+
+    def test_a_discharge_naming_another_card_leaves_this_card_dirty(self) -> None:
+        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,), CARD_C: (OP_3,)})
+        cycle.discharge(OP_3, CARD_C)
+        cycle.observe(2, 1, {OP_2})
+        cycle.commit("discharge OP-03 on IMPL-3")
+        result = cycle.cli()
+        self.assertEqual(
+            (result["phase"], result["dirty"], result["repair_selection"]),
+            ("verify dirty", [CARD_B], [CARD_B]),
+        )
+        # A two-card row names the verified card beside this one: it closes the
+        # finding, but this card is not its sole planning card, so it stays dirty.
+        shared = self.partial_round(
+            {CARD_A: (OP_1,), CARD_B: (OP_2,), CARD_C: (OP_2,)}, frozenset({CARD_C})
+        )
+        shared.discharge(OP_2, CARD_C, CARD_B)
+        shared.observe(2, 1, set())
+        shared.commit("discharge OP-02 on IMPL-3 and IMPL-2")
+        result = shared.cli()
+        self.assertEqual(
+            (result["phase"], result["dirty"], result["verified"]),
+            ("verify dirty", [CARD_B], [CARD_A, CARD_C]),
+        )
+
+    def test_a_discharge_committed_after_the_observation_closes_nothing_yet(
+        self,
+    ) -> None:
+        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
+        cycle.observe(2, 1, set())
+        cycle.commit("O(2) omits OP-02 before any decision exists")
+        cycle.discharge(OP_2, CARD_B)
+        cycle.commit("the decision comes later")
+        self.assertEqual(cycle.cli()["dirty"], [CARD_B])
+        cycle.observe(3, 1, set())
+        cycle.commit("O(3) after the decision")
+        self.assertEqual(
+            {key: cycle.cli()[key] for key in ("phase", "dirty")},
+            {"phase": "verify clean", "dirty": []},
+        )
+
+    def test_an_uncommitted_discharge_is_refused_not_admitted(self) -> None:
+        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
+        cycle.discharge(OP_2, CARD_B)
+        # O(2) is committed and omits OP-02, which only the untracked decision closes.
+        cycle.observe(2, 1, set())
+        git(cycle.root, "add", "--", "ledger.md", subject.EVIDENCE_ROOT.as_posix())
+        git(cycle.root, "commit", "--quiet", "--message", "O(2) without its decision")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "a discharged-card closure is read only from a lifecycle corpus "
+            f"identical to HEAD; uncommitted: {DECISION}",
+        ):
+            cycle.resume()
+
+    def test_a_shallow_clone_cannot_read_the_observation_first_write(self) -> None:
+        cycle = self.partial_round({CARD_A: (OP_1,), CARD_B: (OP_2,)})
+        cycle.discharge(OP_2, CARD_B)
+        cycle.observe(2, 1, set())
+        cycle.commit("O(2) after the discharge")
+        shallow = cycle.root.parent / f"{cycle.root.name}-shallow"
+        self.addCleanup(shutil.rmtree, shallow, True)
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                cycle.root.as_uri(),
+                str(shallow),
+            ],
+            capture_output=True,
+            check=True,
+        )
+        cycle.root = shallow
+        cycle.ledger = shallow / "ledger.md"
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "a discharged-card closure reads first writes from the whole history; "
+            "this clone is shallow",
+        ):
+            cycle.resume()
+
+
+class UnchangedScopePredicateTests(CycleTestCase):
+    """The predicate's `not checked` half reads the declared scope between two commits."""
+
+    def test_unchanged_changed_and_partial_cards(self) -> None:
+        cycle = self.cycle({CARD_A: (OP_1,), CARD_B: (OP_2,), CARD_C: (OP_3,)})
+        verified_at = git(cycle.root, "rev-parse", "HEAD")
+        cycle.write("src/unrelated.py", "outside every declared scope\n")
+        unrelated = cycle.commit("a change outside every declared scope")
+        cycle.write("src/1.py", "changed\n")
+        changed = cycle.commit("a change inside IMPL-1's declared scope")
+        guide_text = (cycle.root / GUIDE).read_text(encoding="utf-8")
+        rows = {CARD_A: "not checked", CARD_B: "not checked", CARD_C: "not checked"}
+        cumulative = {
+            CARD_A: CONTRACT.CardOutcome.VERIFIED,
+            CARD_B: CONTRACT.CardOutcome.VERIFIED,
+            CARD_C: CONTRACT.CardOutcome.PARTIAL,
+        }
+        last_verified = {
+            CARD_A: (VERIFY_1, verified_at),
+            CARD_B: (VERIFY_1, verified_at),
+        }
+
+        def admitted(measured: str | None, latest: Any = last_verified) -> list[str]:
+            return [
+                row.card
+                for row in subject._unchanged_scope_evidence(
+                    CONTRACT,
+                    cycle.root,
+                    guide_text,
+                    VERIFY_2,
+                    measured,
+                    rows,
+                    cumulative,
+                    latest,
+                )
+            ]
+
+        self.assertEqual(admitted(unrelated), [CARD_A, CARD_B])
+        self.assertEqual(admitted(changed), [CARD_B])
+        # No named measured commit, or one Git cannot read, admits nothing.
+        self.assertEqual(admitted(None), [])
+        self.assertEqual(admitted("f" * 40), [])
+        self.assertEqual(admitted(unrelated, {CARD_A: (VERIFY_1, None)}), [])
+
+
+class ScopedNotCheckedResumeTests(CycleTestCase):
+    """Scoped admission and resume's replay admit an unchanged `not checked` card."""
+
+    def repaired(self, *, touch: tuple[str, ...]) -> Cycle:
+        """Round 1 verifies IMPL-1; round 2 repairs IMPL-2 and abstains on IMPL-1."""
+
+        cycle = self.cycle({CARD_A: (OP_1,), CARD_B: (OP_2,)})
+        cycle.delivery(
+            1, {CARD_A: "verified", CARD_B: "partial"}, touch=("src/1.py", "src/2.py")
+        )
+        cycle.observe(1, 1, {OP_2})
+        cycle.commit("O(1)")
+        cycle.delivery(2, {CARD_A: "not checked", CARD_B: "verified"}, touch=touch)
+        cycle.observe(2, 2, set())
+        cycle.commit("O(2)")
+        return cycle
+
+    def begin(self, machine_: Any, cycle: Cycle) -> Any:
+        return machine_.begin_scoped_outcome(
+            source_report=SOURCE,
+            verification_report=cycle.head,
+            measurement_commit=git(cycle.root, "rev-parse", "HEAD"),
+            outcome_report=SCOPED,
+            finding_refs=frozenset({OP_1}),
+            card_sources={CARD_A: frozenset({OP_1}), CARD_B: frozenset({OP_2})},
+        )
+
+    def scoped_report(self, cycle: Cycle, measured: str) -> str:
+        return (
+            "# Outcome Review\n\n## Review moment\n"
+            "- **Date:** 2026-01-01 16:00:00\n- **Branch:** main\n"
+            f"- **Commit:** `{measured}` — measured tree\n"
+            f"- **Source report:** `{SOURCE}`\n- **Mode:** scoped\n"
+            f"- **Verification report:** `{cycle.head}`\n"
+            "- **Closing report:** none — scoped\n"
+            f"- **Guide:** `{GUIDE}`\n- **Scoped findings:** `{OP_1}`\n"
+            f"- **Scoped card evidence:** `{OP_1}` → `{CARD_A}` verified by `{VERIFY_1}`, "
+            f"`not checked` in `{cycle.head}` with Files: `src/1.py` unchanged; "
+            "New files: none\n"
+            "- **Reviewer:** fixture\n\n## Measurements\n\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| `{OP_1}` | achieved | product marker | absent | present | independent fixture read |\n"
+            + Cycle.admission("scoped-outcome", measured)
+            + handoff(SOURCE, "reviewed", "none")
+        )
+
+    def test_a_cumulatively_verified_card_over_an_unchanged_scope_is_admitted_and_replayed(
+        self,
+    ) -> None:
+        cycle = self.repaired(touch=("src/2.py",))
+        machine_, _ = cycle.resume()
+        admission = self.begin(copy.deepcopy(machine_), cycle)
+        self.assertEqual([row.card for row in admission.unchanged_scope], [CARD_A])
+        self.assertEqual(machine_.unchanged_scope_cards, frozenset({CARD_A}))
+        # The committed scoped outcome that admission produced replays in resume.
+        measured = git(cycle.root, "rev-parse", "HEAD")
+        cycle.write(SCOPED, self.scoped_report(cycle, measured))
+        cycle.commit("publish the scoped outcome")
+        replayed, result = cycle.resume(
+            outcomes=[SCOPED],
+            outcome_accounting={
+                "schema": "outcome-entering-ref-accounting-v1",
+                "rows": [],
+            },
+        )
+        self.assertEqual(result["replayed_outcomes"], [SCOPED])
+        self.assertEqual(
+            [
+                (row.admission.outcome_report, row.achieved_refs)
+                for row in replayed.scoped_outcomes
+            ],
+            [(SCOPED, frozenset({OP_1}))],
+        )
+
+    def test_a_not_checked_card_whose_declared_scope_changed_is_refused(self) -> None:
+        cycle = self.repaired(touch=("src/1.py", "src/2.py"))
+        machine_, _ = cycle.resume()
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            f"scoped finding blocked by {CARD_A}: not checked",
+        ):
+            self.begin(machine_, cycle)
+        self.assertEqual(machine_.unchanged_scope_cards, frozenset())
+        # Resume's replay of a committed scoped report reads the same evidence.
+        cycle.write(
+            SCOPED, self.scoped_report(cycle, git(cycle.root, "rev-parse", "HEAD"))
+        )
+        cycle.commit("publish a scoped outcome over a changed scope")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            f"scoped card evidence does not prove {CARD_A} verified in declared scope",
+        ):
+            cycle.resume(
+                outcomes=[SCOPED],
+                outcome_accounting={
+                    "schema": "outcome-entering-ref-accounting-v1",
+                    "rows": [],
+                },
+            )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
