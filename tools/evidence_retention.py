@@ -555,10 +555,18 @@ def _mark_closed(run: Path) -> None:
         _append_marker(path)
 
 
+def _resolved_guide(repo: Path, value: object) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value).expanduser()
+    return (path if path.is_absolute() else repo / path).resolve()
+
+
 def close(
     run: Path,
     resume: Path,
     repo: Path,
+    waves_root: Path | None = None,
 ) -> dict[str, object]:
     try:
         record = json.loads(resume.read_text(encoding="utf-8"))
@@ -573,10 +581,50 @@ def close(
     if run.is_symlink():
         raise RuntimeError(f"no run directory {run}")
     run = run.resolve()
+    repo = repo.expanduser().resolve()
+    waves_root = (waves_root or DEFAULT_WAVES_ROOT).expanduser().resolve()
     if not run.is_dir():
         raise RuntimeError(f"no run directory {run}")
+    guides = {
+        guide
+        for guide in (_resolved_guide(repo, record.get("guide")),)
+        if guide is not None
+    }
+    chain = record.get("guide_chain", [])
+    if isinstance(chain, list):
+        for item in chain:
+            if isinstance(item, dict):
+                guide = _resolved_guide(repo, item.get("guide"))
+                if guide is not None:
+                    guides.add(guide)
+
     _mark_closed(run)
-    return {"closed": [str(run)]}
+    closed_runs = [str(run)]
+    if waves_root.is_dir():
+        for candidate in sorted(waves_root.iterdir()):
+            if not candidate.is_dir() or candidate.is_symlink():
+                continue
+            launch = candidate / "launch-input.json"
+            if not launch.is_file() or launch.is_symlink():
+                continue
+            try:
+                data = json.loads(launch.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            declared_root = data.get("root")
+            if not isinstance(declared_root, str):
+                continue
+            try:
+                same_repo = Path(declared_root).expanduser().resolve() == repo
+            except OSError:
+                same_repo = False
+            guide = _resolved_guide(repo, data.get("guide"))
+            if same_repo and guide in guides:
+                _mark_closed(candidate)
+                closed_runs.append(str(candidate.resolve()))
+    return {"closed": closed_runs}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -592,6 +640,7 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument("run", type=Path)
     closing.add_argument("--resume", type=Path, required=True)
     closing.add_argument("--repo", type=Path, required=True)
+    closing.add_argument("--waves-root", type=Path, default=DEFAULT_WAVES_ROOT)
     return parser
 
 
@@ -599,9 +648,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.command == "close":
-            result = close(args.run, args.resume, args.repo)
+            result = close(args.run, args.resume, args.repo, args.waves_root)
         else:
-            roots = args.root or DEFAULT_ROOTS[:1]
+            roots = args.root or DEFAULT_ROOTS
             if args.command == "list":
                 result = classify(roots, args.repo)
                 entries = result.get("runs")

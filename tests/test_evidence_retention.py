@@ -509,6 +509,8 @@ class EvidenceRetentionTests(unittest.TestCase):
         self,
     ) -> None:
         source = repository(self.base / "source")
+        waves = self.base / "waves"
+        waves.mkdir()
         run = make_run(self.root, "cycle", state="none")
         (run / "RESUME-1.md").write_text("# Resume\n", encoding="utf-8")
         (run / "RESUME-2.md").write_text(
@@ -526,6 +528,8 @@ class EvidenceRetentionTests(unittest.TestCase):
             resume,
             "--repo",
             source,
+            "--waves-root",
+            waves,
         )
         first = self.invoke(*command)
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -540,12 +544,16 @@ class EvidenceRetentionTests(unittest.TestCase):
 
     def test_close_creates_state_when_run_has_no_state_files(self) -> None:
         source = repository(self.base / "source")
+        waves = self.base / "waves"
+        waves.mkdir()
         run = make_run(self.root, "empty", state="none")
         resume = self.base / "complete.json"
         resume.write_text(
             json.dumps({"schema": "round-close-resume-v1", "cycle_complete": True})
         )
-        result = self.invoke("close", run, "--resume", resume, "--repo", source)
+        result = self.invoke(
+            "close", run, "--resume", resume, "--repo", source, "--waves-root", waves
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             (run / "STATE.md").read_text(encoding="utf-8"), subject.CLOSED + "\n"
@@ -555,6 +563,8 @@ class EvidenceRetentionTests(unittest.TestCase):
         self,
     ) -> None:
         source = repository(self.base / "source")
+        waves = self.base / "waves"
+        waves.mkdir()
         cases = {
             "blocked": json.dumps(
                 {"schema": "round-close-resume-v1", "cycle_complete": False}
@@ -576,6 +586,8 @@ class EvidenceRetentionTests(unittest.TestCase):
                 record,
                 "--repo",
                 source,
+                "--waves-root",
+                waves,
             )
             self.assertNotEqual(result.returncode, 0, name)
             self.assertEqual(file_digest(run), before, name)
@@ -588,6 +600,151 @@ class EvidenceRetentionTests(unittest.TestCase):
             self.base / "missing.json",
             "--repo",
             source,
+            "--waves-root",
+            waves,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(file_digest(missing_run), before)
+
+    def test_default_roots_list_both_homes_and_explicit_root_replaces_them(
+        self,
+    ) -> None:
+        home = self.home
+        share = home / ".local" / "share" / "plumbrule"
+        evidence = share / "delivery-evidence"
+        waves = share / "waves"
+        evidence.mkdir(parents=True)
+        waves.mkdir()
+        make_run(evidence, "evidence-run", state="none")
+        make_run(waves, "wave-run", state="none")
+        with patch.object(subject, "DEFAULT_ROOTS", (evidence, waves)):
+            status, output = self.main("list")
+        self.assertEqual(status, 0)
+        document = json.loads(output)
+        found = {(entry["name"], entry["root"]) for entry in document["runs"]}
+        self.assertEqual(
+            found, {("evidence-run", str(evidence)), ("wave-run", str(waves))}
+        )
+        explicit = self.base / "explicit"
+        explicit.mkdir()
+        make_run(explicit, "only-run", state="none")
+        replaced_status, replaced_output = self.main("list", "--root", explicit)
+        self.assertEqual(replaced_status, 0)
+        self.assertEqual(
+            [
+                (entry["name"], entry["root"])
+                for entry in json.loads(replaced_output)["runs"]
+            ],
+            [("only-run", str(explicit))],
+        )
+
+    def test_missing_default_roots_produce_empty_list(self) -> None:
+        share = self.home / ".local" / "share" / "plumbrule"
+        with patch.object(
+            subject,
+            "DEFAULT_ROOTS",
+            (share / "delivery-evidence", share / "waves"),
+        ):
+            status, output = self.main("list")
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output)["runs"], [])
+
+    def test_close_marks_only_matching_cycle_wave_runs_and_prunes_default_waves_root(
+        self,
+    ) -> None:
+        home = self.home
+        share = home / ".local" / "share" / "plumbrule"
+        evidence = share / "delivery-evidence"
+        waves = share / "waves"
+        evidence.mkdir(parents=True)
+        waves.mkdir()
+        source = repository(self.base / "source")
+        other = repository(self.base / "other")
+        cycle = make_run(evidence, "cycle", state="none")
+        (cycle / "RESUME-16.7.0.md").write_text("# Resume\n", encoding="utf-8")
+
+        def wave_run(name: str, repo: Path | None, guide: str | None) -> Path:
+            run = waves / name
+            run.mkdir()
+            (run / "records").mkdir()
+            (run / "records" / "collect.json").write_text("{}\n", encoding="utf-8")
+            if repo is not None and guide is not None:
+                (run / "launch-input.json").write_text(
+                    json.dumps({"root": str(repo), "guide": guide}) + "\n",
+                    encoding="utf-8",
+                )
+            return run
+
+        first = wave_run("wave1-cycle", source, "docs/impl-guides/g1.md")
+        first_worktree = worktree(source, first / "worktrees" / "A")
+        second = wave_run("wave2-cycle", source, "docs/impl-guides/g2.md")
+        other_cycle = wave_run("wave1-other-cycle", source, "docs/impl-guides/other.md")
+        foreign = wave_run("wave1-foreign", other, "docs/impl-guides/g1.md")
+        legacy = wave_run("legacy-no-input", None, None)
+        untouched = {run: file_digest(run) for run in (other_cycle, foreign, legacy)}
+        resume = self.base / "complete.json"
+        resume.write_text(
+            json.dumps(
+                {
+                    "schema": "round-close-resume-v1",
+                    "cycle_complete": True,
+                    "guide": "docs/impl-guides/g2.md",
+                    "guide_chain": [
+                        {"guide": "docs/impl-guides/g1.md"},
+                        {"guide": "docs/impl-guides/g2.md"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with (
+            patch.object(subject, "DEFAULT_ROOTS", (evidence, waves)),
+            patch.object(subject, "DEFAULT_WAVES_ROOT", waves),
+        ):
+            close_status, close_output = self.main(
+                "close", cycle, "--resume", resume, "--repo", source
+            )
+            self.assertEqual(close_status, 0, close_output)
+        marked_files = {
+            cycle: [cycle / "RESUME-16.7.0.md"],
+            first: [first / "STATE.md"],
+            second: [second / "STATE.md"],
+        }
+        for files in marked_files.values():
+            for state in files:
+                self.assertTrue(state.is_file())
+                self.assertEqual(
+                    state.read_text(encoding="utf-8")
+                    .splitlines()
+                    .count(subject.CLOSED),
+                    1,
+                )
+        self.assertEqual({run: file_digest(run) for run in untouched}, untouched)
+        before_apply = {path.name for path in waves.iterdir()}
+        with patch.object(subject, "DEFAULT_ROOTS", (evidence, waves)):
+            apply_status, apply_output = self.main("prune", "--repo", source, "--apply")
+            self.assertEqual(apply_status, 0, apply_output)
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertTrue(other_cycle.exists())
+        self.assertTrue(foreign.exists())
+        self.assertTrue(legacy.exists())
+        wave_records = [
+            path
+            for path in waves.iterdir()
+            if path.name not in before_apply and path.name.startswith("removal-")
+        ]
+        self.assertEqual(len(wave_records), 1)
+        removed = json.loads(wave_records[0].read_text(encoding="utf-8"))["removed"]
+        keys = {(item["path"], item["kind"]) for item in removed}
+        self.assertEqual(
+            keys,
+            {
+                ("wave1-cycle", "run"),
+                ("wave2-cycle", "run"),
+                ("wave1-cycle/worktrees/A", "worktree"),
+            },
+        )
+        self.assertNotIn(str(first_worktree), registrations(source))
+        for run in (other_cycle, foreign, legacy):
+            self.assertEqual(file_digest(run), untouched[run])
