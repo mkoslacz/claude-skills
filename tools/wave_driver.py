@@ -746,7 +746,7 @@ def writer_test_scope(agent: WaveAgent, brief: Path) -> dict[str, Any]:
         "role": "card-writer",
         "cards": list(agent.plan.cards),
         "owned_files": list(agent.files),
-        "selection": "affected-modules-and-targeted-reproductions",
+        "selection": "owned-modules-and-targeted-reproductions",
         "whole_tree_owner": "final-integration",
         "checks_ledger": str(
             writer_checks.ledger_path(brief.resolve(), agent.plan.name)
@@ -1213,8 +1213,9 @@ def render_brief(
         "## Test scope\n```json\n"
         + json.dumps(scope, sort_keys=True, indent=2)
         + "\n```\n"
-        "This is the sole test assignment. Run targeted reproductions and tests reached by "
-        "your cards and owned modules, including affected callers. Select those tests from "
+        "This is the sole test assignment. Run targeted reproductions and the tests of "
+        "your cards and owned modules; the wave close's integration lane runs every other "
+        "module importing a changed file. Select those tests from "
         "the repository; report their exact commands and results. A missing fast/wave lane "
         "does not authorize the whole suite. Run each targeted check as "
         f"`{checks} run --family <fixture or bootstrap it depends on> "

@@ -187,7 +187,7 @@ cheaper model.
 ## Writer test scope
 
 `wave_driver.py` generates the sole structured `Test scope`: card IDs, owned files,
-affected modules/targeted reproductions, and `final-integration` as whole-tree owner.
+owned modules/targeted reproductions, and `final-integration` as whole-tree owner.
 Quoted card baselines, hazards and project-wide gate instructions are requirements for that
 checkpoint, not permission for each writer to run them. Missing fast/wave lanes keep the
 writer scoped; unavailable targeted execution is reported to integration. Full gates and

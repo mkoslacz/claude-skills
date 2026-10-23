@@ -9151,7 +9151,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
             self.assertEqual(brief.count("## Test scope\n"), 1)
             self.assertEqual(
                 call["writer_dispatch"]["test_scope"]["selection"],
-                "affected-modules-and-targeted-reproductions",
+                "owned-modules-and-targeted-reproductions",
             )
             self.assertEqual(
                 call["writer_dispatch"]["test_scope"]["whole_tree_owner"],
