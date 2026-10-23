@@ -470,6 +470,29 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     "DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks named tests/readings",
                 )
 
+    def test_first_refused_commit_refuses_every_later_card_commit(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                "IMPL-8: FAILED\nIMPL-9: OK\nTerminal state: complete",
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual(len(closed), 0)
+        self.assertEqual(
+            [(item["cards"], item["reason"]) for item in closed.refusals],
+            [
+                (
+                    ["IMPL-8"],
+                    "DELEGATED_CARD_COMMIT: IMPL-8 failed in the executor and has no Fixed-by commit",
+                ),
+                (
+                    ["IMPL-9"],
+                    "DELEGATED_CARD_COMMIT: IMPL-9 follows refused IMPL-8",
+                ),
+            ],
+        )
+
     def test_close_receipts_admits_ok_card_and_refuses_only_failed_card(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(

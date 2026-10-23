@@ -1380,6 +1380,25 @@ def _close_agent(
                 card,
                 f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly",
             )
+    first_refused: str | None = None
+    for record in commit_records:
+        named_cards = record.get("cards")
+        if not isinstance(named_cards, list):
+            card = record.get("card")
+            named_cards = [card] if isinstance(card, str) else []
+        if first_refused is None:
+            refused_here = [
+                card for card in cards if card in named_cards and card in card_errors
+            ]
+            if refused_here:
+                first_refused = refused_here[0]
+            continue
+        for card in named_cards:
+            if card in cards:
+                card_errors.setdefault(
+                    card,
+                    f"DELEGATED_CARD_COMMIT: {card} follows refused {first_refused}",
+                )
     workstream = agent.get("name", agent.get("agent", "unknown"))
     refusals = [
         {"workstream": workstream, "cards": [card], "reason": card_errors[card]}
