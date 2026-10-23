@@ -334,6 +334,7 @@ class InnerRedispatchTests(RedispatchFixture):
         self,
     ) -> None:
         request = self.recovery_request()
+        request.pop("report")
         old_rows = budget._rows(self.ledger.read_text())
         old_guide = self.guide.read_bytes()
         with self.assertRaisesRegex(budget.InnerRedispatchError, "already spent"):
@@ -371,10 +372,11 @@ class InnerRedispatchTests(RedispatchFixture):
             {row[2] for row in budget._rows(self.ledger.read_text())}, {"1"}
         )
         self.assertEqual(self.guide.read_bytes(), old_guide)
+        self.assertEqual(budget._amendments(self.ledger.read_text())[0][7], "none")
         with self.assertRaisesRegex(budget.InnerRedispatchError, "already used"):
             budget.amend(root=self.root, guide=self.guide, request=request)
 
-    def test_extension_cannot_restart_planned_work_or_cross_verification(self) -> None:
+    def test_extension_cannot_restart_planned_work(self) -> None:
         request = self.recovery_request()
         budget.amend(root=self.root, guide=self.guide, request=request)
         self.commit()
@@ -387,7 +389,9 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertEqual(
             self.admit(self.request(), wave=2, agents=("Agent 2",))["used"], 1
         )
-        self.commit()
+
+    def test_amendment_refuses_an_initial_attempt_with_verification(self) -> None:
+        request = self.recovery_request()
         verification = (
             self.root / "docs/impl-guides/pending-verify-report-20261001-0900.md"
         )
@@ -398,22 +402,15 @@ class InnerRedispatchTests(RedispatchFixture):
         with self.assertRaisesRegex(
             budget.InnerRedispatchError, "already has a verification"
         ):
-            self.admit(self.request("repair", 2))
+            budget.amend(root=self.root, guide=self.guide, request=request)
 
-    def test_amendment_requires_original_user_and_exact_failed_report(self) -> None:
+    def test_amendment_requires_original_user_and_pending_initial_attempt(self) -> None:
         request = self.recovery_request()
         original = self.ledger.read_bytes()
         for change, message in (
             ({"message": "unknown"}, "original native user"),
             ({"additional": True}, "pending initial"),
             ({"additional": 9}, "within 0 through 9"),
-            (
-                {
-                    "report": "docs/impl-guides/guide.md@"
-                    + self.git("rev-parse", "HEAD")
-                },
-                "failed implementation report",
-            ),
             ({"feedback": "foreign.md"}, "pending initial"),
         ):
             with (

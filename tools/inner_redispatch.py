@@ -602,65 +602,25 @@ def _pending_implementation(text: str, guide: str) -> bool:
     )
 
 
-def _pending_report(root: Path, report_ref: str, guide: str) -> None:
-    from tools import round_close
-    from tools.report_preflight import _guard
-
-    path, separator, head = report_ref.rpartition("@")
-    if not separator or re.fullmatch(r"[0-9a-f]{40}", head) is None:
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: pending report needs an exact path@commit"
-        )
-    path = _relative(root, path)
-    _git(root, "merge-base", "--is-ancestor", head, "HEAD")
-    text = _git(root, "show", f"{head}:{path}")
-    if text != _git(root, "show", f"HEAD:{path}"):
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: pending report changed after its recorded commit"
-        )
-    sources = round_close.BACKTICKED.findall(round_close._field(text, "Source") or "")
-    report, _ = _guard()._artifact_from_text(path, text)
-    if (
-        sources != [guide, "none"]
-        or not report.results
-        or not set(report.results.values()) & {"failed", "blocked"}
-        or report.errors
-    ):
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: amendment needs this initial attempt's failed implementation report"
-        )
-    # A report can remain a failed historical artifact after its verification.
-    # No operator budget extension reopens that completed initial attempt.
-    for candidate in round_close._head_texts(
-        root, round_close.VERIFICATION_REPORT_PATTERNS
-    ).values():
-        sources = round_close.BACKTICKED.findall(
-            round_close._field(candidate, "Source") or ""
-        )
-        if sources and round_close.canonical_ref(
-            sources[0]
-        ) == round_close.canonical_ref(guide):
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: initial attempt already has a verification; use its exact feedback"
-            )
-
-
 def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     """Record an explicit operator grant in the existing ledger, never a new attempt.
 
     Code proves the quoted item came from the supplied native user record; the
     operator and caller own the semantic interpretation of its bounded grant.
     """
-    if not isinstance(request, Mapping) or set(request) != {
+    required_fields = {
         "record",
         "feedback",
         "additional",
-        "report",
         "native",
         "message",
-    }:
+    }
+    if not isinstance(request, Mapping) or set(request) not in (
+        required_fields,
+        required_fields | {"report"},
+    ):
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: amendment needs record, feedback, additional, report, native, message"
+            "INNER_REDISPATCH: amendment needs record, feedback, additional, optional report, native, message"
         )
     root = root.resolve()
     guide_path = guide.resolve().relative_to(root).as_posix()
@@ -684,8 +644,27 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment needs the existing pending implementation ledger"
         )
-    report_ref = str(request["report"])
-    _pending_report(root, report_ref, guide_path)
+    report_ref = request.get("report", "none")
+    if not isinstance(report_ref, str) or (
+        report_ref != "none" and re.fullmatch(r".+@[0-9a-f]{40}", report_ref) is None
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: report provenance must be path@commit or none"
+        )
+    from tools import round_close
+
+    for candidate in round_close._head_texts(
+        root, round_close.VERIFICATION_REPORT_PATTERNS
+    ).values():
+        sources = round_close.BACKTICKED.findall(
+            round_close._field(candidate, "Source") or ""
+        )
+        if sources and round_close.canonical_ref(
+            sources[0]
+        ) == round_close.canonical_ref(guide_path):
+            raise InnerRedispatchError(
+                "INNER_REDISPATCH: initial attempt already has a verification; use its exact feedback"
+            )
     from tools import codex_native
 
     native = Path(str(request["native"]))
@@ -1211,13 +1190,6 @@ def admit(
             row[0] == guide_path and row[1] == feedback and row[4] == "repair"
             for row in rows
         )
-        if continued:
-            amendment = next(
-                row
-                for row in reversed(_amendments(committed))
-                if row[:2] == (guide_path, str(feedback))
-            )
-            _pending_report(root, amendment[7], guide_path)
         if parent is not None and rows and guide_path not in {row[0] for row in rows}:
             sources = round_close.BACKTICKED.findall(
                 round_close._field(guide_text, "Source") or ""

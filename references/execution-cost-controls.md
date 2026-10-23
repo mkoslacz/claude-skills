@@ -96,19 +96,20 @@ whole-scope dispatch. The delivery-round counter remains unchanged by this inter
 
 #### Explicit operator continuation
 
-An operator may explicitly add a finite number of internal cycles to a blocked initial
-attempt that has a committed failed implementation report and no verification. This is an
-exception authorized by the operator, never an agent's interpretation of a failed test.
-Keep the guide, package, delivery round and all spent reservations. Record the grant with:
+An operator may explicitly add a finite number of internal cycles to a pending initial
+attempt with no verification. This is an exception authorized by the operator, never an
+agent's interpretation of a failed test. Keep the guide, package, delivery round and all
+spent reservations. Record the grant with:
 
 ```bash
 python3 <resolved-toolkit>/tools/inner_redispatch.py --root . --guide <same-guide> --amend-request <request.json>
 ```
 
-The request has exactly these fields:
+The request contains `record`, `feedback`, `additional`, `native` and `message`; optional
+`report` provenance is `path@commit` or `none`:
 
 ```json
-{"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","additional":2,"report":"docs/impl-guides/<failed-impl-report>.md@<full-commit>","native":"/absolute/path/to/original-codex-rollout.jsonl","message":"<original-user-message-id>"}
+{"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","additional":2,"report":"none","native":"/absolute/path/to/original-codex-rollout.jsonl","message":"<original-user-message-id>"}
 ```
 
 The `--amend-request` route reads one original operator message and retains its visible quote and
