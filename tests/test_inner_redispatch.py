@@ -1108,6 +1108,17 @@ class InnerRedispatchTests(RedispatchFixture):
                 None,
             ),
             (
+                "terminal-copy-with-cycle-plan",
+                "# Terminal ledger — old — BLOCKED\n\n**Cycle plan:** `cycle.md`\n",
+                None,
+            ),
+            (
+                "terminal-title-after-header",
+                "# Ledger\n\n**Cycle plan:** `cycle.md`\n\n"
+                "## Rows\n\n# Terminal ledger — old\n",
+                "cycle.md",
+            ),
+            (
                 "duplicate",
                 "# Ledger\n**Cycle plan:** `cycle.md`\n**Cycle plan:** `cycle.md`\n",
                 None,
@@ -1130,11 +1141,16 @@ class InnerRedispatchTests(RedispatchFixture):
             "# Closing ledger\n\n**Cycle plan:** `cycle.md`\n"
             "**Live register:** `ledger.md`\n"
         )
+        terminal = self.root / "terminal-ledger.md"
+        terminal.write_text(
+            "# Terminal ledger — APFS stream allocation — BLOCKED\n\n"
+            "**Cycle plan:** `cycle.md`\n"
+        )
         self.commit()
         self.assertEqual(("ledger.md",), budget.cycle_ledgers(self.root, "cycle.md"))
 
         (self.root / "second-ledger.md").write_text(
-            "# Second execution ledger\n\n**Cycle plan:** `cycle.md`\n"
+            "# Iteration ledger — second\n\n**Cycle plan:** `cycle.md`\n"
         )
         self.commit()
         with self.assertRaisesRegex(

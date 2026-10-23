@@ -90,6 +90,9 @@ REQUEST_FIELDS = frozenset({"record", "feedback", "kind", "cycle", "dispatch"})
 STANDALONE_PARENTS = frozenset({"none", "none — standalone goal"})
 #: Where `cycle_ledgers` looks: the committed tree, the index, the working files.
 LEDGER_TREES = ("HEAD", "index", "worktree")
+TERMINAL_MARKER = re.compile(
+    r"^(?:# Terminal\b|\*\*Live register:\*\*)", re.MULTILINE | re.IGNORECASE
+)
 
 
 class InnerRedispatchError(ValueError):
@@ -880,7 +883,7 @@ def ledger_parent(text: str) -> str | None:
     content = "\n".join(header)
     if re.search(r"^# [^\n]*\bledger\b", content, re.MULTILINE | re.IGNORECASE) is None:
         return None
-    if re.search(r"^\*\*Live register:\*\*\s*`[^`]+`", content, re.MULTILINE):
+    if TERMINAL_MARKER.search(content):
         return None  # a closing copy may follow its register with prose
     plans = _field_values(content, "Cycle plan")
     return plans[0] if len(plans) == 1 else None
@@ -970,15 +973,7 @@ def _mutable_standalone_record(path: str, text: str) -> bool:
         role, _shape, _reason = guard._classify_lifecycle(path, text, committed=True)
     except ValueError:
         return False
-    return (
-        role == guard.StagedRole.UNKNOWN
-        and re.search(
-            r"^(?:# Terminal\b|\*\*Live register:\*\*)",
-            text,
-            re.MULTILINE | re.IGNORECASE,
-        )
-        is None
-    )
+    return role == guard.StagedRole.UNKNOWN and TERMINAL_MARKER.search(text) is None
 
 
 def admit(
