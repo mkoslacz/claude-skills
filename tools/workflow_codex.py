@@ -876,9 +876,9 @@ def stages(
                     f"Write `{prefix}.integration.md` with this table: "
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
                     "Commit means the card's own commit carrying its bytes; Measured at is a full commit ID inside base..HEAD and may be shared. "
-                    "Every card needs at least one row of Kind `test` and one of Kind `reading`, each with its exact command, real exit and observation and full commit IDs; close refuses a card that lacks either. "
+                    "Every card needs at least one row of Kind `test` or `no-test-owed` and one of Kind `reading`; each row records its command or reason, real exit and observation and full commit IDs, and close refuses a card that lacks either. "
                     + control_row
-                    + "A card with no test of its own (a documentation or configuration card) still gets a `test` row: the existing-tests-pass command its DoD names, or else the existing tests its Test scenarios keep green, run at the card's commit. "
+                    + "A card with no test of its own (a documentation or configuration card) gets a `no-test-owed` row whose Command / reading cell names the card DoD's reason; its `reading` row stays required. "
                     + record_only
                     + f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
                     f"Wave close persists the executor receipt and this table in `{spec_path.parent / CLOSE_RECORD}`, "
@@ -1257,7 +1257,14 @@ def _close_agent(
         ]
         try:
             kinds = {row[1] for row in own}
-            if not {"test", "reading"} <= kinds or any(not all(row) for row in own):
+            test_rows = [row for row in own if row[1] == "test"]
+            no_test_owed_rows = [row for row in own if row[1] == "no-test-owed"]
+            if (
+                not (test_rows or no_test_owed_rows)
+                or "reading" not in kinds
+                or (no_test_owed_rows and (len(no_test_owed_rows) != 1 or test_rows))
+                or any(not all(row) for row in own)
+            ):
                 raise ValueError(
                     f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks named tests/readings"
                 )

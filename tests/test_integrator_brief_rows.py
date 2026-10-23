@@ -1,4 +1,4 @@
-"""Delegated integrator briefs require tests even for documentation cards."""
+"""Delegated integrator briefs allow no-test-owed rows for documentation cards."""
 
 from __future__ import annotations
 
@@ -9,9 +9,8 @@ from tests.test_workflow_codex import DelegatedRunFixture
 
 
 NO_TEST_SENTENCE = (
-    "A card with no test of its own (a documentation or configuration card) still gets a `test` row: "
-    "the existing-tests-pass command its DoD names, or else the existing tests its Test scenarios keep green, "
-    "run at the card's commit."
+    "A card with no test of its own (a documentation or configuration card) gets a `no-test-owed` row "
+    "whose Command / reading cell names the card DoD's reason; its `reading` row stays required."
 )
 
 

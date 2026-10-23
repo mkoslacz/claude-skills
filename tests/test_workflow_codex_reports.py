@@ -420,6 +420,56 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 "IMPL-8: OK — measure-only\nTerminal state: complete",
             )
 
+    def test_no_test_owed_admits_documentation_card_and_requires_reason_and_reading(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+            )
+            original_rows = workflow_codex._table_rows(original_table)
+            commits = {
+                row[0]: (row[5], row[6]) for row in original_rows if row[1] == "test"
+            }
+            rows = [
+                "| IMPL-8 | no-test-owed | Documentation card DoD names no test | 0 | no test owed | "
+                f"{commits['IMPL-8'][0]} | {commits['IMPL-8'][1]} |",
+                "| IMPL-8 | reading | documentation effect | 0 | PASS | "
+                f"{commits['IMPL-8'][0]} | {commits['IMPL-8'][1]} |",
+                "| IMPL-9 | test | focused test | 0 | PASS | "
+                f"{commits['IMPL-9'][0]} | {commits['IMPL-9'][1]} |",
+                "| IMPL-9 | reading | focused reading | 0 | PASS | "
+                f"{commits['IMPL-9'][0]} | {commits['IMPL-9'][1]} |",
+            ]
+            prefix = workflow_codex.read_spec(Path(agent["workflow_executor"]))[
+                "prefix"
+            ]
+            _write_table(prefix, rows)
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+            self.assertEqual(
+                [receipt["workstream"] for receipt in closed],
+                ["Agent 2 — Workstream B"],
+            )
+            self.assertEqual(closed.refusals, [])
+            commit, measured_at = commits["IMPL-8"]
+            for invalid_rows in (
+                [
+                    f"| IMPL-8 | no-test-owed | DoD names no test | 0 | no test owed | {commit} | {measured_at} |"
+                ],
+                [
+                    f"| IMPL-8 | no-test-owed |  | 0 | no test owed | {commit} | {measured_at} |",
+                    f"| IMPL-8 | reading | documentation effect | 0 | PASS | {commit} | {measured_at} |",
+                ],
+            ):
+                _write_table(prefix, invalid_rows)
+                refused = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(len(refused), 0)
+                self.assertEqual(
+                    refused.refusals[0]["reason"],
+                    "DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks named tests/readings",
+                )
+
     def test_close_receipts_admits_ok_card_and_refuses_only_failed_card(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(
