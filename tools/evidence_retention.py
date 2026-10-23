@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""List and selectively prune evidence runs while retaining active evidence."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+CLOSED = "Evidence status: closed"
+STATE_NAME = re.compile(r"^(STATE\.md|RESUME.*\.md)$")
+PATH_TAIL = r"[^\s`'\"|()<>\[\]{}]*"
+SHARE = Path.home() / ".local" / "share" / "plumbrule"
+DEFAULT_ROOTS = (SHARE / "delivery-evidence", SHARE / "waves")
+DEFAULT_WAVES_ROOT = SHARE / "waves"
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    try:
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(cwd), *args],
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(f"git {' '.join(args)} in {cwd}: {error}") from error
+
+
+def regular_bytes(path: Path) -> int:
+    total = 0
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, _, files in os.walk(path, followlinks=False, onerror=fail):
+        for name in files:
+            info = os.lstat(os.path.join(directory, name))
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    return total
+
+
+def open_handle_paths() -> list[str] | None:
+    try:
+        result = subprocess.run(
+            ["lsof", "-n", "-P", "-F", "pn"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0 or not result.stdout:
+        return None
+    paths: list[str] = []
+    pid: int | None = None
+    try:
+        for line in result.stdout.splitlines():
+            if line.startswith("p"):
+                pid = int(line[1:])
+            elif line.startswith("n") and pid != os.getpid():
+                paths.append(line[1:])
+    except ValueError:
+        return None
+    return paths
+
+
+def _under(path: str, parent: Path) -> bool:
+    candidate = Path(path).expanduser()
+    if not candidate.is_absolute():
+        return False
+    try:
+        candidate.absolute().relative_to(parent.absolute())
+        return True
+    except ValueError:
+        return False
+
+
+def _root_forms(root: Path) -> list[str]:
+    forms = {str(root)}
+    home = Path.home().resolve()
+    try:
+        relative = root.relative_to(home)
+    except ValueError:
+        pass
+    else:
+        forms.add("~/" + relative.as_posix())
+    return sorted(forms)
+
+
+def _citation_paths(text: str, forms: Sequence[str]) -> set[str]:
+    cited: set[str] = set()
+    for form in forms:
+        pattern = re.escape(form) + "/(" + PATH_TAIL + ")"
+        for match in re.finditer(pattern, text):
+            relative = match.group(1).rstrip(".,;:/")
+            if relative:
+                cited.add(relative)
+    return cited
+
+
+def _repository_citations(repo: Path, forms: Sequence[str]) -> set[str]:
+    if _git(repo, "rev-parse", "--git-dir").returncode:
+        raise RuntimeError(f"cannot read citations from non-repository {repo}")
+    needles = [argument for form in forms for argument in ("-e", form + "/")]
+    cited: set[str] = set()
+    head = _git(repo, "rev-parse", "--verify", "HEAD")
+    if head.returncode == 0:
+        result = _git(repo, "grep", "-I", "-h", "-F", *needles, "HEAD", "--")
+        if result.returncode not in (0, 1):
+            raise RuntimeError(
+                f"cannot read committed citations in {repo}: {result.stderr.strip()}"
+            )
+        cited.update(_citation_paths(result.stdout, forms))
+    elif head.returncode != 128:
+        raise RuntimeError(f"cannot read HEAD in {repo}: {head.stderr.strip()}")
+
+    if _git(repo, "rev-parse", "--show-toplevel").returncode == 0:
+        result = _git(repo, "grep", "-I", "-h", "--untracked", "-F", *needles, "--")
+        if result.returncode not in (0, 1):
+            raise RuntimeError(
+                f"cannot read working-tree citations in {repo}: {result.stderr.strip()}"
+            )
+        cited.update(_citation_paths(result.stdout, forms))
+    return cited
+
+
+def state_files(run: Path) -> list[Path]:
+    return sorted(
+        path
+        for path in run.iterdir()
+        if STATE_NAME.fullmatch(path.name) and path.is_file() and not path.is_symlink()
+    )
+
+
+def closed_state(run: Path) -> bool | None:
+    files = state_files(run)
+    if not files:
+        return None
+    try:
+        return all(
+            CLOSED in path.read_text(errors="replace").splitlines() for path in files
+        )
+    except OSError:
+        return False
+
+
+def checkouts(run: Path) -> list[Path]:
+    found: list[Path] = []
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, dirs, _ in os.walk(run, followlinks=False, onerror=fail):
+        here = Path(directory)
+        if here != run and os.path.lexists(here / ".git"):
+            found.append(here)
+            dirs[:] = []
+        else:
+            dirs[:] = [
+                name
+                for name in dirs
+                if not os.path.islink(os.path.join(directory, name))
+            ]
+    return found
+
+
+def _is_repository(path: Path) -> bool:
+    return path.is_dir() and _git(path, "rev-parse", "--git-dir").returncode == 0
+
+
+def _worktree_source(checkout: Path) -> Path | None:
+    try:
+        marker = (checkout / ".git").read_text().strip()
+        prefix, separator, value = marker.partition(":")
+        if prefix != "gitdir" or not separator:
+            return None
+        gitdir = Path(value.strip()).expanduser()
+        if not gitdir.is_absolute():
+            gitdir = checkout / gitdir
+        gitdir = gitdir.resolve()
+        common_text = (gitdir / "commondir").read_text().strip()
+        common = (gitdir / common_text).resolve()
+    except OSError:
+        return None
+    source = common.parent if common.name == ".git" else common
+    return source if _is_repository(source) else None
+
+
+def _clone_source(checkout: Path) -> Path | None:
+    objects = checkout / ".git" / "objects"
+    alternates = objects / "info" / "alternates"
+    try:
+        lines = alternates.read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        candidate = Path(line.strip()).expanduser()
+        if not candidate.is_absolute():
+            candidate = objects / candidate
+        object_dir = candidate.resolve()
+        gitdir = object_dir.parent
+        source = gitdir.parent if gitdir.name == ".git" else gitdir
+        if _is_repository(source):
+            return source
+
+    remote = _git(checkout, "config", "--get", "remote.origin.url")
+    if remote.returncode != 0:
+        return None
+    value = remote.stdout.strip()
+    parsed = urlparse(value)
+    if parsed.scheme == "file":
+        source = Path(unquote(parsed.path))
+    elif parsed.scheme:
+        return None
+    else:
+        source = Path(value).expanduser()
+        if not source.is_absolute():
+            source = checkout / source
+    source = source.resolve()
+    return source if _is_repository(source) else None
+
+
+def _worktree_entries(repo: Path) -> list[dict[str, str]] | None:
+    result = _git(repo, "worktree", "list", "--porcelain")
+    if result.returncode:
+        return None
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for line in result.stdout.splitlines() + [""]:
+        if not line:
+            if current:
+                entries.append(current)
+                current = {}
+            continue
+        key, _, value = line.partition(" ")
+        current.setdefault(key, value)
+    return entries
+
+
+def _checkout_info(checkout: Path) -> dict[str, object]:
+    marker = checkout / ".git"
+    info: dict[str, object] = {
+        "kind": None,
+        "source": None,
+        "head": None,
+        "bytes": regular_bytes(checkout),
+        "regenerable": False,
+    }
+    if marker.is_symlink():
+        return info
+    if marker.is_file():
+        kind = "worktree"
+        source = _worktree_source(checkout)
+    elif marker.is_dir():
+        kind = "clone"
+        source = _clone_source(checkout)
+    else:
+        return info
+    info["kind"] = kind
+    if source is None:
+        return info
+    info["source"] = str(source.resolve())
+
+    head = _git(checkout, "rev-parse", "HEAD")
+    if head.returncode:
+        return info
+    commit = head.stdout.strip()
+    info["head"] = commit
+    status = _git(checkout, "status", "--porcelain=v1", "--untracked-files=all")
+    if status.returncode or status.stdout.strip():
+        return info
+
+    if kind == "worktree":
+        entries = _worktree_entries(source)
+        if entries is None:
+            return info
+        checkout_path = checkout.resolve()
+        registration = next(
+            (
+                entry
+                for entry in entries
+                if entry.get("worktree")
+                and Path(entry["worktree"]).resolve() == checkout_path
+            ),
+            None,
+        )
+        if (
+            registration is None
+            or "locked" in registration
+            or "prunable" in registration
+        ):
+            return info
+        commits = [commit]
+    else:
+        refs = _git(checkout, "for-each-ref", "--format=%(objectname) %(refname)")
+        if refs.returncode:
+            return info
+        commits = [commit]
+        for line in refs.stdout.splitlines():
+            fields = line.split()
+            if len(fields) == 2 and not fields[1].startswith("refs/remotes/"):
+                commits.append(fields[0])
+
+    for object_id in commits:
+        contains = _git(
+            source,
+            "for-each-ref",
+            "--count=1",
+            "--contains",
+            object_id,
+            "--format=%(refname)",
+        )
+        if contains.returncode or not contains.stdout.strip():
+            return info
+    info["regenerable"] = True
+    return info
+
+
+def _has_citation(paths: set[str], relative: str) -> bool:
+    return any(path == relative or path.startswith(relative + "/") for path in paths)
+
+
+def classify(
+    roots: Sequence[Path],
+    repos: Sequence[Path] = (),
+    *,
+    process_table_reader: Callable[[], list[str] | None] | None = None,
+) -> dict[str, object]:
+    resolved_roots = list(dict.fromkeys(path.expanduser().resolve() for path in roots))
+    resolved_repos = list(dict.fromkeys(path.expanduser().resolve() for path in repos))
+    runs = [
+        (root, child)
+        for root in resolved_roots
+        if root.is_dir()
+        for child in sorted(root.iterdir())
+        if child.is_dir() and not child.is_symlink()
+    ]
+    states = {run: closed_state(run) for _, run in runs}
+    read_process_table = process_table_reader or open_handle_paths
+    handles = read_process_table()
+    citations: dict[Path, set[str]] = {root: set() for root in resolved_roots}
+    for root in resolved_roots:
+        forms = _root_forms(root)
+        for repo in resolved_repos:
+            citations[root].update(_repository_citations(repo, forms))
+    for _, run in runs:
+        if states[run] is True:
+            continue
+        for path in run.iterdir():
+            if path.is_file() and not path.is_symlink():
+                try:
+                    text = path.read_text(errors="replace")
+                except OSError as error:
+                    raise RuntimeError(
+                        f"cannot read citation source {path}: {error}"
+                    ) from error
+                for root in resolved_roots:
+                    citations[root].update(_citation_paths(text, _root_forms(root)))
+
+    entries: list[dict[str, object]] = []
+    for root, run in runs:
+        reasons: set[str] = set()
+        state = states[run]
+        if state is None:
+            reasons.add("not-closed")
+        elif state is False:
+            reasons.add("active-state")
+        if handles is None or any(_under(path, run) for path in handles):
+            reasons.add("open-handle")
+        run_citations = {
+            path
+            for path in citations[root]
+            if path.split("/", maxsplit=1)[0] == run.name
+        }
+        if run_citations:
+            reasons.add("cited")
+        checkout_rows: list[dict[str, object]] = []
+        free_checkouts: list[dict[str, object]] = []
+        for checkout in checkouts(run):
+            info = _checkout_info(checkout)
+            relative = checkout.relative_to(root).as_posix()
+            checkout_cited = _has_citation(run_citations, relative)
+            row = {
+                "path": relative,
+                "kind": info["kind"],
+                "bytes": info["bytes"],
+                "head": info["head"],
+                "source": info["source"],
+                "regenerable": info["regenerable"],
+                "cited": checkout_cited,
+            }
+            checkout_rows.append(row)
+            if not info["regenerable"]:
+                reasons.add("unregenerable-checkout")
+            elif not checkout_cited:
+                free_checkouts.append(row)
+        status = "keep" if reasons else "prunable"
+        can_prune_inside = (
+            bool(reasons)
+            and reasons <= {"cited", "unregenerable-checkout"}
+            and state is True
+        )
+        entries.append(
+            {
+                "name": run.name,
+                "root": str(root),
+                "bytes": regular_bytes(run),
+                "status": status,
+                "reasons": sorted(reasons),
+                "prunable": [
+                    {
+                        key: value
+                        for key, value in row.items()
+                        if key in ("path", "kind", "bytes", "head", "source")
+                    }
+                    for row in free_checkouts
+                ]
+                if can_prune_inside
+                else [],
+                "_checkouts": checkout_rows,
+            }
+        )
+    return {
+        "root": str(resolved_roots[0]) if resolved_roots else None,
+        "roots": [str(root) for root in resolved_roots],
+        "runs": entries,
+    }
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("list")
+    command.add_argument("--root", type=Path, action="append", default=[])
+    command.add_argument("--repo", type=Path, action="append", default=[])
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        roots = args.root or DEFAULT_ROOTS[:1]
+        result = classify(roots, args.repo)
+        entries = result.get("runs")
+        if not isinstance(entries, list):
+            raise RuntimeError("invalid classification result")
+        for entry in entries:
+            entry.pop("_checkouts", None)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"EVIDENCE_RETENTION: {error}", file=sys.stderr)
+        return 1
+    json.dump(result, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
