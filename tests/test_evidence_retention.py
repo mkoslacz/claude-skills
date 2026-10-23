@@ -417,3 +417,90 @@ class EvidenceRetentionTests(unittest.TestCase):
             str(named.relative_to(self.root)),
             {item["path"] for item in entry["prunable"]},
         )
+
+    def test_prune_dry_run_exits_zero_without_changing_files_or_registrations(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "free")
+        worktree(source, run / "worktrees" / "A")
+        before = (file_digest(self.root), registrations(source))
+        status, output = self.main("prune", "--root", self.root, "--repo", source)
+        after = (file_digest(self.root), registrations(source))
+        self.assertEqual(status, 0)
+        self.assertFalse(json.loads(output)["applied"])
+        self.assertEqual(before, after)
+
+    def test_removal_record_writer_writes_two_units_to_one_top_level_file(self) -> None:
+        removed = [
+            {"path": "run", "kind": "run", "bytes": 11},
+            {
+                "path": "run/wt",
+                "kind": "worktree",
+                "bytes": 7,
+                "head": "a" * 40,
+                "source": str(self.base),
+            },
+        ]
+        path = subject._removal_record(self.root, removed)
+        self.assertEqual(path.parent, self.root)
+        self.assertTrue(path.name.startswith("removal-"))
+        self.assertEqual(
+            json.loads(path.read_text(encoding="utf-8")), {"removed": removed}
+        )
+
+    def test_apply_removes_worktree_through_source_keeps_locked_and_records_preapply_metadata(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        removed_run = make_run(self.root, "removed")
+        free_worktree = worktree(source, removed_run / "worktrees" / "A")
+        locked_run = make_run(self.root, "locked")
+        locked_worktree = worktree(source, locked_run / "worktrees" / "B", locked=True)
+        head = git(free_worktree, "rev-parse", "HEAD")
+        checkout_bytes = subject.regular_bytes(free_worktree)
+        run_bytes = subject.regular_bytes(removed_run)
+        status, output = self.main(
+            "prune", "--root", self.root, "--repo", source, "--apply"
+        )
+        self.assertEqual(status, 0)
+        self.assertFalse(removed_run.exists())
+        self.assertFalse(free_worktree.exists())
+        self.assertTrue(locked_worktree.exists())
+        worktrees = registrations(source)
+        self.assertNotIn(str(free_worktree), worktrees)
+        self.assertIn(str(locked_worktree), worktrees)
+        record = next(self.root.glob("removal-*.json"))
+        removed = json.loads(record.read_text(encoding="utf-8"))["removed"]
+        by_key = {(item["path"], item["kind"]): item for item in removed}
+        run_item = by_key[("removed", "run")]
+        checkout_item = by_key[("removed/worktrees/A", "worktree")]
+        self.assertEqual(run_item["bytes"], run_bytes)
+        self.assertEqual(checkout_item["bytes"], checkout_bytes)
+        self.assertEqual(checkout_item["head"], head)
+        self.assertEqual(Path(checkout_item["source"]).resolve(), source.resolve())
+        self.assertIn("removed", output)
+
+    def test_apply_removes_symlink_without_touching_outside_target_and_second_apply_is_idle(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        sentinel = self.outside / "sentinel.txt"
+        sentinel.write_text("outside\n", encoding="utf-8")
+        run = make_run(self.root, "free")
+        (run / "outside-link").symlink_to(self.outside, target_is_directory=True)
+        before = file_digest(self.outside)
+        first, _ = self.main("prune", "--root", self.root, "--repo", source, "--apply")
+        records_after_first = sorted(
+            path.name for path in self.root.glob("removal-*.json")
+        )
+        kept = file_digest(self.root)
+        second, _ = self.main("prune", "--root", self.root, "--repo", source, "--apply")
+        self.assertEqual((first, second), (0, 0))
+        self.assertFalse(run.exists())
+        self.assertEqual(file_digest(self.outside), before)
+        self.assertEqual(file_digest(self.root), kept)
+        self.assertEqual(
+            sorted(path.name for path in self.root.glob("removal-*.json")),
+            records_after_first,
+        )

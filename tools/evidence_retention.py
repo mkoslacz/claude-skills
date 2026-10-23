@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -440,12 +442,107 @@ def classify(
     }
 
 
+def _removal_record(root: Path, removed: Sequence[dict[str, object]]) -> Path:
+    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    path = root / f"removal-{stamp}.json"
+    while os.path.lexists(path):
+        stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        path = root / f"removal-{stamp}.json"
+    path.write_text(
+        json.dumps({"removed": list(removed)}, indent=2, sort_keys=True) + "\n"
+    )
+    return path
+
+
+def _remove_unit(root: Path, item: dict[str, object]) -> None:
+    target = root / str(item["path"])
+    kind = item["kind"]
+    if kind == "worktree":
+        source = item.get("source")
+        if not isinstance(source, str):
+            raise RuntimeError(f"missing worktree source for {target}")
+        result = _git(Path(source), "worktree", "remove", str(target))
+        if result.returncode:
+            raise RuntimeError(
+                f"cannot remove worktree {target}: {result.stderr.strip()}"
+            )
+    elif kind == "clone" or kind == "run":
+        if os.path.lexists(target):
+            shutil.rmtree(target)
+
+
+def prune(
+    roots: Sequence[Path],
+    repos: Sequence[Path] = (),
+    *,
+    apply: bool = False,
+    process_table_reader: Callable[[], list[str] | None] | None = None,
+) -> dict[str, object]:
+    document = classify(roots, repos, process_table_reader=process_table_reader)
+    root_values = document.get("roots")
+    run_values = document.get("runs")
+    if not isinstance(root_values, list) or not isinstance(run_values, list):
+        raise RuntimeError("invalid classification result")
+    root_paths = [Path(root) for root in root_values if isinstance(root, str)]
+    plans: dict[Path, list[dict[str, object]]] = {root: [] for root in root_paths}
+    for entry in run_values:
+        if not isinstance(entry, dict):
+            continue
+        root = Path(str(entry["root"]))
+        rows = entry.get("_checkouts", [])
+        checkouts_in_run = rows if isinstance(rows, list) else []
+        if entry["status"] == "prunable":
+            plans[root].append(
+                {"path": entry["name"], "kind": "run", "bytes": entry["bytes"]}
+            )
+            for checkout in checkouts_in_run:
+                if isinstance(checkout, dict):
+                    plans[root].append(
+                        {
+                            key: checkout[key]
+                            for key in ("path", "kind", "bytes", "head", "source")
+                        }
+                    )
+        else:
+            free = entry.get("prunable", [])
+            if isinstance(free, list):
+                plans[root].extend(item for item in free if isinstance(item, dict))
+
+    removed = [
+        dict(item, root=str(root)) for root, items in plans.items() for item in items
+    ]
+    result: dict[str, object] = {
+        "roots": [str(root) for root in root_paths],
+        "applied": apply,
+        "removed": removed,
+    }
+    if not apply:
+        return result
+    priority = {"worktree": 0, "clone": 1, "run": 2}
+    for root, items in plans.items():
+        if not items:
+            continue
+        for item in sorted(items, key=lambda entry: priority[str(entry["kind"])]):
+            _remove_unit(root, item)
+        _removal_record(
+            root,
+            [
+                {key: value for key, value in item.items() if key != "root"}
+                for item in items
+            ],
+        )
+    return result
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    command = commands.add_parser("list")
-    command.add_argument("--root", type=Path, action="append", default=[])
-    command.add_argument("--repo", type=Path, action="append", default=[])
+    for name in ("list", "prune"):
+        command = commands.add_parser(name)
+        command.add_argument("--root", type=Path, action="append", default=[])
+        command.add_argument("--repo", type=Path, action="append", default=[])
+        if name == "prune":
+            command.add_argument("--apply", action="store_true")
     return parser
 
 
@@ -453,12 +550,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         roots = args.root or DEFAULT_ROOTS[:1]
-        result = classify(roots, args.repo)
-        entries = result.get("runs")
-        if not isinstance(entries, list):
-            raise RuntimeError("invalid classification result")
-        for entry in entries:
-            entry.pop("_checkouts", None)
+        if args.command == "list":
+            result = classify(roots, args.repo)
+            entries = result.get("runs")
+            if not isinstance(entries, list):
+                raise RuntimeError("invalid classification result")
+            for entry in entries:
+                entry.pop("_checkouts", None)
+        else:
+            result = prune(roots, args.repo, apply=args.apply)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"EVIDENCE_RETENTION: {error}", file=sys.stderr)
         return 1
