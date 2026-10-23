@@ -781,6 +781,26 @@ def _owned_files_section(files: Sequence[str]) -> str:
     )
 
 
+def _corpus_sweep_run(command: str) -> bool:
+    """A `python3 -m unittest` run naming the whole corpus module, positionally.
+
+    unittest exits 0 only when every loaded test passed, so further module names
+    cannot hide a corpus failure; an option such as `-k` could narrow it. A note
+    after the backticked command (`cmd` (fix stage: ...)) is not part of it.
+    """
+    try:
+        argv = shlex.split(command.split("`", 1)[0])
+    except ValueError:
+        return False
+    expected = shlex.split(CORPUS_CHECK)
+    names = argv[len(expected) - 1 :]
+    return (
+        argv[: len(expected) - 1] == expected[:-1]
+        and expected[-1] in names
+        and not any(name.startswith("-") for name in names)
+    )
+
+
 def _record_cards(record: Mapping[str, Any]) -> list[str]:
     """The cards a commit record names: its `cards` list, else its single `card`."""
     named = record.get("cards")
@@ -1270,6 +1290,7 @@ def _close_agent(
         cards.append(normalised)
     measure_only_cards: set[str] = set()
     card_errors: dict[str, str] = {}
+    judged_sweep: tuple[str, ...] | None = None
     corpus_sweep_required = (
         bool(cards)
         and (Path(spec["worktree"]) / "tests/test_lightweight_contract.py").is_file()
@@ -1286,11 +1307,27 @@ def _close_agent(
             test_rows = [row for row in own if row[1] == "test"]
             no_test_owed_rows = [row for row in own if row[1] == "no-test-owed"]
             if corpus_sweep_required and card == cards[-1]:
-                sweep_rows = [row for row in test_rows if row[2] == CORPUS_CHECK]
+                # The fix stage appends its re-run after the integrator's row:
+                # the newest measurement in Git order is the one judged.
+                sweep_rows = [row for row in test_rows if _corpus_sweep_run(row[2])]
+                newest = max(
+                    (
+                        integrated.index(row[6])
+                        for row in sweep_rows
+                        if row[6] in integrated
+                    ),
+                    default=None,
+                )
+                sweep_rows = [
+                    row
+                    for row in sweep_rows
+                    if newest is not None and row[6] == integrated[newest]
+                ]
                 if len(sweep_rows) != 1 or sweep_rows[0][3] != "0":
                     raise ValueError(
                         f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks a successful test row for {CORPUS_CHECK}"
                     )
+                judged_sweep = sweep_rows[0]
             if (
                 not (test_rows or no_test_owed_rows)
                 or "reading" not in kinds
@@ -1303,8 +1340,7 @@ def _close_agent(
                             and not (
                                 corpus_sweep_required
                                 and card == cards[-1]
-                                and len(test_rows) == 1
-                                and test_rows[0][2] == CORPUS_CHECK
+                                and all(_corpus_sweep_run(row[2]) for row in test_rows)
                             )
                         )
                     )
@@ -1394,18 +1430,10 @@ def _close_agent(
         if len(named_cards) > 1:
             record["cards"] = named_cards
         commit_records.append(record)
-    if corpus_sweep_required:
+    if judged_sweep is not None:
         last_card = cards[-1]
-        sweep_rows = [
-            row
-            for row in rows
-            if len(row) == 7
-            and _normalise_card_cell(row[0]) == last_card
-            and row[1] == "test"
-            and row[2] == CORPUS_CHECK
-        ]
-        if len(sweep_rows) == 1 and not any(
-            record["commit"] == sweep_rows[0][6] and last_card in _record_cards(record)
+        if not any(
+            record["commit"] == judged_sweep[6] and last_card in _record_cards(record)
             for record in commit_records
         ):
             card_errors.setdefault(
@@ -1438,22 +1466,36 @@ def _close_agent(
                 card,
                 f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly",
             )
-    first_refused: str | None = None
-    for record in commit_records:
-        named_cards = _record_cards(record)
-        if first_refused is None:
-            refused_here = [
-                card for card in cards if card in named_cards and card in card_errors
-            ]
-            if refused_here:
-                first_refused = refused_here[0]
-            continue
-        for card in named_cards:
-            if card in cards:
-                card_errors.setdefault(
-                    card,
-                    f"DELEGATED_CARD_COMMIT: {card} follows refused {first_refused}",
-                )
+    # Admit a Git prefix. A card refused through a later commit (a fix naming
+    # it) moves the cut back to its own first commit, so repeat to a fixpoint.
+    while True:
+        cut = next(
+            (
+                index
+                for index, record in enumerate(commit_records)
+                if set(_record_cards(record)) & card_errors.keys()
+            ),
+            None,
+        )
+        if cut is None:
+            break
+        first_refused = next(
+            card
+            for card in cards
+            if card in _record_cards(commit_records[cut]) and card in card_errors
+        )
+        later = [
+            card
+            for record in commit_records[cut + 1 :]
+            for card in _record_cards(record)
+            if card in cards and card not in card_errors
+        ]
+        if not later:
+            break
+        for card in later:
+            card_errors.setdefault(
+                card, f"DELEGATED_CARD_COMMIT: {card} follows refused {first_refused}"
+            )
     workstream = agent.get("name", agent.get("agent", "unknown"))
     refusals = [
         {"workstream": workstream, "cards": [card], "reason": card_errors[card]}
