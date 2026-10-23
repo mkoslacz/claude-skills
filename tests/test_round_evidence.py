@@ -1726,6 +1726,136 @@ class RoundEvidenceTests(unittest.TestCase):
                 f"{reference} parks nothing: {reason}",
             )
 
+    def test_repair_dispatch_rederives_the_act_named_by_its_context(self) -> None:
+        guide = "docs/impl-guides/guide.md"
+        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        act = "docs/cycle-state/acts.md#RESUME-01"
+        context_path = Path(self.directory.name) / "attempt-context.json"
+
+        def context(resumption: str | None) -> dict[str, Any]:
+            inputs: dict[str, Any] = {
+                "guide": guide,
+                "verification": verification,
+                "ledger": "ledger.md",
+                "supplement": None,
+            }
+            if resumption is not None:
+                inputs["global_gate_resumption"] = resumption
+            return {
+                "launch_admitted": True,
+                "attempted_cards": [f"{guide}#IMPL-1"],
+                "inputs": inputs,
+            }
+
+        for name, resumption, admitted in (
+            ("named act", act, True),
+            ("missing act", None, False),
+            ("other act", "docs/cycle-state/acts.md#RESUME-02", False),
+        ):
+            with self.subTest(name=name):
+                value = context(resumption)
+                context_path.write_text(evidence.canonical_json(value))
+
+                def rederive(
+                    *args: Any,
+                    _resumption: str | None = resumption,
+                    _value: dict[str, Any] = value,
+                    **kwargs: Any,
+                ) -> dict[str, Any]:
+                    self.assertEqual(_resumption, kwargs["global_gate_resumption"])
+                    if _resumption != act:
+                        raise evidence.RoundEvidenceError("global gate act refused")
+                    return _value
+
+                with (
+                    patch.object(evidence, "repair_preflight", side_effect=rederive),
+                    patch.object(evidence, "repair_feasibility", return_value=()),
+                ):
+                    if admitted:
+                        self.assertEqual(
+                            (),
+                            evidence.repair_dispatch_context(
+                                self.root,
+                                guide,
+                                verification,
+                                None,
+                                ["IMPL-1"],
+                                context_path,
+                            ),
+                        )
+                    else:
+                        with self.assertRaisesRegex(
+                            evidence.RoundEvidenceError, "global gate act refused"
+                        ):
+                            evidence.repair_dispatch_context(
+                                self.root,
+                                guide,
+                                verification,
+                                None,
+                                ["IMPL-1"],
+                                context_path,
+                            )
+
+    def test_global_gate_resumption_is_a_repair_preflight_option_only(self) -> None:
+        commands = (
+            [
+                "declare",
+                "--guide",
+                "guide.md",
+                "--wave",
+                "1",
+                "--calls",
+                "calls.json",
+                "--output",
+                "declaration.json",
+                "--global-gate-resumption",
+                "X",
+            ],
+            [
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                "guide.md",
+                "--wave",
+                "1",
+                "--capture",
+                "capture.json",
+                "--admitted-head",
+                "a" * 40,
+                "--global-gate-resumption",
+                "X",
+            ],
+            [
+                "plan-admission",
+                "--guide",
+                "guide.md",
+                "--wave",
+                "1",
+                "--global-gate-resumption",
+                "X",
+            ],
+        )
+        for argv in commands:
+            with redirect_stderr(io.StringIO()) as err:
+                with (
+                    self.subTest(command=argv[0]),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    evidence.main(argv)
+                self.assertEqual(2, raised.exception.code)
+                self.assertIn(
+                    "unrecognized arguments: --global-gate-resumption X", err.getvalue()
+                )
+
+        with (
+            redirect_stdout(io.StringIO()) as out,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            evidence.main(["repair-preflight", "--help"])
+        self.assertEqual(0, raised.exception.code)
+        self.assertIn("--global-gate-resumption", out.getvalue())
+
     def test_a_replay_reads_back_the_entries_parking_its_omitted_cards(
         self,
     ) -> None:

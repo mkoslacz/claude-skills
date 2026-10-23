@@ -2763,7 +2763,6 @@ def repair_dispatch_context(
     context: Path | None,
     *,
     recheck_readers: bool = True,
-    global_gate_resumption: str | None = None,
 ) -> tuple[dict[str, str], ...]:
     """Recompute the existing preflight result; it is context, never scope authority."""
     attempt_cards = None
@@ -2800,6 +2799,7 @@ def repair_dispatch_context(
                 for reference in resumption_inputs.values()
             ):
                 raise ValueError("attempt context has invalid resumption references")
+            global_gate_resumption = resumption_inputs.get("global_gate_resumption")
             if (
                 inputs
                 != {
@@ -2812,12 +2812,6 @@ def repair_dispatch_context(
                     **resumption_inputs,
                 }
                 or not value["launch_admitted"]
-                or resumption_inputs
-                != (
-                    {"global_gate_resumption": global_gate_resumption}
-                    if global_gate_resumption is not None
-                    else {}
-                )
             ):
                 raise ValueError("attempt context differs from dispatch")
             ledger = Path(inputs["ledger"])
@@ -3442,7 +3436,6 @@ def declare(
     verification: str | None = None,
     attempt_context: Path | None = None,
     contract: str | None = None,
-    global_gate_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Write one wave's pre-launch resolution record.
 
@@ -3467,7 +3460,6 @@ def declare(
                 measurement_repairs,
                 cards,
                 attempt_context,
-                global_gate_resumption=global_gate_resumption,
             )
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
@@ -5029,11 +5021,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="provenance-bound entering-ref accounting JSON",
     )
-    for command in (declaration, collection, dry_run, preflight):
-        command.add_argument(
-            "--global-gate-resumption",
-            help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
-        )
+    preflight.add_argument(
+        "--global-gate-resumption",
+        help="exact committed RESUME-nn operator act continuing a GLOBAL_GATE stop",
+    )
     preflight.add_argument(
         "--parked",
         action="append",
@@ -5191,7 +5182,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 measurement_repairs=args.measurement_repairs,
                 verification=args.verification,
                 attempt_context=args.attempt_context,
-                global_gate_resumption=args.global_gate_resumption,
             )
         elif args.command == "capture":
             result = capture(
@@ -5213,7 +5203,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cards,
                     args.attempt_context,
                     recheck_readers=False,
-                    global_gate_resumption=args.global_gate_resumption,
                 )
             result = generate_round(
                 args.root,
@@ -5245,7 +5234,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.measurement_repairs,
                     cards,
                     args.attempt_context,
-                    global_gate_resumption=args.global_gate_resumption,
                 )
             result = plan_admission(guide_text, args.wave)
             if "## Measurement corrections" in guide_text:
