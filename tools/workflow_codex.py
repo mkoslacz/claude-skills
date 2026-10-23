@@ -863,6 +863,7 @@ def stages(
             )
             if role == "integrator":
                 text += (
+                    "Make each disposable copy with `git clone --shared`. Link or overlay ignored dependency directories such as `lib/vendor` and `node_modules`; never copy them. Remove every disposable copy before this stage returns. "
                     "Save the preceding launcher return verbatim (without quotes) to "
                     f"`{prefix}.launcher-return.txt`. First run "
                     f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`; "
