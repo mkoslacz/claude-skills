@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.6.0] - 2026-10-23
+
+Evidence: the [consumer routes and pipeline cuts](docs/audits/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts.md) report with
+[pragmatic review v4](docs/audits/pragmatic-review-report-v4.md) and [v5](docs/audits/pragmatic-review-report-v5.md) as
+the cycle's roots, its [guide](docs/impl-guides/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts-impl-guide-20261022-0956.md) and its two protected verifications
+[0311](docs/impl-guides/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts-impl-guide-20261022-0956-verify-report-20261023-0311.md) and [1528](docs/impl-guides/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts-impl-guide-20261022-0956-verify-report-20261023-1528.md)
+(31 of 32 cards verified; `IMPL-8` stays partial and OP-17 is discharged, decision G-66). Pipeline defects found while
+delivering went through [v6](docs/audits/pragmatic-review-report-v6.md), [v7](docs/audits/pragmatic-review-report-v7.md),
+[v8](docs/audits/pragmatic-review-report-v8.md) and [v9](docs/audits/pragmatic-review-report-v9.md) into this version and
+closed as `landed` (G-65). Released without a closing outcome review by operator decision G-67: the effects stand on the
+two verifications' effect readings.
+
+### Added
+- One `global-gate-resumption-v1` operator act continues a `GLOBAL_GATE` stop: `round_close.py observe/resume` and
+  `round_evidence.py repair-preflight` take `--global-gate-resumption`, and the handover names that route
+  (`IMPL-19`..`IMPL-24`).
+- `close-round` keeps one record per run with its argv and run count; `launch-verify` derives its base, cards,
+  verification, between-wave commits and target, and checks the judgment floor first; `report-kit` writes route files
+  that `report-author` reads directly and refuses stale model evidence (`IMPL-8`, `IMPL-10`, `IMPL-11`, `IMPL-30`,
+  v7 `CR-06`).
+- A pipeline-only IV is declarable (`Reach: pipeline`) and proposed for the next release (`IMPL-17`).
+
+### Changed
+- `prepare` commits the wave's ledger reservation itself, so a wave closes without a hand commit or `--capture`
+  (`IMPL-25`); the final close runs no integration lane, and a non-final close on the guide's last wave skips it
+  (`IMPL-26`, v7 `CR-01`); one readings step serves the Claude and Codex final close (`IMPL-27`, `IMPL-28`).
+- Delegated close: a measure-only no-delivery workstream is admitted, a `no-test-owed` row stands in for a
+  documentation card's test row, cards are attributed from the commit subject's `[IMPL-n]` list, and only the prefix
+  before a refused card's commit is admitted (`IMPL-14`..`IMPL-16`, v6 `CR-01`, `CR-02`, `CR-04`).
+- `before-verifier` and `launch-verify` exempt skipped cards and failed cards with no surviving bytes; default capture
+  owners carry their commit; `claude_models.py refresh` waits out the launch margin (v7 `CR-02`..`CR-04`).
+- Writers test only their own cards and modules; the integration lane measures the importer closure once. Launcher
+  waits are 250 s per call, inside the prompt-cache lifetime. The integrator re-runs the executor's pending checks
+  (v8 `CR-01`..`CR-03`).
+- A native writer's whole commit stack is integrated, and each pick is checked against that commit alone (v9 `CR-01`).
+
+### Fixed
+- `launch-outcome` collects a wave whose reservation was committed after its writer base; `retain` keeps a launcher
+  resumed from two Workflow directories; honouring ignores a kept stage record's resume history (`IMPL-1`, `IMPL-2`,
+  `IMPL-9`, G-62).
+
+### Known gaps (16.7.0)
+- `resume` keeps a card dirty after its sole finding is discharged, so the cycle cannot reach a closing outcome;
+  `launch-outcome` needs a capture for every wave of a multi-run round. 16.7.0 opens with an end-to-end delivery-flow
+  test as a release gate.
+
 ## [16.5.0] - 2026-10-21
 
 Evidence: the 16.4.0 round's repair verifications

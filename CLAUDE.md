@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.5.0`.
+- Version: `16.6.0`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -552,7 +552,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `/bin/sh -c`, and runs an `integration-lane` of the readers a wave can break before
   `full-gate`. `codex_wave.py close` keeps a close journal and takes `--final --gate-command`. One
   `Fixed-by` commit credits every failed card it fixes, writer briefs list the owned files, and a
-  launcher waits `--seconds 50 --rounds 10` per call. A protected Codex verification refuses a
+  launcher waits `--seconds 50 --rounds 5` per call (16.6.0). A protected Codex verification refuses a
   missing or mismatched judged tier.
 - **SPA consumer delivery gaps** (16.3.1;
   `docs/audits/operator-findings-20261016-0502-spa-consumer-delivery-gaps.md` and its guide). The managed probe
@@ -583,6 +583,16 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   never refused (G-22). `finding_guard.py` reads a guide's legacy `### IMPL-01 — Title` / `- Source:` card grammar
   exactly or refuses it. Open: `IMPL-13` (repaired, unverified) and `IMPL-27`; a `GLOBAL_GATE` stop on a real
   failed gate still has no continuation, and `resume` binds `O(0)` to the current open set.
+- **Consumer routes and pipeline cuts** (16.6.0; `docs/audits/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts.md` and its guide; 31 of 32 cards
+  verified, `IMPL-8` partial with OP-17 discharged by G-66, released by G-67 without a closing outcome). One
+  `global-gate-resumption-v1` act continues a `GLOBAL_GATE` stop through `observe`, `resume` and `repair-preflight`.
+  `prepare` commits the ledger reservation, so a wave closes in one `close-round` run with no hand commit; the last
+  wave's lane is skipped. Delegated close attributes cards from the commit subject's `[IMPL-n]` list and admits only
+  the prefix before a refused card. `launch-verify` derives its inputs and exempts receiptless skipped/failed cards.
+  Writers test only their cards and owned modules; the lane measures the importer closure once. Pipeline defects found
+  mid-delivery go through `pragmatic-review` into the version being built (v6..v9, closed `landed` by G-65). Open:
+  `resume` keeps a card dirty after its sole finding is discharged, and `launch-outcome` needs a capture per wave of a
+  multi-run round; 16.7.0 starts with an end-to-end delivery-flow test as its release gate.
 - **Delivery overhead cuts** (operator-approved 2026-10-13;
   `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
   Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
