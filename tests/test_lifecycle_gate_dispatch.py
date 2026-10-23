@@ -2264,7 +2264,10 @@ class GateCommitTests(unittest.TestCase):
         capture = json.loads(self.capture_output.read_text())
         self.assertEqual(capture["observed_head"], head)
         self.assertEqual(capture["expected_base"], self.base)
-        self.assertEqual(capture["owner"], "orchestrator:integration")
+        self.assertEqual(
+            capture["owner"],
+            f"orchestrator:integration-{capture['observed_head'][:12]}",
+        )
         self.assertEqual(
             capture["produced_entries"],
             {self.path: f"100644 blob {blob}"},
@@ -2469,11 +2472,14 @@ class GateCommitTests(unittest.TestCase):
     def test_a_dispatch_without_the_flag_still_captures_the_integration_owner(
         self,
     ) -> None:
-        """The default is what keeps the wave path byte-identical to today."""
+        """The default capture owner includes its committed integration head."""
         status, _, error = self.invoke(*self.commit_flags())
         self.assertEqual(status, 0, error)
         capture = json.loads(self.capture_output.read_text())
-        self.assertEqual(capture["owner"], "orchestrator:integration")
+        self.assertEqual(
+            capture["owner"],
+            f"orchestrator:integration-{capture['observed_head'][:12]}",
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_foreign_path_staged_after_the_gate_refuses_the_commit(self) -> None:

@@ -9409,7 +9409,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "`wave_driver.py close`",
             "`--cards` selects the exact card set; `--closed-by CARD=SIBLING`, `--integration-path PATH`, and `--integration-repair PATH=REASON`",
             "`round_close.py integrate --wave N`",
-            "`orchestrator:integration-wN`",
+            "`orchestrator:integration-wN-<12 hex commit>`",
             "`round_evidence.py capture --lost <reason>`",
             "`toolkit_commit` and `runtime_execution_sha256`",
             "`REPORT_CONTRACT_IDENTITY`",

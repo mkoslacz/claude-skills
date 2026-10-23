@@ -220,8 +220,8 @@ collection. `reclaim` removes only clean, unlocked
 worktrees proven to belong to the run and integrated at that HEAD, and records the reason for each
 worktree it keeps. `honouring` calls `tier_honouring.py check` with the run's prepared
 `tier-resolution.json`, writer records, wave and selected cards.
-`round_close.py integrate --wave N` gives the wave integration capture the distinct default owner
-`orchestrator:integration-wN`, so captures from multiple waves can be collected together.
+`round_close.py integrate --wave N` gives each wave integration capture the default owner
+`orchestrator:integration-wN-<12 hex commit>`, so captures from separate commits can be collected together.
 `close-round --collection <earlier-wave-collect.json>` also records each first-parent operator
 commit after the latest earlier integration head as `orchestrator:operator-act-<commit>`, with
 that commit's exact changed paths in `operator-acts.json`; the handover carries earlier,

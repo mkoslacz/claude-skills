@@ -1500,6 +1500,12 @@ def _commit_gated_plan(
         return int(head.returncode)
     committed_head = head.stdout.strip()
     try:
+        if capture_owner == "orchestrator:integration":
+            from tools import round_close
+
+            capture_owner = round_close.integration_capture_owner_for_commit(
+                committed_head
+            )
         snapshot = round_evidence.capture(
             root,
             capture_base,

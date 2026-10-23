@@ -3513,15 +3513,6 @@ def close(
                     base,
                     "--wave",
                     str(wave),
-                    *(
-                        (
-                            "--capture-owner",
-                            f"orchestrator:integration-w{wave}-retry-"
-                            f"{hashlib.sha256(run_id.encode()).hexdigest()[:16]}",
-                        )
-                        if inputs.collections
-                        else ()
-                    ),
                     "--capture-output",
                     str(capture_output),
                 ]

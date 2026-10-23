@@ -70,10 +70,15 @@ EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
 #: takes more than one capture and two captures sharing an owner are refused as
 #: `writer {owner!r} is admitted by more than one collection` (`OP-01`).
 INTEGRATION_CAPTURE_OWNER = "orchestrator:integration"
-#: `integrate --wave N`'s default owner, `orchestrator:integration-w{N}`: one per
-#: wave, so a multi-wave round's integration captures merge into one admission
-#: rather than repeating one owner across collections (`OP-21`).
-WAVE_INTEGRATION_OWNER = re.compile(rf"{re.escape(INTEGRATION_CAPTURE_OWNER)}-w\d+")
+#: `integrate --wave N`'s default owner, `orchestrator:integration-w{N}-<12 hex>`:
+#: one per captured commit and wave, so repeated runs and multi-wave rounds merge
+#: into one admission without repeating an owner across collections.
+WAVE_INTEGRATION_OWNER = re.compile(
+    rf"{re.escape(INTEGRATION_CAPTURE_OWNER)}-w\d+-[0-9a-f]{{12}}"
+)
+COMMIT_INTEGRATION_OWNER = re.compile(
+    rf"{re.escape(INTEGRATION_CAPTURE_OWNER)}-[0-9a-f]{{12}}"
+)
 #: The report render's own capture owner.  A round takes the wave's integration
 #: capture *and* the report's, and `collect_receipts` refuses two receipts sharing
 #: an owner (`duplicate terminal worker receipt`), so the report's default must be
@@ -162,6 +167,14 @@ def _require_sha(value: str, *, label: str) -> str:
     return value
 
 
+def integration_capture_owner_for_commit(
+    commit: str, *, wave: int | None = None
+) -> str:
+    _require_sha(commit, label="integration capture owner commit")
+    wave_suffix = f"-w{wave}" if wave is not None else ""
+    return f"{INTEGRATION_CAPTURE_OWNER}{wave_suffix}-{commit[:12]}"
+
+
 def _require_capture_owner(value: str) -> str:
     """The report's capture owner, refused before anything is written.
 
@@ -175,7 +188,11 @@ def _require_capture_owner(value: str) -> str:
         raise RoundCloseError(
             "report --capture-owner must be one non-empty token without whitespace"
         )
-    if value == INTEGRATION_CAPTURE_OWNER or WAVE_INTEGRATION_OWNER.fullmatch(value):
+    if (
+        value == INTEGRATION_CAPTURE_OWNER
+        or COMMIT_INTEGRATION_OWNER.fullmatch(value)
+        or WAVE_INTEGRATION_OWNER.fullmatch(value)
+    ):
         raise RoundCloseError(
             f"report --capture-owner {value!r} is the wave's integration owner; a "
             "round takes both captures and one collection admits one receipt per "
@@ -397,19 +414,16 @@ def integrate(
     already carries, and an integration commit whose index is empty, are both
     reported ``done`` instead of repeated — which is what makes the two passes of an
     ordinary round idempotent — and a record-only writer commit, which carries no
-    bytes, is reported without a pick.  With ``wave`` and the default owner, the
-    capture is the wave's own ``orchestrator:integration-w{N}``.
+    bytes, is reported without a pick. With ``wave`` and the default owner, the
+    capture owner includes the wave and the commit it captures.
     """
 
     root = root.resolve()
     _require_sha(base, label="integrate --base")
     for writer in writers:
         _require_sha(writer, label="integrate --writer")
-    if wave is not None:
-        if wave < 1:
-            raise RoundCloseError("integrate --wave must be a positive wave number")
-        if capture_owner == INTEGRATION_CAPTURE_OWNER:
-            capture_owner = f"{INTEGRATION_CAPTURE_OWNER}-w{wave}"
+    if wave is not None and wave < 1:
+        raise RoundCloseError("integrate --wave must be a positive wave number")
     head = git(root, "integrate/head", "rev-parse", "HEAD")
     steps: list[dict[str, Any]] = []
     record_only = {writer for writer in writers if _record_only(root, writer)}
@@ -488,6 +502,11 @@ def integrate(
         if capture_output.exists():
             steps.append({"step": "integration-capture", "state": "done"})
         else:
+            capture_head = git(root, "integrate/capture head", "rev-parse", "HEAD")
+            if capture_owner == INTEGRATION_CAPTURE_OWNER:
+                capture_owner = integration_capture_owner_for_commit(
+                    capture_head, wave=wave
+                )
             expected = capture_base or integration_base
             _require_sha(expected, label="integrate --capture-base")
             stdout = run_step(

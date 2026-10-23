@@ -1356,7 +1356,6 @@ def close_integration(
     """
 
     root, guide = root.resolve(), guide.resolve()
-    integration_owner = integration_owner or f"orchestrator:integration-w{wave}"
     text = _repair_wave_guide(
         root,
         guide,
@@ -1370,6 +1369,12 @@ def close_integration(
     if _git(root, "status", "--porcelain"):
         raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
     head = _git(root, "rev-parse", "HEAD")
+    if integration_owner is None:
+        from tools import round_close
+
+        integration_owner = round_close.integration_capture_owner_for_commit(
+            head, wave=wave
+        )
     journal_path, journal = _load_close_journal(
         records,
         guide=guide,

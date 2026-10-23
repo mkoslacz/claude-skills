@@ -235,8 +235,10 @@ class RoundCloseIntegrateTests(GitFixture):
             result["integration_commit"], git(self.root, "rev-parse", "HEAD")
         )
         self.assertTrue(capture.exists(), "the integration capture must be retained")
+        observed_head = json.loads(capture.read_text())["observed_head"]
         self.assertEqual(
-            "orchestrator:integration-w1", json.loads(capture.read_text())["owner"]
+            f"orchestrator:integration-w1-{observed_head[:12]}",
+            json.loads(capture.read_text())["owner"],
         )
 
     def test_a_committed_reservation_stays_below_the_writer_cherry_picks(self) -> None:
@@ -651,8 +653,12 @@ class RoundCloseIntegrateTests(GitFixture):
         result = succeeds(
             self, *self.arguments("--wave", "2", "--capture-output", str(default))
         )
+        observed_head = json.loads(default.read_text())["observed_head"]
         self.assertEqual(
-            ("orchestrator:integration-w2", "orchestrator:integration-w2"),
+            (
+                f"orchestrator:integration-w2-{observed_head[:12]}",
+                f"orchestrator:integration-w2-{observed_head[:12]}",
+            ),
             (json.loads(default.read_text())["owner"], result["steps"][-1]["owner"]),
         )
         explicit = self.directory / "explicit-capture.json"
@@ -671,7 +677,7 @@ class RoundCloseIntegrateTests(GitFixture):
             "orchestrator:integration-final", json.loads(explicit.read_text())["owner"]
         )
         with self.assertRaisesRegex(subject.RoundCloseError, "integration owner"):
-            subject._require_capture_owner("orchestrator:integration-w2")
+            subject._require_capture_owner("orchestrator:integration-w2-0123456789ab")
         self.assertEqual(
             "round close blocked: integrate --wave must be a positive wave number\n",
             refuses(self, *self.arguments("--wave", "0")),
@@ -761,7 +767,10 @@ class RoundCloseIntegrateTests(GitFixture):
             )
 
         self.assertEqual(
-            ["orchestrator:integration-w1", "orchestrator:integration-w2"],
+            sorted(
+                f"orchestrator:integration-w{wave}-{integration['observed_head'][:12]}"
+                for wave, _writer, integration, _wave_head in waves
+            ),
             sorted(
                 row["owner"]
                 for row in admission(None)["writers"]

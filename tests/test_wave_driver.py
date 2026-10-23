@@ -174,6 +174,12 @@ if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
         if "--capture-owner" in sys.argv
         else "orchestrator:integration-w1"
     )
+    if os.environ.get("WAVE_DRIVER_STUB_INTEGRATION_OWNER_BY_HEAD") == "1":
+        wave = sys.argv[sys.argv.index("--wave") + 1]
+        head = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+        ).strip()
+        capture_owner = f"orchestrator:integration-w{wave}-{head[:12]}"
     capture.write_text(json.dumps({"owner": capture_owner}))
 rerecorded = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PATH")
 if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
@@ -6269,6 +6275,10 @@ class SelfClosingWaveTests(StubToolkitFixture):
         self.addCleanup(lane.stop)
         os.environ["WAVE_DRIVER_STUB_COLLECT_INTEGRATION"] = "1"
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_INTEGRATION", None)
+        os.environ["WAVE_DRIVER_STUB_INTEGRATION_OWNER_BY_HEAD"] = "1"
+        self.addCleanup(
+            os.environ.pop, "WAVE_DRIVER_STUB_INTEGRATION_OWNER_BY_HEAD", None
+        )
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         if not self._composed_prepare:

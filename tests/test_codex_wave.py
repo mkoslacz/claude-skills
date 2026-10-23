@@ -1898,7 +1898,10 @@ class CodexWaveCloseTests(unittest.TestCase):
                 )
         self.assertEqual(
             owners,
-            ["orchestrator:integration-w1", "orchestrator:integration-w2"],
+            [
+                f"orchestrator:integration-w1-{fixture.base[:12]}",
+                f"orchestrator:integration-w2-{fixture.base[:12]}",
+            ],
         )
 
     def test_an_explicit_integration_owner_wins_over_the_wave_default(self) -> None:
@@ -2158,12 +2161,13 @@ class CodexWaveCloseTests(unittest.TestCase):
         self.assertEqual(json.loads(retained.read_text(encoding="utf-8")), second)
         self.assertEqual(second["wave_gate_exit"], 0)
         self.assertEqual(second["tier_honouring_exit"], 0)
+        integration_owner = f"orchestrator:integration-w1-{second['head'][:12]}"
         self.assertEqual(
             {row["owner"]: row["terminal_state"] for row in second["receipts"]},
             {
                 "worker:agent-1": "complete",
                 "worker:agent-2": "complete",
-                "orchestrator:integration-w1": "complete",
+                integration_owner: "complete",
             },
         )
         for row in second["receipts"]:
@@ -4266,11 +4270,12 @@ class CodexWaveCardSubsetTests(unittest.TestCase):
         second = fixture.run("--integration", "--integration-base", integration_base)
         self.assertEqual(second["wave_gate_exit"], 0)
         self.assertEqual(second["tier_honouring_exit"], 0)
+        integration_owner = f"orchestrator:integration-w1-{second['head'][:12]}"
         self.assertEqual(
             {row["owner"]: row["terminal_state"] for row in second["receipts"]},
             {
                 "worker:agent-2": "complete",
-                "orchestrator:integration-w1": "complete",
+                integration_owner: "complete",
             },
         )
         workers = second["collected"]["manifest"]["workers"]
