@@ -362,6 +362,7 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self,
     ) -> None:
         completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        fresh = evidence()
         with (
             patch.dict(
                 "os.environ",
@@ -369,12 +370,10 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
             ),
             patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
             patch.object(subject.subprocess, "run", return_value=completed) as run,
-            patch.object(
-                subject, "capture", return_value={"schema": subject.SCHEMA}
-            ) as capture,
+            patch.object(subject, "capture", return_value=fresh) as capture,
         ):
             result = subject.refresh(timeout=12)
-        self.assertEqual({"schema": subject.SCHEMA}, result)
+        self.assertEqual(fresh, result)
         self.assertEqual(1, run.call_count)
         argv = run.call_args.args[0]
         # The advisory table's economy arm, read the way a launch reads it.
@@ -386,7 +385,29 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 12)
         self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
         self.assertNotIn("CLAUDE_EFFORT", run.call_args.kwargs["env"])
-        capture.assert_called_once_with()
+        self.assertEqual(2, capture.call_count)
+
+    def test_refresh_waits_for_short_cache_before_one_headless_call(self) -> None:
+        now = 1_800_000_000.0
+        now_ms = now * 1000
+        near_expiry = evidence(now=now_ms)
+        near_expiry["payload"]["staleAt"] = now_ms + 300_000
+        near_expiry["sha256"] = subject._digest(near_expiry["payload"])
+        fresh = evidence(now=now_ms + 300_000)
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed) as run,
+            patch.object(
+                subject, "capture", side_effect=[near_expiry, fresh]
+            ) as capture,
+            patch.object(subject.time, "time", return_value=now),
+            patch.object(subject.time, "sleep") as sleep,
+        ):
+            self.assertEqual(fresh, subject.refresh())
+        sleep.assert_called_once_with(300.0)
+        self.assertEqual(1, run.call_count)
+        self.assertEqual(2, capture.call_count)
 
     def test_recorded_probe_lines_are_derived_from_native_transcripts(self) -> None:
         path = self.root / "agent-native.jsonl"

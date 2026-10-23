@@ -44,7 +44,7 @@ from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import round_close, round_evidence, tier_honouring
+from tools import claude_models, round_close, round_evidence, tier_honouring
 from tools import wave_driver as subject
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -4808,6 +4808,10 @@ class CloseRoundTests(StubToolkitFixture):
 
     def setUp(self) -> None:
         super().setUp()
+        model_evidence = claude_models.capture(self.claude_catalogue)
+        capture = patch.object(claude_models, "capture", return_value=model_evidence)
+        capture.start()
+        self.addCleanup(capture.stop)
         self.real_run_integration_lane = subject.run_integration_lane
         integration_lane = patch.object(
             subject,
@@ -5667,6 +5671,25 @@ class CloseRoundTests(StubToolkitFixture):
             lane["skip_reason"],
         )
         self.assertEqual(0, self.run_integration_lane.call_count)
+
+    def test_close_round_readings_attempt_one_model_refresh_after_margin_refusal(
+        self,
+    ) -> None:
+        with (
+            patch.object(
+                claude_models,
+                "capture",
+                side_effect=claude_models.ModelRefusal("cache too close"),
+            ),
+            patch.object(
+                claude_models,
+                "refresh",
+                side_effect=claude_models.ModelRefusal("refresh unavailable"),
+            ) as refresh,
+        ):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        refresh.assert_called_once_with()
 
     def test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module(
         self,

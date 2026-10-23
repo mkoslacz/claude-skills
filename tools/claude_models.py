@@ -471,6 +471,14 @@ def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
         model, _effort = resolve_launch_pair("economy", "default", toolkit=TOOLKIT_ROOT)
     except WaveDriverError as error:
         raise ModelRefusal(f"CLAUDE_MODEL_REFRESH_FAILED: {error}") from error
+    try:
+        current = capture()
+    except ModelRefusal:
+        current = None
+    if current is not None and validity(current)[1] < LAUNCH_MARGIN_SECONDS:
+        seconds_to_expiry = max(0.0, expires_at(current) / 1000 - time.time())
+        if seconds_to_expiry:
+            time.sleep(seconds_to_expiry)
     environment = os.environ.copy()
     environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
     environment.pop("CLAUDE_EFFORT", None)

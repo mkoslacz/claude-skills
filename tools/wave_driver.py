@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -5451,6 +5452,13 @@ def close_round(
                     )
                 )
                 return
+            try:
+                from tools import claude_models
+
+                claude_models.require_launch_margin(claude_models.capture())
+            except claude_models.ModelRefusal:
+                with suppress(claude_models.ModelRefusal):
+                    claude_models.refresh()
             rows, transcript = final_readings(clone, guide, cards)
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
