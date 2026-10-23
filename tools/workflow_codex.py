@@ -876,7 +876,7 @@ def stages(
                     "Close refuses a card without an executor-attributed commit unless it is declared measure-only. "
                     f"Write `{prefix}.integration.md` with this table: "
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
-                    "Commit means the card's own commit carrying its bytes; Measured at is a full commit ID inside base..HEAD and may be shared. "
+                    "End each commit subject with its card list `[IMPL-n]` (for example, `[IMPL-8]` or `[IMPL-8, IMPL-9]`); the Commit cell is for display. Measured at is a full commit ID inside base..HEAD and may be shared. "
                     "Every card needs at least one row of Kind `test` or `no-test-owed` and one of Kind `reading`; each row records its command or reason, real exit and observation and full commit IDs, and close refuses a card that lacks either. "
                     + control_row
                     + "A card with no test of its own (a documentation or configuration card) gets a `no-test-owed` row whose Command / reading cell names the card DoD's reason; its `reading` row stays required. "
@@ -895,7 +895,7 @@ def stages(
                     "never implement a card the Codex executor did not deliver and never launch another agent. "
                     f"Re-run affected named tests/readings and attribute each fix commit with `Fixed-by: {model} {effort} (delegated fix stage)`. "
                     f"Update `{prefix}.integration.md` with your re-measurements using `| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`; "
-                    "Commit is the card's own commit, Measured at is a full commit ID inside base..HEAD and may be shared. "
+                    "Measured at is a full commit ID inside base..HEAD and may be shared. "
                     + control_row
                     + record_only
                     + f"Save your complete stage return verbatim to `{prefix}.fix-return.txt`. "
@@ -1232,7 +1232,6 @@ def _close_agent(
         text=True,
         start_new_session=True,
     ).splitlines()
-    commit_cards: dict[str, set[str]] = {}
     cards: list[str] = []
     for value in spec["cards"]:
         normalised = _normalise_card_cell(str(value))
@@ -1243,13 +1242,6 @@ def _close_agent(
         cards.append(normalised)
     measure_only_cards: set[str] = set()
     card_errors: dict[str, str] = {}
-    for row in rows:
-        if len(row) != 7 or row[1] == "control":
-            continue
-        card = _normalise_card_cell(row[0])
-        commit = row[5]
-        if card in cards and re.fullmatch(r"[0-9a-f]{40}", commit):
-            commit_cards.setdefault(commit, set()).add(card)
     for card in cards:
         own = [
             row
@@ -1299,16 +1291,6 @@ def _close_agent(
                     raise ValueError(
                         f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
                     )
-                commit = row[5]
-                if commit in {"none", "none — record-only"} and measure_only:
-                    continue
-                if (
-                    not re.fullmatch(r"[0-9a-f]{40}", commit)
-                    or commit not in integrated
-                ):
-                    raise ValueError(
-                        f"DELEGATED_CARD_COMMIT: {card} needs its own commit inside base..HEAD"
-                    )
         except ValueError as error:
             card_errors.setdefault(card, str(error))
     executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
@@ -1336,10 +1318,16 @@ def _close_agent(
             raise ValueError(
                 f"DELEGATED_COMMIT_ATTRIBUTION: commit {commit} needs exactly one executor or generated stage attribution"
             )
-        named_cards = [
-            card for card in cards if card in commit_cards.get(commit, set())
-        ]
-        if attribution[0] == executor and len(commit_cards.get(commit, set())) > 1:
+        subject = message.splitlines()[0] if message.splitlines() else ""
+        card_list = re.search(r"\[((?:IMPL-\d+)(?:, IMPL-\d+)*)\]$", subject)
+        named_cards = []
+        if card_list:
+            named_cards = [
+                card
+                for value in card_list.group(1).split(", ")
+                if (card := _normalise_card_cell(value)) in cards
+            ]
+        if attribution[0] == executor and len(named_cards) > 1:
             reason = (
                 f"DELEGATED_CARD_COMMIT: cards {named_cards[0]} and {named_cards[1]} "
                 f"share commit {commit}"
@@ -1435,9 +1423,14 @@ def _close_agent(
                 retained_commits.append(record)
         commit_records = retained_commits
         admitted_paths: set[str] = set()
-        for commit, commit_card_set in commit_cards.items():
-            if not commit_card_set.intersection(admitted_cards):
+        for record in commit_records:
+            named_cards = record.get("cards")
+            if not isinstance(named_cards, list):
+                card = record.get("card")
+                named_cards = [card] if isinstance(card, str) else []
+            if not set(named_cards).intersection(admitted_cards):
                 continue
+            commit = record["commit"]
             changed = subprocess.check_output(
                 [
                     "git",

@@ -34,11 +34,37 @@ def _main_output(arguments: list[str]) -> tuple[int, str]:
 
 
 def _close_fixture(
-    root: Path, final: str, *, cards: tuple[str, ...] = ("IMPL-8", "IMPL-9")
+    root: Path,
+    final: str,
+    *,
+    cards: tuple[str, ...] = ("IMPL-8", "IMPL-9"),
+    shared_executor_commit: bool = False,
+    shared_fix_commit: bool = False,
+    base_control: bool = False,
 ):
-    from tests.test_delegated_pipeline_integrity import _close_fixture as build
+    from tests import test_delegated_pipeline_integrity as integrity
 
-    return build(root, final, cards=cards)
+    build = integrity._close_fixture
+    original_git = integrity._git
+
+    def git_with_card_subjects(worktree: Path, *arguments: str) -> str:
+        rewritten = [
+            re.sub(r"^deliver (IMPL-\d+)", r"deliver \1 [\1]", argument)
+            .replace("deliver cards", f"deliver cards [{', '.join(cards)}]")
+            .replace("fix shared cards", f"fix shared cards [{', '.join(cards)}]")
+            for argument in arguments
+        ]
+        return original_git(worktree, *rewritten)
+
+    with patch.object(integrity, "_git", side_effect=git_with_card_subjects):
+        return build(
+            root,
+            final,
+            cards=cards,
+            shared_executor_commit=shared_executor_commit,
+            shared_fix_commit=shared_fix_commit,
+            base_control=base_control,
+        )
 
 
 def _write_table(prefix: str, rows: list[str]) -> None:
@@ -489,6 +515,73 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 (
                     ["IMPL-9"],
                     "DELEGATED_CARD_COMMIT: IMPL-9 follows refused IMPL-8",
+                ),
+            ],
+        )
+
+    def test_card_subjects_control_failed_card_fix_attribution_not_table_cells(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: FAILED\nTerminal state: complete",
+                cards=("IMPL-8",),
+                shared_fix_commit=True,
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            commits = subprocess.check_output(
+                ["git", "rev-list", "--reverse", f"{spec['base']}..HEAD"],
+                cwd=spec["worktree"],
+                text=True,
+            ).splitlines()
+            executor_commit, fix_commit = commits
+            base_rows = workflow_codex._table_rows(original_table)
+            for commit in (fix_commit, executor_commit):
+                rows = [
+                    "| " + " | ".join((*row[:5], commit, row[6])) + " |"
+                    for row in base_rows
+                ]
+                _write_table(spec["prefix"], rows)
+                admitted = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(len(admitted), 1)
+                self.assertEqual(admitted[0]["commits"][0]["card"], "IMPL-8")
+                self.assertEqual(admitted.refusals, [])
+
+            _write_table(
+                spec["prefix"],
+                ["| " + " | ".join(row) + " |" for row in base_rows],
+            )
+            split = workflow_codex.close_receipts({"agents": [agent]})
+            self.assertEqual(len(split), 1)
+            self.assertEqual(
+                [item["card"] for item in split[0]["commits"]],
+                ["IMPL-8", "IMPL-8"],
+            )
+            self.assertEqual(split.refusals, [])
+
+    def test_executor_commit_naming_two_cards_is_refused_as_shared(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+                shared_executor_commit=True,
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            commit = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=spec["worktree"], text=True
+            ).strip()
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual(len(closed), 0)
+        self.assertEqual(
+            [(item["cards"], item["reason"]) for item in closed.refusals],
+            [
+                (
+                    ["IMPL-8"],
+                    f"DELEGATED_CARD_COMMIT: cards IMPL-8 and IMPL-9 share commit {commit}",
+                ),
+                (
+                    ["IMPL-9"],
+                    f"DELEGATED_CARD_COMMIT: cards IMPL-8 and IMPL-9 share commit {commit}",
                 ),
             ],
         )
