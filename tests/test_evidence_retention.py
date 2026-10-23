@@ -504,3 +504,90 @@ class EvidenceRetentionTests(unittest.TestCase):
             sorted(path.name for path in self.root.glob("removal-*.json")),
             records_after_first,
         )
+
+    def test_close_marks_every_state_file_once_creates_missing_state_and_is_idempotent(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "cycle", state="none")
+        (run / "RESUME-1.md").write_text("# Resume\n", encoding="utf-8")
+        (run / "RESUME-2.md").write_text(
+            f"{subject.CLOSED}\nexisting\n", encoding="utf-8"
+        )
+        resume = self.base / "complete.json"
+        resume.write_text(
+            json.dumps({"schema": "round-close-resume-v1", "cycle_complete": True}),
+            encoding="utf-8",
+        )
+        command = (
+            "close",
+            run,
+            "--resume",
+            resume,
+            "--repo",
+            source,
+        )
+        first = self.invoke(*command)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        for state in (run / "RESUME-1.md", run / "RESUME-2.md"):
+            self.assertEqual(
+                state.read_text(encoding="utf-8").splitlines().count(subject.CLOSED), 1
+            )
+        before_repeat = file_digest(run)
+        repeated = self.invoke(*command)
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertEqual(file_digest(run), before_repeat)
+
+    def test_close_creates_state_when_run_has_no_state_files(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "empty", state="none")
+        resume = self.base / "complete.json"
+        resume.write_text(
+            json.dumps({"schema": "round-close-resume-v1", "cycle_complete": True})
+        )
+        result = self.invoke("close", run, "--resume", resume, "--repo", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (run / "STATE.md").read_text(encoding="utf-8"), subject.CLOSED + "\n"
+        )
+
+    def test_close_refuses_incomplete_wrong_schema_malformed_and_unreadable_records_unchanged(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        cases = {
+            "blocked": json.dumps(
+                {"schema": "round-close-resume-v1", "cycle_complete": False}
+            ),
+            "wrong": json.dumps(
+                {"schema": "round-close-resume-v0", "cycle_complete": True}
+            ),
+            "malformed": "cycle_complete: true\n",
+        }
+        for name, payload in cases.items():
+            run = make_run(self.root, name, state="active")
+            record = self.base / f"{name}.json"
+            record.write_text(payload, encoding="utf-8")
+            before = file_digest(run)
+            result = self.invoke(
+                "close",
+                run,
+                "--resume",
+                record,
+                "--repo",
+                source,
+            )
+            self.assertNotEqual(result.returncode, 0, name)
+            self.assertEqual(file_digest(run), before, name)
+        missing_run = make_run(self.root, "unreadable", state="active")
+        before = file_digest(missing_run)
+        result = self.invoke(
+            "close",
+            missing_run,
+            "--resume",
+            self.base / "missing.json",
+            "--repo",
+            source,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(file_digest(missing_run), before)

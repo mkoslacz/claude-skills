@@ -534,6 +534,51 @@ def prune(
     return result
 
 
+def _append_marker(path: Path) -> None:
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise RuntimeError(f"cannot read state file {path}: {error}") from error
+    if CLOSED in content.decode("utf-8", errors="replace").splitlines():
+        return
+    prefix = b"" if not content or content.endswith((b"\n", b"\r")) else b"\n"
+    path.write_bytes(content + prefix + CLOSED.encode("utf-8") + b"\n")
+
+
+def _mark_closed(run: Path) -> None:
+    files = state_files(run)
+    if not files:
+        with (run / "STATE.md").open("xb") as marker:
+            marker.write(CLOSED.encode("utf-8") + b"\n")
+        return
+    for path in files:
+        _append_marker(path)
+
+
+def close(
+    run: Path,
+    resume: Path,
+    repo: Path,
+) -> dict[str, object]:
+    try:
+        record = json.loads(resume.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"unreadable resume record: {error}") from error
+    if not isinstance(record, dict) or record.get("schema") != "round-close-resume-v1":
+        raise RuntimeError("resume record is not round-close-resume-v1")
+    if record.get("cycle_complete") is not True:
+        raise RuntimeError("resume record does not report cycle_complete true")
+
+    run = run.expanduser()
+    if run.is_symlink():
+        raise RuntimeError(f"no run directory {run}")
+    run = run.resolve()
+    if not run.is_dir():
+        raise RuntimeError(f"no run directory {run}")
+    _mark_closed(run)
+    return {"closed": [str(run)]}
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -543,22 +588,29 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--repo", type=Path, action="append", default=[])
         if name == "prune":
             command.add_argument("--apply", action="store_true")
+    closing = commands.add_parser("close")
+    closing.add_argument("run", type=Path)
+    closing.add_argument("--resume", type=Path, required=True)
+    closing.add_argument("--repo", type=Path, required=True)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        roots = args.root or DEFAULT_ROOTS[:1]
-        if args.command == "list":
-            result = classify(roots, args.repo)
-            entries = result.get("runs")
-            if not isinstance(entries, list):
-                raise RuntimeError("invalid classification result")
-            for entry in entries:
-                entry.pop("_checkouts", None)
+        if args.command == "close":
+            result = close(args.run, args.resume, args.repo)
         else:
-            result = prune(roots, args.repo, apply=args.apply)
+            roots = args.root or DEFAULT_ROOTS[:1]
+            if args.command == "list":
+                result = classify(roots, args.repo)
+                entries = result.get("runs")
+                if not isinstance(entries, list):
+                    raise RuntimeError("invalid classification result")
+                for entry in entries:
+                    entry.pop("_checkouts", None)
+            else:
+                result = prune(roots, args.repo, apply=args.apply)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"EVIDENCE_RETENTION: {error}", file=sys.stderr)
         return 1
