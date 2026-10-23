@@ -479,7 +479,10 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertEqual(checkout_item["bytes"], checkout_bytes)
         self.assertEqual(checkout_item["head"], head)
         self.assertEqual(Path(checkout_item["source"]).resolve(), source.resolve())
-        self.assertIn("removed", output)
+        printed = {
+            (item["path"], item["kind"]) for item in json.loads(output)["removed"]
+        }
+        self.assertEqual(printed, set(by_key))
 
     def test_apply_removes_symlink_without_touching_outside_target_and_second_apply_is_idle(
         self,
