@@ -853,18 +853,6 @@ def stages(
             "A record-only card takes no commit: each of its Commit cells is `none — record-only`, "
             "and its table adds one row of Kind `measure-only` whose Observed cell gives the reason. "
         )
-        check_ledger = wave_driver.writer_test_scope(agent, Path(spec["brief_source"]))[
-            "checks_ledger"
-        ]
-        pending_command = shlex.join(
-            [
-                "python3",
-                str(toolkit / "tools/writer_checks.py"),
-                "--ledger",
-                check_ledger,
-                "pending",
-            ]
-        )
         control_row = "A `control` row records a negative control as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it never counts as a card's `test` or `reading` row and never fails remeasurement. "
         setup = workspace_setup(str(spec.get("install_command", "none")))
         memory = (
@@ -902,7 +890,7 @@ def stages(
                     f"`{prefix}.launcher-return.txt`. First run "
                     f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`; "
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
-                    f"Run `{pending_command}` to list this workstream's pending checks. Re-run each listed check at its card's commit as a `test` or `reading` row, preserving the exact command, real exit, observation and full commit IDs. "
+                    "Re-run each check the executor return lists under `Pending integration checks` at its card's commit as a `test` or `reading` row, preserving the exact command, real exit, observation and full commit IDs. "
                     f"The exact card IDs for this workstream are: {', '.join(spec.get('cards') or agent.plan.cards)}. Use those IDs in the Card cell; do not use ranges or lists. "
                     "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
                     f"Each commit carrying the executor's bytes carries `Executed-by: codex {spec['model']} {spec['effort']} (delegated)`; "

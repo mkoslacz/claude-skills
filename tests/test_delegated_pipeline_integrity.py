@@ -907,10 +907,11 @@ class StageBriefTests(unittest.TestCase):
                     self.assertIn("never fails remeasurement", text)
                     self.assertEqual(text.count(owned), 1)
                     if stage["role"] == "integrator":
-                        self.assertIn("writer_checks.py", text)
-                        self.assertIn("pending`", text)
+                        self.assertNotIn("writer_checks.py", text)
                         self.assertIn(
-                            "Re-run each listed check at its card's commit", text
+                            "Re-run each check the executor return lists under "
+                            "`Pending integration checks` at its card's commit",
+                            text,
                         )
                         self.assertIn(
                             "executor-declared `FAILED` card or `blocked` state", text
