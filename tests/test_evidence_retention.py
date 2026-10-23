@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from collections.abc import Sequence
@@ -217,4 +218,202 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             [entry["name"] for entry in json.loads(result.stdout)["runs"]], ["run"]
+        )
+
+    def test_active_state_reason_keeps_run(self) -> None:
+        make_run(self.root, "active", state="active")
+        entry = self.entry(self.classified(), "active")
+        self.assertEqual(entry["status"], "keep")
+        self.assertEqual(entry["reasons"], ["active-state"])
+
+    def test_not_closed_reason_keeps_run_without_state_files(self) -> None:
+        make_run(self.root, "no-state", state="none")
+        entry = self.entry(self.classified(), "no-state")
+        self.assertEqual(entry["reasons"], ["not-closed"])
+
+    def test_open_handle_reason_keeps_run_named_by_process_table(self) -> None:
+        run = make_run(self.root, "held")
+        (run / "held.txt").write_text("held\n", encoding="utf-8")
+        entry = self.entry(
+            self.classified(process_paths=[str(run / "held.txt")]), "held"
+        )
+        self.assertEqual(entry["reasons"], ["open-handle"])
+
+    def test_unreadable_process_table_keeps_every_run(self) -> None:
+        make_run(self.root, "closed")
+        make_run(self.root, "active", state="active")
+        document = subject.classify([self.root], process_table_reader=lambda: None)
+        closed = self.entry(document, "closed")
+        active = self.entry(document, "active")
+        self.assertEqual(closed["reasons"], ["open-handle"])
+        self.assertEqual(active["reasons"], ["active-state", "open-handle"])
+
+    def test_lsof_reader_parses_process_paths_and_fails_closed_on_bad_tables(
+        self,
+    ) -> None:
+        held = str(self.root / "held" / "file.txt")
+        output = f"p{os.getpid()}\nn/own-file\np1234567\nn{held}\n"
+        success = subprocess.CompletedProcess(["lsof"], 0, stdout=output, stderr="")
+        with patch.object(subject.subprocess, "run", return_value=success):
+            self.assertEqual(subject.open_handle_paths(), [held])
+        for result in (
+            subprocess.CompletedProcess(
+                ["lsof"], 1, stdout="p1234567\n", stderr="denied"
+            ),
+            subprocess.CompletedProcess(["lsof"], 0, stdout="", stderr=""),
+            subprocess.CompletedProcess(["lsof"], 0, stdout="pnot-a-pid\n", stderr=""),
+        ):
+            with patch.object(subject.subprocess, "run", return_value=result):
+                self.assertIsNone(subject.open_handle_paths())
+        for refusal in (
+            PermissionError("denied"),
+            subprocess.TimeoutExpired(["lsof"], 20),
+        ):
+            with patch.object(subject.subprocess, "run", side_effect=refusal):
+                self.assertIsNone(subject.open_handle_paths())
+
+    def test_real_process_working_directory_is_detected(self) -> None:
+        run = make_run(self.root, "held")
+        (run / "held.txt").write_text("held\n", encoding="utf-8")
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys,time; stream=open('held.txt', 'rb'); print('ready', flush=True); time.sleep(60)",
+            ],
+            cwd=run,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert holder.stdout is not None
+            self.assertEqual(holder.stdout.readline(), "ready\n")
+            document = subject.classify(
+                [self.root], process_table_reader=subject.open_handle_paths
+            )
+            self.assertEqual(self.entry(document, "held")["reasons"], ["open-handle"])
+        finally:
+            holder.terminate()
+            holder.wait(timeout=10)
+            if holder.stdout is not None:
+                holder.stdout.close()
+            if holder.stderr is not None:
+                holder.stderr.close()
+
+    def test_citations_cover_head_and_nonignored_working_tree_but_not_root_or_ignored_files(
+        self,
+    ) -> None:
+        first = make_run(self.root, "committed")
+        untracked = make_run(self.root, "untracked")
+        ignored = make_run(self.root, "ignored")
+        modified = make_run(self.root, "modified")
+        source = repository(self.base / "cite")
+        (source / ".gitignore").write_text("ignored.md\n", encoding="utf-8")
+        (source / "tracked.md").write_text(
+            f"committed citation {first}/file.txt\nroot citation {self.root}/\n",
+            encoding="utf-8",
+        )
+        git(source, "add", ".gitignore", "tracked.md")
+        git(source, "commit", "--quiet", "-m", "citations")
+        (source / "tracked.md").write_text(
+            "working-tree citation " + str(modified) + "/note.md\n", encoding="utf-8"
+        )
+        (source / "draft.md").write_text(
+            f"untracked citation {untracked}/note.md\n", encoding="utf-8"
+        )
+        (source / "ignored.md").write_text(
+            f"ignored citation {ignored}/note.md\n", encoding="utf-8"
+        )
+        document = self.classified(source)
+        self.assertIn("cited", self.entry(document, "committed")["reasons"])
+        self.assertIn("cited", self.entry(document, "untracked")["reasons"])
+        self.assertIn("cited", self.entry(document, "modified")["reasons"])
+        self.assertNotIn("cited", self.entry(document, "ignored")["reasons"])
+
+    def test_dirty_clone_adds_unregenerable_checkout_reason(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "dirty")
+        checkout = clone(source, run / "clone")
+        (checkout / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+        entry = self.entry(self.classified(), "dirty")
+        self.assertIn("unregenerable-checkout", entry["reasons"])
+
+    def test_clone_with_local_only_commit_is_unregenerable(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "local-only")
+        checkout = clone(source, run / "clone")
+        (checkout / "local.txt").write_text("local\n", encoding="utf-8")
+        git(checkout, "add", "local.txt")
+        git(checkout, "commit", "--quiet", "-m", "local-only")
+        entry = self.entry(self.classified(), "local-only")
+        self.assertIn("unregenerable-checkout", entry["reasons"])
+
+    def test_patch_equivalent_clone_commit_is_unregenerable(self) -> None:
+        source = repository(self.base / "source")
+        base = git(source, "rev-parse", "HEAD")
+        (source / "tracked.txt").write_text("source change\n", encoding="utf-8")
+        git(source, "commit", "--quiet", "-am", "source change")
+        source_change = git(source, "rev-parse", "HEAD")
+        time.sleep(1.1)
+        run = make_run(self.root, "patch-equivalent")
+        checkout = clone(source, run / "clone")
+        git(checkout, "checkout", "--quiet", "--detach", base)
+        git(checkout, "cherry-pick", "--quiet", source_change)
+        self.assertNotEqual(git(checkout, "rev-parse", "HEAD"), source_change)
+        entry = self.entry(self.classified(), "patch-equivalent")
+        self.assertIn("unregenerable-checkout", entry["reasons"])
+
+    def test_locked_worktree_is_unregenerable(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "locked")
+        worktree(source, run / "wt", locked=True)
+        entry = self.entry(self.classified(), "locked")
+        self.assertIn("unregenerable-checkout", entry["reasons"])
+
+    def test_checkout_without_resolvable_source_is_unregenerable(self) -> None:
+        run = make_run(self.root, "no-source")
+        checkout = run / "checkout"
+        checkout.mkdir()
+        git(checkout, "init", "--quiet", "-b", "main")
+        (checkout / "tracked.txt").write_text("standalone\n", encoding="utf-8")
+        git(checkout, "add", "tracked.txt")
+        git(checkout, "commit", "--quiet", "-m", "standalone")
+        entry = self.entry(self.classified(), "no-source")
+        self.assertIn("unregenerable-checkout", entry["reasons"])
+
+    def test_closed_marker_requires_exact_line_in_every_state_file(self) -> None:
+        run = make_run(self.root, "mixed")
+        (run / "RESUME-1.0.md").write_text(
+            " Evidence status: closed\n", encoding="utf-8"
+        )
+        self.assertFalse(subject.closed_state(run))
+        entry = self.entry(self.classified(), "mixed")
+        self.assertEqual(entry["reasons"], ["active-state"])
+
+    def test_cited_whole_run_returns_only_clean_uncited_checkouts(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "cited-whole")
+        named_path = run / "clones" / "named"
+        (source / "citations.md").write_text(
+            f"whole run {run}/\ncheckout path {named_path}/tracked.txt\n",
+            encoding="utf-8",
+        )
+        git(source, "add", "citations.md")
+        git(source, "commit", "--quiet", "-m", "cite run and clone")
+        first = clone(source, run / "clones" / "free")
+        named = clone(source, named_path)
+        worktree_path = worktree(source, run / "worktrees" / "A")
+        entry = self.entry(self.classified(source), "cited-whole")
+        self.assertEqual(entry["reasons"], ["cited"])
+        self.assertEqual(
+            {(item["path"], item["kind"]) for item in entry["prunable"]},
+            {
+                (str(first.relative_to(self.root)), "clone"),
+                (str(worktree_path.relative_to(self.root)), "worktree"),
+            },
+        )
+        self.assertNotIn(
+            str(named.relative_to(self.root)),
+            {item["path"] for item in entry["prunable"]},
         )
