@@ -5,3 +5,9 @@
 | Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | package | `cf1859267ed1bdf84e0ff03a523a8d39c4f5582ba9a59a06e89e9d4d0d8d92b4` · 69 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md#OP-01`, `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md#OP-02`, `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md#OP-03`, `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md#OP-04`, `docs/audits/operator-findings-20261023-1908-evidence-retention-cleanup.md#OP-01`, `docs/audits/operator-findings-20261023-1908-evidence-retention-cleanup.md#OP-02`, `docs/audits/operator-findings-20261023-1908-evidence-retention-cleanup.md#OP-03`, `docs/audits/operator-findings-20261023-2127-evidence-cleanup-marker-and-waves-root.md#OP-01`, `docs/audits/operator-findings-20261023-2127-evidence-cleanup-marker-and-waves-root.md#OP-02`, `docs/audits/pragmatic-review-report-v10.md#CR-01`, `docs/audits/pragmatic-review-report-v10.md#CR-02`, `docs/audits/pragmatic-review-report-v10.md#CR-03`, `docs/audits/pragmatic-review-report-v10.md#CR-04` | `docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
+
+## Internal dispatch cost
+
+| Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:32d25d7c882d0270dd161c63c9be18abb47912795c2a1198e8d12637f4f474bb |
