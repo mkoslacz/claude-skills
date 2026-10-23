@@ -5982,6 +5982,7 @@ class OutcomeLaunchInputs:
     runtime: str = "claude-code"
     captures: tuple[Path, ...] = ()
     collections: tuple[Path, ...] = ()
+    records_root: Path | None = None
     ledger: Path | None = None
     outcome_accounting: Path | None = None
     claude_catalogue: Path | None = None
@@ -6986,6 +6987,7 @@ def _outcome_wave_captures(
     wave: int,
     cards: Sequence[str],
     capture_paths: Sequence[Path],
+    other_capture_entries: Mapping[str, str | None] | None = None,
 ) -> tuple[list[Path], str]:
     """Select the wave's writer captures and find its exact producing head."""
 
@@ -7046,6 +7048,7 @@ def _outcome_wave_captures(
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: wave {wave} base is not in the outcome head's history: {error}"
         ) from error
+    allowed_other_entries = other_capture_entries or {}
     for candidate in (base, *commits):
         after = round_evidence.tree(root, candidate)
         changed = {
@@ -7053,16 +7056,106 @@ def _outcome_wave_captures(
             for path in before.keys() | after.keys()
             if before.get(path) != after.get(path)
         }
-        produced = {
-            path: value
-            for path, value in changed.items()
-            if path in entries
-            or not path.startswith(round_evidence.INTEGRATION_BOUNDARY)
+        current_entries_match = all(
+            after.get(path) == value for path, value in entries.items()
+        )
+        unrelated_changes = {
+            path
+            for path in changed
+            if path not in entries
+            and not worker_terminal_record.lifecycle_record(path)
+            and not (
+                path in allowed_other_entries
+                and after.get(path) == allowed_other_entries[path]
+            )
         }
-        if produced == entries:
+        if current_entries_match and not unrelated_changes:
             return [path for path, _snapshot in captured.values()], candidate
     raise WaveDriverError(
         f"WAVE_DRIVER_OUTCOME: wave {wave} has no producing head matching its captures"
+    )
+
+
+def _recorded_outcome_wave_captures(
+    records_root: Path,
+    guide: str,
+    guide_text: str,
+    final_head: str,
+    wave: int,
+    cards: Sequence[str],
+    root: Path,
+) -> list[Path]:
+    """Find the latest close-round record on the head with every selected writer capture."""
+
+    expected_agents = {
+        agent.plan.name for agent in read_wave_agents(guide_text, wave, cards)
+    }
+    try:
+        first_parent = _git(root, "rev-list", "--first-parent", final_head).splitlines()
+    except WaveDriverError as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: wave {wave} has no close-round captures: {error}"
+        ) from error
+    head_position = {commit: index for index, commit in enumerate(first_parent)}
+    candidates: list[tuple[int, Path, Path]] = []
+    if records_root.is_dir():
+        for run_dir in records_root.iterdir():
+            declaration_path = run_dir / LAUNCH_INPUT_NAME
+            try:
+                declaration = json.loads(declaration_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (
+                not isinstance(declaration, Mapping)
+                or declaration.get("guide") != guide
+                or declaration.get("wave") != wave
+            ):
+                continue
+            for record_path in run_dir.glob(f"close-round-{wave}-run-*.json"):
+                match = re.fullmatch(
+                    rf"close-round-{wave}-run-(\d+)\.json", record_path.name
+                )
+                if match is None:
+                    continue
+                try:
+                    record = json.loads(record_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(record, Mapping):
+                    continue
+                integration_head = record.get("integration_head")
+                if (
+                    record.get("run_id") != run_dir.name
+                    or record.get("wave") != wave
+                    or not isinstance(integration_head, str)
+                    or integration_head not in head_position
+                ):
+                    continue
+                candidates.append(
+                    (
+                        head_position[integration_head],
+                        run_dir / CLOSE_ROUND_DIRNAME,
+                        record_path,
+                    )
+                )
+    for _position, close_dir, _record_path in sorted(
+        candidates, key=lambda candidate: candidate[0], reverse=True
+    ):
+        captures: list[Path] = []
+        found: set[str] = set()
+        for capture_path in sorted(close_dir.glob("capture-*.json")):
+            try:
+                capture = json.loads(capture_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            agent = capture.get("agent") if isinstance(capture, Mapping) else None
+            if isinstance(agent, str) and agent in expected_agents:
+                captures.append(capture_path)
+                found.add(agent)
+        if found == expected_agents:
+            return captures
+    raise WaveDriverError(
+        f"WAVE_DRIVER_OUTCOME: wave {wave} has no close-round captures in the outcome head's first-parent history"
     )
 
 
@@ -7191,6 +7284,43 @@ def launch_outcome(
             raise refuse(f"--capture {capture_path} names no guide agent")
         if capture_wave in captures_by_wave:
             captures_by_wave[capture_wave].append(capture_path)
+    records_root = inputs.records_root or _default_records_root()
+    for card_wave, wave_cards in verified_by_wave.items():
+        if (
+            not captures_by_wave[card_wave]
+            and inputs.ledger is None
+            and not inputs.collections
+        ):
+            try:
+                captures_by_wave[card_wave] = _recorded_outcome_wave_captures(
+                    records_root,
+                    inputs.guide,
+                    guide_text,
+                    inputs.head,
+                    card_wave,
+                    wave_cards,
+                    root,
+                )
+            except WaveDriverError as error:
+                return refused_before_steps(
+                    str(error).removeprefix("WAVE_DRIVER_OUTCOME: ")
+                )
+    other_capture_entries: dict[int, dict[str, str | None]] = {}
+    for card_wave, paths_for_wave in captures_by_wave.items():
+        entries: dict[str, str | None] = {}
+        for capture_path in paths_for_wave:
+            try:
+                snapshot = json.loads(capture_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise refuse(f"--capture {capture_path}: {error}") from error
+            produced = (
+                snapshot.get("produced_entries")
+                if isinstance(snapshot, Mapping)
+                else None
+            )
+            if isinstance(produced, Mapping):
+                entries.update(produced)
+        other_capture_entries[card_wave] = entries
     collection_head = (
         _collection_reached_head(root, inputs.collections)
         if inputs.collections
@@ -7205,6 +7335,12 @@ def launch_outcome(
             card_wave,
             wave_cards,
             captures_by_wave[card_wave],
+            {
+                path: value
+                for other_wave, entries in other_capture_entries.items()
+                if other_wave != card_wave
+                for path, value in entries.items()
+            },
         )
         if not selected_captures and collection_head is not None:
             wave_head = collection_head
@@ -7971,6 +8107,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--outcome-accounting", type=Path)
     outcome.add_argument("--capture", action="append", type=Path, default=[])
+    outcome.add_argument("--records-root", type=Path, default=_default_records_root())
     outcome.add_argument("--collection", action="append", type=Path, default=[])
     outcome.add_argument("--model", required=True)
     outcome.add_argument("--effort", required=True)
@@ -8248,6 +8385,7 @@ def main(
                     runtime=args.runtime,
                     captures=tuple(args.capture),
                     collections=tuple(args.collection),
+                    records_root=args.records_root,
                     ledger=args.ledger,
                     outcome_accounting=args.outcome_accounting,
                     claude_catalogue=args.claude_catalogue,

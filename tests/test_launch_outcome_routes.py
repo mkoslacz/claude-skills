@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -95,6 +96,234 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
 
         self.assertEqual([capture], captures)
         self.assertEqual(final_head, producing_head)
+
+    def test_launch_outcome_derives_multirun_wave_captures_after_replayed_writers(self):
+        from tests.test_wave_driver import GUIDE_PATH, git, round_evidence
+
+        fixture = self.launch_fixture()
+        verification = fixture.root / fixture.VERIFICATION
+        content = verification.read_text(encoding="utf-8")
+        original = f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n"
+        self.assertIn(original, content)
+        verification.write_text(
+            content.replace(
+                original,
+                original
+                + f"| `{GUIDE_PATH}#IMPL-2` | verified | independently read |\n"
+                + f"| `{GUIDE_PATH}#IMPL-3` | verified | independently read |\n",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", fixture.VERIFICATION)
+        git(fixture.root, "commit", "--quiet", "--message", "verify all fixture cards")
+        base = git(fixture.root, "rev-parse", "HEAD")
+        fixture.head = base
+        guide_text = (fixture.root / GUIDE_PATH).read_text(encoding="utf-8")
+
+        def writer_capture(agent: str, position: int, expected_base: str, path: str):
+            name = agent.lower().replace(" ", "-")
+            worktree = fixture.directory / f"{name}-replayed-worktree"
+            git(
+                fixture.root,
+                "worktree",
+                "add",
+                "--detach",
+                str(worktree),
+                expected_base,
+            )
+            (worktree / path).write_text(f"# from {agent}\n", encoding="utf-8")
+            git(worktree, "add", "--", path)
+            git(worktree, "commit", "--quiet", "-m", f"{agent} original writer")
+            writer_head = git(worktree, "rev-parse", "HEAD")
+            record = fixture.directory / f"{name}-replayed-native.jsonl"
+            record.write_text(
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-15T00:00:00+00:00",
+                        "payload": {
+                            "id": f"worker:agent-{position}",
+                            "model": "gpt-6.1-sol",
+                            "effort": "ultra",
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {"type": "event_msg", "payload": {"type": "task_complete"}}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            snapshot = round_evidence.capture(
+                worktree,
+                expected_base,
+                agent=agent,
+                runtime="codex",
+                record=record,
+            )
+            capture = fixture.directory / f"{name}-replayed-capture.json"
+            capture.write_text(json.dumps(snapshot), encoding="utf-8")
+            return capture, writer_head
+
+        capture_a, writer_a = writer_capture("Agent 1", 1, base, "src/a.py")
+        capture_b, writer_b = writer_capture("Agent 2", 2, base, "src/b.py")
+        reservation_one = fixture.root / "docs/cycle-state/round-one.md"
+        reservation_one.parent.mkdir(parents=True, exist_ok=True)
+        reservation_one.write_text("# first reservation\n", encoding="utf-8")
+        git(fixture.root, "add", "--", "docs/cycle-state/round-one.md")
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "first lifecycle reservation",
+        )
+        git(fixture.root, "cherry-pick", writer_a)
+        first_close_head = git(fixture.root, "rev-parse", "HEAD")
+
+        capture_c, writer_c = writer_capture("Agent 3", 3, first_close_head, "src/c.py")
+        reservation_two = fixture.root / "docs/cycle-state/round-two.md"
+        reservation_two.write_text("# second reservation\n", encoding="utf-8")
+        git(fixture.root, "add", "--", "docs/cycle-state/round-two.md")
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "second lifecycle reservation",
+        )
+        git(fixture.root, "cherry-pick", writer_c)
+        second_wave_head = git(fixture.root, "rev-parse", "HEAD")
+        git(fixture.root, "cherry-pick", writer_b)
+        final_head = git(fixture.root, "rev-parse", "HEAD")
+        fixture.head = final_head
+
+        def write_run(run_id: str, wave: int, integration_head: str, captures=()):
+            run_dir = fixture.records_root / run_id
+            close_dir = run_dir / "close-round"
+            close_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "launch-input.json").write_text(
+                json.dumps({"guide": GUIDE_PATH, "wave": wave}), encoding="utf-8"
+            )
+            for agent, capture in captures:
+                (
+                    close_dir / f"capture-{agent.lower().replace(' ', '-')}.json"
+                ).write_bytes(capture.read_bytes())
+            (run_dir / f"close-round-{wave}-run-1.json").write_text(
+                json.dumps(
+                    {
+                        "run_id": run_id,
+                        "wave": wave,
+                        "integration_head": integration_head,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+        write_run("run-1", 1, first_close_head, (("Agent 1", capture_a),))
+        write_run(
+            "run-2",
+            1,
+            final_head,
+            (("Agent 1", capture_a), ("Agent 2", capture_b)),
+        )
+        write_run("run-3", 2, second_wave_head, (("Agent 3", capture_c),))
+        self.assertEqual(
+            {"capture-agent-1.json", "capture-agent-2.json"},
+            {
+                path.name
+                for path in wave_driver._recorded_outcome_wave_captures(
+                    fixture.records_root,
+                    GUIDE_PATH,
+                    guide_text,
+                    final_head,
+                    1,
+                    ["IMPL-1", "IMPL-2"],
+                    fixture.root,
+                )
+            },
+        )
+        self.assertEqual(
+            ["capture-agent-3.json"],
+            [
+                path.name
+                for path in wave_driver._recorded_outcome_wave_captures(
+                    fixture.records_root,
+                    GUIDE_PATH,
+                    guide_text,
+                    final_head,
+                    2,
+                    ["IMPL-3"],
+                    fixture.root,
+                )
+            ],
+        )
+        empty_collection = fixture.directory / "empty-collection.json"
+        empty_collection.write_text(
+            json.dumps(
+                {
+                    "writers": [],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        collection_environment = patch.dict(
+            os.environ, {"WAVE_DRIVER_STUB_COLLECT_OUT": str(empty_collection)}
+        )
+        collection_environment.start()
+        self.addCleanup(collection_environment.stop)
+
+        no_capture_code, no_capture_result, no_capture_err = fixture.launch_outcome(
+            "--records-root",
+            str(fixture.records_root),
+            include_default_capture=False,
+        )
+        self.assertEqual(
+            (0, "ok", None),
+            (
+                no_capture_code,
+                no_capture_result["status"],
+                no_capture_result["failed_step"],
+            ),
+            (no_capture_result, no_capture_err),
+        )
+
+        fixture.out = fixture.directory / "launch-outcome-with-captures"
+        with_capture_code, with_capture_result, with_capture_err = (
+            fixture.launch_outcome(
+                "--capture",
+                str(capture_a),
+                "--capture",
+                str(capture_b),
+                "--capture",
+                str(capture_c),
+                include_default_capture=False,
+            )
+        )
+        self.assertEqual(
+            (0, "ok", None),
+            (
+                with_capture_code,
+                with_capture_result["status"],
+                with_capture_result["failed_step"],
+            ),
+            (with_capture_result, with_capture_err),
+        )
+
+        def step_outcomes(result):
+            return [
+                (step["step"], step["status"], step.get("exit"))
+                for step in result["steps"]
+            ]
+
+        self.assertEqual(
+            step_outcomes(no_capture_result), step_outcomes(with_capture_result)
+        )
 
     def test_wave_without_reservation_keeps_its_original_producing_head(self):
         fixture = self.launch_fixture()
