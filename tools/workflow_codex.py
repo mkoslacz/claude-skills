@@ -219,7 +219,7 @@ def launcher_brief(spec_path: Path, spec: Mapping[str, Any], toolkit: Path) -> s
             "--seconds",
             "50",
             "--rounds",
-            "10",
+            "5",
         ]
     )
     start = shlex.join(

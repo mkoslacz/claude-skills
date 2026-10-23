@@ -1031,7 +1031,7 @@ class WaitRoundTests(unittest.TestCase):
         wait_argv = next(argv for argv in spans if argv[2:3] == ["wait"])
         wait_options = dict(zip(wait_argv[3::2], wait_argv[4::2], strict=True))
         self.assertEqual(wait_options["--seconds"], "50")
-        self.assertEqual(wait_options["--rounds"], "10")
+        self.assertEqual(wait_options["--rounds"], "5")
         self.assertIn("Exit 75", brief)
         self.assertIn("600000 ms timeout", brief)
         self.assertIn(
