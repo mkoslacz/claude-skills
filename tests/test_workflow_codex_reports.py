@@ -75,6 +75,15 @@ def _write_table(prefix: str, rows: list[str]) -> None:
     Path(prefix + ".integration.md").write_text(table, encoding="utf-8")
 
 
+def _row_line(cells) -> str:
+    """Render parsed cells back to a table line, re-escaping the pipes the reader unescaped."""
+    return (
+        "| "
+        + " | ".join(cell.replace("\\", "\\\\").replace("|", "\\|") for cell in cells)
+        + " |"
+    )
+
+
 def _no_delivery_fixture(
     root: Path,
     final: str,
@@ -536,20 +545,14 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             executor_commit, fix_commit = commits
             base_rows = workflow_codex._table_rows(original_table)
             for commit in (fix_commit, executor_commit):
-                rows = [
-                    "| " + " | ".join((*row[:5], commit, row[6])) + " |"
-                    for row in base_rows
-                ]
+                rows = [_row_line((*row[:5], commit, row[6])) for row in base_rows]
                 _write_table(spec["prefix"], rows)
                 admitted = workflow_codex.close_receipts({"agents": [agent]})
                 self.assertEqual(len(admitted), 1)
                 self.assertEqual(admitted[0]["commits"][0]["card"], "IMPL-8")
                 self.assertEqual(admitted.refusals, [])
 
-            _write_table(
-                spec["prefix"],
-                ["| " + " | ".join(row) + " |" for row in base_rows],
-            )
+            _write_table(spec["prefix"], [_row_line(row) for row in base_rows])
             split = workflow_codex.close_receipts({"agents": [agent]})
             self.assertEqual(len(split), 1)
             self.assertEqual(
@@ -597,7 +600,11 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
             test_module.parent.mkdir()
             test_module.write_text("class Fixture: pass\n", encoding="utf-8")
-            original_rows = workflow_codex._table_rows(original_table)
+            original_rows = [
+                item
+                for item in workflow_codex._table_rows(original_table)
+                if item[0].startswith("IMPL-")
+            ]
             row = original_rows[0]
             original_collect = workflow_codex.collect
 
@@ -612,7 +619,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     spec["prefix"],
                     [
                         *extra_rows,
-                        *("| " + " | ".join(item) + " |" for item in original_rows),
+                        *(_row_line(item) for item in original_rows),
                     ],
                 )
 
