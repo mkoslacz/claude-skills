@@ -4642,6 +4642,15 @@ class CloseRoundTests(StubToolkitFixture):
             reading = reading.replace(
                 "echo reading-{n}", "value=$(printf READ) && printf '%s_OK' \"$value\""
             )
+        if (
+            self._testMethodName
+            == "test_close_round_last_wave_skips_the_integration_lane"
+        ):
+            plan_start = text.rfind("\n## Execution plan\n")
+            plan_end = text.find("\n## Handoff", plan_start)
+            plan = text[plan_start:plan_end]
+            plan = plan.split("\n### Guide execution wave 2", 1)[0]
+            text = text[:plan_start] + plan + text[plan_end:]
         if self._testMethodName in {
             "test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module",
             "test_close_round_runs_the_lane_for_both_sides_of_a_renamed_python_module",
@@ -5645,6 +5654,19 @@ class CloseRoundTests(StubToolkitFixture):
             step for step in result["steps"] if step["step"] == "integration-lane"
         )
         self.assertEqual("failed", row["status"])
+
+    def test_close_round_last_wave_skips_the_integration_lane(self) -> None:
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        lane = next(
+            step for step in result["steps"] if step["step"] == "integration-lane"
+        )
+        self.assertEqual("skipped", lane["status"])
+        self.assertEqual(
+            "last wave: close-round --final's full gate supersedes the lane",
+            lane["skip_reason"],
+        )
+        self.assertEqual(0, self.run_integration_lane.call_count)
 
     def test_close_round_runs_the_lane_and_full_gate_for_a_deleted_python_module(
         self,

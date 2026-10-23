@@ -5355,19 +5355,36 @@ def close_round(
                     f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
                 )
         elif name == "integration-lane":
-            changed_paths = lane_inventory(root, base, final_head)
-            step, stdout, stderr = run_integration_lane(
-                clone, changed_paths, inputs.target_gate
-            )
-            step.detail = (
-                f"integration readers selected from {len(changed_paths)} changed path(s)"
-                + (f"; {step.detail}" if step.detail else "")
-            )
-            log.keep(
-                step,
-                "Changed paths:\n" + "\n".join(changed_paths) + "\n\n" + stdout,
-                stderr,
-            )
+            following_wave = wave + 1
+            plan = plan_section((root / guide).read_text(encoding="utf-8"))
+            if not re.search(
+                rf"(?m)^### Guide execution wave {following_wave}\b", plan
+            ):
+                reason = (
+                    "last wave: close-round --final's full gate supersedes the lane"
+                )
+                log.keep(
+                    StepResult(
+                        "integration-lane",
+                        "skipped",
+                        detail=reason,
+                        skip_reason=reason,
+                    )
+                )
+            else:
+                changed_paths = lane_inventory(root, base, final_head)
+                step, stdout, stderr = run_integration_lane(
+                    clone, changed_paths, inputs.target_gate
+                )
+                step.detail = (
+                    f"integration readers selected from {len(changed_paths)} changed path(s)"
+                    + (f"; {step.detail}" if step.detail else "")
+                )
+                log.keep(
+                    step,
+                    "Changed paths:\n" + "\n".join(changed_paths) + "\n\n" + stdout,
+                    stderr,
+                )
         elif name in {"full-gate", "quality-gate"}:
             _archive_gate_artifacts(log.directory, name)
             full = name == "full-gate"
