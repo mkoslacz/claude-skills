@@ -7377,6 +7377,38 @@ class LaunchVerifyTests(StubToolkitFixture):
                 )
         self.assertEqual(collected, self.envelope()["collections"])
 
+    def test_launch_verify_default_cards_drop_failed_rows_without_receipts(
+        self,
+    ) -> None:
+        self.write_report_cards(("IMPL-1", "IMPL-3"))
+        report = self.root / self.REPORT
+        report.write_text(
+            report.read_text(encoding="utf-8").replace(
+                f"| `{GUIDE_PATH}#IMPL-1` | implemented | change made |",
+                f"| `{GUIDE_PATH}#IMPL-1` | failed | needs repair |",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "failed card result")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [{"cards": [f"{GUIDE_PATH}#IMPL-3"]}],
+                    "manifest": {"workers": []},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_verify()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual("IMPL-3", collect[collect.index("--cards") + 1])
+
     def test_launch_verify_records_host_facts_invocation_mode_and_tier_declarations(
         self,
     ) -> None:

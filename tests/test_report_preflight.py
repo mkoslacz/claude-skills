@@ -620,7 +620,7 @@ class VerifierReadinessTests(unittest.TestCase):
             self.errors(),
         )
 
-    def test_one_of_six_card_receipts_refuses_even_without_reading_obligations(self):
+    def test_failed_cards_without_receipts_need_source_to_check_hidden_bytes(self):
         rows = "\n".join(
             f"| `{self.CARD.replace('IMPL-88', f'IMPL-{number}')}` | failed | needs repair |"
             for number in range(89, 94)
@@ -629,9 +629,11 @@ class VerifierReadinessTests(unittest.TestCase):
             self.text.replace("\n\n### IMPL-88", f"\n{rows}\n\n### IMPL-88")
         )
         self.ready["required_readings"] = []
-        self.assertIn(
-            "missing card receipts: IMPL-89, IMPL-90, IMPL-91, IMPL-92, IMPL-93",
-            "; ".join(self.errors()),
+        self.assertEqual(
+            [
+                "a receiptless card needs the report's Source tuple to read its attempt base"
+            ],
+            self.errors(),
         )
 
     def test_foreign_guide_cannot_borrow_a_same_id_card_receipt(self):
@@ -808,8 +810,10 @@ class VerifierReadinessTests(unittest.TestCase):
     SKIPPED = CARD.replace("IMPL-88", "IMPL-89")
     REPORT = "docs/impl-guides/guide-impl-report-20261009-1200.md"
 
-    def skipped_attempt(self, *, dispatched=False, collected=False, source=True):
-        """OP-23: IMPL-88 implemented, IMPL-89 recorded `skipped`, from the guide."""
+    def skipped_attempt(
+        self, *, dispatched=False, collected=False, source=True, outcome="skipped"
+    ):
+        """IMPL-88 is implemented; IMPL-89 is receiptless in the report."""
         guide = self.root / "docs/impl-guides/guide.md"
         guide.parent.mkdir(parents=True)
         guide.write_text(
@@ -834,13 +838,18 @@ class VerifierReadinessTests(unittest.TestCase):
                         record=native,
                     )
                 )
+        receiptless_row = (
+            f"| `{self.SKIPPED}` | skipped | never dispatched |\n"
+            if outcome == "skipped"
+            else f"| `{self.SKIPPED}` | {outcome} | never dispatched |\n"
+        )
         text = (
             f"**Source:** `docs/impl-guides/guide.md`, `none`\n\n{PACKAGE}\n"
             if source
             else ""
         ) + self.text.replace(
             "no product edit |\n",
-            f"no product edit |\n| `{self.SKIPPED}` | skipped | never dispatched |\n",
+            f"no product edit |\n{receiptless_row}",
         )
         (self.root / self.REPORT).write_text(text)
         head = self.commit()
@@ -876,10 +885,12 @@ class VerifierReadinessTests(unittest.TestCase):
         # OP-23: a card never dispatched has no writer, so it can have no receipt.
         self.assertEqual([], self.skipped_attempt())
 
-    def test_a_skipped_card_whose_bytes_are_integrated_still_refuses_readiness(self):
+    def test_a_receiptless_card_whose_bytes_are_integrated_still_refuses_readiness(
+        self,
+    ):
         self.assertEqual(
             [
-                "skipped card IMPL-89 has integrated bytes from writer "
+                "receiptless card IMPL-89 has integrated bytes from writer "
                 "'writer:product'; record the outcome its writer reached"
             ],
             self.skipped_attempt(dispatched=True, collected=True),
@@ -890,7 +901,7 @@ class VerifierReadinessTests(unittest.TestCase):
         self.assertTrue(error.startswith("the collection starts at "), error)
         self.assertTrue(
             error.endswith(
-                ": product.py changed outside every collected writer, so a skipped "
+                ": product.py changed outside every collected writer, so a receiptless "
                 "label could hide them"
             ),
             error,
@@ -900,8 +911,24 @@ class VerifierReadinessTests(unittest.TestCase):
         self,
     ):
         self.assertEqual(
-            ["a skipped card needs the report's Source tuple to read its attempt base"],
+            [
+                "a receiptless card needs the report's Source tuple to read its attempt base"
+            ],
             self.skipped_attempt(source=False),
+        )
+
+    def test_a_failed_card_without_a_receipt_does_not_block_readiness(self):
+        self.assertEqual([], self.skipped_attempt(outcome="failed"))
+
+    def test_a_failed_receiptless_card_cannot_hide_bytes_before_the_collection(self):
+        (error,) = self.skipped_attempt(dispatched=True, outcome="failed")
+        self.assertTrue(error.startswith("the collection starts at "), error)
+        self.assertTrue(
+            error.endswith(
+                ": product.py changed outside every collected writer, so a receiptless "
+                "label could hide them"
+            ),
+            error,
         )
 
     def test_malformed_or_unrelated_recordings_fail_closed(self):

@@ -6347,7 +6347,35 @@ def launch_verify(
         report_artifact, committed=True
     )
     attempted_cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
-    selected_cards = inputs.cards or tuple(attempted_cards)
+    collection_receipts = []
+    for collection_path in inputs.collections:
+        try:
+            collection = json.loads(collection_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {collection_path}: {error}"
+            ) from error
+        receipts = (
+            collection.get("receipts") if isinstance(collection, Mapping) else None
+        )
+        if not isinstance(receipts, list):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {collection_path} has no receipt list"
+            )
+        if any(not isinstance(receipt, Mapping) for receipt in receipts):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: --collection {collection_path} has a malformed receipt list"
+            )
+        collection_receipts.extend(receipts)
+    try:
+        receiptless = report_preflight.receiptless_cards(
+            report_artifact.results, collection_receipts
+        )
+    except RoundEvidenceError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {error}") from error
+    selected_cards = inputs.cards or tuple(
+        card for card in attempted_cards if card not in receiptless
+    )
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
     from tools import round_close
 
