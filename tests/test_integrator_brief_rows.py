@@ -47,7 +47,7 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
                 self.assertEqual(instruction in briefs["launcher"].lower(), False)
                 self.assertEqual(instruction in briefs["fix"].lower(), False)
 
-    def test_corpus_sweep_is_added_only_when_test_module_and_test_scope_exist(self):
+    def test_corpus_sweep_is_absent_without_a_test_module_and_test_scope(self):
         control = self.prepare(run_id="corpus-control")
         self.assertEqual(
             sum(
@@ -59,6 +59,7 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
             0,
         )
 
+    def test_corpus_sweep_is_added_when_test_module_and_test_scope_exist(self):
         test_module = self.root / "tests/test_lightweight_contract.py"
         test_module.parent.mkdir(parents=True, exist_ok=True)
         test_module.write_text("class Fixture: pass\n", encoding="utf-8")
@@ -67,7 +68,7 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
         guide = self.root / fixtures.GUIDE_PATH
         guide_text = guide.read_text(encoding="utf-8")
         guide_text = guide_text.replace(
-            "- Files: src/a.py", "- Files: tests/changed.py", 1
+            "- Files: `src/a.py`", "- Files: `tests/changed.py`", 1
         )
         guide_text = guide_text.replace(
             "files: `src/a.py`", "files: `tests/changed.py`", 1

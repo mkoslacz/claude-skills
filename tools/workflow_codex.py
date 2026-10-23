@@ -781,6 +781,39 @@ def _owned_files_section(files: Sequence[str]) -> str:
     )
 
 
+def _record_cards(record: Mapping[str, Any]) -> list[str]:
+    """The cards a commit record names: its `cards` list, else its single `card`."""
+    named = record.get("cards")
+    if isinstance(named, list):
+        return named
+    card = record.get("card")
+    return [card] if isinstance(card, str) else []
+
+
+def _base_holds_corpus_module(spec: Mapping[str, Any]) -> bool:
+    """Whether the run's base commit carries the corpus-sweep module.
+
+    The executor worktree is created at launch, after the stage briefs are
+    rendered, so the brief reads the base commit instead of the worktree path.
+    """
+    if not spec.get("root"):
+        return False
+    return (
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(spec["root"]),
+                "cat-file",
+                "-e",
+                f"{spec['base']}:tests/test_lightweight_contract.py",
+            ],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
 def stages(
     *,
     agent: Any,
@@ -889,9 +922,7 @@ def stages(
                     "or missed its card's expectation, else `REMEASUREMENT=PASS`; an executor-declared `FAILED` card or `blocked` state also starts a fix stage. "
                     "Return the card commits, table path and unresolved claims.\n"
                 )
-                if (
-                    Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
-                ).is_file() and any(
+                if _base_holds_corpus_module(spec) and any(
                     str(file).startswith("tests/")
                     for file in getattr(agent, "files", ())
                 ):
@@ -1354,13 +1385,12 @@ def _close_agent(
             )
         subject = message.splitlines()[0] if message.splitlines() else ""
         card_list = re.search(r"\[((?:IMPL-\d+)(?:, IMPL-\d+)*)\]$", subject)
-        named_cards = []
+        named_cards: list[str] = []
         if card_list:
-            named_cards = [
-                card
-                for value in card_list.group(1).split(", ")
-                if (card := _normalise_card_cell(value)) in cards
-            ]
+            for value in card_list.group(1).split(", "):
+                named = _normalise_card_cell(value)
+                if named is not None and named in cards:
+                    named_cards.append(named)
         if attribution[0] == executor and len(named_cards) > 1:
             reason = (
                 f"DELEGATED_CARD_COMMIT: cards {named_cards[0]} and {named_cards[1]} "
@@ -1387,13 +1417,7 @@ def _close_agent(
             and row[2] == CORPUS_CHECK
         ]
         if len(sweep_rows) == 1 and not any(
-            record["commit"] == sweep_rows[0][6]
-            and last_card
-            in (
-                record.get("cards")
-                if isinstance(record.get("cards"), list)
-                else [record.get("card")]
-            )
+            record["commit"] == sweep_rows[0][6] and last_card in _record_cards(record)
             for record in commit_records
         ):
             card_errors.setdefault(
@@ -1428,10 +1452,7 @@ def _close_agent(
             )
     first_refused: str | None = None
     for record in commit_records:
-        named_cards = record.get("cards")
-        if not isinstance(named_cards, list):
-            card = record.get("card")
-            named_cards = [card] if isinstance(card, str) else []
+        named_cards = _record_cards(record)
         if first_refused is None:
             refused_here = [
                 card for card in cards if card in named_cards and card in card_errors
@@ -1459,8 +1480,8 @@ def _close_agent(
         retained_lines = []
         for line in table.splitlines():
             if line.startswith("|") and line.count("|") >= 2:
-                card = _normalise_card_cell(line.split("|", 2)[1])
-                if card is not None and card not in admitted_cards:
+                row_card = _normalise_card_cell(line.split("|", 2)[1])
+                if row_card is not None and row_card not in admitted_cards:
                     continue
             retained_lines.append(line)
         table = "\n".join(retained_lines) + ("\n" if table.endswith("\n") else "")
@@ -1482,11 +1503,7 @@ def _close_agent(
         commit_records = retained_commits
         admitted_paths: set[str] = set()
         for record in commit_records:
-            named_cards = record.get("cards")
-            if not isinstance(named_cards, list):
-                card = record.get("card")
-                named_cards = [card] if isinstance(card, str) else []
-            if not set(named_cards).intersection(admitted_cards):
+            if not set(_record_cards(record)).intersection(admitted_cards):
                 continue
             commit = record["commit"]
             changed = subprocess.check_output(
