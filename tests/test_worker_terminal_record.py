@@ -28,6 +28,7 @@ from tools.worker_terminal_record import (
     canonical_json,
     collect_receipts,
     committed_report_errors,
+    lifecycle_apart,
     normalize_ownership,
     parse_changed_paths,
     validate_writer_provenance,
@@ -121,6 +122,111 @@ class CommittedWriterTests(unittest.TestCase):
         self.assertEqual(receipts[0]["schema"], SCHEMA)
         self.assertEqual(receipts[0]["expected_base"], history.base)
         validate_writer_provenance(history.root, receipts, history.report_head)
+
+    def test_lifecycle_apart_requires_only_lifecycle_paths_on_a_descendant(
+        self,
+    ) -> None:
+        history = self.history
+        older = history.report_head
+        lifecycle = history.root / "docs/cycle-state/x.md"
+        lifecycle.parent.mkdir(parents=True)
+        lifecycle.write_text("reservation\n")
+        newer = history.commit("lifecycle reservation")
+        self.assertTrue(lifecycle_apart(history.root, older, newer))
+
+        source = history.root / "src/x.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("source change\n")
+        source_change = history.commit("source change")
+        self.assertFalse(lifecycle_apart(history.root, newer, source_change))
+        self.assertFalse(lifecycle_apart(history.root, source_change, newer))
+
+    def test_writer_union_starts_at_newest_lifecycle_apart_card_base(self) -> None:
+        history = self.history
+        older = history.report_head
+        reservation = history.root / "docs/cycle-state/reservation.md"
+        reservation.parent.mkdir(parents=True)
+        reservation.write_text("reservation\n")
+        newer = history.commit("second reservation")
+
+        def writer(name: str, path: str, base: str) -> tuple[str, dict[str, object]]:
+            worktree = history.root.parent / name
+            history.git("worktree", "add", "--detach", str(worktree), base)
+            (worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / path).write_text(f"{name}\n")
+            history.git("add", "--", path, root=worktree)
+            history.git("commit", "-qm", name, root=worktree)
+            head = history.git("rev-parse", "HEAD", root=worktree)
+            receipt = {
+                "actual_changed_paths": [path],
+                "cards": ["IMPL-1"],
+                "collector_status": "normal",
+                "expected_base": base,
+                "final_head": head,
+                "owner": name,
+                "schema": SCHEMA,
+                "terminal_state": "complete",
+                "workspace_closeout": "clean",
+            }
+            return head, receipt
+
+        first, first_receipt = writer("writer-a", "src/a.py", older)
+        second, second_receipt = writer("writer-b", "src/b.py", newer)
+        history.git("cherry-pick", first)
+        history.git("cherry-pick", second)
+        admitted = history.git("rev-parse", "HEAD")
+
+        validate_writer_provenance(
+            history.root, [first_receipt, second_receipt], admitted
+        )
+
+    def test_writer_union_keeps_an_unowned_source_change_between_card_bases(
+        self,
+    ) -> None:
+        history = self.history
+        older = history.report_head
+        unowned = history.root / "src" / "unowned.py"
+        unowned.parent.mkdir(parents=True)
+        unowned.write_text("unowned source\n")
+        history.commit("unowned source change")
+        reservation = history.root / "docs/cycle-state/reservation.md"
+        reservation.parent.mkdir(parents=True)
+        reservation.write_text("reservation\n")
+        newer = history.commit("lifecycle reservation after source change")
+
+        def writer(name: str, path: str, base: str) -> tuple[str, dict[str, object]]:
+            worktree = history.root.parent / f"{name}-non-lifecycle"
+            history.git("worktree", "add", "--detach", str(worktree), base)
+            (worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / path).write_text(f"{name}\n")
+            history.git("add", "--", path, root=worktree)
+            history.git("commit", "-qm", name, root=worktree)
+            head = history.git("rev-parse", "HEAD", root=worktree)
+            return head, {
+                "actual_changed_paths": [path],
+                "cards": ["IMPL-1"],
+                "collector_status": "normal",
+                "expected_base": base,
+                "final_head": head,
+                "owner": name,
+                "schema": SCHEMA,
+                "terminal_state": "complete",
+                "workspace_closeout": "clean",
+            }
+
+        first, first_receipt = writer("writer-a", "src/a.py", older)
+        second, second_receipt = writer("writer-b", "src/b.py", newer)
+        history.git("cherry-pick", first)
+        history.git("cherry-pick", second)
+        admitted = history.git("rev-parse", "HEAD")
+
+        with self.assertRaisesRegex(
+            WorkerReceiptError,
+            "admitted tree changed paths differ from terminal writer union",
+        ):
+            validate_writer_provenance(
+                history.root, [first_receipt, second_receipt], admitted
+            )
 
     def test_unreachable_commit_names_the_worker(self) -> None:
         history = self.history

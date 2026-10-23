@@ -57,6 +57,7 @@ from tools.protected_runtime_record import (
 )
 from tools.worker_terminal_record import (
     FULL_SHA,
+    INTEGRATION_BOUNDARY,
     CommittedReport,
     WorkerReceiptError,
     canonical_json,
@@ -1551,22 +1552,6 @@ def _all_plan_ownership(guide: str) -> dict[str, list[str]]:
 
 DIAGNOSIS_SCHEMA = "collect-ownership-diagnosis-v1"
 PLAN_ADMISSION_SCHEMA = "guide-plan-admission-v1"
-# The integration writer's boundary is the wave's own admitted plan — the union
-# of its agent lines' files cells — widened by the same three lifecycle
-# directories under either artifact root, the round's own record. Cards never
-# grant those paths because no writer produces them.
-# Measured on round 2's real integration capture: all 8 of its paths live under
-# `docs/cycle-state/` and `docs/impl-guides/`, and none under any agent line.
-# The widening is named here so it is reviewable text; it was previously the
-# unstated consequence of skipping the ownership check for the unnamed writer.
-INTEGRATION_BOUNDARY = (
-    "docs/audits/",
-    "docs/cycle-state/",
-    "docs/impl-guides/",
-    "docs/plumbrule/audits/",
-    "docs/plumbrule/cycle-state/",
-    "docs/plumbrule/impl-guides/",
-)
 CARD_HEADING = re.compile(r"^#{3,4} (IMPL-\d+)\b", re.M)
 SCOPE_SECTION = re.compile(r"^#### Scope$(.*?)(?=^#{1,4} |\Z)", re.M | re.S)
 SCOPE_FILES = re.compile(r"^- (?:New files|Files):(.*)$", re.M)

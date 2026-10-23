@@ -52,6 +52,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, inner_redispatch, tier_honouring as tier
+from tools import worker_terminal_record
 from tools import host_gate_lock, writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
@@ -3266,7 +3267,7 @@ def close(
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
     runs = _validate_sibling_runs(
-        records_root, run_id, wave, declared, inputs.sibling_runs
+        root, records_root, run_id, wave, declared, inputs.sibling_runs
     )
     receipts_by_run: dict[str, Any] = {}
     admission_error: ValueError | None = None
@@ -3288,7 +3289,9 @@ def close(
         assert admission_error is not None
         raise admission_error
     delegated_receipts = receipts_by_run[run_id]
-    base = str(declared["base"])
+    base, newest_base = _oldest_and_newest_bases(
+        root, [str(sibling_declared["base"]) for _sibling_id, sibling_declared in runs]
+    )
     guide = str(declared["guide"])
     records = inputs.records or run_dir / RECORDS_DIRNAME
     guide_text = _git(root, "show", f"{base}:{guide}")
@@ -3458,7 +3461,7 @@ def close(
                     "--name-status",
                     "--no-renames",
                     "-z",
-                    base,
+                    newest_base,
                     integration_head or "",
                     "--",
                 ],
@@ -4638,6 +4641,7 @@ def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
 
 
 def _validate_sibling_runs(
+    root: Path,
     records_root: Path,
     run_id: str,
     wave: int,
@@ -4660,7 +4664,15 @@ def _validate_sibling_runs(
     for sibling_id in sibling_runs:
         sibling = _launch_declaration(records_root / sibling_id, wave)
         if any(
-            sibling.get(key) != declared.get(key) for key in ("guide", "wave", "base")
+            sibling.get(key) != declared.get(key) for key in ("guide", "wave")
+        ) or not (
+            sibling.get("base") == declared.get("base")
+            or worker_terminal_record.lifecycle_apart(
+                root, str(declared.get("base")), str(sibling.get("base"))
+            )
+            or worker_terminal_record.lifecycle_apart(
+                root, str(sibling.get("base")), str(declared.get("base"))
+            )
         ):
             raise WaveDriverError(
                 f"WAVE_DRIVER_SIBLING_RUN: {sibling_id} must declare the same guide, wave and base as {run_id}"
@@ -4679,6 +4691,34 @@ def _validate_sibling_runs(
         known_agents.update(sibling_agents)
         result.append((sibling_id, sibling))
     return result
+
+
+def _oldest_and_newest_bases(root: Path, bases: Sequence[str]) -> tuple[str, str]:
+    oldest = next(
+        (
+            candidate
+            for candidate in bases
+            if all(
+                worker_terminal_record.lifecycle_apart(root, candidate, other)
+                for other in bases
+            )
+        ),
+        None,
+    )
+    newest = next(
+        (
+            candidate
+            for candidate in bases
+            if all(
+                worker_terminal_record.lifecycle_apart(root, other, candidate)
+                for other in bases
+            )
+        ),
+        None,
+    )
+    if oldest is None or newest is None:
+        raise WaveDriverError("WAVE_DRIVER_SIBLING_RUN: bases are not lifecycle-apart")
+    return oldest, newest
 
 
 def _wave_cards(guide_text: str, wave: int) -> tuple[str, ...]:
@@ -5152,12 +5192,15 @@ def close_round(
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
     runs = _validate_sibling_runs(
-        records_root, run_id, wave, declared, inputs.sibling_runs
+        root, records_root, run_id, wave, declared, inputs.sibling_runs
     )
     plan_rows = _close_round_step_rows(
         run_id, declared, runs[1:], has_collections=bool(inputs.collections)
     )
     base, guide = str(declared["base"]), str(declared["guide"])
+    run_bases = {
+        owner_run: str(owner_declared["base"]) for owner_run, owner_declared in runs
+    }
     cards = _combined_round_cards(inputs.cards, runs)
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
@@ -5520,7 +5563,7 @@ def close_round(
                                 root,
                                 "rev-list",
                                 "--reverse",
-                                f"{base}..{payload['observed_head']}",
+                                f"{run_bases[owner_run]}..{payload['observed_head']}",
                             ).split()
                             or [str(payload["observed_head"])]
                         )
@@ -5542,7 +5585,7 @@ def close_round(
                     "--root",
                     str(worktree),
                     "--expected-base",
-                    base,
+                    run_bases[owner_run],
                     "--agent",
                     str(agent["name"]),
                     "--runtime",
@@ -5570,7 +5613,7 @@ def close_round(
                             root,
                             "rev-list",
                             "--reverse",
-                            f"{base}..{payload['observed_head']}",
+                            f"{run_bases[owner_run]}..{payload['observed_head']}",
                         ).split()
                         or [str(payload["observed_head"])]
                     )
@@ -5651,7 +5694,7 @@ def close_round(
                     "--root",
                     str(worktree),
                     "--expected-base",
-                    base,
+                    run_bases[owner_run],
                     "--agent",
                     str(agent["name"]),
                     "--runtime",

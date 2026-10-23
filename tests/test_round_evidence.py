@@ -2086,6 +2086,74 @@ class RoundEvidenceTests(unittest.TestCase):
         ):
             evidence.generate_round(self.root, plan, 1, snapshots[:1], admitted)
 
+    def test_subset_collect_refuses_a_codex_sibling_missing_from_the_declared_capture_set(
+        self,
+    ) -> None:
+        plan = guide(
+            ("Agent 1", "IMPL-1", "src/a.py"),
+            ("Agent 2", "IMPL-2", "src/b.py"),
+        )
+        agent_a = Path(self.directory.name) / "codex-agent-a"
+        self.git("worktree", "add", "--detach", str(agent_a), self.base)
+        (agent_a / "src").mkdir()
+        (agent_a / "src/a.py").write_text("agent A\n", encoding="utf-8")
+        evidence.git(agent_a, "add", "--", "src/a.py")
+        evidence.git(agent_a, "commit", "-qm", "Codex writer A")
+        writer_a_head = evidence.git(agent_a, "rev-parse", "HEAD").decode().strip()
+        capture_a = evidence.capture(
+            agent_a,
+            self.base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native("worker:A"),
+        )
+        self.git("merge", "--ff-only", writer_a_head)
+
+        (self.root / "docs/cycle-state").mkdir(parents=True)
+        reservation = self.root / "docs/cycle-state/reservation.md"
+        reservation.write_text(
+            "# Cycle reservation\n\n| Dispatch | Status |\n|---|---|\n| wave-1-agent-2 | reserved |\n",
+            encoding="utf-8",
+        )
+        reservation_head = self.commit("reserve sibling Codex run")
+        integration = evidence.capture(
+            self.root,
+            writer_a_head,
+            integration_owner="orchestrator:integration",
+        )
+
+        agent_b = Path(self.directory.name) / "codex-agent-b"
+        self.git("worktree", "add", "--detach", str(agent_b), reservation_head)
+        (agent_b / "src").mkdir()
+        (agent_b / "src/b.py").write_text("agent B\n", encoding="utf-8")
+        evidence.git(agent_b, "add", "--", "src/b.py")
+        evidence.git(agent_b, "commit", "-qm", "Codex writer B")
+        writer_b_head = evidence.git(agent_b, "rev-parse", "HEAD").decode().strip()
+        # The sibling's capture exists, but a collect that did not declare that
+        # sibling hands over only Agent 1 and the reservation integration copy.
+        evidence.capture(
+            agent_b,
+            reservation_head,
+            agent="Agent 2",
+            runtime="codex",
+            record=self.native("worker:B"),
+        )
+        self.git("cherry-pick", writer_b_head)
+        admitted = self.git("rev-parse", "HEAD")
+
+        with self.assertRaisesRegex(
+            WorkerReceiptError,
+            "admitted tree changed paths differ from terminal writer union",
+        ):
+            evidence.generate_round(
+                self.root,
+                plan,
+                1,
+                [capture_a, integration],
+                admitted,
+                cards=["IMPL-1"],
+            )
+
     def test_an_integration_capture_carrying_an_ungranted_path_refuses_by_name(
         self,
     ) -> None:

@@ -32,6 +32,22 @@ from tools.launch_preconditions import ownership_errors, ownership_union
 
 SCHEMA = "worker-terminal-receipt-v1"
 HARNESS_CONSTRAINT_SCHEMA = "harness-constraint-receipt-v1"
+# The integration writer's boundary is the wave's own admitted plan — the union
+# of its agent lines' files cells — widened by the same three lifecycle
+# directories under either artifact root, the round's own record. Cards never
+# grant those paths because no writer produces them.
+# Measured on round 2's real integration capture: all 8 of its paths live under
+# `docs/cycle-state/` and `docs/impl-guides/`, and none under any agent line.
+# The widening is named here so it is reviewable text; it was previously the
+# unstated consequence of skipping the ownership check for the unnamed writer.
+INTEGRATION_BOUNDARY = (
+    "docs/audits/",
+    "docs/cycle-state/",
+    "docs/impl-guides/",
+    "docs/plumbrule/audits/",
+    "docs/plumbrule/cycle-state/",
+    "docs/plumbrule/impl-guides/",
+)
 HARNESS_CONSTRAINT_HEADING = "## Harness constraints"
 HARNESS_CONSTRAINT_COLUMNS = (
     "Constraint",
@@ -207,6 +223,27 @@ def _git_bytes(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes
         capture_output=True,
         check=False,
     )
+
+
+def lifecycle_record(path: str) -> bool:
+    return path.startswith(INTEGRATION_BOUNDARY)
+
+
+def lifecycle_apart(root: Path, older: str, newer: str) -> bool:
+    if not FULL_SHA.fullmatch(older) or not FULL_SHA.fullmatch(newer):
+        return False
+    if _git_bytes(root, "merge-base", "--is-ancestor", older, newer).returncode:
+        return False
+    changed = _git_bytes(
+        root, "diff", "--name-only", "--no-renames", "-z", older, newer, "--"
+    )
+    if changed.returncode:
+        return False
+    try:
+        paths = [path.decode("utf-8") for path in changed.stdout.split(b"\0") if path]
+    except UnicodeDecodeError:
+        return False
+    return all(lifecycle_record(path) for path in paths)
 
 
 def validate_harness_constraint(
@@ -798,6 +835,7 @@ def _writer_provenance(
     produced: dict[str, set[bytes | None]] = {}
     unread: set[str] = set()
     bases: list[str] = []
+    card_bases: list[str] = []
     for receipt in receipts:
         owner = str(receipt.get("owner"))
         errors: list[str] = []
@@ -822,7 +860,7 @@ def _writer_provenance(
             errors.append(
                 f"writer {owner!r} terminal receipt collector status is inconsistent"
             )
-        _string_list(receipt.get("cards"), f"writer {owner!r} cards", errors)
+        cards = _string_list(receipt.get("cards"), f"writer {owner!r} cards", errors)
         if errors:
             raise WorkerReceiptError(errors)
         base = receipt.get("expected_base")
@@ -833,6 +871,8 @@ def _writer_provenance(
         ):
             assert isinstance(base, str)
             bases.append(base)
+            if cards:
+                card_bases.append(base)
             unread.update(paths)
             for path in paths:
                 produced.setdefault(path, set())
@@ -849,6 +889,8 @@ def _writer_provenance(
                 ]
             )
         bases.append(base)
+        if cards:
+            card_bases.append(base)
         for path in paths:
             produced.setdefault(path, set()).add(after.get(path))
         if admitted_head is not None:
@@ -880,6 +922,40 @@ def _writer_provenance(
         raise WorkerReceiptError(
             ["writer provenance bases have no common admitted origin"]
         )
+    oldest_card_base = next(
+        (
+            candidate
+            for candidate in card_bases
+            if all(
+                _git_bytes(
+                    root, "merge-base", "--is-ancestor", candidate, other
+                ).returncode
+                == 0
+                for other in card_bases
+            )
+        ),
+        None,
+    )
+    newest_card_base = next(
+        (
+            candidate
+            for candidate in card_bases
+            if all(
+                _git_bytes(
+                    root, "merge-base", "--is-ancestor", other, candidate
+                ).returncode
+                == 0
+                for other in card_bases
+            )
+        ),
+        None,
+    )
+    if (
+        oldest_card_base is not None
+        and newest_card_base is not None
+        and lifecycle_apart(root, oldest_card_base, newest_card_base)
+    ):
+        base = newest_card_base
     before = _commit_tree(root, base, "integration")
     after = _commit_tree(root, admitted_head, "integration")
     if _tree_paths(before, after) != set(produced):

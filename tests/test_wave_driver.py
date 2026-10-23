@@ -9962,6 +9962,13 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
     ) -> tuple[dict[str, Any], list[str]]:
         run_dir = self.records_root / run_id
         (run_dir / "records").mkdir(parents=True)
+        reservation = f"docs/cycle-state/{run_id}-reservation.md"
+        reservation_path = self.root / reservation
+        reservation_path.parent.mkdir(parents=True, exist_ok=True)
+        reservation_path.write_text(f"# {run_id} reservation\n", encoding="utf-8")
+        git(self.root, "add", "--", reservation)
+        git(self.root, "commit", "--quiet", "--message", f"{run_id} reservation")
+        sibling_base = git(self.root, "rev-parse", "HEAD")
         worktree = run_dir / "worktrees" / worktree_name
         worktree.parent.mkdir(parents=True)
         git(
@@ -9971,7 +9978,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             "--quiet",
             "--detach",
             str(worktree),
-            self.base,
+            sibling_base,
         )
         heads = [
             self.commit_in_worktree(
@@ -9997,7 +10004,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         launch = {
             "guide": GUIDE_PATH,
             "wave": 1,
-            "base": self.base,
+            "base": sibling_base,
             "cards": [card],
             "agents": [agent],
             "calls": str(calls),
@@ -10722,21 +10729,29 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         )
 
     def test_sibling_base_and_agent_conflicts_refuse_before_any_step(self) -> None:
-        launch = self.load_launch()
         self.add_sibling_run(
             "run-2", agent_name="Agent 3", card="IMPL-2", worktree_name="C"
         )
         sibling_path = self.records_root / "run-2" / "launch-input.json"
         sibling = json.loads(sibling_path.read_text(encoding="utf-8"))
+        source_base = self.root / "src" / "sibling-base-change.py"
+        source_base.write_text("# source byte\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/sibling-base-change.py")
+        git(self.root, "commit", "--quiet", "--message", "non-lifecycle base change")
+        source_commit = git(self.root, "rev-parse", "HEAD")
+        sibling_base = sibling["base"]
         for mismatch, expected in (
             ("base", "WAVE_DRIVER_SIBLING_RUN"),
+            ("base-source-change", "WAVE_DRIVER_SIBLING_RUN"),
             ("agent", "WAVE_DRIVER_SIBLING_RUN"),
         ):
             with self.subTest(mismatch=mismatch):
                 if mismatch == "base":
                     sibling["base"] = "0" * 40
+                elif mismatch == "base-source-change":
+                    sibling["base"] = source_commit
                 else:
-                    sibling["base"] = launch["base"]
+                    sibling["base"] = sibling_base
                     sibling["agents"][0]["name"] = "Agent 1"
                 sibling_path.write_text(json.dumps(sibling), encoding="utf-8")
                 code, out, err = drive(
