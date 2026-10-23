@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 0 | planned | 1 | Agent 1 | attempt1-wave1 | launch:32d25d7c882d0270dd161c63c9be18abb47912795c2a1198e8d12637f4f474bb |
+| docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 0 | planned | 2 | Agent 2,Agent 3 | attempt1-wave2 | launch:55ffc337e35c38cd610e743684a408c70c108a1030c0326a1d4ba9aa435e3bbb |
