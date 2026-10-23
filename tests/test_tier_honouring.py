@@ -1493,6 +1493,15 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
         )
         self.assertEqual(paths, [record])
 
+    def test_a_kept_stage_records_resume_history_is_kept_with_it(self) -> None:
+        record = self.write_record("one")
+        for name in ("one.launcher.jsonl", "one.launcher.attempt-2.jsonl"):
+            (self.records / name).write_text("{}\n", encoding="utf-8")
+        paths = TIER.collect_record_paths(
+            directory=self.records, explicit=[], kept=frozenset({"one.launcher.jsonl"})
+        )
+        self.assertEqual(paths, [record])
+
 
 class NativeBoundRecordTests(unittest.TestCase):
     def test_read_record_derives_native_cards_from_bind_metadata(self) -> None:

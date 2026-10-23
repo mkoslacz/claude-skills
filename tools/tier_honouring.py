@@ -518,6 +518,9 @@ def collect_record_paths(
                 if path.name.endswith(".jsonl")
                 and not path.name.endswith("-events.jsonl")
                 and path.name not in kept
+                # A kept stage record's retained resume history (`retain`'s
+                # `<stem>.<role>.attempt-N.jsonl`) belongs to that stage too.
+                and re.sub(r"\.attempt-\d+(\.jsonl)$", r"\1", path.name) not in kept
             )
         )
     unique: list[Path] = []
