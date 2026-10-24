@@ -20,7 +20,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from tools.launch_preconditions import installed_codex_version, resolved_codex_path
+from tools.launch_preconditions import (
+    CODEX_VERSION,
+    installed_codex_version,
+    resolved_codex_path,
+)
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 TURN_INPUT_MAX_CHARS = 1_048_576
@@ -31,9 +35,10 @@ CLIENT_INFO = {"name": "plumbrule", "version": "1.0.0"}
 # `Codex Desktop`), otherwise the initializing client's name — measured
 # 2026-09-28 on codex-cli 0.157.1 from a Claude Code shell:
 # `plumbrule/0.157.1 (Mac OS 15.7.7; x86_64) … (plumbrule; 1.0.0)`.
-# Either originator yields only the version, which must still equal the launcher's.
+# Either originator yields only the whole version, prerelease and build included,
+# which must still equal the launcher's.
 SERVER_VERSION = re.compile(
-    rf"(?:codex[^/]*|{re.escape(CLIENT_INFO['name'])})/(\d+\.\d+\.\d+)", re.IGNORECASE
+    rf"(?:codex[^/]*|{re.escape(CLIENT_INFO['name'])})/({CODEX_VERSION})", re.IGNORECASE
 )
 
 

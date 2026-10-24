@@ -223,6 +223,40 @@ class FreshRuntimeTests(unittest.TestCase):
             ):
                 client.initialize()
 
+    def test_a_prerelease_identity_is_compared_whole(self) -> None:
+        # Measured 2026-10-24: the ChatGPT.app bundled codex-cli prints
+        # `codex-cli 0.162.0-alpha.2` and its server names
+        # `plumbrule/0.162.0-alpha.2 (...)`; a core-only capture refused that one
+        # binary and admitted a release launcher beside a prerelease server.
+        measured = "plumbrule/{version} (Mac OS 15.7.7; x86_64) Apple_Terminal (plumbrule; 1.0.0)"
+        for launcher, server, refusal in (
+            ("0.162.0-alpha.2", "0.162.0-alpha.2", None),
+            ("0.162.0+build.7", "0.162.0+build.7", None),
+            ("0.162.0-alpha.2", "0.162.0-alpha.3", "CODEX_RUNTIME_CHANGED"),
+            ("0.162.0-alpha.2", "0.162.0", "CODEX_RUNTIME_CHANGED"),
+            ("0.162.0", "0.162.0-alpha.2", "CODEX_RUNTIME_CHANGED"),
+        ):
+            binary = codex_runtime_fixture(
+                self.root / f"{launcher}-{server}", version=launcher
+            )
+            environment = {
+                "CODEX_FIXTURE_USER_AGENT": measured,
+                "CODEX_FIXTURE_SERVER_VERSION": server,
+            }
+            with (
+                self.subTest(launcher=launcher, server=server),
+                patch.dict(os.environ, environment),
+                closing(codex_runtime.FreshAppServer(binary, 5)) as client,
+            ):
+                if refusal is not None:
+                    with self.assertRaisesRegex(ValueError, refusal):
+                        client.initialize()
+                    continue
+                client.initialize()
+                identity = client.runtime_identity()
+                self.assertEqual(f"codex-cli {launcher}", identity["version"])
+                self.assertEqual(identity["version"], identity["server_version"])
+
     def test_wrong_installation_and_unbound_historical_catalogue_refuse(self) -> None:
         with closing(codex_runtime.FreshAppServer(self.binary, 5)) as client:
             with self.assertRaisesRegex(ValueError, "initialize first"):
@@ -493,6 +527,27 @@ class CodexPreflightCLITests(unittest.TestCase):
         self.assertNotEqual(
             prior["runtime"]["process_nonce"], live["runtime"]["process_nonce"]
         )
+
+    def test_a_prerelease_cli_is_ready_and_a_prerelease_of_the_minimum_is_not(
+        self,
+    ) -> None:
+        minimum = ".".join(map(str, launch_preconditions.MINIMUM_CODEX_VERSION))
+        for version, refusal in (
+            ("0.162.0-alpha.2", None),
+            (f"{minimum}-alpha.1", f"requires codex-cli {minimum} or newer"),
+        ):
+            with self.subTest(version=version):
+                self.environment["PLUMBRULE_CODEX_BINARY"] = str(
+                    codex_runtime_fixture(self.root / version, version=version)
+                )
+                result = self.run_cli()
+                if refusal is not None:
+                    self.assertEqual(1, result.returncode)
+                    self.assertIn(refusal, result.stderr)
+                    continue
+                self.assertEqual(0, result.returncode, result.stderr)
+                runtime = json.loads(result.stdout)["runtime"]
+                self.assertEqual(f"codex-cli {version}", runtime["server_version"])
 
     def test_malformed_reference_binding_is_not_ignored(self) -> None:
         for prior in ([], {"runtime": None}, {"runtime": {}}):

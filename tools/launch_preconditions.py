@@ -84,6 +84,9 @@ RUNTIME_EXECUTION_CONTRACT = (
 
 # Minimum observed working CLI; the adapter records both version observations.
 MINIMUM_CODEX_VERSION = (0, 153, 3)
+# A whole codex-cli SemVer: core, optional prerelease, optional build. Identities
+# compare as whole strings; group 4 is the prerelease, which precedes its release.
+CODEX_VERSION = r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 
 # Keep the fast-path bound that catches a genuinely wedged version probe, but do
 # not treat one scheduler-starved window as proof that Codex is unavailable.
@@ -904,8 +907,11 @@ def codex_preflight(
     this validator uses the active account catalogue, never a remembered list.
     """
     label = f"DELEGATED_MODEL_UNREACHABLE: model {model!r} on {version.strip() or 'unknown codex-cli'}"
-    match = re.fullmatch(r"codex-cli (\d+)\.(\d+)\.(\d+)", version.strip())
-    if match is None or tuple(map(int, match.groups())) < MINIMUM_CODEX_VERSION:
+    match = re.fullmatch(f"codex-cli {CODEX_VERSION}", version.strip())
+    if match is None or (*map(int, match.groups()[:3]), not match[4]) < (
+        *MINIMUM_CODEX_VERSION,
+        True,
+    ):
         minimum = ".".join(map(str, MINIMUM_CODEX_VERSION))
         raise ValueError(f"{label}: requires codex-cli {minimum} or newer")
     if not isinstance(catalogue, Mapping) or not model or not effort:
@@ -1809,7 +1815,8 @@ def resolved_codex_path() -> Path:
     PATH may still begin with the standalone installer's old symlink after npm
     updates Codex. Compare every unique executable candidate with that managed
     install; version ties retain PATH order. An explicit deployment pin refuses
-    if absent and never silently selects another installation.
+    if absent and never silently selects another installation. Only a release
+    is selected unpinned; a prerelease runs only when the pin names it.
     """
     explicit = os.environ.get(CODEX_BINARY_ENVIRONMENT)
     if explicit:
