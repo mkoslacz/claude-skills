@@ -56,6 +56,10 @@ def git(root: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
+def _new_status_lines(before: str, after: str) -> set[str]:
+    return set(after.splitlines()) - set(before.splitlines())
+
+
 def run_toolkit_step(
     case: unittest.TestCase | None,
     path: str,
@@ -454,9 +458,11 @@ class DeliveryFlowE2ETests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._temporary.cleanup()
         current_status = git(ROOT, "status", "--porcelain")
-        if current_status != cls.source_status:
+        new_status_lines = _new_status_lines(cls.source_status, current_status)
+        if new_status_lines:
             raise AssertionError(
                 "fixture run changed toolkit checkout status: "
+                f"new={sorted(new_status_lines)!r}; "
                 f"before={cls.source_status!r}; after={current_status!r}"
             )
 
@@ -1785,6 +1791,14 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             else:
                 os.environ["PLUMBRULE_E2E_STEP_LOG"] = previous
         self.assertFalse(log.exists())
+
+    def test_status_comparison_ignores_lines_removed_by_another_process(self) -> None:
+        before = "?? tests/.workflow-fixture-hme74xd2/\n M tracked.py"
+        after = "?? tests/.workflow-fixture-new/\n M tracked.py"
+
+        self.assertEqual(
+            {"?? tests/.workflow-fixture-new/"}, _new_status_lines(before, after)
+        )
 
     def test_repair_round(self) -> None:
         self.prepare("repair_round", "repair-run-1", cards="IMPL-1")
