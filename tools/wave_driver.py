@@ -7237,6 +7237,8 @@ def _recorded_outcome_wave_captures(
         captures: list[Path] = []
         found: set[str] = set()
         for capture_path in sorted(close_dir.glob("capture-*.json")):
+            if capture_path.name.endswith("-precommit.json"):
+                continue  # close-round's snapshot before its own commit, never a close input
             try:
                 capture = json.loads(capture_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -7379,11 +7381,7 @@ def launch_outcome(
             captures_by_wave[capture_wave].append(capture_path)
     records_root = inputs.records_root or _default_records_root()
     for card_wave, wave_cards in verified_by_wave.items():
-        if (
-            not captures_by_wave[card_wave]
-            and inputs.ledger is None
-            and not inputs.collections
-        ):
+        if not captures_by_wave[card_wave] and not inputs.collections:
             try:
                 captures_by_wave[card_wave] = _recorded_outcome_wave_captures(
                     records_root,
@@ -7590,6 +7588,12 @@ def launch_outcome(
             wave_captures = []
         if card_wave == wave:
             wave_captures.append(paths["capture"])
+        elif not wave_captures:
+            # Nothing to collect (`collect` requires a capture): this wave's writers
+            # are the supplied collections', as launch-verify's; with none,
+            # admitted-state names the missing card receipts.
+            collect_paths.pop(card_wave)
+            continue
         collect_argvs[card_wave] = [
             *evidence,
             "collect",

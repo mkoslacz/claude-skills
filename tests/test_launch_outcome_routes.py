@@ -208,9 +208,13 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 json.dumps({"guide": GUIDE_PATH, "wave": wave}), encoding="utf-8"
             )
             for agent, capture in captures:
-                (
-                    close_dir / f"capture-{agent.lower().replace(' ', '-')}.json"
-                ).write_bytes(capture.read_bytes())
+                slug = agent.lower().replace(" ", "-")
+                (close_dir / f"capture-{slug}.json").write_bytes(capture.read_bytes())
+                # close-round's snapshot before its own commit names the same agent
+                # (pragmatic-review v15 CR-01); it is never a close input.
+                (close_dir / f"capture-{slug}-precommit.json").write_bytes(
+                    capture.read_bytes()
+                )
             (run_dir / f"close-round-{wave}-run-1.json").write_text(
                 json.dumps(
                     {
@@ -323,6 +327,35 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
 
         self.assertEqual(
             step_outcomes(no_capture_result), step_outcomes(with_capture_result)
+        )
+
+        # A Review Cycle's closing outcome passes --ledger and derives the same
+        # captures (pragmatic-review v15 CR-01).
+        fixture.write_ledger()
+        fixture.out = fixture.directory / "launch-outcome-with-ledger"
+        ledger_code, ledger_result, ledger_err = fixture.launch_outcome(
+            "--records-root",
+            str(fixture.records_root),
+            "--ledger",
+            str(fixture.ledger),
+            include_default_capture=False,
+        )
+        self.assertEqual(
+            [("1", 2, False), ("2", 2, False)],
+            [
+                (
+                    step["argv"][step["argv"].index("--wave") + 1],
+                    step["argv"].count("--capture"),
+                    "--integration-only" in step["argv"],
+                )
+                for step in ledger_result["steps"]
+                if step["step"] == "collect"
+            ],
+        )
+        self.assertEqual(
+            (0, "ok", None),
+            (ledger_code, ledger_result["status"], ledger_result["failed_step"]),
+            (ledger_result, ledger_err),
         )
 
     def test_wave_without_reservation_keeps_its_original_producing_head(self):
@@ -506,11 +539,26 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             self.assertTrue(str(raised.exception).startswith(message))
 
     def test_incomplete_writer_capture_collects_integration_only(self):
+        from tests.test_wave_driver import GUIDE_PATH, git
+
         fixture = self.launch_fixture()
-        fixture.write_ledger()
-        code, result, err = fixture.launch_outcome(
-            "--ledger", str(fixture.ledger), include_default_capture=False
+        verification = fixture.root / fixture.VERIFICATION
+        original = f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n"
+        verification.write_text(
+            verification.read_text(encoding="utf-8").replace(
+                original,
+                original
+                + f"| `{GUIDE_PATH}#IMPL-2` | verified | independently read |\n",
+                1,
+            ),
+            encoding="utf-8",
         )
+        git(fixture.root, "add", "--", fixture.VERIFICATION)
+        git(fixture.root, "commit", "--quiet", "--message", "verify both wave-1 cards")
+        fixture.write_ledger()
+        # Agent 1's capture alone: with no capture at all the wave's captures are
+        # derived from its close-round records (pragmatic-review v15 CR-01).
+        code, result, err = fixture.launch_outcome("--ledger", str(fixture.ledger))
 
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         collect = next(call for call in fixture.calls() if call["argv"][0] == "collect")
@@ -545,6 +593,54 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         self.assertEqual(collection_head, capture["argv"][expected_base])
         collect = next(call for call in fixture.calls() if call["argv"][0] == "collect")
         self.assertIn("--integration-only", collect["argv"])
+
+    def test_a_wave_the_supplied_collections_hold_runs_no_collect(self):
+        # pragmatic-review v15 CR-01: `round_evidence.py collect` requires
+        # `--capture`, so a per-wave collect with none exits 2 at argparse.
+        from tests.test_wave_driver import GUIDE_PATH, git
+
+        fixture = self.launch_fixture()
+        verification = fixture.root / fixture.VERIFICATION
+        original = f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n"
+        verification.write_text(
+            verification.read_text(encoding="utf-8").replace(
+                original,
+                original
+                + f"| `{GUIDE_PATH}#IMPL-3` | verified | independently read |\n",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", fixture.VERIFICATION)
+        git(fixture.root, "commit", "--quiet", "--message", "verify both waves")
+        collection_head = git(fixture.root, "rev-parse", "HEAD")
+        fixture.write_ledger()
+        supplied = fixture.directory / "supplied-collection.json"
+        supplied.write_text(
+            json.dumps({"writers": [], "receipts": [], "manifest": {"workers": []}}),
+            encoding="utf-8",
+        )
+        with patch.object(
+            wave_driver, "_collection_reached_head", return_value=collection_head
+        ):
+            code, result, err = fixture.launch_outcome(
+                "--ledger",
+                str(fixture.ledger),
+                "--collection",
+                str(supplied),
+                include_default_capture=False,
+            )
+        collects = [
+            call["argv"] for call in fixture.calls() if call["argv"][:1] == ["collect"]
+        ]
+        self.assertEqual(
+            [("2", True)],
+            [
+                (argv[argv.index("--wave") + 1], "--capture" in argv)
+                for argv in collects
+            ],
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
 
     def test_latest_subset_accepts_only_resume_effect_pending_refs(self):
         fixture = self.launch_fixture()
