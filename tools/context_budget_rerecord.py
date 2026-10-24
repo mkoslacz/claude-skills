@@ -34,6 +34,7 @@ HISTORY = "FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY"
 RECEIPT = "flow_speed_remeasurement"
 CURRENT_REMEASURE = "current_remeasure"
 MEASURED_AT_COMMIT = "measured_at_commit"
+DELIVERY_FIGURES = ("mandatory_path_bytes", "distinct_bytes")
 COMPONENT_CLAIM = re.compile(r"`([^`]+)`\s*[+-][\d,]+ B \(([\d,]+) -> ([\d,]+)\)")
 
 
@@ -749,7 +750,7 @@ def apply(
     )
     with reader_at(root):
         delivery = BEHAVIOUR.mandated_delivery_round()
-        for field in ("mandatory_path_bytes", "distinct_bytes"):
+        for field in DELIVERY_FIGURES:
             updated["mandated_delivery_round"][field] = delivery[field]
         # A changed chain or a stale historical receipt needs an author, not bookkeeping.
         defects = [
@@ -811,7 +812,15 @@ def apply_with_provenance(root: Path, allow_handover: bool) -> ProvenanceApplyRe
     with (root / FIXTURE).open(encoding="utf-8") as stream:
         budget = cast(dict[str, Any], json.load(stream))
     live = measure(root)
-    if _recorded_maxima(budget) != live.maxima:
+    with reader_at(root):
+        delivery = BEHAVIOUR.mandated_delivery_round()
+    recorded_round = budget.get("mandated_delivery_round")
+    # A mandatory-path edit off every family maximum's path moves only the round;
+    # `apply` re-records it exactly as it does beside a moved maximum.
+    round_moved = isinstance(recorded_round, dict) and any(
+        recorded_round.get(field) != delivery[field] for field in DELIVERY_FIGURES
+    )
+    if _recorded_maxima(budget) != live.maxima or round_moved:
         changed = apply(
             root,
             None,
@@ -820,8 +829,8 @@ def apply_with_provenance(root: Path, allow_handover: bool) -> ProvenanceApplyRe
         )
         if not changed:
             raise Refusal(
-                "--advance-provenance found moved maxima but produced no interim "
-                "context-budget outputs"
+                "--advance-provenance found moved maxima or a moved mandated "
+                "delivery round but produced no interim context-budget outputs"
             )
         return ProvenanceApplyResult(
             changed,
