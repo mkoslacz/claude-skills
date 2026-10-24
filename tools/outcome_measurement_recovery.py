@@ -25,6 +25,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, report_preflight, round_close, round_evidence  # noqa: E402
+from tools import tier_honouring  # noqa: E402
 from tools import codex_native, protected_runtime_record as runtime  # noqa: E402
 from tools.worker_terminal_record import CommittedReport  # noqa: E402
 
@@ -736,7 +737,7 @@ def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str
         path
         for card in cards
         for path in round_evidence.card_scope_paths(
-            sections.get(card.partition("#")[2] or card, "")
+            sections.get(tier_honouring.normalise_card(card.partition("#")[2]), "")
         )
     }
     _require(protected_scope, "queued effect card has no exact product scope")
