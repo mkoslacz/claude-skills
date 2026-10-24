@@ -4510,19 +4510,17 @@ def _commit_delta(
     return tuple(sorted(changes.items()))
 
 
-@lru_cache(maxsize=4096)
-def _commit_parents(root_path: str, commit: str) -> tuple[str, ...]:
-    return tuple(
-        git(Path(root_path), "rev-list", "--parents", "-n", "1", commit)
-        .decode()
-        .split()
-    )
-
-
 def _writer_precedes(
     root: Path, earlier: Mapping[str, Any], later: Mapping[str, Any]
 ) -> bool:
-    """Prove delivery before the later base, including verbatim cherry-picks."""
+    """Prove the earlier writer's exact bytes landed before the later base.
+
+    Ancestry is the cheap proof. Otherwise one commit on the ancestry path from
+    the earlier base to the later base must hold, for every path the earlier
+    writer changed, exactly the entry (mode and blob, or absence) its head holds.
+    That one reading covers a squash and verbatim cherry-picks in any order,
+    which per-card close admission produces; an edited byte or mode refuses.
+    """
 
     def ancestor(before: str, after: str) -> bool:
         result = subprocess.run(
@@ -4544,53 +4542,18 @@ def _writer_precedes(
         return False
     if ancestor(head, next_base):
         return True
-
-    def delta(before: str, after: str) -> dict[str, tuple[str | None, str | None]]:
-        return dict(_commit_delta(root_path, before, after))
-
-    produced = delta(base, head)
+    produced = {path for path, _ in _commit_delta(root_path, base, head)}
     if not produced:
         return False
-    matches = 0
     landing_commits = (
-        git(root, "rev-list", "--reverse", "--ancestry-path", f"{base}..{next_base}")
+        git(root, "rev-list", "--ancestry-path", f"{base}..{next_base}")
         .decode()
         .splitlines()
     )
-    for commit in landing_commits:
-        parents = _commit_parents(root_path, commit)
-        if len(parents) == 2 and delta(parents[1], commit) == produced:
-            matches += 1
-    if matches == 1:
-        return True
-
-    writer_commits = (
-        git(root, "rev-list", "--reverse", f"{base}..{head}").decode().splitlines()
+    return any(
+        produced.isdisjoint(path for path, _ in _commit_delta(root_path, head, commit))
+        for commit in landing_commits
     )
-    if not writer_commits:
-        return False
-    changed_deltas: list[dict[str, tuple[str | None, str | None]]] = []
-    for commit in writer_commits:
-        parents = _commit_parents(root_path, commit)
-        if len(parents) != 2:
-            return False
-        commit_delta = delta(parents[1], commit)
-        if commit_delta:
-            changed_deltas.append(commit_delta)
-    if not changed_deltas:
-        return False
-
-    landing_indexes: list[int] = []
-    for writer_delta in changed_deltas:
-        exact = []
-        for index, commit in enumerate(landing_commits):
-            parents = _commit_parents(root_path, commit)
-            if len(parents) == 2 and delta(parents[1], commit) == writer_delta:
-                exact.append(index)
-        if len(exact) != 1:
-            return False
-        landing_indexes.append(exact[0])
-    return landing_indexes == sorted(set(landing_indexes))
 
 
 _COLLECTION_COVERAGE_SUCCESS_MAXSIZE = 256
@@ -4699,7 +4662,6 @@ def clear_derivation_cache() -> None:
     _collection_coverage_successes.clear()
     clear_writer_provenance_cache()
     _commit_delta.cache_clear()
-    _commit_parents.cache_clear()
 
 
 def collection_reaches(

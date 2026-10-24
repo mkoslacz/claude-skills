@@ -341,29 +341,51 @@ class RoundEvidenceTests(unittest.TestCase):
             )
         )
 
-    def test_writer_precedes_refuses_a_commit_picked_twice(self) -> None:
-        first, second, source_head = self._writer_history("duplicate")
-        self.git("checkout", "-b", "landing-duplicate", self.base)
-        self.git("config", "user.email", "picker@example.invalid")
-        self.git("cherry-pick", first)
-        self.git("revert", "--no-edit", first)
-        self.git("cherry-pick", first)
+    def test_writer_precedes_accepts_picks_reordered_by_per_card_admission(
+        self,
+    ) -> None:
+        # Close admits per card, so a writer's later card can land before an
+        # earlier one: each pick then has a new pre-image, never the writer's.
+        middle = "".join(f"line {index}\n" for index in range(40))
+        (self.root / "shared.py").write_text(
+            "top = 0\n" + middle + "bottom = 0\n", encoding="utf-8"
+        )
+        start = self.commit("shared base")
+        self.git("checkout", "-b", "writer-reordered", start)
+        (self.root / "shared.py").write_text(
+            "top = 1\n" + middle + "bottom = 0\n", encoding="utf-8"
+        )
+        first = self.commit("writer first card")
+        (self.root / "shared.py").write_text(
+            "top = 1\n" + middle + "bottom = 1\n", encoding="utf-8"
+        )
+        second = self.commit("writer second card")
+        self.git("checkout", "-b", "landing-reordered", start)
         self.git("cherry-pick", second)
+        partial = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", first)
         later_base = self.git("rev-parse", "HEAD")
+        writer = {"expected_base": start, "final_head": second}
 
+        self.assertTrue(
+            evidence._writer_precedes(self.root, writer, {"expected_base": later_base})
+        )
         self.assertFalse(
-            evidence._writer_precedes(
-                self.root,
-                {"expected_base": self.base, "final_head": source_head},
-                {"expected_base": later_base},
-            )
+            evidence._writer_precedes(self.root, writer, {"expected_base": partial})
+        )
+        self.assertFalse(
+            evidence._writer_precedes(self.root, writer, {"expected_base": start})
         )
 
-    def test_writer_precedes_refuses_picks_out_of_order(self) -> None:
-        first, second, source_head = self._writer_history("reverse")
-        self.git("checkout", "-b", "landing-reverse", self.base)
-        self.git("cherry-pick", second)
+    def test_writer_precedes_refuses_bytes_never_held_together(self) -> None:
+        first, second, source_head = self._writer_history("interleaved")
+        self.git("checkout", "-b", "landing-interleaved", self.base)
         self.git("cherry-pick", first)
+        (self.root / "alpha.txt").write_text(
+            "alpha base\nalpha from integration\n", encoding="utf-8"
+        )
+        self.commit("integration edit")
+        self.git("cherry-pick", second)
         later_base = self.git("rev-parse", "HEAD")
 
         self.assertFalse(
