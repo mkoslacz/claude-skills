@@ -7190,7 +7190,7 @@ def _recorded_outcome_wave_captures(
             f"WAVE_DRIVER_OUTCOME: wave {wave} has no close-round captures: {error}"
         ) from error
     head_position = {commit: index for index, commit in enumerate(first_parent)}
-    candidates: list[tuple[int, Path, Path]] = []
+    candidates: list[tuple[int, int, Path, Path, str]] = []
     if records_root.is_dir():
         for run_dir in records_root.iterdir():
             declaration_path = run_dir / LAUNCH_INPUT_NAME
@@ -7227,14 +7227,20 @@ def _recorded_outcome_wave_captures(
                 candidates.append(
                     (
                         head_position[integration_head],
+                        -int(match.group(1)),
                         run_dir / CLOSE_ROUND_DIRNAME,
                         record_path,
+                        integration_head,
                     )
                 )
-    for _position, close_dir, _record_path in sorted(
-        candidates, key=lambda candidate: candidate[0], reverse=True
+    from tools import round_evidence
+
+    for _position, _run_number, close_dir, _record_path, integration_head in sorted(
+        candidates,
+        key=lambda candidate: (candidate[0], candidate[1], str(candidate[3])),
     ):
         captures: list[Path] = []
+        snapshots: list[Mapping[str, Any]] = []
         found: set[str] = set()
         for capture_path in sorted(close_dir.glob("capture-*.json")):
             if capture_path.name.endswith("-precommit.json"):
@@ -7246,9 +7252,21 @@ def _recorded_outcome_wave_captures(
             agent = capture.get("agent") if isinstance(capture, Mapping) else None
             if isinstance(agent, str) and agent in expected_agents:
                 captures.append(capture_path)
+                snapshots.append(capture)
                 found.add(agent)
         if found == expected_agents:
-            return captures
+            integrated_tree = round_evidence.tree(root, integration_head)
+            captures_integrated = True
+            for snapshot in snapshots:
+                produced = snapshot.get("produced_entries")
+                if not isinstance(produced, Mapping) or any(
+                    integrated_tree.get(path) != value
+                    for path, value in produced.items()
+                ):
+                    captures_integrated = False
+                    break
+            if captures_integrated:
+                return captures
     raise WaveDriverError(
         f"WAVE_DRIVER_OUTCOME: wave {wave} has no close-round captures in the outcome head's first-parent history"
     )
@@ -7364,6 +7382,7 @@ def launch_outcome(
     verified_by_wave: dict[int, list[str]] = {}
     for card, card_wave in zip(verified_cards, waves, strict=True):
         verified_by_wave.setdefault(card_wave, []).append(card)
+    wave = max(waves)
     agent_waves = {agent.name: agent.wave for agent in tier.read_plan(guide_text)}
     captures_by_wave: dict[int, list[Path]] = {
         card_wave: [] for card_wave in verified_by_wave
@@ -7437,6 +7456,55 @@ def launch_outcome(
             wave_head = collection_head
         captures_by_wave[card_wave] = selected_captures
         wave_heads[card_wave] = wave_head
+    replayed_wave_paths: set[int] = set()
+    for card_wave, wave_head in wave_heads.items():
+        if card_wave == wave:
+            continue
+        snapshots = [
+            json.loads(capture_path.read_text(encoding="utf-8"))
+            for capture_path in captures_by_wave[card_wave]
+        ]
+        agents = read_wave_agents(guide_text, card_wave, verified_by_wave[card_wave])
+        if (
+            len(snapshots) != len(agents)
+            or {snapshot.get("agent") for snapshot in snapshots}
+            != {agent.plan.name for agent in agents}
+            or any(
+                snapshot.get("committed") is not True
+                or snapshot.get("native_binding")
+                or not isinstance(snapshot.get("observed_head"), str)
+                or FULL_SHA.fullmatch(snapshot["observed_head"]) is None
+                for snapshot in snapshots
+            )
+        ):
+            continue
+        base = snapshots[0].get("expected_base")
+        if not isinstance(base, str) or FULL_SHA.fullmatch(base) is None:
+            continue
+        from tools import round_evidence
+
+        before, after = (
+            round_evidence.tree(root, base),
+            round_evidence.tree(root, wave_head),
+        )
+        own_entries = other_capture_entries[card_wave]
+        changed = {
+            path: after.get(path)
+            for path in before.keys() | after.keys()
+            if before.get(path) != after.get(path)
+        }
+        foreign_paths = {
+            path
+            for path, value in changed.items()
+            if path not in own_entries
+            and not worker_terminal_record.lifecycle_record(path)
+            and any(
+                other_wave != card_wave and path in entries and entries[path] == value
+                for other_wave, entries in other_capture_entries.items()
+            )
+        }
+        if foreign_paths:
+            replayed_wave_paths.add(card_wave)
     out = inputs.out
     codex_catalogue: dict[str, Any] | None = None
     codex_pair: tuple[str, str] | None = None
@@ -7540,7 +7608,7 @@ def launch_outcome(
         )
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
-    wave, cards = max(waves), ",".join(verified_cards)
+    cards = ",".join(verified_cards)
     paths = {
         name: out / f"{name}.json"
         for name in (
@@ -7568,15 +7636,7 @@ def launch_outcome(
         "--integration-owner",
         f"orchestrator:outcome-{inputs.run_nonce}",
     ]
-    collect_paths = {
-        card_wave: (
-            paths["collect"]
-            if len(verified_by_wave) == 1
-            else out / f"collect-wave-{card_wave}.json"
-        )
-        for card_wave in sorted(verified_by_wave)
-    }
-    collect_argvs: dict[int, list[str]] = {}
+    collect_specs: list[tuple[str, int, list[str]]] = []
     integration_only_waves: set[int] = set()
     for card_wave in sorted(verified_by_wave):
         wave_captures = list(captures_by_wave[card_wave])
@@ -7592,9 +7652,56 @@ def launch_outcome(
             # Nothing to collect (`collect` requires a capture): this wave's writers
             # are the supplied collections', as launch-verify's; with none,
             # admitted-state names the missing card receipts.
-            collect_paths.pop(card_wave)
             continue
-        collect_argvs[card_wave] = [
+
+        if card_wave in replayed_wave_paths:
+            agents_by_name = {
+                agent.plan.name: agent
+                for agent in read_wave_agents(
+                    guide_text, card_wave, verified_by_wave[card_wave]
+                )
+            }
+            snapshots_by_agent = {
+                snapshot["agent"]: (capture_path, snapshot)
+                for capture_path in wave_captures
+                if isinstance(
+                    (snapshot := json.loads(capture_path.read_text(encoding="utf-8"))),
+                    Mapping,
+                )
+                and isinstance(snapshot.get("agent"), str)
+            }
+            for agent_name, agent in agents_by_name.items():
+                capture_path, snapshot = snapshots_by_agent[agent_name]
+                agent_cards = [
+                    card
+                    for card in verified_by_wave[card_wave]
+                    if card in agent.plan.cards
+                ]
+                agent_slug = re.sub(r"[^a-z0-9-]+", "-", agent_name.lower()).strip("-")
+                argv = [
+                    *evidence,
+                    "collect",
+                    "--root",
+                    str(root),
+                    "--guide",
+                    physical_guide,
+                    "--wave",
+                    str(card_wave),
+                    "--admitted-head",
+                    snapshot["observed_head"],
+                    "--capture",
+                    str(capture_path),
+                    "--cards",
+                    ",".join(agent_cards),
+                    "--verification",
+                    physical_verification,
+                ]
+                collect_specs.append(
+                    (f"wave-{card_wave}-agent-{agent_slug}", card_wave, argv)
+                )
+            continue
+
+        argv = [
             *evidence,
             "collect",
             "--root",
@@ -7611,8 +7718,45 @@ def launch_outcome(
             "--verification",
             physical_verification,
         ]
+        if card_wave == wave:
+            from tools import round_evidence
+
+            before = round_evidence.tree(root, wave_heads[wave])
+            after = round_evidence.tree(root, inputs.head)
+            changed = {
+                path: after.get(path)
+                for path in before.keys() | after.keys()
+                if before.get(path) != after.get(path)
+            }
+            replayed_entries: dict[str, int] = {}
+            for path, value in changed.items():
+                matching_waves = [
+                    other_wave
+                    for other_wave, entries in other_capture_entries.items()
+                    if other_wave != wave and path in entries and entries[path] == value
+                ]
+                if matching_waves:
+                    replayed_entries[path] = min(matching_waves)
+            for path, other_wave in sorted(replayed_entries.items()):
+                argv.extend(("--integration-path", path))
+                argv.extend(
+                    (
+                        "--integration-repair",
+                        f"{path}=wave {other_wave} captured this blob before it was replayed after wave {wave}'s producing head",
+                    )
+                )
         if card_wave in integration_only_waves:
-            collect_argvs[card_wave].append("--integration-only")
+            argv.append("--integration-only")
+        collect_specs.append((f"wave-{card_wave}", card_wave, argv))
+    collect_paths: dict[str, Path] = {
+        key: (
+            paths["collect"] if len(collect_specs) == 1 else out / f"collect-{key}.json"
+        )
+        for key, _card_wave, _argv in collect_specs
+    }
+    collect_argvs = [
+        (card_wave, collect_paths[key], argv) for key, card_wave, argv in collect_specs
+    ]
     collected = [str(path) for path in (*inputs.collections, *collect_paths.values())]
     collected_flags = [part for path in collected for part in ("--collected", path)]
     observation_step = (
@@ -7645,12 +7789,12 @@ def launch_outcome(
                 name, capture_argv, cwd=root, artifact=paths["capture"], parse=True
             )
         elif name == "collect":
-            for card_wave, argv in collect_argvs.items():
+            for card_wave, artifact, argv in collect_argvs:
                 step, _ = log.command(
                     name,
                     argv,
                     cwd=root,
-                    artifact=collect_paths[card_wave],
+                    artifact=artifact,
                     parse=True,
                 )
                 if step.status != "ok":

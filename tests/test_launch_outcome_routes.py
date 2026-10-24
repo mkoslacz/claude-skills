@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -98,7 +97,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         self.assertEqual(final_head, producing_head)
 
     def test_launch_outcome_derives_multirun_wave_captures_after_replayed_writers(self):
-        from tests.test_wave_driver import GUIDE_PATH, git, round_evidence
+        from tests.test_wave_driver import GUIDE_PATH, ROOT, STUB, git, round_evidence
 
         fixture = self.launch_fixture()
         verification = fixture.root / fixture.VERIFICATION
@@ -121,9 +120,17 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         fixture.head = base
         guide_text = (fixture.root / GUIDE_PATH).read_text(encoding="utf-8")
 
-        def writer_capture(agent: str, position: int, expected_base: str, path: str):
+        def writer_capture(
+            agent: str,
+            position: int,
+            expected_base: str,
+            path: str,
+            *,
+            run_label: str = "replayed",
+            content: str | None = None,
+        ):
             name = agent.lower().replace(" ", "-")
-            worktree = fixture.directory / f"{name}-replayed-worktree"
+            worktree = fixture.directory / f"{name}-{run_label}-worktree"
             git(
                 fixture.root,
                 "worktree",
@@ -132,11 +139,14 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 str(worktree),
                 expected_base,
             )
-            (worktree / path).write_text(f"# from {agent}\n", encoding="utf-8")
+            (worktree / path).write_text(
+                content if content is not None else f"# from {agent}\n",
+                encoding="utf-8",
+            )
             git(worktree, "add", "--", path)
             git(worktree, "commit", "--quiet", "-m", f"{agent} original writer")
             writer_head = git(worktree, "rev-parse", "HEAD")
-            record = fixture.directory / f"{name}-replayed-native.jsonl"
+            record = fixture.directory / f"{name}-{run_label}-native.jsonl"
             record.write_text(
                 json.dumps(
                     {
@@ -163,11 +173,19 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 runtime="codex",
                 record=record,
             )
-            capture = fixture.directory / f"{name}-replayed-capture.json"
+            capture = fixture.directory / f"{name}-{run_label}-capture.json"
             capture.write_text(json.dumps(snapshot), encoding="utf-8")
             return capture, writer_head
 
         capture_a, writer_a = writer_capture("Agent 1", 1, base, "src/a.py")
+        capture_b_stale, _writer_b_stale = writer_capture(
+            "Agent 2",
+            2,
+            base,
+            "src/b.py",
+            run_label="stale",
+            content="# stale Agent 2 output\n",
+        )
         capture_b, writer_b = writer_capture("Agent 2", 2, base, "src/b.py")
         reservation_one = fixture.root / "docs/cycle-state/round-one.md"
         reservation_one.parent.mkdir(parents=True, exist_ok=True)
@@ -183,7 +201,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         git(fixture.root, "cherry-pick", writer_a)
         first_close_head = git(fixture.root, "rev-parse", "HEAD")
 
-        capture_c, writer_c = writer_capture("Agent 3", 3, first_close_head, "src/c.py")
         reservation_two = fixture.root / "docs/cycle-state/round-two.md"
         reservation_two.write_text("# second reservation\n", encoding="utf-8")
         git(fixture.root, "add", "--", str(reservation_two.relative_to(fixture.root)))
@@ -194,6 +211,8 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             "--message",
             "second lifecycle reservation",
         )
+        wave_two_base = git(fixture.root, "rev-parse", "HEAD")
+        capture_c, writer_c = writer_capture("Agent 3", 3, wave_two_base, "src/c.py")
         git(fixture.root, "cherry-pick", writer_c)
         second_wave_head = git(fixture.root, "rev-parse", "HEAD")
         git(fixture.root, "cherry-pick", writer_b)
@@ -226,7 +245,12 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-        write_run("run-1", 1, first_close_head, (("Agent 1", capture_a),))
+        write_run(
+            "run-1",
+            1,
+            first_close_head,
+            (("Agent 1", capture_a), ("Agent 2", capture_b_stale)),
+        )
         write_run(
             "run-2",
             1,
@@ -234,20 +258,26 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             (("Agent 1", capture_a), ("Agent 2", capture_b)),
         )
         write_run("run-3", 2, second_wave_head, (("Agent 3", capture_c),))
+        wave_one_captures = wave_driver._recorded_outcome_wave_captures(
+            fixture.records_root,
+            GUIDE_PATH,
+            guide_text,
+            final_head,
+            1,
+            ["IMPL-1", "IMPL-2"],
+            fixture.root,
+        )
         self.assertEqual(
             {"capture-agent-1.json", "capture-agent-2.json"},
-            {
-                path.name
-                for path in wave_driver._recorded_outcome_wave_captures(
-                    fixture.records_root,
-                    GUIDE_PATH,
-                    guide_text,
-                    final_head,
-                    1,
-                    ["IMPL-1", "IMPL-2"],
-                    fixture.root,
-                )
-            },
+            {path.name for path in wave_one_captures},
+        )
+        self.assertEqual(
+            json.loads(capture_b.read_text(encoding="utf-8"))["produced_entries"],
+            next(
+                json.loads(path.read_text(encoding="utf-8"))["produced_entries"]
+                for path in wave_one_captures
+                if path.name == "capture-agent-2.json"
+            ),
         )
         self.assertEqual(
             ["capture-agent-3.json"],
@@ -264,23 +294,58 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 )
             ],
         )
-        empty_collection = fixture.directory / "empty-collection.json"
-        empty_collection.write_text(
-            json.dumps(
-                {
-                    "writers": [],
-                    "receipts": [],
-                    "manifest": {"workers": []},
-                    "terminal_records": [],
-                }
-            ),
+        capture_c_snapshot = json.loads(capture_c.read_text(encoding="utf-8"))
+        captures, wave_one_head = wave_driver._outcome_wave_captures(
+            fixture.root,
+            guide_text,
+            final_head,
+            1,
+            ["IMPL-1", "IMPL-2"],
+            [capture_a, capture_b],
+            capture_c_snapshot["produced_entries"],
+        )
+        self.assertEqual([capture_a, capture_b], captures)
+        self.assertEqual(final_head, wave_one_head)
+
+        unowned_worktree = fixture.directory / "unowned-replay-worktree"
+        git(
+            fixture.root,
+            "worktree",
+            "add",
+            "--detach",
+            str(unowned_worktree),
+            second_wave_head,
+        )
+        (unowned_worktree / "src/x.py").write_text("# unowned\n", encoding="utf-8")
+        git(unowned_worktree, "add", "--", "src/x.py")
+        git(unowned_worktree, "commit", "--quiet", "-m", "unowned replay change")
+        git(unowned_worktree, "cherry-pick", writer_b)
+        unowned_head = git(unowned_worktree, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(
+            wave_driver.WaveDriverError,
+            "wave 1 has no producing head matching its captures",
+        ):
+            wave_driver._outcome_wave_captures(
+                unowned_worktree,
+                guide_text,
+                unowned_head,
+                1,
+                ["IMPL-1", "IMPL-2"],
+                [capture_a, capture_b],
+                capture_c_snapshot["produced_entries"],
+            )
+
+        round_evidence_stub = fixture.toolkit / "tools" / "round_evidence.py"
+        round_evidence_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f'if sys.argv[1:2] in (["capture"], ["collect"]):\n'
+            f"    sys.path.insert(0, {str(ROOT)!r})\n"
+            "    from tools.round_evidence import main\n"
+            "    raise SystemExit(main())\n"
+            + STUB.removeprefix("#!/usr/bin/env python3\n"),
             encoding="utf-8",
         )
-        collection_environment = patch.dict(
-            os.environ, {"WAVE_DRIVER_STUB_COLLECT_OUT": str(empty_collection)}
-        )
-        collection_environment.start()
-        self.addCleanup(collection_environment.stop)
 
         no_capture_code, no_capture_result, no_capture_err = fixture.launch_outcome(
             "--records-root",
@@ -331,6 +396,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
 
         # A Review Cycle's closing outcome passes --ledger and derives the same
         # captures (pragmatic-review v15 CR-01).
+        fixture.ledger = fixture.root / "docs/cycle-state/outcome-ledger.md"
         fixture.write_ledger()
         fixture.out = fixture.directory / "launch-outcome-with-ledger"
         ledger_code, ledger_result, ledger_err = fixture.launch_outcome(
@@ -341,10 +407,15 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             include_default_capture=False,
         )
         self.assertEqual(
-            [("1", 2, False), ("2", 2, False)],
+            [
+                ("1", "IMPL-1", 1, False),
+                ("1", "IMPL-2", 1, False),
+                ("2", "IMPL-3", 2, False),
+            ],
             [
                 (
                     step["argv"][step["argv"].index("--wave") + 1],
+                    step["argv"][step["argv"].index("--cards") + 1],
                     step["argv"].count("--capture"),
                     "--integration-only" in step["argv"],
                 )
@@ -562,7 +633,14 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
 
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         collect = next(call for call in fixture.calls() if call["argv"][0] == "collect")
-        self.assertIn("--integration-only", collect["argv"])
+        self.assertEqual(
+            ["--integration-only"],
+            [
+                argument
+                for argument in collect["argv"]
+                if argument == "--integration-only"
+            ],
+        )
 
     def test_integration_capture_starts_at_the_supplied_collection_head(self):
         fixture = self.launch_fixture()
