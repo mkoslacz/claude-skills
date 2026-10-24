@@ -860,7 +860,9 @@ def _writer_provenance(
             errors.append(
                 f"writer {owner!r} terminal receipt collector status is inconsistent"
             )
-        cards = _string_list(receipt.get("cards"), f"writer {owner!r} cards", errors)
+        receipt_cards = _string_list(
+            receipt.get("cards"), f"writer {owner!r} cards", errors
+        )
         if errors:
             raise WorkerReceiptError(errors)
         base = receipt.get("expected_base")
@@ -871,7 +873,7 @@ def _writer_provenance(
         ):
             assert isinstance(base, str)
             bases.append(base)
-            if cards:
+            if receipt_cards:
                 card_bases.append(base)
             unread.update(paths)
             for path in paths:
@@ -889,7 +891,7 @@ def _writer_provenance(
                 ]
             )
         bases.append(base)
-        if cards:
+        if receipt_cards:
             card_bases.append(base)
         for path in paths:
             produced.setdefault(path, set()).add(after.get(path))
