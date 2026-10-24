@@ -3459,7 +3459,8 @@ def close(
                 attempt_context=attempt_context,
             )
         )
-        collection_result.unlink(missing_ok=True)
+        # Only a successful collection replaces collect.json: a refused rerun
+        # keeps the run's last admitted collection, which later reads cite.
         result = subprocess.run(
             arguments, cwd=root, capture_output=True, text=True, check=False
         )
@@ -3516,7 +3517,6 @@ def close(
             changed_inventory.write_bytes(inventory.stdout)
             _publish_text_artifact(collection_result, result.stdout)
         except (KeyError, OSError, TypeError, ValueError) as error:
-            collection_result.unlink(missing_ok=True)
             return StepResult(
                 "collect",
                 "failed",
@@ -3536,6 +3536,26 @@ def close(
                 "skipped",
                 detail=f"{omitted_input}; operator reason: {skips[name]}",
                 skip_reason=skips[name],
+            )
+        elif name == "integrate" and (
+            later_runs := _runs_prepared_after(
+                root,
+                records_root,
+                integration_capture,
+                guide,
+                {sibling_id for sibling_id, _sibling_declared in runs},
+            )
+        ):
+            step = StepResult(
+                name,
+                "failed",
+                exit_code=1,
+                detail=(
+                    f"WAVE_DRIVER_RERUN: HEAD contains {', '.join(later_runs)}, "
+                    "prepared after this run integrated; a rerun would capture their "
+                    "commits as this wave's. This run's capture and collection stand; "
+                    "close-round --final's full gate supersedes the lane"
+                ),
             )
         elif name == "integrate":
             if not writers:
@@ -4677,6 +4697,40 @@ def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
             f"WAVE_DRIVER_RUN: {run_dir.name} declares wave {declared.get('wave')}, not {wave}"
         )
     return dict(declared)
+
+
+def _runs_prepared_after(
+    root: Path, records_root: Path, capture: Path, guide: str, own: set[str]
+) -> list[str]:
+    """Other runs of *guide* prepared after *capture*'s base that HEAD contains.
+
+    A rerun re-captures from that base at the live HEAD, so a repair commit of
+    this wave joins its integration bytes; a later run's commits would join them
+    the same way.
+    """
+
+    try:
+        start = json.loads(capture.read_text(encoding="utf-8"))["expected_base"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError):
+        return []
+    if not FULL_SHA.fullmatch(str(start)):
+        return []
+    later: list[str] = []
+    for launch in sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")):
+        try:
+            declared = json.loads(launch.read_text(encoding="utf-8"))
+            base = declared["base"]
+            if (
+                launch.parent.name not in own
+                and declared["guide"] == guide
+                and FULL_SHA.fullmatch(base)
+                and _is_ancestor(root, start, base)
+                and _is_ancestor(root, base, "HEAD")
+            ):
+                later.append(launch.parent.name)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, WaveDriverError):
+            continue
+    return later
 
 
 def _validate_sibling_runs(

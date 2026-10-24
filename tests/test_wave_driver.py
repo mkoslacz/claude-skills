@@ -8758,7 +8758,6 @@ class CloseSinglePassTests(StubToolkitFixture):
         self,
     ) -> None:
         artifact = self.records_root / "run-1" / "collect.json"
-        artifact.write_text("stale collection", encoding="utf-8")
         with patch.dict(os.environ, {"WAVE_DRIVER_STUB_EXIT_ROUND_EVIDENCE": "1"}):
             code, result = self.close()
         self.assertNotEqual(0, code)
@@ -8772,6 +8771,55 @@ class CloseSinglePassTests(StubToolkitFixture):
             {"manifest", "receipts", "terminal_records", "writers"},
             set(json.loads(artifact.read_text())),
         )
+
+        # A refused rerun keeps the last admitted collection byte for byte.
+        admitted = artifact.read_bytes()
+        with patch.dict(os.environ, {"WAVE_DRIVER_STUB_EXIT_ROUND_EVIDENCE": "1"}):
+            code, result = self.close()
+        self.assertEqual("failed", result["status"])
+        self.assertEqual(admitted, artifact.read_bytes())
+
+    def test_a_rerun_refuses_a_head_carrying_a_later_run_of_the_guide(self) -> None:
+        code, result = self.close()
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        integrated = result["integration_head"]
+        capture = self.records_root / "run-1" / "capture-integration.json"
+        capture.write_text(
+            json.dumps({"expected_base": integrated, "observed_head": integrated})
+        )
+        git(self.root, "commit", "--quiet", "--allow-empty", "-m", "reserve run-2")
+        later = self.records_root / "run-2" / "launch-input.json"
+        later.parent.mkdir()
+        later.write_text(
+            json.dumps(
+                {
+                    "guide": GUIDE_PATH,
+                    "wave": 2,
+                    "base": git(self.root, "rev-parse", "HEAD"),
+                }
+            )
+        )
+        (self.root / "src" / "c.py").write_text("# run-2's writer\n")
+        git(self.root, "commit", "--quiet", "-am", "run-2's writer")
+        saved, integrations = capture.read_bytes(), len(self.calls())
+
+        code, result = self.close()
+        integrate = next(
+            step for step in result["steps"] if step["step"] == "integrate"
+        )
+        self.assertEqual(
+            ("failed", "integrate"), (result["status"], result["failed_step"])
+        )
+        self.assertEqual(
+            "WAVE_DRIVER_RERUN: HEAD contains run-2", integrate["detail"].split(",")[0]
+        )
+        self.assertEqual(
+            (saved, integrations), (capture.read_bytes(), len(self.calls()))
+        )
+
+        later.unlink()  # without a later run, the rerun re-captures (OP-05)
+        code, result = self.close()
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
 
     def test_one_close_takes_the_integration_capture_and_collects_at_the_integrated_head(
         self,
