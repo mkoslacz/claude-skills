@@ -15,3 +15,4 @@
 | docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 1 | repair | 2 | Agent 2 | attempt1-wave2-repair1 | launch:47baddeb41dcef35f7fda38e4c3f99b909d7d3753e48bf28e1c20abe1aa4e897 |
 | docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 1 | repair | 1 | Agent 1 | attempt1-wave1-repair1 | launch:c569059c5f58876f6c715e9ec932733be00574e135769f7f7ec7c0a637520a22 |
 | docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 0 | planned | 3 | Agent 4 | attempt1-wave3 | launch:7a43c9b21e703316bc323964b77a5b228cdb35e3c6b06d29f00dee759be22621 |
+| docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md | initial | 1 | 1 | repair | 3 | Agent 4 | attempt1-wave3-repair1 | launch:cf8026ef6bf886274c1f51b12dd7eed52fc785fa337a1cdc04eb2e46f45c7094 |
