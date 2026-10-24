@@ -3407,6 +3407,45 @@ def close(
                     and snapshot.get("agent") in selected_agents
                 ):
                     writer_captures.append(capture)
+        # A partly admitted delegated workstream integrates only its admitted
+        # Git prefix, so collect gets its capture at that prefix's last commit.
+        from tools.round_evidence import tree
+
+        admitted_heads = {
+            str(receipt.get("workstream")): str(receipt["commits"][-1]["commit"])
+            for run_receipts in receipts_by_run.values()
+            for receipt in run_receipts
+            if receipt.get("commits")
+        }
+        for index, capture in enumerate(writer_captures):
+            try:
+                snapshot = json.loads(capture.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(snapshot, dict):
+                continue
+            head = admitted_heads.get(str(snapshot.get("agent")))
+            capture_base = snapshot.get("expected_base")
+            if (
+                head is None
+                or not snapshot.get("committed")
+                or not isinstance(capture_base, str)
+                or snapshot.get("observed_head") == head
+            ):
+                continue
+            before = tree(root, capture_base)
+            after = tree(root, head)
+            snapshot["observed_head"] = head
+            snapshot["produced_entries"] = {
+                path: after.get(path)
+                for path in sorted(before.keys() | after.keys())
+                if before.get(path) != after.get(path)
+            }
+            derived = run_dir / f"{capture.stem}.admitted.json"
+            derived.write_text(
+                json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            writer_captures[index] = derived
         for capture in (*writer_captures, integration_capture):
             arguments.extend(("--capture", str(capture)))
         arguments.extend(
