@@ -24,12 +24,14 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from tools import round_close as subject
 
@@ -1046,6 +1048,111 @@ class ScopedNotCheckedResumeTests(CycleTestCase):
                     "rows": [],
                 },
             )
+
+    # --- a zero-padded guide (pragmatic-review-report-v11.md#CR-03) --------------
+
+    CLOSING = "docs/audits/outcome-review-source-20260101-1700.md"
+    #: How the scoped report's inline evidence names IMPL-1's declared scope.
+    NAMED_SCOPE = " with Files: `src/1.py` unchanged; New files: none"
+
+    @staticmethod
+    def zero_padded() -> Any:
+        """Spell both cards `IMPL-0n`, as a zero-padded guide does.
+
+        Every helper here reads `CARD_A` and `CARD_B` when it runs, so the guide's
+        headings, both reports' rows and the scoped evidence all carry that spelling,
+        while `round_evidence.card_sections` keys the card bodies `IMPL-n`.
+        """
+
+        return mock.patch.multiple(
+            sys.modules[__name__], CARD_A=f"{GUIDE}#IMPL-01", CARD_B=f"{GUIDE}#IMPL-02"
+        )
+
+    @staticmethod
+    def replay(cycle: Cycle, *outcomes: str) -> dict[str, Any]:
+        _, result = cycle.resume(
+            outcomes=list(outcomes),
+            outcome_accounting={
+                "schema": "outcome-entering-ref-accounting-v1",
+                "rows": [],
+            },
+        )
+        return result
+
+    def closing_report(self, cycle: Cycle, measured: str, scope: str) -> str:
+        """A closing outcome measuring OP-02 and reusing the scoped OP-01."""
+
+        return (
+            f"# Outcome review\n\n**Source report:** `{SOURCE}`\n"
+            f"**Closing report:** `{cycle.head}`\n**Mode:** closing\n\n"
+            "## Measurements\n\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| `{OP_2}` | achieved | product marker | absent | present | independent fixture read |\n"
+            "\n## Reused scoped achievements (closing only)\n\n"
+            "| Finding | Scoped report | Named measured commit | "
+            "Covering cards and declared scope | Scope-change evidence |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{OP_1}` | `{SCOPED}` | `{measured}` | `{CARD_A}` {scope} | "
+            "no declared scope changes since the named measured commit |\n"
+            + Cycle.admission("closing-outcome", measured)
+            + handoff(SOURCE, "achieved", "none")
+        )
+
+    def test_a_zero_padded_guide_scoped_replay_reads_the_cards_declared_scope(
+        self,
+    ) -> None:
+        with self.zero_padded():
+            for names_scope in (True, False):
+                cycle = self.repaired(touch=("src/2.py",))
+                machine_, _ = cycle.resume()
+                self.assertEqual(machine_.unchanged_scope_cards, frozenset({CARD_A}))
+                text = self.scoped_report(cycle, git(cycle.root, "rev-parse", "HEAD"))
+                if not names_scope:
+                    text = text.replace(
+                        self.NAMED_SCOPE, " with its declared scope unchanged"
+                    )
+                cycle.write(SCOPED, text)
+                cycle.commit("publish the scoped outcome")
+                if names_scope:
+                    self.assertEqual(
+                        self.replay(cycle, SCOPED)["replayed_outcomes"], [SCOPED]
+                    )
+                    continue
+                with self.assertRaisesRegex(
+                    subject.RoundCloseError,
+                    f"scoped card evidence does not prove {CARD_A} verified in declared scope",
+                ):
+                    self.replay(cycle, SCOPED)
+
+    def test_a_zero_padded_guide_closing_reuse_reads_the_cards_declared_scope(
+        self,
+    ) -> None:
+        with self.zero_padded():
+            for names_scope in (True, False):
+                scope = (
+                    "Files: `src/1.py`; New files: none"
+                    if names_scope
+                    else "with its declared scope unchanged"
+                )
+                cycle = self.repaired(touch=("src/2.py",))
+                # Measured where the closing verification landed, so closing reuses it.
+                measured = git(cycle.root, "log", "-1", "--format=%H", "--", cycle.head)
+                cycle.write(SCOPED, self.scoped_report(cycle, measured))
+                cycle.commit("publish the scoped outcome")
+                cycle.write(self.CLOSING, self.closing_report(cycle, measured, scope))
+                cycle.commit("publish the closing outcome")
+                if names_scope:
+                    self.assertEqual(
+                        self.replay(cycle, SCOPED, self.CLOSING)["replayed_outcomes"],
+                        [SCOPED, self.CLOSING],
+                    )
+                    continue
+                with self.assertRaisesRegex(
+                    subject.RoundCloseError,
+                    "reused scoped evidence differs from its admitted report",
+                ):
+                    self.replay(cycle, SCOPED, self.CLOSING)
 
 
 if __name__ == "__main__":  # pragma: no cover

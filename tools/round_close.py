@@ -3473,7 +3473,9 @@ def _replay_scoped_outcome(
                 evidence_end = min(next_positions, default=len(card_evidence))
                 card_claim = card_evidence[position:evidence_end]
                 declared_paths = round_evidence.card_scope_paths(
-                    card_sections.get(card.rpartition("#")[2], "")
+                    card_sections.get(
+                        tier_honouring.normalise_card(card.rpartition("#")[2]), ""
+                    )
                 )
                 # The admission's own rule: `verified` here, or `not checked`
                 # here and named by the replay's unchanged-scope evidence.
@@ -3964,7 +3966,7 @@ def _replay_outcome_group(
             seen_reused: set[str] = set()
             expected_reused = {row.finding_ref: row for row in scope.reused}
             _, guide_text = _committed_text(root, machine.pointers.current_guide)
-            from tools import round_evidence
+            from tools import round_evidence, tier_honouring
 
             scope_sections = round_evidence.card_sections(guide_text)
             for _, row in reused_rows:
@@ -3992,7 +3994,10 @@ def _replay_outcome_group(
                         declared not in row[3]
                         for card in expected_reuse.cards
                         for declared in round_evidence.card_scope_paths(
-                            scope_sections.get(card.rpartition("#")[2], "")
+                            scope_sections.get(
+                                tier_honouring.normalise_card(card.rpartition("#")[2]),
+                                "",
+                            )
                         )
                     )
                 ):
