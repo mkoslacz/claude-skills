@@ -481,6 +481,15 @@ class VerifierReadinessTests(unittest.TestCase):
     COMMAND = "python3 acceptance/run.py --op OP-01 --no-cache"
     RESULT = '{"value":"gitindex=unchanged","at_target":true}'
 
+    def test_receiptless_cards_exempts_only_uncollected_blocked_results(self):
+        results = {
+            "docs/impl-guides/guide.md#IMPL-3": "blocked",
+            "docs/impl-guides/guide.md#IMPL-4": "blocked",
+            "docs/impl-guides/guide.md#IMPL-5": "implemented",
+        }
+        receipts = [{"cards": ["docs/impl-guides/guide.md#IMPL-4"]}]
+        self.assertEqual({"IMPL-3"}, subject.receiptless_cards(results, receipts))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -922,6 +931,20 @@ class VerifierReadinessTests(unittest.TestCase):
 
     def test_a_failed_receiptless_card_cannot_hide_bytes_before_the_collection(self):
         (error,) = self.skipped_attempt(dispatched=True, outcome="failed")
+        self.assertTrue(error.startswith("the collection starts at "), error)
+        self.assertTrue(
+            error.endswith(
+                ": product.py changed outside every collected writer, so a receiptless "
+                "label could hide them"
+            ),
+            error,
+        )
+
+    def test_a_blocked_card_without_a_receipt_does_not_block_readiness(self):
+        self.assertEqual([], self.skipped_attempt(outcome="blocked"))
+
+    def test_a_blocked_receiptless_card_cannot_hide_bytes_before_the_collection(self):
+        (error,) = self.skipped_attempt(dispatched=True, outcome="blocked")
         self.assertTrue(error.startswith("the collection starts at "), error)
         self.assertTrue(
             error.endswith(

@@ -1471,7 +1471,7 @@ def _card_key(ref: str) -> str:
 def receiptless_cards(
     results: Mapping[str, str], receipts: Sequence[Mapping[str, Any]]
 ) -> set[str]:
-    """Card IDs exempt from receipt coverage because no collected writer names them."""
+    """Card IDs exempt: skipped, or uncollected failed and blocked results."""
     from tools.round_evidence import RoundEvidenceError, required_card_ids
 
     collected: set[str] = set()
@@ -1486,7 +1486,7 @@ def receiptless_cards(
         for card, outcome in results.items()
         if outcome == "skipped"
         or (
-            outcome == "failed"
+            outcome in {"failed", "blocked"}
             and next(iter(required_card_ids([card]))) not in collected
         )
     }
@@ -1622,7 +1622,7 @@ def _skipped_card_errors(
     receipts: Sequence[Mapping[str, Any]],
     receiptless: Sequence[str],
 ) -> list[str]:
-    """A receiptless skipped or failed row must not hide integrated bytes.
+    """A receiptless skipped, failed or blocked row must not hide integrated bytes.
 
     No collected writer may attribute changed bytes to a receiptless card, and the
     writer union must reach the attempt base — the commit that first wrote the
