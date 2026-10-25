@@ -4530,14 +4530,14 @@ def _decision_closures(
     anchor: Callable[[str], str],
     where: str,
 ) -> tuple[Any, ...]:
-    """Typed closures for the held target IVs a committed artifact omits.
+    """Typed closures for held target refs a committed artifact omits.
 
-    A held IV may leave only through a decision row the canonical reader admits.
+    A held target ref may leave only through a decision row the canonical reader admits.
     It is read from a lifecycle corpus identical to HEAD, because an uncommitted
     report can widen what that reader admits, and from a decision report that
     already held its committed bytes at ``anchor(head)``: the commit that first
     wrote the omitting observation row, verification or replan guide. A later
-    decision therefore never rewrites the history before it. An omitted IV no
+    decision therefore never rewrites the history before it. An omitted ref no
     decision closes gets no closure, and the oracle refuses it.
     """
     candidates = [
@@ -4570,8 +4570,9 @@ def _decision_closures(
             ):
                 closing.append((path, word))
         if not closing:
+            held_kind = "target IV" if "#IV-" in ref else "target ref"
             raise RoundCloseError(
-                f"resume: {where} omits held target IV {ref}, but its decision "
+                f"resume: {where} omits held {held_kind} {ref}, but its decision "
                 f"({', '.join(path for path, _ in reports)}) was not committed by "
                 f"{written}, the commit that first wrote it"
             )
@@ -6478,7 +6479,8 @@ def resume_machine(
                 decision_closures=_decision_closures(
                     contract,
                     root,
-                    frozenset(machine.open_target_ivs) - observation["open_set"],
+                    (frozenset(machine.open_target_ivs) | effect_pending_refs(machine))
+                    - observation["open_set"],
                     decided,
                     analysis,
                     anchor=row_anchor,

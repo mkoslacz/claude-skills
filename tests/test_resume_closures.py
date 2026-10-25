@@ -20,6 +20,7 @@ it free of the tools the parallel workstream changes.
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 import shutil
@@ -50,6 +51,8 @@ VERIFY_2 = "docs/impl-guides/guide-verify-report-20260101-1230.md"
 SCOPED = "docs/audits/outcome-review-source-20260101-1600.md"
 CHECKS = CONTRACT.GlobalChecks(True, True, True)
 COMMIT_1, COMMIT_2 = "1" * 40, "2" * 40
+EFF_1 = f"{SCOPED}#EFF-01"
+EFF_2 = f"{SCOPED}#EFF-02"
 
 
 # --- the phase contract, driven directly ---------------------------------------
@@ -161,6 +164,133 @@ def round_one(outcomes: dict[str, str]) -> Any:
         {sources[card] for card, outcome in outcomes.items() if outcome != "verified"},
     )
     return subject_
+
+
+def effect_plan(*refs: str) -> Any:
+    """A clean cycle whose just-finished root outcome queued one EFF batch."""
+
+    subject_ = round_one({CARD_A: "verified"})
+    subject_.enter_outcome()
+    subject_.begin_next_outcome(VERIFY_1)
+    subject_.finish_outcome(
+        outcome_report=SCOPED,
+        emitted_effect_refs=tuple(refs),
+        entering_ref_accounting=tuple(
+            CONTRACT.EnteringRefAccounting(
+                ref=ref,
+                subject=f"subject of {ref}",
+                prior_cycle_count=0,
+                current_cycle_cost=1,
+            )
+            for ref in refs
+        ),
+    )
+    return subject_
+
+
+def effect_decision(ref: str, **changes: Any) -> Any:
+    return CONTRACT.TargetIVDecisionClosure(
+        ref=ref,
+        decision_report=DECISION,
+        decision="landed",
+        omitting_commit=COMMIT_1,
+        **changes,
+    )
+
+
+class EffectDecisionClosureContractTests(unittest.TestCase):
+    def test_a_decision_closes_an_omitted_queued_effect_and_drains_the_phase(self):
+        subject_ = effect_plan(EFF_1)
+        self.assertIs(subject_.phase, CONTRACT.Phase.EFFECT_PLAN)
+        self.assertIsNone(
+            observe(subject_, set(), decision_closures=(effect_decision(EFF_1),))
+        )
+        self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
+        self.assertTrue(subject_.outcomes.empty)
+        self.assertEqual(subject_.pointers.effect_queue, ())
+        self.assertIsNone(subject_.pointers.current_effect_source)
+        self.assertIn(EFF_1, subject_.terminal_target_lineage)
+
+        without = effect_plan(EFF_1)
+        self.assertIsNone(observe(without, set()))
+        self.assertIs(without.phase, CONTRACT.Phase.EFFECT_PLAN)
+        self.assertEqual(without.outcomes.effect_pending[0].refs, (EFF_1,))
+
+    def test_closing_one_effect_keeps_the_remaining_batch_at_the_head(self):
+        subject_ = effect_plan(EFF_1, EFF_2)
+        self.assertIsNone(
+            observe(subject_, set(), decision_closures=(effect_decision(EFF_1),))
+        )
+        self.assertIs(subject_.phase, CONTRACT.Phase.EFFECT_PLAN)
+        self.assertEqual(len(subject_.outcomes.effect_pending), 1)
+        self.assertEqual(subject_.outcomes.effect_pending[0].refs, (EFF_2,))
+        self.assertEqual(subject_.pointers.effect_queue[0].refs, (EFF_2,))
+        self.assertEqual(subject_.pointers.effect_source, SCOPED)
+        self.assertEqual(subject_.pointers.current_effect_source, SCOPED)
+
+    def test_effect_closures_require_an_omitted_queued_ref_and_observation_boundary(
+        self,
+    ):
+        subject_ = effect_plan(EFF_1)
+        listed = CONTRACT.IterationSnapshot.derive(
+            iteration=subject_._last_ledger_iteration + 1,
+            previous_open=subject_.pointers.global_open_set,
+            current_open=frozenset({EFF_1}),
+            target_subset=frozenset({EFF_1}),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "omits its target ref"):
+            subject_.record_iteration(
+                listed, decision_closures=(effect_decision(EFF_1),)
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "not queued"):
+            observe(
+                subject_,
+                set(),
+                decision_closures=(effect_decision(f"{SCOPED}#EFF-09"),),
+            )
+
+        running = effect_plan(EFF_1)
+        running.outcomes.begin_next()
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "currently running outcome"
+        ):
+            running._check_decision_closures(
+                (effect_decision(EFF_1),), allow_effects=True
+            )
+
+        verification_evidence = verification(
+            VERIFY_2,
+            IMPL_2,
+            2,
+            VERIFY_1,
+            {CARD_A: "verified"},
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "held target IVs only"):
+            subject_.accept_verification(
+                verification_evidence,
+                decision_closures=(effect_decision(EFF_1),),
+            )
+
+        replan = CONTRACT.TargetIVReplanEvidence(
+            guide="docs/impl-guides/guide-20260101-1300.md",
+            source_reports=frozenset({SCOPED}),
+            card_sources={f"{GUIDE}#IMPL-9": frozenset({EFF_1})},
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "held target IVs only"):
+            subject_.accept_target_iv_guide(
+                evidence=replan,
+                target_cards=frozenset({f"{GUIDE}#IMPL-9"}),
+                invocation_interface_cards=frozenset(),
+                decision_closures=(effect_decision(EFF_1),),
+            )
+
+    def test_a_closed_effect_cannot_reenter_the_target_lineage(self):
+        subject_ = effect_plan(EFF_1)
+        self.assertIsNone(
+            observe(subject_, set(), decision_closures=(effect_decision(EFF_1),))
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "cannot re-enter"):
+            observe(subject_, {EFF_1})
 
 
 class DischargedCardClosureContractTests(unittest.TestCase):
@@ -492,6 +622,8 @@ class Cycle:
         self.rows: list[str] = []
         self.opened: set[str] = set()
         self.head: str | None = None
+        self.effect_outcome: str | None = None
+        self.outcome_accounting: dict[str, Any] | None = None
         self.package = (
             f"**Goal doc:** `{GOAL}`\n**First guide:** `{GUIDE}`\n"
             "**Parent cycle:** `none — standalone goal`\n**Severity floor:** medium\n"
@@ -671,6 +803,92 @@ class Cycle:
         self.commit(f"round {number} reports")
         return verify
 
+    def add_effect_outcome(self) -> tuple[str, dict[str, Any]]:
+        """Commit a closing outcome that emits EFF-01 with exact provenance."""
+
+        path = "docs/audits/outcome-review-source-20260101-1600.md"
+        effect = f"{path}#EFF-01"
+        base = git(self.root, "rev-parse", "HEAD")
+        self.write(
+            path,
+            "# Outcome review\n\n"
+            f"**Source report:** `{SOURCE}`\n"
+            f"**Closing report:** `{self.head}`\n**Mode:** closing\n\n"
+            "## Measurements\n\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| `{OP_1}` | not read | product marker | absent | unavailable | fixture read |\n"
+            "\n## Findings\n\n"
+            "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| EFF-01 | not read | medium | `{OP_1}` | `{CARD_A}` | reading unavailable | obtain authorized reading |\n"
+            "\n## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            f"| `{effect}` | product marker | fixture read | unavailable |\n"
+            + self.admission("closing-outcome", base)
+            + handoff(SOURCE, "open", "`EFF-01`"),
+        )
+        self.commit("publish closing outcome with EFF-01")
+        self.effect_outcome = path
+        provenance = [
+            {
+                "path": report,
+                "sha256": hashlib.sha256((self.root / report).read_bytes()).hexdigest(),
+                "supports": supports,
+                "reason": reason,
+            }
+            for report, supports, reason in (
+                (
+                    path,
+                    ["subject"],
+                    "The emitted EFF retains the original marker.",
+                ),
+                (
+                    GUIDE,
+                    ["prior_cycle_count"],
+                    "The initial package has no previous attempt.",
+                ),
+                (
+                    self.head or "",
+                    ["current_cycle_cost"],
+                    "Exactly one current implementation round was verified.",
+                ),
+            )
+        ]
+        self.outcome_accounting = {
+            "schema": "outcome-entering-ref-accounting-v1",
+            "rows": [
+                {
+                    "ref": effect,
+                    "subject": "product marker",
+                    "prior_cycle_count": 0,
+                    "current_cycle_cost": 1,
+                    "provenance": provenance,
+                }
+            ],
+        }
+        return path, self.outcome_accounting
+
+    def add_effect_decision(
+        self,
+        effect: str = "docs/audits/outcome-review-source-20260101-1600.md#EFF-01",
+        *,
+        commit: bool = True,
+    ) -> str:
+        delivery = git(self.root, "log", "-1", "--format=%H", "--", "src/1.py")
+        self.write(
+            DECISION,
+            "# Operator decisions — fixture\n\n## Finding decisions\n\n"
+            "| Finding | Decision | Confirmed by | Reason | Revisit when | Delivery commit | Read how | Value at decision |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f'| `{effect}` | landed | operator, fixture session | the effect landed in the delivery commit | the reading changes | `{delivery}` | `python3 -c "print(1)"` | at target |\n'
+            + handoff(effect.rpartition("#")[0], "decided", f"`{effect}`"),
+        )
+        if commit:
+            self.commit("record landed EFF-01 decision")
+        return DECISION
+
     def discharge(self, finding: str, *cards: str) -> None:
         """A `discharged` row: one card is the sole planning card, partial.
 
@@ -699,24 +917,35 @@ class Cycle:
             **options,
         )
 
-    def cli(self) -> dict[str, Any]:
+    def cli(
+        self,
+        *,
+        outcomes: tuple[str, ...] = (),
+        outcome_accounting: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """The shipped `round_close.py resume` command, as its JSON."""
 
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = subject.main(
-                [
-                    "resume",
-                    "--root",
-                    str(self.root),
-                    "--guide",
-                    GUIDE,
-                    "--verification",
-                    self.head or "",
-                    "--ledger",
-                    str(self.ledger),
-                ]
-            )
+        argv = [
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            GUIDE,
+            "--verification",
+            self.head or "",
+            "--ledger",
+            str(self.ledger),
+        ]
+        for outcome in outcomes:
+            argv.extend(("--outcome", outcome))
+        with tempfile.TemporaryDirectory() as accounting_dir:
+            if outcome_accounting is not None:
+                accounting_path = Path(accounting_dir) / "accounting.json"
+                accounting_path.write_text(json.dumps(outcome_accounting))
+                argv.extend(("--outcome-accounting", str(accounting_path)))
+            with redirect_stdout(out), redirect_stderr(err):
+                code = subject.main(argv)
         if code != 0:
             raise AssertionError(err.getvalue())
         return dict(json.loads(out.getvalue()))
@@ -732,6 +961,72 @@ class CycleTestCase(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         return Cycle(Path(scratch.name), sources)
+
+
+class EffectDecisionResumeTests(CycleTestCase):
+    def emitted_effect(self) -> tuple[Cycle, str, dict[str, Any], str, str]:
+        cycle = self.cycle({CARD_A: (OP_1,)})
+        cycle.delivery(1, {CARD_A: "verified"}, touch=("src/1.py",))
+        cycle.observe(1, 1, set())
+        cycle.commit("O(1) after verification")
+        cycle.observe(2, 1, set())
+        cycle.commit("O(2) before closing outcome")
+        outcome, accounting = cycle.add_effect_outcome()
+        effect = f"{outcome}#EFF-01"
+        before_decision = git(cycle.root, "rev-parse", "HEAD")
+        return cycle, outcome, accounting, effect, before_decision
+
+    def test_resume_closes_a_decided_effect_at_the_first_omitting_observation(
+        self,
+    ) -> None:
+        cycle, outcome, accounting, effect, before_decision = self.emitted_effect()
+        with tempfile.TemporaryDirectory() as worktree_parent:
+            worktree = Path(worktree_parent) / "before-decision"
+            git(
+                cycle.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(worktree),
+                before_decision,
+            )
+            before = copy.copy(cycle)
+            before.root = worktree
+            before.ledger = worktree / "ledger.md"
+            pending = before.cli(outcomes=(outcome,), outcome_accounting=accounting)
+            self.assertFalse(pending["cycle_complete"])
+            self.assertEqual([effect], pending["effect_pending"][0]["refs"])
+
+            cycle.add_effect_decision(effect)
+            cycle.observe(3, 1, set())
+            cycle.commit("O(3) omits decided EFF-01")
+            closed = cycle.cli(outcomes=(outcome,), outcome_accounting=accounting)
+
+        self.assertTrue(closed["cycle_complete"])
+        self.assertEqual([], closed["effect_pending"])
+        self.assertEqual(pending["spent_rounds"], closed["spent_rounds"])
+
+    def test_resume_requires_the_decision_at_the_omitting_observations_first_write(
+        self,
+    ) -> None:
+        cycle, outcome, accounting, effect, _ = self.emitted_effect()
+        cycle.observe(3, 1, set())
+        cycle.commit("O(3) first omits EFF-01")
+        cycle.add_effect_decision(effect)
+        with self.assertRaisesRegex(subject.RoundCloseError, "was not committed by"):
+            cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
+
+    def test_resume_refuses_an_uncommitted_effect_decision_report(self) -> None:
+        cycle, outcome, accounting, effect, _ = self.emitted_effect()
+        cycle.observe(3, 1, set())
+        cycle.commit("O(3) first omits EFF-01")
+        cycle.add_effect_decision(effect, commit=False)
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/operator-decisions-20260101-1500.md",
+        ):
+            cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
 
 
 class DischargedCardResumeTests(CycleTestCase):

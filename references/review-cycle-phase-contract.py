@@ -1213,15 +1213,15 @@ TARGET_IV_DECISION_WORDS = frozenset({"rejected", "discharged", "landed"})
 
 @dataclass(frozen=True)
 class TargetIVDecisionClosure:
-    """One committed operator decision that closed a held target IV.
+    """One committed operator decision that closed a held target ref.
 
     An emitted or carried target IV otherwise leaves the chain only through its
     replan, so the ledger may omit it only with this evidence. The caller derives
     it from committed Markdown: a row the canonical finding reader accepts, in a
     decision report that already held its committed bytes at ``omitting_commit``,
     the commit that first wrote the observation, verification or replan guide
-    that omits the IV. This oracle opens no path; the transition that consumes a
-    closure checks that its artifact does omit the IV.
+    that omits the ref. This oracle opens no path; the transition that consumes a
+    closure checks that its artifact does omit the ref.
     """
 
     ref: str
@@ -1230,13 +1230,15 @@ class TargetIVDecisionClosure:
     omitting_commit: str
 
     def __post_init__(self) -> None:
-        _exact_ref(self.ref, prefix="IV-")
+        suffix = self.ref.rpartition("#")[2] if isinstance(self.ref, str) else ""
+        prefix = "EFF-" if suffix.startswith("EFF-") else "IV-"
+        _exact_ref(self.ref, prefix=prefix)
         _exact_markdown_path(self.decision_report, kind="decision report")
         if _canonical_artifact_ref(self.ref) != self.ref or not (
             self.decision_report.startswith("docs/audits/")
         ):
             raise EvidenceViolation(
-                "a decision closure names one canonical IV and one canonical "
+                "a decision closure names one canonical target ref and one canonical "
                 "docs/audits/ decision report"
             )
         if (
@@ -1258,7 +1260,7 @@ class TargetIVDecisionClosure:
 def _normalise_target_iv_decision_closures(
     rows: tuple[TargetIVDecisionClosure, ...], *, boundary: str
 ) -> tuple[TargetIVDecisionClosure, ...]:
-    """Rebuild exact decision closures before they remove a held target IV."""
+    """Rebuild exact decision closures before they remove a held target ref."""
 
     if type(rows) is not tuple:
         raise EvidenceViolation(f"{boundary} must be a tuple of decision closures")
@@ -1277,7 +1279,7 @@ def _normalise_target_iv_decision_closures(
             )
         )
     if len({row.ref for row in normalised}) != len(normalised):
-        raise EvidenceViolation(f"{boundary} closes one target IV at most once")
+        raise EvidenceViolation(f"{boundary} closes one target ref at most once")
     return tuple(normalised)
 
 
@@ -5186,17 +5188,49 @@ class DeliveryPhaseMachine:
         self.phase = Phase.IMPLEMENT
 
     def _check_decision_closures(
-        self, closures: tuple[TargetIVDecisionClosure, ...]
+        self,
+        closures: tuple[TargetIVDecisionClosure, ...],
+        *,
+        allow_effects: bool = False,
     ) -> frozenset[str]:
-        """Bind exact closures to held IVs and to a report of no other role."""
+        """Bind closures to held IVs and, at observations, queued effects."""
 
         closed = frozenset(row.ref for row in closures)
-        not_held = closed - frozenset(self.open_target_ivs)
+        effect_refs = frozenset(ref for ref in closed if "#EFF-" in ref)
+        if effect_refs and not allow_effects:
+            raise EvidenceViolation(
+                "this decision-closure boundary accepts held target IVs only; "
+                "EFF closures apply at record_iteration"
+            )
+        iv_refs = closed - effect_refs
+        not_held = iv_refs - frozenset(self.open_target_ivs)
         if not_held:
             raise EvidenceViolation(
                 "a decision closure must name a held target IV; not held: "
                 + ", ".join(sorted(not_held))
             )
+        if effect_refs:
+            queued = frozenset(
+                ref for batch in self.outcomes.effect_pending for ref in batch.refs
+            )
+            current = (
+                frozenset(self.outcomes.current_effect.refs)
+                if self.outcomes.current_kind == "effect"
+                and self.outcomes.current_effect is not None
+                else frozenset()
+            )
+            not_queued = effect_refs - queued
+            if not_queued:
+                raise EvidenceViolation(
+                    "an EFF decision closure must name a queued effect; not queued: "
+                    + ", ".join(sorted(not_queued))
+                )
+            running = effect_refs & current
+            if running:
+                raise EvidenceViolation(
+                    "an EFF decision closure cannot close the currently running "
+                    "outcome; refs: " + ", ".join(sorted(running))
+                )
         role_paths = self._decision_role_paths()
         if any(row.decision_report in role_paths for row in closures):
             raise EvidenceViolation(
@@ -5229,6 +5263,33 @@ class DeliveryPhaseMachine:
         for row in closures:
             self._decision_closures[row.ref] = row
             self._remember_report_path(row.decision_report)
+        closed_effects = frozenset(ref for ref in closed if "#EFF-" in ref)
+        if closed_effects:
+            pending = []
+            for batch in self.outcomes.effect_pending:
+                remaining = tuple(
+                    ref for ref in batch.refs if ref not in closed_effects
+                )
+                if remaining:
+                    pending.append(
+                        EffectBatch(
+                            branch_origin=batch.branch_origin,
+                            source_report=batch.source_report,
+                            refs=remaining,
+                        )
+                    )
+            self.outcomes.effect_pending = pending
+            self._sync_outcome_pointers()
+            if self.phase is Phase.EFFECT_PLAN:
+                if pending:
+                    next_batch = pending[0]
+                    self._replace_pointers(
+                        work_source=next_batch.source_report,
+                        effect_source=next_batch.source_report,
+                        current_effect_source=next_batch.source_report,
+                    )
+                elif not self.outcomes.root_pending:
+                    self.phase = Phase.OUTCOME
 
     def _check_card_closures(
         self, closures: tuple[DischargedCardClosure, ...], open_set: frozenset[str]
@@ -5346,9 +5407,9 @@ class DeliveryPhaseMachine:
         ``/start-impl`` attempt stay in its round, while a dirty repair → fresh
         verification attempt starts the next one.
 
-        ``decision_closures`` releases held target IVs at the first observation
+        ``decision_closures`` releases held target refs at the first observation
         whose O(n) omits them, each through a committed operator decision. The
-        IV stays in the cycle's lineage and leaves only the open target refs; it
+        ref stays in the cycle's lineage and leaves only the open target refs; it
         verifies no card and spends or refunds no round.
 
         ``outside_cycle_refs`` names entering refs the caller attributed to no
@@ -5401,7 +5462,9 @@ class DeliveryPhaseMachine:
                 label="outside-cycle refs",
             )
         )
-        decision_closed = self._check_decision_closures(exact_decision_closures)
+        decision_closed = self._check_decision_closures(
+            exact_decision_closures, allow_effects=True
+        )
         snapshot = self._require_next_snapshot(
             snapshot, decision_closed=decision_closed
         )
@@ -5428,7 +5491,7 @@ class DeliveryPhaseMachine:
         if decision_closed & snapshot.open_set:
             raise EvidenceViolation(
                 "a decision closure applies only at the observation whose O(n) "
-                "omits its IV; still open: "
+                "omits its target ref; still open: "
                 + ", ".join(sorted(decision_closed & snapshot.open_set))
             )
         reentered = (snapshot.entered | snapshot.target_subset) & frozenset(
@@ -5436,7 +5499,7 @@ class DeliveryPhaseMachine:
         )
         if reentered:
             raise EvidenceViolation(
-                "an IV a committed operator decision closed cannot re-enter the "
+                "a target ref a committed operator decision closed cannot re-enter the "
                 "target lineage: " + ", ".join(sorted(reentered))
             )
         accounting_refs = {item.ref for item in exact_entering_ref_accounting}
