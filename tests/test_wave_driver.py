@@ -10485,7 +10485,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             for worker in collection["manifest"]["workers"]
             if worker.get("agent")
         }
-        self.assertNotIn("Agent 1", manifest_cards)
+        self.assertIsNone(manifest_cards.get("Agent 1"), collection)
         self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
 
     def test_all_refused_delegated_workstreams_stop_before_integration(self) -> None:

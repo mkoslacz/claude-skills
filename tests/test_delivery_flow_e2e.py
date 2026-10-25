@@ -2225,7 +2225,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             if worker.get("agent")
         }
         self.assertEqual({"IMPL-2"}, cards_by_agent.get("Agent 2"), collection)
-        self.assertNotIn("Agent 1", cards_by_agent)
+        self.assertIsNone(cards_by_agent.get("Agent 1"), collection)
 
     def test_skipped_card(self) -> None:
         self._rewrite_plan(both_in_wave_one=True)
