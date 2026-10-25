@@ -3316,6 +3316,30 @@ def close(
         if isinstance(agent, Mapping)
     ]
     combined_declared = {**declared, "agents": all_agents}
+    refused_workstreams = {
+        str(refusal.get("workstream"))
+        for run_receipts in receipts_by_run.values()
+        for refusal in getattr(run_receipts, "refusals", [])
+        if isinstance(refusal, Mapping) and isinstance(refusal.get("workstream"), str)
+    }
+    receipt_workstreams = {
+        str(receipt.get("workstream"))
+        for run_receipts in receipts_by_run.values()
+        for receipt in run_receipts
+        if isinstance(receipt, Mapping) and isinstance(receipt.get("workstream"), str)
+    }
+    wholly_refused = refused_workstreams - receipt_workstreams
+    collect_cards = cards
+    if not inputs.cards and wholly_refused:
+        collect_cards = tuple(
+            dict.fromkeys(
+                str(card)
+                for agent in all_agents
+                if str(agent.get("name", agent.get("agent", ""))) not in wholly_refused
+                for card in agent.get("cards") or ()
+                if isinstance(card, str)
+            )
+        )
     delegated_writers = [
         str(commit["commit"])
         for sibling_id, _sibling_declared in runs
@@ -3391,9 +3415,10 @@ def close(
             integration_head or "",
         ]
         writer_captures = list(inputs.captures)
-        if inputs.cards:
+        if inputs.cards or wholly_refused:
             selected_agents = {
-                agent.plan.name for agent in read_wave_agents(guide_text, wave, cards)
+                agent.plan.name
+                for agent in read_wave_agents(guide_text, wave, collect_cards)
             }
             writer_captures = []
             for capture in inputs.captures:
@@ -3450,7 +3475,7 @@ def close(
             arguments.extend(("--capture", str(capture)))
         arguments.extend(
             collect_flags(
-                cards,
+                collect_cards,
                 inputs.closed_by,
                 inputs.integration_paths,
                 inputs.integration_repairs,

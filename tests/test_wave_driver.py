@@ -10346,6 +10346,148 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             },
         )
 
+    def test_wholly_refused_workstream_is_not_selected_for_collect(self) -> None:
+        guide_path = self.root / GUIDE_PATH
+        guide_text = guide_path.read_text(encoding="utf-8")
+        guide_text = guide_text.replace(
+            "— IMPL-1 — files: `src/a.py` — complexity: S",
+            "— IMPL-1, IMPL-2 — files: `src/a.py`, `src/b.py` — complexity: S",
+        )
+        guide_text = guide_text.replace(
+            "— IMPL-2 — files: `src/b.py` — complexity: S",
+            "— IMPL-3 — files: `src/c.py` — complexity: S",
+        )
+        guide_text = guide_text.replace(
+            "### IMPL-3: The next wave's card", "### IMPL-3: The second agent's card"
+        ).replace("**Wave:** 2", "**Wave:** 1")
+        guide_path.write_text(guide_text, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "refused workstream fixture")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+        launch = self.load_launch()
+        launch["base"] = self.base
+        worktrees = {}
+        for name, cards, directory in (
+            ("Agent 1", ["IMPL-1", "IMPL-2"], "refused-A"),
+            ("Agent 2", ["IMPL-3"], "admitted-B"),
+        ):
+            agent = next(row for row in launch["agents"] if row["name"] == name)
+            worktree = self.run_dir / "worktrees" / directory
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(worktree),
+                self.base,
+            )
+            agent["cards"] = cards
+            agent["worktree"] = str(worktree)
+            worktrees[name] = worktree
+
+        self.commit_in_worktree(
+            worktrees["Agent 1"], "src/a.py", "refused A\n", "refused IMPL-1"
+        )
+        self.commit_in_worktree(
+            worktrees["Agent 1"], "src/b.py", "refused B\n", "refused IMPL-2"
+        )
+        admitted = self.commit_in_worktree(
+            worktrees["Agent 2"], "src/c.py", "admitted\n", "admitted IMPL-3"
+        )
+        for name in ("Agent 1", "Agent 2"):
+            self.delegate_agent(launch, name)
+        self.save_launch("run-1", launch)
+
+        captures = []
+        for name, worktree in worktrees.items():
+            position = name.rsplit(" ", 1)[1]
+            record = self.directory / f"{name.replace(' ', '-')}-refused.jsonl"
+            record.write_text(
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-15T00:00:00+00:00",
+                        "payload": {
+                            "id": f"worker:agent-{position}",
+                            "model": "gpt-6.1-sol",
+                            "effort": "ultra",
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {"type": "event_msg", "payload": {"type": "task_complete"}}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            capture = round_evidence.capture(
+                worktree,
+                self.base,
+                agent=name,
+                runtime="codex",
+                record=record,
+            )
+            path = self.directory / f"{name.replace(' ', '-')}-refused-capture.json"
+            path.write_text(json.dumps(capture), encoding="utf-8")
+            captures.append(path)
+
+        receipts = self.delegated_receipts(
+            {"Agent 2": [admitted]},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1", "IMPL-2"],
+                    "reason": "fixture refusal after product commits",
+                },
+            ),
+        )
+        next(row for row in receipts if row["workstream"] == "Agent 2")["commits"][0][
+            "card"
+        ] = "IMPL-3"
+        inputs = subject.CloseInputs(
+            captures=tuple(captures),
+            skip_declarations=tuple(
+                f"{name}=fixture omits {name}"
+                for name in subject.CLOSE_STEPS
+                if name not in {"integrate", "collect"}
+            ),
+        )
+
+        with self.admissions({"run-1": receipts}):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=inputs,
+                toolkit=ROOT,
+            )
+
+        self.assertEqual("partial", result["status"], result)
+        self.assertEqual(
+            ["IMPL-1", "IMPL-2"], result["delegated_admission"]["refusals"][0]["cards"]
+        )
+        collect = next(step for step in result["steps"] if step["step"] == "collect")
+        self.assertEqual("ok", collect["status"], collect)
+        capture_args = [
+            collect["argv"][index + 1]
+            for index, value in enumerate(collect["argv"][:-1])
+            if value == "--capture"
+        ]
+        self.assertNotIn(str(captures[0]), capture_args)
+        self.assertIn(str(captures[1]), capture_args)
+        collection = json.loads((self.run_dir / "collect.json").read_text())
+        manifest_cards = {
+            worker["agent"]: set(worker["cards"])
+            for worker in collection["manifest"]["workers"]
+            if worker.get("agent")
+        }
+        self.assertNotIn("Agent 1", manifest_cards)
+        self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
+
     def test_all_refused_delegated_workstreams_stop_before_integration(self) -> None:
         launch = self.load_launch()
         self.delegate_agent(launch, "Agent 1")

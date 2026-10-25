@@ -70,6 +70,7 @@ def run_toolkit_step(
     cwd: Path,
     refusal: tuple[int, str] | None = None,
     environment: dict[str, str] | None = None,
+    expected_status: str = "ok",
 ) -> dict[str, Any]:
     argv = [sys.executable, str(ROOT / "tools" / script), *arguments]
     completed = subprocess.run(
@@ -84,9 +85,11 @@ def run_toolkit_step(
     last_stderr = stderr_lines[-1] if stderr_lines else ""
     outcome = "ok"
     if refusal is None:
-        if completed.returncode != 0:
+        expected_exit = 1 if expected_status == "partial" else 0
+        if completed.returncode != expected_exit:
             message = (
-                f"{path}/{step}: expected exit 0, got {completed.returncode}; "
+                f"{path}/{step}: expected exit {expected_exit}, "
+                f"got {completed.returncode}; "
                 f"{last_stderr or completed.stdout.strip()}"
             )
             if case is None:
@@ -104,9 +107,13 @@ def run_toolkit_step(
             if case is None:
                 raise AssertionError(message)
             case.fail(message)
-        if payload.get("status") not in (None, "ok"):
+        actual_status = payload.get("status")
+        if actual_status not in (None, expected_status) or (
+            expected_status != "ok" and actual_status != expected_status
+        ):
             message = (
-                f"{path}/{step}: result status={payload.get('status')!r}; {last_stderr}"
+                f"{path}/{step}: expected status={expected_status!r}, "
+                f"got {actual_status!r}; {last_stderr}"
             )
             if case is None:
                 raise AssertionError(message)
@@ -527,6 +534,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         *arguments: str,
         refusal: tuple[int, str] | None = None,
         environment: dict[str, str] | None = None,
+        expected_status: str = "ok",
     ) -> dict[str, Any]:
         return run_toolkit_step(
             self,
@@ -537,6 +545,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             cwd=self.root,
             refusal=refusal,
             environment=environment,
+            expected_status=expected_status,
         )
 
     def prepare(
@@ -1156,6 +1165,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         final: bool = False,
         retain: bool = False,
         extra: tuple[str, ...] = (),
+        expected_status: str = "ok",
     ) -> dict[str, Any]:
         args = [
             "close-round",
@@ -1185,6 +1195,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             "close-round-final" if final else "close-round",
             "wave_driver.py",
             *args,
+            expected_status=expected_status,
         )
 
     def retain_final_writer_captures(self, run_id: str) -> None:
@@ -1995,6 +2006,226 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             ),
         )
         self.assertEqual("ok", result["status"])
+
+    def test_refused_workstream(self) -> None:
+        self._rewrite_plan(both_in_wave_one=True)
+        self._write_executor_act()
+        self._workflow_prepare = True
+        environment = dict(os.environ)
+        environment["PLUMBRULE_CODEX_BINARY"] = str(self.fixture_runtime)
+        try:
+            self.prepare(
+                "refused_workstream",
+                "refused-workstream",
+                environment=environment,
+            )
+        finally:
+            del self._workflow_prepare
+
+        run_id = "refused-workstream"
+        run_dir = self.records / run_id
+        launch = json.loads((run_dir / "launch-input.json").read_text())
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        workflow_dirs = []
+        for agent_name, card, target, status in (
+            ("Agent 1", "IMPL-1", "src/a.py", "FAILED"),
+            ("Agent 2", "IMPL-2", "src/b.py", "OK"),
+        ):
+            call = next(row for row in calls if row["agent"] == agent_name)
+            spec = json.loads(Path(call["workflow_executor"]).read_text())
+            worktree = Path(spec["worktree"])
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(worktree),
+                spec["base"],
+            )
+            _write(worktree / target, f"VALUE = {agent_name!r}\n")
+            git(worktree, "add", "--", target)
+            git(
+                worktree,
+                "commit",
+                "--quiet",
+                "--message",
+                f"fix: fixture output [{card}]\n\n"
+                f"Executed-by: codex {spec['model']} {spec['effort']} (delegated)",
+            )
+            commit = git(worktree, "rev-parse", "HEAD")
+            delivery = json.dumps([target], separators=(",", ":"))
+            body = (
+                f"{agent_name} — fixture workstream — complete\n"
+                f"{card}: {status}\nTerminal state: complete"
+            )
+            output = (
+                "CODEX-EXIT=0\n"
+                f"CODEX-MODEL={spec['model']}\n"
+                f"CODEX-EFFORT={spec['effort']}\n"
+                "CODEX-SANDBOX=workspace-write\n"
+                'CODEX-USAGE={"type":"turn.completed","usage":{}}\n'
+                f"CODEX-DELIVERY={delivery}\nWRAPPER-EXIT=0\n"
+                f"CODEX-FINAL-BEGIN\n{body}\nCODEX-FINAL-END\n"
+            )
+            prefix = Path(spec["prefix"])
+            output_path = Path(str(prefix) + ".out")
+            output_path.write_text(output, encoding="utf-8")
+            digest = hashlib.sha256(output.encode()).hexdigest()
+            Path(str(prefix) + ".done").write_text(digest + "\n", encoding="utf-8")
+            returned = (
+                f"CODEX-OUT-SHA256={digest}\nCODEX-EXIT=0\nWRAPPER-EXIT=0\n"
+                f"CODEX-DELIVERY={delivery}\n"
+                f"CODEX-FINAL-BEGIN\n{body}\nCODEX-FINAL-END\n"
+            )
+            Path(str(prefix) + ".launcher-return.txt").write_text(
+                returned, encoding="utf-8"
+            )
+            Path(str(prefix) + ".integration.md").write_text(
+                "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
+                "|---|---|---|---|---|---|---|\n"
+                f"| {card} | test | python3 -m unittest tests.test_delivery_flow_e2e | 0 | fixture executor record | {commit} | {commit} |\n"
+                f"| {card} | reading | {READING} | 0 | fixture reading recorded | none | {commit} |\n",
+                encoding="utf-8",
+            )
+            record = Path(call["record"])
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(
+                "".join(
+                    json.dumps(row) + "\n"
+                    for row in (
+                        {
+                            "timestamp": datetime.now(UTC).isoformat(),
+                            "type": "session_meta",
+                            "payload": {
+                                "id": f"worker:agent-{agent_name.rsplit(' ', 1)[1].lower()}",
+                                "cwd": str(worktree),
+                                "git": {"commit_hash": spec["base"]},
+                            },
+                        },
+                        {
+                            "timestamp": datetime.now(UTC).isoformat(),
+                            "type": "turn_context",
+                            "payload": {
+                                "turn_id": f"fixture-turn-{card}",
+                                "model": spec["model"],
+                                "effort": spec["effort"],
+                            },
+                        },
+                        {
+                            "timestamp": datetime.now(UTC).isoformat(),
+                            "type": "event_msg",
+                            "payload": {
+                                "type": "task_started",
+                                "turn_id": f"fixture-turn-{card}",
+                            },
+                        },
+                        {
+                            "timestamp": datetime.now(UTC).isoformat(),
+                            "type": "event_msg",
+                            "payload": {
+                                "type": "task_complete",
+                                "turn_id": f"fixture-turn-{card}",
+                                "last_agent_message": body,
+                            },
+                        },
+                    )
+                ),
+                encoding="utf-8",
+            )
+            stage = next(
+                item for item in call["workflow_stages"] if item["role"] == "launcher"
+            )
+            workflow_dir = (
+                self.directory / f"workflow-{agent_name.replace(' ', '-')}-launcher"
+            )
+            self._workflow_transcript(
+                stage["prompt"],
+                workflow_dir,
+                f"refused-{card}",
+                assistant_text=returned,
+                model=stage["model"],
+                effort=stage["effort"],
+                session_id="00000000-0000-4000-8000-000000000001",
+            )
+            workflow_dirs.append(workflow_dir)
+            integrator = next(
+                item for item in call["workflow_stages"] if item["role"] == "integrator"
+            )
+            integrator_dir = (
+                self.directory / f"workflow-{agent_name.replace(' ', '-')}-integrator"
+            )
+            self._workflow_transcript(
+                integrator["prompt"],
+                integrator_dir,
+                f"refused-{card}-integrator",
+                assistant_text="Fixture remeasurement completed.\nREMEASUREMENT=PASS",
+                model=integrator["model"],
+                effort=integrator["effort"],
+            )
+            workflow_dirs.append(integrator_dir)
+            if status == "FAILED":
+                fix = next(
+                    item for item in call["workflow_stages"] if item["role"] == "fix"
+                )
+                fix_dir = (
+                    self.directory / f"workflow-{agent_name.replace(' ', '-')}-fix"
+                )
+                self._workflow_transcript(
+                    fix["prompt"],
+                    fix_dir,
+                    f"refused-{card}-fix",
+                    assistant_text="No fix commit; the failed card remains refused.",
+                    model=fix["model"],
+                    effort=fix["effort"],
+                )
+                workflow_dirs.append(fix_dir)
+
+        retain_args = ["retain", run_id, "--records-root", str(self.records)]
+        for directory in workflow_dirs:
+            retain_args.extend(("--workflow-dir", str(directory)))
+        retained = self.step(
+            "refused_workstream", "retain", "wave_driver.py", *retain_args
+        )
+        self.assertTrue(retained["retained"])
+        extra = tuple(
+            argument
+            for directory in workflow_dirs
+            for argument in ("--workflow-dir", str(directory))
+        )
+        result = self.close_round(
+            "refused_workstream",
+            run_id,
+            1,
+            retain=True,
+            extra=extra,
+            expected_status="partial",
+        )
+        self.assertEqual("partial", result["status"])
+        close = next(step for step in result["steps"] if step["step"] == "close")
+        close_result = json.loads(Path(f"{close['log']}.out").read_text())
+        collect = next(
+            step for step in close_result["steps"] if step["step"] == "collect"
+        )
+        self.assertEqual(
+            "ok", collect["status"], f"refused_workstream/close-round: {close_result}"
+        )
+        self.assertTrue(
+            any(
+                refusal.startswith("Agent 1 (IMPL-1):")
+                for refusal in result["handover_refusals"]
+            ),
+            result,
+        )
+        collection = json.loads((run_dir / "collect.json").read_text())
+        manifest = collection["manifest"]
+        cards_by_agent = {
+            worker.get("agent"): set(worker.get("cards", []))
+            for worker in manifest["workers"]
+            if worker.get("agent")
+        }
+        self.assertEqual({"IMPL-2"}, cards_by_agent.get("Agent 2"), collection)
+        self.assertNotIn("Agent 1", cards_by_agent)
 
     def test_skipped_card(self) -> None:
         self._rewrite_plan(both_in_wave_one=True)
