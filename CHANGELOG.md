@@ -5,6 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.7.0] - 2026-10-25
+
+Evidence: the [end-to-end delivery-flow gate](docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md),
+[evidence retention and cleanup](docs/audits/operator-findings-20261023-1908-evidence-retention-cleanup.md),
+[pragmatic review v10](docs/audits/pragmatic-review-report-v10.md) (consumer blocks from DIX and asystent-2) and
+[cleanup marker and waves root](docs/audits/operator-findings-20261023-2127-evidence-cleanup-marker-and-waves-root.md)
+reports as the cycle's four roots, its [guide](docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135.md)
+and its protected verifications [1639](docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135-verify-report-20261024-1639.md)
+(blocked at the global gate) and [2150](docs/impl-guides/operator-findings-20261023-1707-e2e-delivery-flow-gate-impl-guide-20261023-2135-verify-report-20261024-2150.md)
+(13 of 13 cards verified). All four roots have closing outcome reviews: every effect achieved except root 1 OP-03, whose
+16.6.0 inputs were deleted; its `EFF-01` closed `landed` (G-68, G-96). Defects found while delivering went through
+pragmatic reviews v11..v17 into this version and closed `landed`. Released by operator decision G-97.
+
+### Added
+- `tests/test_delivery_flow_e2e.py`: a release-gate test that drives one fixture repository through `prepare`,
+  `close-round` (non-final and final), `report-kit`, `report-author`, `report`, `launch-verify`, `observe`, `resume` and
+  `launch-outcome` as real subprocesses, on twelve named paths plus a sibling-run close (`IMPL-11`).
+- `tools/evidence_retention.py`: `list` shows each evidence run's size and status read-only; one classification keeps
+  every run a cycle still needs and frees regenerable checkouts in closed, idle runs; `prune --apply` removes only what
+  it frees, worktrees through Git, and writes a removal record; `close` marks a `cycle_complete` cycle's evidence and
+  wave runs; both `~/.local/share/plumbrule/delivery-evidence` and `~/.local/share/plumbrule/waves` are covered
+  (`IMPL-8`..`IMPL-10`, `IMPL-12`, `IMPL-13`).
+
+### Changed
+- A card whose every Source is closed by a committed `discharged` row leaves the dirty set; a `not checked` card that is
+  cumulatively verified over an unchanged declared scope is admitted to a scoped outcome and its replay (`IMPL-1`,
+  `IMPL-2`).
+- A dispatch context binds the global-gate act its own attempt context names; one terminal-copy marker serves both
+  ledger readers; sibling runs whose bases differ only by the round's own records close together; `close` hands
+  `collect` only the selected subset's captures, and a partly admitted writer at its last admitted commit (`IMPL-3`..
+  `IMPL-6`, v12 `CR-02`).
+- `launch-outcome` derives each wave's captures from its close-round records on every route, `--ledger` included,
+  skipping precommit snapshots and matching producing heads by content (`IMPL-7`, v15).
+- The delegated close judges the newest corpus-sweep row and repeats the admitted-prefix cut; sequential writer
+  delivery is proven by one coexisting-bytes reading (v12 `CR-01`, `CR-03`, v17).
+- The Codex launcher and server versions are compared as whole SemVer strings, so a prerelease CLI (the ChatGPT.app
+  bundle) is admitted and a release launcher beside a prerelease server is refused (v16).
+
+### Fixed
+- Prose that still refused a `not checked` card; padded card ids in the scoped replay and the outcome recovery; the
+  re-recorder's refusal of a mandated-round-only change; a refused close-round rerun deleting a run's valid
+  collection, and a rerun overtaken by later runs (v11, v13, v14).
+
+### Known gaps (16.8.0)
+- The phase contract admits no decision closure for an `EFF-nn`: an effect finding closed by a committed decision row
+  stays in the effect queue, so `round_close.py resume` reports `cycle_complete: false`.
+
 ## [16.6.0] - 2026-10-23
 
 Evidence: the [consumer routes and pipeline cuts](docs/audits/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts.md) report with

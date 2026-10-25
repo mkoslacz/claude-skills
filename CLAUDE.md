@@ -130,8 +130,8 @@ An ordinary Measurements table has no such authority, and recovery never supplie
 A merge projection and a prototype implementation package are evidence/plan inputs, never effect
 sources. A combined delivery keeps its exact ordered original report paths, reaches one clean common
 verification-chain head for closing outcome and then accounts for each root in a fresh session.
-Scoped outcome may already measure each current verification report's explicitly verified subset
-beside dirty repair, without consuming a root. Closing reuses scoped `achieved` evidence iff none
+Scoped outcome may already measure each current verification report's eligible subset (cards it
+verified, or `not checked` cards verified earlier over an unchanged declared scope) beside dirty repair, without consuming a root. Closing reuses scoped `achieved` evidence iff none
 of its cards' declared scope files changed since its named measured commit, under the existing card
 re-measurement rule, and reuses a verification report's `## Effect readings` row under the same rule
 (cited `reused: <report> at <commit>`; the report reader refuses one after a covering scope change);
@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.6.0`.
+- Version: `16.7.0`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -583,6 +583,18 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   never refused (G-22). `finding_guard.py` reads a guide's legacy `### IMPL-01 — Title` / `- Source:` card grammar
   exactly or refuses it. Open: `IMPL-13` (repaired, unverified) and `IMPL-27`; a `GLOBAL_GATE` stop on a real
   failed gate still has no continuation, and `resume` binds `O(0)` to the current open set.
+- **End-to-end delivery-flow gate and evidence retention** (16.7.0;
+  `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md`, `…-1908-evidence-retention-cleanup.md`,
+  `docs/audits/pragmatic-review-report-v10.md`, `…-2127-evidence-cleanup-marker-and-waves-root.md` and their guide; 13 of 13
+  cards verified at repair attempt 2, released by G-97). `tests/test_delivery_flow_e2e.py` drives a fixture repository
+  through the real `wave_driver.py`/`round_close.py` flow and its rare paths and runs in the published gate (`full`). A
+  card whose sole Source is discharged leaves the dirty set; a `not checked` card verified over an unchanged scope is
+  scoped-eligible; `launch-outcome` derives captures from close-round records on every route, `--ledger` included.
+  `tools/evidence_retention.py list|prune|close` keeps every run a cycle still needs (state files without
+  `Evidence status: closed`, open handles, citations, unregenerable checkouts) for both the delivery-evidence and waves
+  roots; use it instead of deleting an evidence root by hand. Mid-delivery defects v11..v17 closed `landed`; the Codex
+  launcher/server identity compares whole SemVer, prereleases included (v16). Open: the phase contract has no decision
+  closure for an `EFF-nn`, so an effect finding closed by a decision row keeps `cycle_complete` false (16.8.0).
 - **Consumer routes and pipeline cuts** (16.6.0; `docs/audits/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts.md` and its guide; 31 of 32 cards
   verified, `IMPL-8` partial with OP-17 discharged by G-66, released by G-67 without a closing outcome). One
   `global-gate-resumption-v1` act continues a `GLOBAL_GATE` stop through `observe`, `resume` and `repair-preflight`.
