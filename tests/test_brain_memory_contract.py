@@ -786,6 +786,9 @@ session_contract_cutover: 2026-01-01-0000
                 "4096",
                 "--repo-root",
                 f"fixture={repo}",
+                # The fixture notes are dated; freshness is not this test's subject.
+                "--stale-days",
+                "3650",
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(len(payload["active_answers"]), 1)
@@ -811,6 +814,8 @@ session_contract_cutover: 2026-01-01-0000
                 "unavailable evidence",
                 "--max-results",
                 "1",
+                "--stale-days",
+                "3650",
             )
             self.assertEqual(
                 unresolved["active_answers"][0]["answer_status"],
