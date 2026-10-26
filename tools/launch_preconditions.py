@@ -1988,6 +1988,7 @@ def assert_verifier_readiness(
         validate_context(dict(metadata))
         return
     from tools import report_preflight
+    from tools.context_packet import committed_artifact_path
     from tools.round_evidence import git
 
     request = metadata["protected_dispatch"]
@@ -1997,13 +1998,15 @@ def assert_verifier_readiness(
     for path in request["source_paths"]:
         if not path.endswith(".md"):
             continue
-        text = git(root, "show", f"{request['expected_base']}:{path}").decode("utf-8")
+        base = request["expected_base"]
+        physical = committed_artifact_path(root, base, path)
+        text = git(root, "show", f"{base}:{physical}").decode("utf-8")
         artifact, _ = guard._artifact_from_text(path, text)
         if (
             artifact.results
             or guard._named_lifecycle_role(path) == guard.StagedRole.IMPLEMENTATION
         ):
-            reports.append((path, text))
+            reports.append((path, physical, text))
     if not reports:
         from tools.inner_redispatch import protected_hunt
 
@@ -2013,7 +2016,7 @@ def assert_verifier_readiness(
         raise ValueError(
             "BEFORE_VERIFIER: source tuple must name one current implementation report"
         )
-    path, text = reports[0]
+    path, physical, text = reports[0]
     errors = report_preflight.source_errors(text, "implementation")
     if errors:
         raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))
@@ -2048,7 +2051,7 @@ def assert_verifier_readiness(
             "BEFORE_VERIFIER: readiness head differs from protected dispatch"
         )
     errors = report_preflight.verifier_readiness_errors(
-        text, root=root, artifact_path=path, readiness=ready
+        text, root=root, artifact_path=physical, readiness=ready
     )
     if errors:
         raise ValueError("BEFORE_VERIFIER: " + "; ".join(errors))

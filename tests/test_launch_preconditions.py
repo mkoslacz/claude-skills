@@ -2271,8 +2271,13 @@ def verifier_launch_fixture(
     *,
     orchestrator_runtime: str = "codex",
     execution_runtime: str = "codex",
+    committed_guide: str = "docs/impl-guides/guide.md",
 ) -> tuple[Path, Path]:
-    """A guide-less protected context with distinct host/execution identities."""
+    """A guide-less protected context with distinct host/execution identities.
+
+    `committed_guide` is where the guide is committed; the protected source tuple
+    always names its canonical identity, as `launch-verify` writes it.
+    """
 
     binary, context = launch_fixture(directory, reasoning="high")
     metadata = json.loads(context.read_text())
@@ -2290,10 +2295,12 @@ def verifier_launch_fixture(
         check=True,
     )
     sources = ("docs/impl-guides/guide.md", "implementation-report.md")
-    for source in sources:
+    for source in (committed_guide, sources[1]):
         (target / source).parent.mkdir(parents=True, exist_ok=True)
         (target / source).write_text(f"# {source}\n", encoding="utf-8")
-    subprocess.run(["git", "add", "--", *sources], cwd=target, check=True)
+    subprocess.run(
+        ["git", "add", "--", committed_guide, sources[1]], cwd=target, check=True
+    )
     subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture"],
         cwd=target,
@@ -2307,16 +2314,18 @@ def verifier_launch_fixture(
         text=True,
     ).stdout.strip()
     (target / "implementation-report.md").write_text(
-        "# Implementation Report\n\n"
-        "**Source:** `docs/impl-guides/guide.md`, `none`\n\n"
-        "## Summary\n"
-        "- **Source guide:** `docs/impl-guides/guide.md`\n"
-        "- **Previous verification-chain head:** `none`\n\n"
-        "## Card results\n\n"
-        "| Card | Outcome | Evidence |\n|---|---|---|\n"
-        "| `docs/impl-guides/guide.md#IMPL-1` | implemented | fixture reading |\n\n"
-        "## Handoff\n"
-        "- Source: `docs/impl-guides/guide.md`\n",
+        (
+            "# Implementation Report\n\n"
+            "**Source:** `docs/impl-guides/guide.md`, `none`\n\n"
+            "## Summary\n"
+            "- **Source guide:** `docs/impl-guides/guide.md`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
+            "## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | fixture reading |\n\n"
+            "## Handoff\n"
+            "- Source: `docs/impl-guides/guide.md`\n"
+        ).replace("docs/impl-guides/guide.md", committed_guide),
         encoding="utf-8",
     )
     subprocess.run(
@@ -2764,6 +2773,23 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             launch_preconditions.assert_verifier_readiness(metadata)
         metadata.pop("before_verifier")
         metadata["protected_dispatch"]["source_paths"] = ["docs/impl-guides/guide.md"]
+        launch_preconditions.assert_verifier_readiness(metadata)
+
+    def test_report_readiness_reads_a_canonical_tuple_under_docs_plumbrule(
+        self,
+    ) -> None:
+        # asystent-2 on 16.8.0: launch-verify binds canonical `docs/impl-guides/…`
+        # identities, while the repository commits its artifacts under
+        # `docs/plumbrule/`, so `git show base:path` refused at `preflight`.
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = verifier_launch_fixture(
+            directory, committed_guide="docs/plumbrule/impl-guides/guide.md"
+        )
+        metadata = json.loads(context.read_text())
+        self.assertEqual(
+            ["docs/impl-guides/guide.md", "implementation-report.md"],
+            metadata["protected_dispatch"]["source_paths"],
+        )
         launch_preconditions.assert_verifier_readiness(metadata)
 
     def test_protected_report_readiness_binds_card_guide_to_source_and_dispatch(

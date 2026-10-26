@@ -238,8 +238,30 @@ def _validate_repository_and_commit(root: Path, commit: str) -> Path:
     return root
 
 
+def committed_artifact_path(root: Path, commit: str, path: str) -> str:
+    """Name `path`'s blob at `commit`, through a `docs/plumbrule/` artifact root.
+
+    A protected source tuple carries canonical identities (`docs/impl-guides/…`),
+    while a repository whose artifacts moved under `docs/plumbrule/` commits them
+    there. The exact path wins whenever it exists, so no other repository's read
+    changes.
+    """
+
+    if path.startswith(("docs/audits/", "docs/impl-guides/")):
+        try:
+            _git(root, "cat-file", "-e", f"{commit}:{path}")
+        except PacketRefused:
+            physical = path.replace("docs/", "docs/plumbrule/", 1)
+            try:
+                _git(root, "cat-file", "-e", f"{commit}:{physical}")
+            except PacketRefused:
+                return path
+            return physical
+    return path
+
+
 def _blob_at(root: Path, commit: str, path: str) -> bytes:
-    object_name = f"{commit}:{path}"
+    object_name = f"{commit}:{committed_artifact_path(root, commit, path)}"
     try:
         kind = _git(root, "cat-file", "-t", object_name).decode().strip()
     except PacketRefused as error:

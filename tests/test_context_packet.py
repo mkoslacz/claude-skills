@@ -969,6 +969,35 @@ class LosslessContextPacketTests(unittest.TestCase):
             binding,
         )
 
+    def test_protected_payload_reads_a_canonical_tuple_under_docs_plumbrule(
+        self,
+    ) -> None:
+        (self.root / "docs/plumbrule").mkdir()
+        self.git("mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        self.git("mv", "docs/audits", "docs/plumbrule/audits")
+        self.git("commit", "-qm", "physical artifact root")
+        self.commit = self.git("rev-parse", "HEAD").stdout.strip()
+        request = self.protected_request()
+        payload, binding = context_packet.protected_payload(request)
+        self.assertEqual(
+            [(row["path"], row["sha256"]) for row in binding["source_tuple"]],
+            [
+                (path, hashlib.sha256((self.root / physical).read_bytes()).hexdigest())
+                for path, physical in zip(
+                    request["source_paths"],
+                    (
+                        "docs/plumbrule/impl-guides/guide.md",
+                        "docs/plumbrule/audits/source.md",
+                    ),
+                    strict=True,
+                )
+            ],
+        )
+        self.assertEqual(
+            context_packet.validate_protected_payload(request, payload, binding),
+            binding,
+        )
+
     def test_protected_payload_refuses_duplicate_reordered_and_extra_sources(
         self,
     ) -> None:
