@@ -3929,9 +3929,10 @@ QUALITY_GATE_COMMANDS = (
 READING_BLOCK = re.compile(
     r"^#### Reading at guide time\s*\n(.*?)(?=^#{3,4} |\Z)", re.MULTILINE | re.DOTALL
 )
-#: The `Read how:` label or a colon-ended `From the … root …:` lead a copied cell opens with.
+#: The `Read how:` label or a `From the … root …:` / `From the … root run` lead a
+#: copied cell opens with.
 READING_LEAD = re.compile(
-    r"^\s*(?:`[^`]+`\s+—\s+(?:From the [^`:]*root[^`:]*:|Read how:)"
+    r"^\s*(?:`[^`]+`\s+—\s+(?:From the [^`:]*root(?:[^`:]*:| run(?= `))|Read how:)"
     r"|Read how:|-\s+\*\*Read how \(verbatim\):\*\*)\s*(.*)$"
 )
 READING_TIMEOUT_SECONDS = 1800

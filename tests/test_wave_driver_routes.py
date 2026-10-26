@@ -232,6 +232,12 @@ class WaveDriverRouteTests(unittest.TestCase):
                 "Read how: `echo bare`; proxy: x\nRead how: `echo bare`; proxy: x",
                 "### IMPL-3: SPA form\n\n#### Reading at guide time\n\n"
                 "- **Read how (verbatim):** the operator opens the page",
+                # asystent-2's committed I0a and I0b-1 guides: no colon after the lead.
+                "### IMPL-4: asystent form\n\n#### Reading at guide time\n\n"
+                "`docs/a.md#OP-02` — From the checkout root run `echo run`; "
+                "control: `echo control` → `x`",
+                "### IMPL-5: no command\n\n#### Reading at guide time\n\n"
+                "`docs/a.md#OP-07` — From the checkout root runs nothing here",
             )
         )
         self.assertEqual(
@@ -239,6 +245,7 @@ class WaveDriverRouteTests(unittest.TestCase):
                 ("IMPL-1", "echo old"),
                 ("IMPL-2", "echo bare"),
                 ("IMPL-3", "manual — the operator opens the page"),
+                ("IMPL-4", "echo run"),
             ],
             subject.guide_readings(guide),
         )
