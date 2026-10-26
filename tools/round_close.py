@@ -4673,9 +4673,14 @@ def _entering_accounting(
     number: int,
     *,
     scoped_emitted: frozenset[str] = frozenset(),
-    scoped_accounting: Mapping[str, Any] | None = None,
+    closing_emitted: frozenset[str] = frozenset(),
+    effect_accounting: Mapping[str, Any] | None = None,
 ) -> tuple[Any, ...]:
-    """New IV/EFF subjects and cycle-local cost come from immutable finding rows."""
+    """New IV/EFF subjects and cycle-local cost come from immutable finding rows.
+
+    An entering `EFF-nn` is admitted only when a replayed scoped or closing outcome
+    report emitted it, with the accounting that report was replayed under.
+    """
     guard = report_preflight._guard()
     result = []
     for ref in sorted(refs):
@@ -4687,15 +4692,18 @@ def _entering_accounting(
             if (cells := guard._cells(line)) and cells[0] == identifier
         ]
         if len(matches) != 1 or not identifier.startswith("IV-"):
-            if identifier.startswith("EFF-") and ref in scoped_emitted:
-                if _unquoted(_package_field(text, "Mode")) != "scoped":
+            if identifier.startswith("EFF-") and (
+                ref in scoped_emitted or ref in closing_emitted
+            ):
+                kind = "scoped" if ref in scoped_emitted else "closing"
+                if _unquoted(_package_field(text, "Mode")) != kind:
                     raise RoundCloseError(
-                        f"resume: entering subject needs scoped EFF evidence: {ref}"
+                        f"resume: entering subject needs {kind} EFF evidence: {ref}"
                     )
-                entry = (scoped_accounting or {}).get(ref)
+                entry = (effect_accounting or {}).get(ref)
                 if entry is None or entry.current_cycle_cost != number:
                     raise RoundCloseError(
-                        f"resume: entering subject needs scoped EFF accounting: {ref}"
+                        f"resume: entering subject needs {kind} EFF accounting: {ref}"
                     )
                 effect_rows = [
                     cells
@@ -4707,7 +4715,7 @@ def _entering_accounting(
                     or " | ".join(effect_rows[0][1:]) != entry.subject
                 ):
                     raise RoundCloseError(
-                        f"resume: scoped EFF subject differs from accounting: {ref}"
+                        f"resume: {kind} EFF subject differs from accounting: {ref}"
                     )
                 result.append(entry)
                 continue
@@ -6347,30 +6355,6 @@ def resume_machine(
                 continue
             refuse_after_stop(f"O({observation['iteration']})")
             next_observation_commit = None
-            if snapshot_history is not None:
-                next_observation_commit = snapshot_history[
-                    observation.get("original_iteration", observation["iteration"])
-                ][1]
-                if (
-                    machine.phase
-                    in {
-                        contract.Phase.VERIFY_CLEAN,
-                        contract.Phase.OUTCOME,
-                        contract.Phase.EFFECT_PLAN,
-                    }
-                    and not (
-                        machine.phase is contract.Phase.VERIFY_CLEAN
-                        and machine.pointers.target_open_refs & machine.target_findings
-                    )
-                    and not any("#EFF-" in ref for ref in observation["entered"])
-                ):
-                    outcome_history.replay(
-                        machine,
-                        current_cycle_cost=number - baseline,
-                        observation_commit=observation_commit,
-                        before_commit=next_observation_commit,
-                    )
-                observation_commit = next_observation_commit
             verification_head = machine.pointers.verification_chain_head
             target_sources = {
                 ref.rpartition("#")[0] for ref in machine.terminal_target_lineage
@@ -6387,10 +6371,38 @@ def resume_machine(
                 if verification_head is not None
                 else set()
             )
-            if next_observation_commit is not None and any(
+            scoped_effect_entered = any(
                 "#EFF-" in ref and canonical_ref(ref.rpartition("#")[0]) in scoped_paths
                 for ref in observation["entered"]
-            ):
+            )
+            if snapshot_history is not None:
+                next_observation_commit = snapshot_history[
+                    observation.get("original_iteration", observation["iteration"])
+                ][1]
+                if (
+                    machine.phase
+                    in {
+                        contract.Phase.VERIFY_CLEAN,
+                        contract.Phase.OUTCOME,
+                        contract.Phase.EFFECT_PLAN,
+                    }
+                    and not (
+                        machine.phase is contract.Phase.VERIFY_CLEAN
+                        and machine.pointers.target_open_refs & machine.target_findings
+                    )
+                    # A scoped report's EFF is replayed below, against the observation
+                    # that first carries it. A closing report's EFF can enter only
+                    # once its report is replayed here, ahead of that observation.
+                    and not scoped_effect_entered
+                ):
+                    outcome_history.replay(
+                        machine,
+                        current_cycle_cost=number - baseline,
+                        observation_commit=observation_commit,
+                        before_commit=next_observation_commit,
+                    )
+                observation_commit = next_observation_commit
+            if next_observation_commit is not None and scoped_effect_entered:
                 outcome_history.replay(
                     machine,
                     current_cycle_cost=number - baseline,
@@ -6440,7 +6452,7 @@ def resume_machine(
                 for ref in snapshot.entered
                 if ref not in snapshot.target_subset
                 and ref not in machine.terminal_target_lineage
-                and ref not in outcome_history.scoped_emitted
+                and ref not in outcome_history.consumed
                 and not member(ref)
             )
             row_anchor: Callable[[str], str] = (
@@ -6473,7 +6485,10 @@ def resume_machine(
                     snapshot.entered - outside,
                     number,
                     scoped_emitted=frozenset(outcome_history.scoped_emitted),
-                    scoped_accounting=outcome_history.typed,
+                    closing_emitted=frozenset(
+                        outcome_history.consumed - outcome_history.scoped_emitted
+                    ),
+                    effect_accounting=outcome_history.typed,
                 ),
                 repair_cards=_admitted_repair_selection(machine),
                 decision_closures=_decision_closures(

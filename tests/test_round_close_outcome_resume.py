@@ -816,6 +816,23 @@ class OutcomeResumeTests(unittest.TestCase):
             machine.declare_success()
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
 
+    def test_a_closing_outcomes_effect_enters_the_next_observation_with_its_accounting(
+        self,
+    ):
+        # SPA on 16.8.0: the observation after a closing outcome that emitted EFFs
+        # refused "entering subject needs explicit IV finding evidence", so no O(n)
+        # could follow a closing outcome's effects.
+        fixture = self.fixture
+        fixture.observation(2, 1, {fixture.effect}, set())
+        fixture.commit("observe the closing outcome's effect")
+        status, out, err = fixture.cli()
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(result["ledger_iteration"], 2)
+        self.assertEqual(result["effect_pending"][0]["refs"], [fixture.effect])
+        machine, _ = fixture.resume()
+        self.assertIn(fixture.effect, machine.pointers.global_open_set)
+
     def test_clean_verification_without_an_outcome_names_the_first_pending_root(self):
         fixture = self.fixture
         (fixture.root / fixture.outcome).unlink()
