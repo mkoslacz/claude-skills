@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.8.1`.
+- Version: `16.8.2`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -594,7 +594,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   review is the HEAD commit (G-106). 16.8.1 (`docs/audits/pragmatic-review-report-v19.md`, closed `landed` by G-108):
   `assert_verifier_readiness` and `context_packet._blob_at` read the canonical protected source tuple through
   `context_packet.committed_artifact_path` (the exact path when committed, else its `docs/plumbrule/` twin), so a
-  `docs/plumbrule/` repository passes `launch-verify`'s `preflight` and `payload`.
+  `docs/plumbrule/` repository passes `launch-verify`'s `preflight` and `payload`. 16.8.2
+  (`docs/audits/pragmatic-review-report-v20.md`, closed `landed` by G-110): `READING_LEAD` also reads the committed
+  `` `ref` — From the checkout root run `cmd` `` lead, so `final_readings` derives a consumer guide's required
+  readings without a colon after the lead.
 - **End-to-end delivery-flow gate and evidence retention** (16.7.0;
   `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md`, `…-1908-evidence-retention-cleanup.md`,
   `docs/audits/pragmatic-review-report-v10.md`, `…-2127-evidence-cleanup-marker-and-waves-root.md` and their guide; 13 of 13

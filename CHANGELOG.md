@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.8.2] - 2026-10-26
+
+Evidence: [pragmatic review v20](docs/audits/pragmatic-review-report-v20.md), reported by the asystent-2 consumer
+on 16.8.1 and closed `landed` by G-110
+([decision register](docs/audits/operator-decisions-20261026-0925-v20-landed-patch.md)).
+
+### Fixed
+- `wave_driver.guide_readings` reads the committed reading lead `` `ref` — From the checkout root run `cmd` ``, which
+  has no colon after the lead. asystent-2's I0a and I0b-1 guides use it, so `final_readings` returned nothing and the
+  required readings of a re-derived verification could not be produced. Prose without a backticked command stays
+  unread. Measured on the consumer's I0a guide: six readings derived, all exit 0, and every result matches the
+  committed report.
+
 ## [16.8.1] - 2026-10-26
 
 Evidence: [pragmatic review v19](docs/audits/pragmatic-review-report-v19.md), reported by the asystent-2 consumer
