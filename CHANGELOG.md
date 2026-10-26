@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.8.1] - 2026-10-26
+
+Evidence: [pragmatic review v19](docs/audits/pragmatic-review-report-v19.md), reported by the asystent-2 consumer
+after the 16.8.0 release and closed `landed` by G-108
+([decision register](docs/audits/operator-decisions-20261026-0820-v19-landed-patch.md)).
+
+### Fixed
+- A repository whose lifecycle artifacts live under `docs/plumbrule/` can launch a protected verification again.
+  `launch-verify` binds canonical `docs/impl-guides/…` identities into the protected source tuple, and
+  `launch_preconditions.assert_verifier_readiness` and `context_packet._blob_at` read that tuple straight from Git,
+  so the launch refused at `preflight` and, behind it, at `payload`. Both readers now read through
+  `context_packet.committed_artifact_path`: the exact path when it is committed, else its `docs/plumbrule/` twin.
+  The tuple, the instruction and the binding keys are unchanged. Measured on the consumer's own I0b-1 inputs, its
+  `launch-verify` now ends `ok` with all 11 steps `ok`.
+
 ## [16.8.0] - 2026-10-26
 
 Evidence: the [EFF decision closure and refused workstream](docs/audits/operator-findings-20261025-2217-eff-decision-closure-and-refused-workstream.md)

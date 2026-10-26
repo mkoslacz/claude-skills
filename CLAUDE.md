@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.8.0`.
+- Version: `16.8.1`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -591,7 +591,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   drops a wholly refused delegated workstream's capture and admits the rest (`partial`). `receiptless_cards` exempts an
   uncollected `blocked` card as it does a `failed` one. Queued for 16.9.0: `launch-outcome` without `--collection`
   does not carry an integration-owner adoption (G-105), and the closing `observe --outcome` refuses while the outcome
-  review is the HEAD commit (G-106).
+  review is the HEAD commit (G-106). 16.8.1 (`docs/audits/pragmatic-review-report-v19.md`, closed `landed` by G-108):
+  `assert_verifier_readiness` and `context_packet._blob_at` read the canonical protected source tuple through
+  `context_packet.committed_artifact_path` (the exact path when committed, else its `docs/plumbrule/` twin), so a
+  `docs/plumbrule/` repository passes `launch-verify`'s `preflight` and `payload`.
 - **End-to-end delivery-flow gate and evidence retention** (16.7.0;
   `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md`, `…-1908-evidence-retention-cleanup.md`,
   `docs/audits/pragmatic-review-report-v10.md`, `…-2127-evidence-cleanup-marker-and-waves-root.md` and their guide; 13 of 13
