@@ -509,7 +509,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.8.2`.
+- Version: `16.8.3`.
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -597,7 +597,12 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `docs/plumbrule/` repository passes `launch-verify`'s `preflight` and `payload`. 16.8.2
   (`docs/audits/pragmatic-review-report-v20.md`, closed `landed` by G-110): `READING_LEAD` also reads the committed
   `` `ref` — From the checkout root run `cmd` `` lead, so `final_readings` derives a consumer guide's required
-  readings without a colon after the lead.
+  readings without a colon after the lead. 16.8.3 (`docs/audits/pragmatic-review-report-v21.md`, closed `landed` by
+  G-112): an observation after a closing outcome admits that report's EFFs as entering refs under the scoped EFF's
+  checks (the pre-observation closing replay is skipped only for a scoped report's EFF), and
+  `_dispatch_binding_errors` reads the bound source tuple through `committed_artifact_path`. Queued for 16.9.0: an
+  effect-replan guide rooted in a scoped outcome needs its predecessor head stated, and `scoped_scope_changes` must
+  read each card's scope from its own guide.
 - **End-to-end delivery-flow gate and evidence retention** (16.7.0;
   `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md`, `…-1908-evidence-retention-cleanup.md`,
   `docs/audits/pragmatic-review-report-v10.md`, `…-2127-evidence-cleanup-marker-and-waves-root.md` and their guide; 13 of 13

@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.8.3] - 2026-10-26
+
+Evidence: [pragmatic review v21](docs/audits/pragmatic-review-report-v21.md), reported by the SPA mobile cycle and
+the asystent-2 consumer, closed `landed` by G-112
+([decision register](docs/audits/operator-decisions-20261026-1135-v21-landed-patch.md)).
+
+### Fixed
+- An observation can follow a closing outcome that emitted `EFF-nn` findings. `resume` skipped the closing-outcome
+  replay before any observation whose entered set held an EFF, and `_entering_accounting` admitted only a scoped
+  report's EFF, so `observe` refused `entering subject needs explicit IV finding evidence`. The skip now applies only
+  to a scoped report's EFF; a replayed closing report's EFF passes the same `Mode`, cost and subject checks. Measured
+  on SPA's O(6): exit 0 with its seven closing EFFs entered, and `resume` after it reaches `effect plan`.
+- A bound verifier admission in a `docs/plumbrule/` repository no longer refuses its canonical source tuple:
+  `protected_runtime_record._dispatch_binding_errors` reads it through `context_packet.committed_artifact_path`, the
+  resolver 16.8.1 introduced. Measured on asystent-2's I0b-1 binding: no error.
+
+### Known issues
+- An effect-replan guide whose `Source` is a scoped outcome report cannot be resumed: `resume` does not know its
+  predecessor verification head (16.9.0). Where the closing outcome re-emits the scoped subjects, close the scoped
+  EFFs `rejected` as superseded.
+- `scoped_scope_changes` reads a covering card's scope from the current guide by bare card number (16.9.0).
+
 ## [16.8.2] - 2026-10-26
 
 Evidence: [pragmatic review v20](docs/audits/pragmatic-review-report-v20.md), reported by the asystent-2 consumer
