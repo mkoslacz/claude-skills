@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.8.0] - 2026-10-26
+
+Evidence: the [EFF decision closure and refused workstream](docs/audits/operator-findings-20261025-2217-eff-decision-closure-and-refused-workstream.md)
+report as the cycle's one root (OP-03 reported by asystent-2 before planning), its
+[guide](docs/impl-guides/operator-findings-20261025-2217-eff-decision-closure-and-refused-workstream-impl-guide-20261025-2242.md),
+its protected [verification](docs/impl-guides/operator-findings-20261025-2217-eff-decision-closure-and-refused-workstream-impl-guide-20261025-2242-verify-report-20261026-0311.md)
+(3 of 3 cards verified in delivery round 1 of 5) and its closing
+[outcome review](docs/audits/outcome-review-operator-findings-20261025-2217-eff-decision-closure-and-refused-workstream-20261026-0343.md)
+(every effect achieved). `round_close.py resume` reports `cycle_complete: true` for this cycle.
+
+### Fixed
+- The phase contract has a decision closure for an `EFF-nn`: a committed `rejected`, `discharged` or `landed` row
+  closes a queued effect finding at the first observation that omits it, through the existing decision-closure reader
+  (`TargetIVDecisionClosure` now admits `EFF-` refs). `resume` over the 16.7.0 chain reaches `cycle_complete: true`;
+  an EFF with no row, or with a row the canonical reader refuses, stays pending.
+- `wave_driver.py close` / `close-round` without `--cards` drops a wholly refused delegated workstream's capture from
+  the `collect` union, selects the remaining workstreams' cards and records the refused cards as not admitted
+  (status `partial`); `tests/test_delivery_flow_e2e.py` drives the path.
+- `report_preflight.receiptless_cards` exempts an uncollected `blocked` card from receipt coverage, as it does a
+  `failed` one, so `launch-verify` no longer refuses a report whose blocked cards no writer collected.
+- `tests/test_brain_memory_contract.py`'s bounded-retrieval test no longer depends on the wall clock
+  ([pragmatic review v18](docs/audits/pragmatic-review-report-v18.md), closed `landed` by G-104).
+
+### Known issues (queued for 16.9.0)
+- `launch-outcome` without `--collection` does not carry an integration-owner path the wave collection adopted; pass
+  the wave's recorded collections with `--collection` (G-105).
+- `round_close.py observe --outcome` refuses when the closing outcome review is the HEAD commit; commit anything in
+  between (G-106).
+
 ## [16.7.0] - 2026-10-25
 
 Evidence: the [end-to-end delivery-flow gate](docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md),
