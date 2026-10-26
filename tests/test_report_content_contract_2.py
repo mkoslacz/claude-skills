@@ -4197,6 +4197,49 @@ class BoundDispatchReportTests(unittest.TestCase):
                 )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_canonical_source_tuple_binds_under_docs_plumbrule(self) -> None:
+        # asystent-2 on 16.8.1: the binding names `docs/impl-guides/…` while the
+        # repository commits it under `docs/plumbrule/`, so the bound report read
+        # "unavailable at expected base".
+        from tools import context_packet
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _init_test_git_repository(root)
+            physical = root / "docs/plumbrule/impl-guides/guide.md"
+            physical.parent.mkdir(parents=True)
+            physical.write_text("# Exact guide\n", encoding="utf-8")
+            _test_git(root, "add", "docs")
+            _test_git(root, "commit", "-qm", "guide")
+            head = _test_git(root, "rev-parse", "HEAD").strip()
+            _, binding = context_packet.protected_payload(
+                {
+                    "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+                    "root": str(root),
+                    "toolkit_root": str(ROOT),
+                    "expected_base": head,
+                    "source_paths": ["docs/impl-guides/guide.md"],
+                    "envelope": {"fixture": "synthetic report-reader control"},
+                    "instruction": "Synthetic control; no native dispatch or admission.",
+                }
+            )
+            fixture = DirectProtectedAdmissionInVerificationReportsTests()
+            record = fixture.record(head)
+            record["schema"] = "direct-protected-admission-v2"
+            record["dispatch_payload_binding"] = binding
+            text = fixture.report(head=head, record=record).replace(
+                "## Handoff",
+                "## Card verification\n\n| Card | Outcome | Evidence |\n"
+                "| --- | --- | --- |\n| IMPL-1 | verified | fixture |\n\n## Handoff",
+            )
+            self.assertEqual(
+                bound_dispatch_report_errors(
+                    "docs/plumbrule/impl-guides/verification.md", text, root=root
+                ),
+                [],
+            )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_stage_bytes_and_committed_sources_bind_both_artifact_roots(self) -> None:
         for directory in ("docs/audits", "docs/impl-guides"):
             with (

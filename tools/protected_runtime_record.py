@@ -297,10 +297,13 @@ def _dispatch_binding_errors(
         return errors
     if root is None:
         return errors
+    from tools.context_packet import committed_artifact_path
+
     for row in exact_rows:
         path = str(row["path"])
+        physical = committed_artifact_path(root, expected_base, path)
         result = subprocess.run(
-            ["git", "-C", str(root), "show", f"{expected_base}:{path}"],
+            ["git", "-C", str(root), "show", f"{expected_base}:{physical}"],
             check=False,
             capture_output=True,
         )
