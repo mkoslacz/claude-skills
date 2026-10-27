@@ -154,6 +154,7 @@ C5, never an omission.
 - No boolean flag parameters, consistent return types
 - Separation of I/O from logic (functional core, imperative shell)
 - Public APIs with types/schemas/validation at boundaries
+- **Orienting documents (CLAUDE.md, README, docs/):** a line anchor, count, file size or duplicated passage that disagrees with the tree is a finding whose recommendation removes that content (name the symbol, drop the number); a test that reads repository Markdown is recommended only to bind a contract or safety table to code or configuration.
 
 ### 10. Configuration & Environments
 - Hardcoded values vs env variables vs config files
