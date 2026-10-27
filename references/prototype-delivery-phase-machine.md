@@ -420,11 +420,9 @@ root. It may coexist with same-guide dirty repair in either admission order; rep
 head without invalidating completion of the already admitted measurement. Runtime isolation and
 host gate serialization still apply. New scoped admissions always bind the then-current report.
 
-`finish_scoped_outcome` reconciles the exact measured refs, achieved refs and ordinary emitted EFF
-refs against that admission. Every EFF retains the existing subject/cycle/cost accounting, enters
-normal target lineage/open sets, and contributes an ordinary queued effect branch. The scoped
-report is that branch's stable origin, so multiple reports measuring one root cannot overwrite one
-another. Completion leaves the active repair, guide, phase and closing root queue intact. Scoped
+`finish_scoped_outcome` reconciles the exact measured and achieved refs against the admission and
+opens no effect branch. The closing outcome freshly measures every non-achieved scoped finding.
+Completion leaves the active repair, guide, phase and closing root queue intact. Scoped
 reports identify their mode, verification, commit, exact findings/cards and declared scope evidence;
 these committed Markdown facts reconstruct the ephemeral admissions/results on resume.
 

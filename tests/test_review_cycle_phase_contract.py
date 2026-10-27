@@ -4561,11 +4561,10 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 invocation_interface_cards=frozenset(),
             )
         )
-        self.assertEqual(subject.outcomes.effect_pending[0].refs, (effect_ref,))
+        self.assertEqual(subject.outcomes.effect_pending, [])
+        self.assertIn(effect_ref, subject.pointers.global_open_set)
         self.assertEqual(subject.pointers.current_guide, iv_guide)
-        self.assertEqual(
-            subject.pointers.target_open_refs, frozenset({target_iv, effect_ref})
-        )
+        self.assertEqual(subject.pointers.target_open_refs, frozenset({target_iv}))
 
         still_open, open_iv = self._dirty_replan_subject(
             verify_report="docs/impl-guides/scoped-eff-open-op-verify-report-20260808-1423.md",
@@ -8582,18 +8581,18 @@ class ScopedOutcomeTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     subject.outcomes.effect_pending,
-                    [CONTRACT.EffectBatch(self.REPORT, self.REPORT, (effect,))],
+                    [],
                 )
                 self.assertIn(effect, subject.pointers.global_entered)
                 self.assertIn(effect, subject.pointers.global_open_set)
-                self.assertIn(effect, subject.pointers.target_open_refs)
-                self.assertIn(effect, subject.terminal_target_lineage)
+                self.assertNotIn(effect, subject.pointers.target_open_refs)
+                self.assertNotIn(effect, subject.terminal_target_lineage)
                 self.assertEqual(
                     subject.scoped_outcomes[0].admission.source_report, SOURCE
                 )
                 self.repair(subject)
                 self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
-                self.assertIn(effect, subject.pointers.target_open_refs)
+                self.assertNotIn(effect, subject.pointers.target_open_refs)
                 self.assert_atomic(subject, subject.declare_success, "success requires")
 
     def test_closing_remeasures_only_changed_scoped_achievements(self) -> None:
@@ -8866,21 +8865,27 @@ class ScopedOutcomeTests(unittest.TestCase):
             emitted_effect_refs=effects,
             entering_ref_accounting=entering_accounting(*effects),
         )
+        self.assertEqual(subject.outcomes.effect_pending, [])
+        self.assertTrue(set(effects) <= subject.pointers.global_open_set)
+        self.assertFalse(set(effects) & subject.pointers.target_open_refs)
         self.repair(subject)
         record_target_closed(
             subject,
             remaining_global=frozenset(effects),
-            remaining_target=frozenset(effects),
+            remaining_target=frozenset(),
         )
         subject.enter_outcome()
         subject.begin_next_outcome(VERIFY_2)
         self.assertEqual(subject.current_closing_scope.reused, ())
         closing_report = "docs/audits/closing-root-eff.md"
         closing_effect = f"{closing_report}#EFF-01"
+        closing_effect_b = f"{closing_report}#EFF-02"
         subject.finish_outcome(
             outcome_report=closing_report,
-            emitted_effect_refs=(closing_effect,),
-            entering_ref_accounting=entering_accounting(closing_effect),
+            emitted_effect_refs=(closing_effect, closing_effect_b),
+            entering_ref_accounting=entering_accounting(
+                closing_effect, closing_effect_b
+            ),
             measured_refs=frozenset({SOURCE_OP_01, self.REF_2, self.REF_3}),
         )
         subject.begin_next_outcome(VERIFY_2)
@@ -8891,14 +8896,14 @@ class ScopedOutcomeTests(unittest.TestCase):
         )
         self.assertEqual(
             [batch.branch_origin for batch in subject.outcomes.effect_pending],
-            [self.REPORT, SOURCE],
+            [SOURCE],
         )
         effect_guide = "docs/impl-guides/scoped-effect-guide.md"
         effect_cards = frozenset({f"{effect_guide}#IMPL-01", f"{effect_guide}#IMPL-02"})
         effect_a, effect_b = sorted(effect_cards)
         effect_mapping = {
-            effect_a: frozenset({effects[0]}),
-            effect_b: frozenset({effects[1]}),
+            effect_a: frozenset({closing_effect}),
+            effect_b: frozenset({closing_effect_b}),
         }
         admit_effect_guide(
             subject,
@@ -8907,6 +8912,7 @@ class ScopedOutcomeTests(unittest.TestCase):
             invocation_interface_cards=frozenset(),
             card_sources=effect_mapping,
         )
+        self.assertEqual(effect_cards, subject.target_cards)
         effect_impl = "docs/impl-guides/scoped-effect-impl-report-1.md"
         effect_verify = "docs/impl-guides/scoped-effect-verify-report-1.md"
         admit_and_accept_implementation(
@@ -8924,11 +8930,11 @@ class ScopedOutcomeTests(unittest.TestCase):
         )
         nested_report = "docs/audits/scoped-effect-outcome.md"
         nested = subject.begin_scoped_outcome(
-            source_report=self.REPORT,
+            source_report=closing_report,
             verification_report=effect_verify,
             outcome_report=nested_report,
             measurement_commit="b" * 40,
-            finding_refs=frozenset({effects[0]}),
+            finding_refs=effect_mapping[effect_a],
             card_sources=effect_mapping,
         )
         subject.begin_implementation_attempt(
@@ -8943,88 +8949,15 @@ class ScopedOutcomeTests(unittest.TestCase):
             emitted_effect_refs=(nested_effect,),
             entering_ref_accounting=entering_accounting(nested_effect),
         )
-        self.assertEqual(subject.pointers.current_effect_source, self.REPORT)
-        self.assertEqual(subject.pointers.effect_source, self.REPORT)
+        self.assertNotIn(nested_effect, subject.pointers.target_open_refs)
+        self.assertIn(nested_effect, subject.pointers.global_open_set)
+        self.assertEqual(
+            [batch.branch_origin for batch in subject.outcomes.effect_pending], [SOURCE]
+        )
+        self.assertEqual(subject.pointers.current_effect_source, closing_report)
+        self.assertEqual(subject.pointers.effect_source, closing_report)
         self.assertEqual(subject.pointers.pending_implementation_attempt, pending)
         self.assertEqual(subject.pointers.outcome_pending, ())
-        effect_impl_2 = "docs/impl-guides/scoped-effect-impl-report-2.md"
-        effect_verify_2 = "docs/impl-guides/scoped-effect-verify-report-2.md"
-        subject.accept_implementation(
-            implementation(
-                effect_impl_2,
-                2,
-                frozenset({effect_b}),
-                effect_verify,
-                guide=effect_guide,
-            )
-        )
-        subject.accept_verification(
-            verification(
-                report=effect_verify_2,
-                implementation_report=effect_impl_2,
-                implementation_order=2,
-                previous=effect_verify,
-                guide=effect_guide,
-                outcomes={effect_a: "not checked", effect_b: "verified"},
-            )
-        )
-        remaining = frozenset({closing_effect, nested_effect})
-        record_target_closed(
-            subject, iteration=2, remaining_global=remaining, remaining_target=remaining
-        )
-        subject.enter_outcome()
-        self.assertEqual(subject.begin_next_outcome(effect_verify_2), self.REPORT)
-        subject.finish_outcome(
-            outcome_report="docs/audits/closed-scoped-effects.md",
-            emitted_effect_refs=(),
-            measured_refs=frozenset(effects),
-        )
-        for index, effect in enumerate((closing_effect, nested_effect), start=3):
-            self.assert_atomic(subject, subject.declare_success, "completed outcomes")
-            guide = f"docs/impl-guides/drain-{index}.md"
-            cards = frozenset({f"{guide}#IMPL-01"})
-            impl = f"docs/impl-guides/drain-impl-report-{index}.md"
-            verify = f"docs/impl-guides/drain-verify-report-{index}.md"
-            admit_effect_guide(
-                subject,
-                guide=guide,
-                target_cards=cards,
-                invocation_interface_cards=frozenset(),
-            )
-            admit_and_accept_implementation(
-                subject, implementation(impl, 1, cards, guide=guide)
-            )
-            subject.accept_verification(
-                verification(
-                    report=verify,
-                    implementation_report=impl,
-                    implementation_order=1,
-                    previous=None,
-                    outcomes=dict.fromkeys(cards, "verified"),
-                    guide=guide,
-                )
-            )
-            remaining -= {effect}
-            record_target_closed(
-                subject,
-                iteration=index,
-                remaining_global=remaining,
-                remaining_target=remaining,
-            )
-            subject.enter_outcome()
-            self.assertEqual(
-                subject.begin_next_outcome(verify), effect.rpartition("#")[0]
-            )
-            subject.finish_outcome(
-                outcome_report=f"docs/audits/drained-{index}.md",
-                emitted_effect_refs=(),
-                measured_refs=frozenset({effect}),
-            )
-        subject.declare_success()
-        self.assertEqual(subject.pointers.delivery_round, 6)
-        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
-        self.assertTrue(subject.outcomes.empty)
-        self.assertFalse(subject.pointers.target_open_refs)
 
     def test_later_nonachievement_replaces_older_achievement_even_with_late_finish(
         self,

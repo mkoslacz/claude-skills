@@ -6831,27 +6831,22 @@ class DeliveryPhaseMachine:
         refs = tuple(_exact_ref(ref, prefix="EFF-") for ref in emitted_effect_refs)
         if len(set(refs)) != len(refs):
             raise EvidenceViolation("emitted effect refs must be duplicate-free")
-        batch = EffectBatch(report, report, refs) if refs else None
+        if any(ref.rpartition("#")[0] != report for ref in refs):
+            raise EvidenceViolation(
+                "every emitted EFF ref must belong to its exact outcome report"
+            )
         accounting = _normalise_entering_ref_accounting(
             entering_ref_accounting, boundary="scoped finish entering-ref accounting"
         )
         new_refs = frozenset(refs)
-        target_open = self.pointers.target_open_refs | new_refs
-        batches = tuple(self.outcomes.effect_pending) + ((batch,) if batch else ())
         next_pointers = replace(
             self.pointers,
-            effect_queue=batches,
-            target_open_refs=target_open,
             global_open_set=self.pointers.global_open_set | new_refs,
             global_left=frozenset(),
             global_entered=new_refs,
-            target_subset=target_open,
             entering_ref_accounting=accounting,
         )
         self._pointers = next_pointers
-        if batch is not None:
-            self.outcomes.effect_pending.append(batch)
-        self._cycle_target_lineage |= new_refs
         self._scoped_results[report] = result
         self._remember_report_path(report)
         return replace(result)

@@ -12,6 +12,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.test_round_close import LEDGER, REPORT, decision_report, drive, git
 from tools import report_preflight
@@ -165,7 +166,7 @@ class OutcomeResumeFixture:
             opened = (
                 set() if self.scoped_achieved else {f"{self.scoped_outcome}#EFF-01"}
             )
-            self.observation(1, 1, opened, set(self.refs))
+            self.observation(1, 1, opened, set(self.refs), target_subset=set())
         else:
             self.observation(1, 1, set(), set(self.refs))
         self.observation_head = self.commit(
@@ -243,9 +244,17 @@ class OutcomeResumeFixture:
     backlog: tuple[str, ...] = ()
 
     def observation(
-        self, number: int, delivery: int, opened: set[str], left: set[str]
+        self,
+        number: int,
+        delivery: int,
+        opened: set[str],
+        left: set[str],
+        *,
+        target_subset: set[str] | None = None,
     ) -> None:
         target, opened = opened, set(opened) | set(self.backlog)
+        if target_subset is not None:
+            target = set(target_subset)
         entered = set() if number == 0 else opened - self.previous_opened
         self.rows.append(
             f"| {number} | {delivery} | {'intake' if not number else 'verify-complete'} | "
@@ -651,10 +660,36 @@ class ScopedOutcomeReplayTests(unittest.TestCase):
         self.assertEqual(len(machine.scoped_outcomes), 1)
         self.assertEqual(machine.scoped_outcomes[0].measured_refs, {fixture.refs[0]})
         self.assertEqual(machine.scoped_outcomes[0].achieved_refs, frozenset())
-        self.assertEqual(
-            machine.outcomes.effect_pending[0].refs, (fixture.scoped_effect,)
-        )
+        self.assertEqual(machine.outcomes.effect_pending, [])
+        self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
+        self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
         self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
+
+    def test_nonachieved_scoped_reading_is_fresh_at_closing_and_closing_eff_opens_branch(
+        self,
+    ):
+        fixture = self.fixture(scoped="not read", with_closing=True)
+        contract = subject._phase_contract()
+        finish = contract.DeliveryPhaseMachine.finish_outcome
+        closing_fresh = []
+
+        def record_closing_scope(machine, *args, **kwargs):
+            if machine.current_closing_scope is not None:
+                closing_fresh.append(machine.current_closing_scope.fresh_refs)
+            return finish(machine, *args, **kwargs)
+
+        with patch.object(
+            contract.DeliveryPhaseMachine, "finish_outcome", record_closing_scope
+        ):
+            machine, _result = self.replay(
+                fixture, [fixture.scoped_outcome, fixture.outcome]
+            )
+
+        self.assertEqual(len(closing_fresh), 1)
+        self.assertIn(fixture.refs[0], closing_fresh[0])
+        self.assertEqual({fixture.effect}, subject.effect_pending_refs(machine))
+        self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
+        self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
 
     def test_a_committed_scoped_report_must_be_named_for_replay(self):
         fixture = self.fixture(scoped="not read")

@@ -134,7 +134,7 @@ for scoped admission, concurrent repair, and closing reuse. Use its executable o
 `scoped` and enumerates the exact measured finding refs, covering card refs, declared scopes and
 measured commit. A fresh pinned measurement may overlap dirty-card repair in another checkout;
 its accepted admission remains bound to its current report even if that repair advances the head.
-Any scoped EFF is ordinary effect work with ordinary consequences, never provisional.
+Scoped non-achievement stays in Measurements; closing re-measures it.
 
 The default closing entry still requires cumulative clean and accounts for every original root.
 At closing, re-measure a scoped `achieved` finding if and only if any file in its cards' declared

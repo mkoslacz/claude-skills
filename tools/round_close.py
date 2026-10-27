@@ -3126,6 +3126,7 @@ class _ClosingOutcomeReplay:
         observation_commit: str | None,
         before_commit: str | None = None,
     ) -> None:
+        contract = _phase_contract()
         group: list[str] = []
         head = machine.pointers.verification_chain_head
         for path, text in _head_texts(
@@ -3170,6 +3171,12 @@ class _ClosingOutcomeReplay:
         while self.pending:
             physical, text = _committed_text(self.root, self.pending[0])
             mode = _unquoted(_package_field(text, "Mode"))
+            if (
+                machine.phase is contract.Phase.VERIFY_CLEAN
+                and machine.pointers.target_open_refs & machine.target_findings
+                and mode != "scoped"
+            ):
+                break
             head_field = (
                 _package_field(text, "Verification report")
                 if mode == "scoped"
@@ -6383,46 +6390,15 @@ def resume_machine(
                 continue
             refuse_after_stop(f"O({observation['iteration']})")
             next_observation_commit = None
-            verification_head = machine.pointers.verification_chain_head
-            target_sources = {
-                ref.rpartition("#")[0] for ref in machine.terminal_target_lineage
-            }
-            scoped_paths = (
-                {
-                    canonical_ref(path)
-                    for path, text in _committed_scoped_outcomes(
-                        root, verification_head
-                    ).items()
-                    if canonical_ref(_unquoted(_field(text, "Source report")) or "")
-                    in target_sources
-                }
-                if verification_head is not None
-                else set()
-            )
-            scoped_effect_entered = any(
-                "#EFF-" in ref and canonical_ref(ref.rpartition("#")[0]) in scoped_paths
-                for ref in observation["entered"]
-            )
             if snapshot_history is not None:
                 next_observation_commit = snapshot_history[
                     observation.get("original_iteration", observation["iteration"])
                 ][1]
-                if (
-                    machine.phase
-                    in {
-                        contract.Phase.VERIFY_CLEAN,
-                        contract.Phase.OUTCOME,
-                        contract.Phase.EFFECT_PLAN,
-                    }
-                    and not (
-                        machine.phase is contract.Phase.VERIFY_CLEAN
-                        and machine.pointers.target_open_refs & machine.target_findings
-                    )
-                    # A scoped report's EFF is replayed below, against the observation
-                    # that first carries it. A closing report's EFF can enter only
-                    # once its report is replayed here, ahead of that observation.
-                    and not scoped_effect_entered
-                ):
+                if machine.phase in {
+                    contract.Phase.VERIFY_CLEAN,
+                    contract.Phase.OUTCOME,
+                    contract.Phase.EFFECT_PLAN,
+                }:
                     outcome_history.replay(
                         machine,
                         current_cycle_cost=number - baseline,
@@ -6430,13 +6406,6 @@ def resume_machine(
                         before_commit=next_observation_commit,
                     )
                 observation_commit = next_observation_commit
-            if next_observation_commit is not None and scoped_effect_entered:
-                outcome_history.replay(
-                    machine,
-                    current_cycle_cost=number - baseline,
-                    observation_commit=next_observation_commit,
-                    before_commit=next_observation_commit,
-                )
             snapshot = contract.IterationSnapshot.derive(
                 iteration=observation["iteration"],
                 previous_open=machine.pointers.global_open_set,
