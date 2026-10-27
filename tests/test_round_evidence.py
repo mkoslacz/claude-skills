@@ -755,6 +755,77 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.resolve_produced_commit(self.root, snapshot, head), head
         )
 
+    def test_capture_matches_git_diff_when_tracked_directory_becomes_alias(
+        self,
+    ) -> None:
+        original = self.root / ".agents/skills/dix-cli"
+        original.mkdir(parents=True)
+        (original / "SKILL.md").write_text("old skill\n")
+        (original / "nested.md").write_text("old nested file\n")
+        base = self.commit("tracked skill directory")
+
+        renamed = self.root / ".agents/skills/discweave-cli"
+        original.rename(renamed)
+        original.symlink_to("discweave-cli", target_is_directory=True)
+        snapshot = self.capture(base=base)
+        head = self.commit("replace old directory with alias")
+
+        before, after = evidence.tree(self.root, base), evidence.tree(self.root, head)
+        expected = {
+            path: after.get(path)
+            for path in before.keys() | after.keys()
+            if before.get(path) != after.get(path)
+        }
+        self.assertEqual(snapshot["produced_entries"], expected)
+        self.assertEqual(
+            evidence.resolve_produced_commit(self.root, snapshot, head), head
+        )
+        self.assertIsNone(expected[".agents/skills/dix-cli/SKILL.md"])
+        self.assertIsNone(expected[".agents/skills/dix-cli/nested.md"])
+        self.assertTrue(expected[".agents/skills/dix-cli"].startswith("120000 blob "))
+        link_oid = expected[".agents/skills/dix-cli"].split()[-1]
+        self.assertEqual(self.git("cat-file", "blob", link_oid), "discweave-cli")
+        self.assertTrue(
+            expected[".agents/skills/discweave-cli/SKILL.md"].startswith("100644 blob ")
+        )
+
+    def test_capture_never_reads_files_through_external_symlink_ancestors(self) -> None:
+        original = self.root / ".agents/skills/dix-cli"
+        original.mkdir(parents=True)
+        (original / "SKILL.md").write_text("tracked old file\n")
+        base = self.commit("tracked skill directory")
+
+        external = Path(self.directory.name) / "external/discweave-cli"
+        external.mkdir(parents=True)
+        target_file = external / "SKILL.md"
+        target_file.write_text("external bytes must not be captured\n")
+        shutil.rmtree(original)
+        original.symlink_to(external, target_is_directory=True)
+
+        read_bytes = Path.read_bytes
+
+        def refuse_external_read(path: Path) -> bytes:
+            if path.resolve() == target_file.resolve():
+                raise AssertionError("capture read bytes through a symlink ancestor")
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", refuse_external_read):
+            snapshot = self.capture(base=base)
+        head = self.commit("replace old directory with external alias")
+
+        before, after = evidence.tree(self.root, base), evidence.tree(self.root, head)
+        expected = {
+            path: after.get(path)
+            for path in before.keys() | after.keys()
+            if before.get(path) != after.get(path)
+        }
+        self.assertEqual(snapshot["produced_entries"], expected)
+        self.assertEqual(
+            evidence.resolve_produced_commit(self.root, snapshot, head), head
+        )
+        self.assertIsNone(expected[".agents/skills/dix-cli/SKILL.md"])
+        self.assertTrue(expected[".agents/skills/dix-cli"].startswith("120000 blob "))
+
     def test_two_uncommitted_linked_writers_resolve_their_separate_produced_commits(
         self,
     ) -> None:
