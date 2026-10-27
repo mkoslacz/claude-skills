@@ -744,6 +744,51 @@ class ScopedOutcomeReplayTests(unittest.TestCase):
             ],
         )
 
+    def test_scope_changes_read_covering_card_from_its_own_guide_after_replan(self):
+        contract = subject._phase_contract()
+        for changed_path, expected in (
+            ("src/a.py", {"docs/impl-guides/first-guide.md#IMPL-1"}),
+            ("src/replan.py", set()),
+        ):
+            with self.subTest(changed_path=changed_path):
+                fixture = self.fixture(scoped="achieved")
+                first_guide = fixture.root / fixture.guide
+                first_text = first_guide.read_text(encoding="utf-8")
+                first_guide.write_text(
+                    first_text.replace(
+                        "- Files: `src/product.py`",
+                        "- Files: `src/a.py`",
+                        1,
+                    ),
+                    encoding="utf-8",
+                )
+                replan = "docs/impl-guides/replan-guide.md"
+                (fixture.root / replan).parent.mkdir(parents=True, exist_ok=True)
+                (fixture.root / replan).write_text(
+                    "# Replan\n\n### IMPL-1: Replanned product\n\n"
+                    "#### Scope\n- Files: `src/replan.py`\n- New files: none\n",
+                    encoding="utf-8",
+                )
+                measured = fixture.commit("record original and replan scopes")
+                fixture.write(changed_path, "changed\n")
+                closing = "docs/impl-guides/replan-verify-report-20260101-1250.md"
+                fixture.write(closing, "# Closing verification\n")
+                fixture.commit("change one declared scope file")
+                card = f"{fixture.guide}#IMPL-1"
+                admission = contract.ScopedOutcomeAdmission(
+                    source_report=fixture.sources[0],
+                    verification_report=fixture.verification,
+                    measurement_commit=measured,
+                    outcome_report="docs/audits/scoped-outcome.md",
+                    finding_refs=frozenset({fixture.refs[0]}),
+                    card_sources=((card, frozenset({fixture.refs[0]})),),
+                    verification_rows=((card, contract.CardOutcome.VERIFIED),),
+                )
+                changes = subject.scoped_scope_changes(
+                    fixture.root, replan, (admission,), closing
+                )
+                self.assertEqual(changes[0].changed_declared_scope, frozenset(expected))
+
 
 class WorkflowRouteFixture(OutcomeResumeFixture):
     """A Claude Workflow launch records three distinct labels, never one repeated value."""

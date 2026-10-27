@@ -4126,6 +4126,7 @@ def scoped_scope_changes(
     from tools import round_evidence
 
     sections = round_evidence.card_sections(guide_text)
+    section_cache: dict[str, Mapping[str, str]] = {}
     rows: list[Any] = []
     for admission in admissions:
         measured_commit = admission.measurement_commit
@@ -4151,7 +4152,12 @@ def scoped_scope_changes(
                 closing_verification_report=closing_path,
                 changed_declared_scope=frozenset(
                     _changed_declared_scope(
-                        root, sections, covered_cards, measured_commit, closing_commit
+                        root,
+                        sections,
+                        covered_cards,
+                        measured_commit,
+                        closing_commit,
+                        section_cache=section_cache,
                     )
                 ),
             )
@@ -4165,6 +4171,8 @@ def _changed_declared_scope(
     cards: Iterable[str],
     start: str,
     end: str,
+    *,
+    section_cache: dict[str, Mapping[str, str]] | None = None,
 ) -> set[str]:
     """The card re-measurement rule: cards whose declared scope changed in start..end.
 
@@ -4189,17 +4197,27 @@ def _changed_declared_scope(
             ],
         ).split("\0")
     ) - {""}
-    return {
-        card
-        for card in cards
+    cache = section_cache if section_cache is not None else {}
+    affected: set[str] = set()
+    for card in cards:
+        guide, separator, card_id = card.rpartition("#")
+        card_sections = sections
+        if separator:
+            guide = canonical_ref(guide)
+            if guide not in cache:
+                _physical, guide_text = _committed_text(root, guide)
+                cache[guide] = round_evidence.card_sections(guide_text)
+            card_sections = cache[guide]
+        declared_paths = round_evidence.card_scope_paths(
+            card_sections.get(tier_honouring.normalise_card(card_id), "")
+        )
         if any(
             path == declared or (declared.endswith("/") and path.startswith(declared))
             for path in changed
-            for declared in round_evidence.card_scope_paths(
-                sections.get(tier_honouring.normalise_card(card.rpartition("#")[2]), "")
-            )
-        )
-    }
+            for declared in declared_paths
+        ):
+            affected.add(card)
+    return affected
 
 
 def _measured_commit(verification_text: str) -> str | None:
@@ -4244,6 +4262,7 @@ def _unchanged_scope_evidence(
     from tools import round_evidence
 
     sections = round_evidence.card_sections(guide_text)
+    section_cache: dict[str, Mapping[str, str]] = {}
     evidence: list[Any] = []
     for verified_commit, cards in sorted(by_commit.items()):
         try:
@@ -4253,6 +4272,7 @@ def _unchanged_scope_evidence(
                 [card for card, _ in cards],
                 verified_commit,
                 measured_commit,
+                section_cache=section_cache,
             )
         except RoundCloseError:
             continue
