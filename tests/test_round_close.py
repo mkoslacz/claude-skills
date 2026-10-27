@@ -2467,6 +2467,48 @@ class RoundCloseReplayTests(unittest.TestCase):
             ),
         )
 
+    def test_identity_preflight_accepts_product_ids_and_rejects_malformed_refs(
+        self,
+    ) -> None:
+        source = "docs/audits/product-review-report-v1.md"
+
+        for identifier in ("PROD-11", "PR-01"):
+            with self.subTest(identifier=identifier):
+                ref = f"{source}#{identifier}"
+                facts = self.package()
+                facts["pointers"]["root_sources"] = [source]
+                facts["pointers"]["work_source"] = source
+                facts["pointers"]["target_open_refs"] = [ref]
+                facts["pointers"]["global_open_set"] = [ref]
+                facts["target_findings"] = [ref]
+                self.save_facts(facts)
+                identity = succeeds(
+                    self, "package-preflight", "--facts", str(self.facts)
+                )
+                self.assertEqual("package-identity-preflight-v1", identity["schema"])
+
+        malformed_refs = (
+            (f"{source}#PROD-11 extra", "not one exact Markdown identity"),
+            (f"{source}#PROD-11#OP-01", "one exact Markdown path"),
+            (
+                "docs/audits/product-review-report-*.md#PROD-11",
+                "discovery syntax",
+            ),
+        )
+        for ref, diagnostic in malformed_refs:
+            with self.subTest(ref=ref):
+                facts = self.package()
+                facts["pointers"]["root_sources"] = [source]
+                facts["pointers"]["work_source"] = source
+                facts["pointers"]["target_open_refs"] = [ref]
+                facts["pointers"]["global_open_set"] = [ref]
+                facts["target_findings"] = [ref]
+                self.save_facts(facts)
+                self.assertIn(
+                    diagnostic,
+                    refuses(self, "package-preflight", "--facts", str(self.facts)),
+                )
+
     def test_preflight_binds_goal_sources_cards_budget_and_final_ownership(
         self,
     ) -> None:
