@@ -990,7 +990,8 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual(
             "after the committed post-verification O(n) observation, launch "
             f"/outcome-review {fixture.sources[0]} {fixture.verification} "
-            "with wave_driver.py launch-outcome",
+            "with wave_driver.py launch-outcome --collection <each wave's close-round collect.json> "
+            "--collection <launch-verify collect-final.json>",
             result["next_action"],
         )
 
@@ -1000,7 +1001,8 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual(
             "after the committed post-verification O(n) observation, launch "
             f"/outcome-review {fixture.sources[1]} {fixture.verification} "
-            "with wave_driver.py launch-outcome",
+            "with wave_driver.py launch-outcome --collection <each wave's close-round collect.json> "
+            "--collection <launch-verify collect-final.json>",
             result["next_action"],
         )
 

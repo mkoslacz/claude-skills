@@ -1880,7 +1880,13 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         resumed = self.resume("full_flow", verifier_report)
         self.assertEqual("verify clean", resumed["phase"])
         outcome = self.launch_outcome(
-            "full_flow", verifier_report, include_ledger=False
+            "full_flow",
+            verifier_report,
+            collections=(
+                *collections,
+                self.records / "verify-full_flow" / "collect-final.json",
+            ),
+            include_ledger=False,
         )
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
@@ -2358,6 +2364,20 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             cards=("IMPL-1", "IMPL-2"),
             wave_status="wave 1: blocked — non-final wave close; wave 2: blocked — discharge fixture",
         )
+        collections = tuple(
+            self.records / run_id / "collect.json"
+            for run_id in ("discharge-run-1", "discharge-run-2")
+        )
+        verified = self.launch_verify(
+            "discharged_partial",
+            implementation,
+            collections=collections,
+            cards=("IMPL-1", "IMPL-2"),
+            wave=2,
+        )
+        self.assertEqual(
+            ("ok", "launch-verify"), (verified["status"], verified["command"])
+        )
         verification = self._verification_report(
             implementation,
             card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
@@ -2375,6 +2395,10 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         outcome = self.launch_outcome(
             "discharged_partial",
             verification,
+            collections=(
+                *collections,
+                self.records / "verify-discharged_partial" / "collect-final.json",
+            ),
             include_ledger=False,
         )
         self.assertEqual(

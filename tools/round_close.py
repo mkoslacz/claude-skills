@@ -6919,7 +6919,8 @@ def resume_machine(
             if admission_only
             else "after the committed post-verification O(n) observation, launch "
             f"/outcome-review {machine.outcomes.root_pending[0]} {verification} "
-            "with wave_driver.py launch-outcome"
+            "with wave_driver.py launch-outcome --collection <each wave's close-round collect.json> "
+            "--collection <launch-verify collect-final.json>"
             if machine.phase in {contract.Phase.VERIFY_CLEAN, contract.Phase.OUTCOME}
             and machine.outcomes.root_pending
             else "fresh independent closing outcome required for the verified effect branch"

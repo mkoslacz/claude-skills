@@ -8468,8 +8468,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
         self.assertNotEqual(0, code, (result, err))
         self.assertIsNone(result["failed_step"], result)
         self.assertEqual([], result["steps"])
-        self.assertIn("wave 1", result["refusal"])
-        self.assertIn("no close-round captures", result["refusal"])
+        self.assertIn("--collection", result["refusal"])
 
     def write_ledger(
         self, target_subset: str = "none", *, iterations: tuple[int, ...] = (0,)

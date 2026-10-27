@@ -7197,109 +7197,6 @@ def _outcome_wave_captures(
     )
 
 
-def _recorded_outcome_wave_captures(
-    records_root: Path,
-    guide: str,
-    guide_text: str,
-    final_head: str,
-    wave: int,
-    cards: Sequence[str],
-    root: Path,
-) -> list[Path]:
-    """Find the latest close-round record on the head with every selected writer capture."""
-
-    expected_agents = {
-        agent.plan.name for agent in read_wave_agents(guide_text, wave, cards)
-    }
-    try:
-        first_parent = _git(root, "rev-list", "--first-parent", final_head).splitlines()
-    except WaveDriverError as error:
-        raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: wave {wave} has no close-round captures: {error}"
-        ) from error
-    head_position = {commit: index for index, commit in enumerate(first_parent)}
-    candidates: list[tuple[int, int, Path, Path, str]] = []
-    if records_root.is_dir():
-        for run_dir in records_root.iterdir():
-            declaration_path = run_dir / LAUNCH_INPUT_NAME
-            try:
-                declaration = json.loads(declaration_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if (
-                not isinstance(declaration, Mapping)
-                or declaration.get("guide") != guide
-                or declaration.get("wave") != wave
-            ):
-                continue
-            for record_path in run_dir.glob(f"close-round-{wave}-run-*.json"):
-                match = re.fullmatch(
-                    rf"close-round-{wave}-run-(\d+)\.json", record_path.name
-                )
-                if match is None:
-                    continue
-                try:
-                    record = json.loads(record_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                if not isinstance(record, Mapping):
-                    continue
-                integration_head = record.get("integration_head")
-                if (
-                    record.get("run_id") != run_dir.name
-                    or record.get("wave") != wave
-                    or not isinstance(integration_head, str)
-                    or integration_head not in head_position
-                ):
-                    continue
-                candidates.append(
-                    (
-                        head_position[integration_head],
-                        -int(match.group(1)),
-                        run_dir / CLOSE_ROUND_DIRNAME,
-                        record_path,
-                        integration_head,
-                    )
-                )
-    from tools import round_evidence
-
-    for _position, _run_number, close_dir, _record_path, integration_head in sorted(
-        candidates,
-        key=lambda candidate: (candidate[0], candidate[1], str(candidate[3])),
-    ):
-        captures: list[Path] = []
-        snapshots: list[Mapping[str, Any]] = []
-        found: set[str] = set()
-        for capture_path in sorted(close_dir.glob("capture-*.json")):
-            if capture_path.name.endswith("-precommit.json"):
-                continue  # close-round's snapshot before its own commit, never a close input
-            try:
-                capture = json.loads(capture_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            agent = capture.get("agent") if isinstance(capture, Mapping) else None
-            if isinstance(agent, str) and agent in expected_agents:
-                captures.append(capture_path)
-                snapshots.append(capture)
-                found.add(agent)
-        if found == expected_agents:
-            integrated_tree = round_evidence.tree(root, integration_head)
-            captures_integrated = True
-            for snapshot in snapshots:
-                produced = snapshot.get("produced_entries")
-                if not isinstance(produced, Mapping) or any(
-                    integrated_tree.get(path) != value
-                    for path, value in produced.items()
-                ):
-                    captures_integrated = False
-                    break
-            if captures_integrated:
-                return captures
-    raise WaveDriverError(
-        f"WAVE_DRIVER_OUTCOME: wave {wave} has no close-round captures in the outcome head's first-parent history"
-    )
-
-
 def launch_outcome(
     *, root: Path, inputs: OutcomeLaunchInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -7336,6 +7233,11 @@ def launch_outcome(
         raise refuse(f"{root} is not at --head {inputs.head}")
     if inputs.collections and inputs.captures:
         return refused_before_steps("--collection cannot be combined with --capture")
+    if not inputs.captures and not inputs.collections:
+        return refused_before_steps(
+            "--collection is required: pass each wave's close-round collect.json "
+            "and the launch-verify collect-final.json"
+        )
     if inputs.outcome_accounting is not None and inputs.ledger is None:
         raise refuse("--outcome-accounting requires --ledger")
     if inputs.runtime not in {"claude-code", "codex"}:
@@ -7426,23 +7328,6 @@ def launch_outcome(
             raise refuse(f"--capture {capture_path} names no guide agent")
         if capture_wave in captures_by_wave:
             captures_by_wave[capture_wave].append(capture_path)
-    records_root = inputs.records_root or _default_records_root()
-    for card_wave, wave_cards in verified_by_wave.items():
-        if not captures_by_wave[card_wave] and not inputs.collections:
-            try:
-                captures_by_wave[card_wave] = _recorded_outcome_wave_captures(
-                    records_root,
-                    inputs.guide,
-                    guide_text,
-                    inputs.head,
-                    card_wave,
-                    wave_cards,
-                    root,
-                )
-            except WaveDriverError as error:
-                return refused_before_steps(
-                    str(error).removeprefix("WAVE_DRIVER_OUTCOME: ")
-                )
     other_capture_entries: dict[int, dict[str, str | None]] = {}
     for card_wave, paths_for_wave in captures_by_wave.items():
         entries: dict[str, str | None] = {}
