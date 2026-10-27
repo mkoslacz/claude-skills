@@ -294,8 +294,10 @@ def generate(
             raise round_close.RoundCloseError(
                 f"report-kit: attempt context has no card list: {context_path}"
             )
-        selected = set(attempted)
-        card_ids = [card for card in card_ids if card in selected]
+        selected = {round_close.canonical_ref(card) for card in attempted}
+        card_ids = [
+            card for card in card_ids if round_close.canonical_ref(card) in selected
+        ]
         if not card_ids:
             raise round_close.RoundCloseError(
                 f"report-kit: attempt context names no card from {guide_ref}: {context_path}"

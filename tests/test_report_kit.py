@@ -178,8 +178,8 @@ class ReportKitTests(unittest.TestCase):
             json.dumps(
                 {
                     "attempted_cards": [
-                        "docs/impl-guides/fixture.md#IMPL-1",
-                        "docs/impl-guides/fixture.md#IMPL-3",
+                        "docs/plumbrule/impl-guides/fixture.md#IMPL-1",
+                        "docs/plumbrule/impl-guides/fixture.md#IMPL-3",
                     ]
                 }
             ),
