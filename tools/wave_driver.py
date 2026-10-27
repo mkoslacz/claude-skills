@@ -3933,7 +3933,7 @@ READING_BLOCK = re.compile(
 #: copied cell opens with.
 READING_LEAD = re.compile(
     r"^\s*(?:`[^`]+`\s+—\s+(?:From the [^`:]*root(?:[^`:]*:| run(?= `))|Read how:)"
-    r"|Read how:|-\s+\*\*Read how \(verbatim\):\*\*)\s*(.*)$"
+    r"|(?:[-*+]\s*)?(?:\*\*)?Read how(?: \(verbatim\))?:\s*(?:\*\*)?)\s*(.*)$"
 )
 READING_TIMEOUT_SECONDS = 1800
 FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
@@ -4554,6 +4554,12 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
         if block is None:
             continue
         for line in block[1].splitlines():
+            if line.strip() == "source carries no expected-effect row":
+                reading = (card, "manual — source carries no expected-effect row")
+                if reading not in seen:
+                    readings.append(reading)
+                    seen.add(reading)
+                continue
             lead = READING_LEAD.match(line)
             if lead is None:
                 continue

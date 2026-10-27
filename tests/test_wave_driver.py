@@ -3780,6 +3780,29 @@ class ReadingAndArtifactTests(unittest.TestCase):
             subject.guide_readings(guide),
         )
 
+    def test_guide_readings_accepts_generalised_leads_and_absent_source_sentence(
+        self,
+    ) -> None:
+        guide = (
+            "### IMPL-1: bold manual\n\n#### Reading at guide time\n\n"
+            "**Read how:** Independent reviewer reads `Package.swift`.\n\n"
+            "### IMPL-2: bold command\n\n#### Reading at guide time\n\n"
+            "**Read how:** `cmd`\n\n"
+            "### IMPL-3: bare bullet\n\n#### Reading at guide time\n\n"
+            "- Read how: `python3 -c 'print(1)'`\n\n"
+            "### IMPL-4: absent row\n\n#### Reading at guide time\n\n"
+            "source carries no expected-effect row\n"
+        )
+        self.assertEqual(
+            [
+                ("IMPL-1", "manual — Independent reviewer reads `Package.swift`."),
+                ("IMPL-2", "cmd"),
+                ("IMPL-3", "python3 -c 'print(1)'"),
+                ("IMPL-4", "manual — source carries no expected-effect row"),
+            ],
+            subject.guide_readings(guide),
+        )
+
     def test_step_artifact_is_absent_after_nonzero_or_invalid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

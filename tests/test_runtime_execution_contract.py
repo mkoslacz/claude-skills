@@ -3740,7 +3740,7 @@ def guide_subject_text(root: Path, path: str) -> str:
     return committed.stdout.decode("utf-8")
 
 
-def cut_reading_cards(guide_text: str) -> list[str]:
+def cut_reading_cards(guide_text: str) -> dict[str, list[str]]:
     import tools.wave_driver
     from tools.round_evidence import card_sections
 
@@ -3756,15 +3756,16 @@ def cut_reading_cards(guide_text: str) -> list[str]:
         except ValueError:
             cut_cards.add(card)
 
-    missing_reading_cards = {
+    unrecognised_cards = {
         card
         for card, body in sections.items()
         if tools.wave_driver.READING_BLOCK.search(body) is not None
         and card not in readable_cards
     }
-    return [
-        card for card in sections if card in cut_cards or card in missing_reading_cards
-    ]
+    return {
+        "cut": [card for card in sections if card in cut_cards],
+        "unrecognised": [card for card in sections if card in unrecognised_cards],
+    }
 
 
 class IndexedLifecycleSnapshot(NamedTuple):
@@ -13084,8 +13085,11 @@ class CutGuideReadingTests(unittest.TestCase):
             "IMPL-2",
             self.command_reading("OP-02", "python3 -c 'print(`x`)'"),
         )
-        self.assertEqual(cut_reading_cards(f"{complete}\n\n{cut}"), ["IMPL-2"])
-        self.assertEqual(cut_reading_cards(complete), [])
+        self.assertEqual(
+            cut_reading_cards(f"{complete}\n\n{cut}"),
+            {"cut": ["IMPL-2"], "unrecognised": []},
+        )
+        self.assertEqual(cut_reading_cards(complete), {"cut": [], "unrecognised": []})
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_cut_reading_cards_accepts_longer_fences_and_escaped_quotes(self) -> None:
@@ -13097,7 +13101,10 @@ class CutGuideReadingTests(unittest.TestCase):
             "IMPL-2",
             self.command_reading("OP-02", 'python3 -c "print(\\"x\\")"'),
         )
-        self.assertEqual(cut_reading_cards(f"{nested}\n\n{escaped}"), [])
+        self.assertEqual(
+            cut_reading_cards(f"{nested}\n\n{escaped}"),
+            {"cut": [], "unrecognised": []},
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_cut_reading_cards_ignores_manual_and_missing_readings(self) -> None:
@@ -13105,12 +13112,18 @@ class CutGuideReadingTests(unittest.TestCase):
             "IMPL-1", "`docs/audits/a.md#OP-01` — Read how: compare manually."
         )
         empty = self.guide_card("IMPL-2")
-        self.assertEqual(cut_reading_cards(f"{manual}\n\n{empty}"), [])
+        self.assertEqual(
+            cut_reading_cards(f"{manual}\n\n{empty}"),
+            {"cut": [], "unrecognised": []},
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_cut_reading_cards_names_reading_blocks_without_readings(self) -> None:
         unreadable = self.guide_card("IMPL-1", "Prose with no recognized reading lead.")
-        self.assertEqual(cut_reading_cards(unreadable), ["IMPL-1"])
+        self.assertEqual(
+            cut_reading_cards(unreadable),
+            {"cut": [], "unrecognised": ["IMPL-1"]},
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_staged_new_guides_refuse_cut_readings(self) -> None:
@@ -13129,10 +13142,18 @@ class CutGuideReadingTests(unittest.TestCase):
 
         defects = []
         for path in guides:
+            findings = cut_reading_cards(guide_subject_text(target, path))
             defects.extend(
                 f"{path}: card {card} has a cut guide-time command; fence the command "
                 "with a backtick run longer than any run inside it"
-                for card in cut_reading_cards(guide_subject_text(target, path))
+                for card in findings["cut"]
+            )
+            defects.extend(
+                f"{path}: card {card} has an unrecognised guide-time reading; accepted "
+                "leads are Read how:, - Read how:, **Read how:**, **Read how "
+                "(verbatim):**, `ref` — Read how:, and `ref` — From the … root; the "
+                "exact absent sentence is source carries no expected-effect row"
+                for card in findings["unrecognised"]
             )
         self.assertEqual(defects, [], "\n".join(defects))
 
@@ -13173,6 +13194,8 @@ class CutGuideReadingTests(unittest.TestCase):
                     "IMPL-2",
                     self.command_reading("OP-02", "python3 -c 'print(`x`)'"),
                 )
+                + "\n\n"
+                + self.guide_card("IMPL-3", "source carries no expected-effect row")
                 + "\n",
                 encoding="utf-8",
             )
@@ -13195,6 +13218,9 @@ class CutGuideReadingTests(unittest.TestCase):
         self.assertIn(
             "backtick run longer than any run inside it", str(raised.exception)
         )
+        self.assertIn("has an unrecognised guide-time reading", str(raised.exception))
+        self.assertIn("accepted leads are Read how:", str(raised.exception))
+        self.assertNotIn(f"{path}: card IMPL-3", str(raised.exception))
 
 
 SOURCE_FLOOR_GUIDE_TEMPLATE = """# Implementation Guide
