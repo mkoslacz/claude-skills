@@ -33,8 +33,10 @@ import json
 import os
 import re
 import resource
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -194,6 +196,7 @@ def child_environment(root: Path, module: str) -> dict[str, str]:
     environment = dict(os.environ)
     environment.pop(GATE_SCOPE_ENVIRONMENT, None)
     environment["COVERAGE_FILE"] = str(shard_file(root, module))
+    environment["TMPDIR"] = tempfile.mkdtemp(prefix="pm-", dir=tempfile.gettempdir())
     return environment
 
 
@@ -311,11 +314,13 @@ def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
 
     load_before = _load_average()
     started = time.monotonic()
+    environment: dict[str, str] | None = None
     try:
+        environment = child_environment(root, module)
         returncode, output, cpu_seconds, timed_out = _run_child(
             child_command(module),
             cwd=root,
-            env=child_environment(root, module),
+            env=environment,
             timeout=timeout,
         )
         elapsed = time.monotonic() - started
@@ -333,6 +338,8 @@ def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
             inflight_at_start=inflight_at_start,
         )
     finally:
+        if environment is not None:
+            shutil.rmtree(environment["TMPDIR"], ignore_errors=True)
         with _INFLIGHT_LOCK:
             _INFLIGHT_COUNT -= 1
 

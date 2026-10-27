@@ -524,12 +524,33 @@ class ChildContractTests(unittest.TestCase):
             with mock.patch.dict(
                 os.environ, {"COVERAGE_FILE": str(root / ".coverage")}, clear=False
             ):
-                environment = runner.child_environment(root, "tests.test_a")
+                with mock.patch.object(
+                    runner.tempfile, "gettempdir", return_value=directory
+                ):
+                    environment = runner.child_environment(root, "tests.test_a")
                 self.assertEqual(
                     environment["COVERAGE_FILE"],
                     str(runner.shard_file(root, "tests.test_a")),
                 )
             self.assertIn("PATH", environment)
+
+    def test_each_child_gets_a_short_direct_child_tmpdir(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.object(
+                runner.tempfile, "gettempdir", return_value=directory
+            ):
+                first = runner.child_environment(root, "tests.test_a")
+                second = runner.child_environment(root, "tests.test_b")
+
+            first_tmpdir = Path(first["TMPDIR"])
+            second_tmpdir = Path(second["TMPDIR"])
+            self.assertNotEqual(first_tmpdir, second_tmpdir)
+            for child_tmpdir in (first_tmpdir, second_tmpdir):
+                with self.subTest(child_tmpdir=child_tmpdir):
+                    self.assertTrue(child_tmpdir.is_dir())
+                    self.assertEqual(child_tmpdir.parent, Path(directory))
+                    self.assertLessEqual(len(str(child_tmpdir)) - len(directory), 12)
 
     def test_the_whole_tree_run_never_inherits_a_gate_scope_selector(self) -> None:
         """`#IV-06`: an exported `LIFECYCLE_GATE_SCOPE` must not narrow this run.
@@ -551,7 +572,10 @@ class ChildContractTests(unittest.TestCase):
                 },
                 clear=False,
             ):
-                environment = runner.child_environment(root, "tests.test_a")
+                with mock.patch.object(
+                    runner.tempfile, "gettempdir", return_value=directory
+                ):
+                    environment = runner.child_environment(root, "tests.test_a")
                 self.assertNotIn(runner.GATE_SCOPE_ENVIRONMENT, environment)
                 self.assertEqual(
                     environment["COVERAGE_FILE"],
@@ -803,6 +827,57 @@ class ChildRusageTests(unittest.TestCase):
 
 
 class RunTests(ConcurrentRunnerHarness):
+    def test_tmpdir_setup_failure_releases_the_inflight_count(self) -> None:
+        root = self.make_root()
+        with (
+            mock.patch.object(runner, "_INFLIGHT_COUNT", 0),
+            mock.patch.object(
+                runner, "child_environment", side_effect=OSError("TMPDIR unavailable")
+            ),
+        ):
+            with self.assertRaisesRegex(OSError, "TMPDIR unavailable"):
+                runner.run_module(root, "tests.test_a", timeout=1.0)
+            self.assertEqual(runner._INFLIGHT_COUNT, 0)
+
+    def test_per_module_tmpdirs_are_removed_after_failure_and_timeout(self) -> None:
+        root = self.make_root()
+        fake = FakeSubprocess(failures={"tests.test_a": 1}, timeouts={"tests.test_b"})
+        environments: dict[str, dict[str, str]] = {}
+        run_child = fake.run_child
+
+        def record_tmpdir(
+            command: list[str], *, cwd: Path, env: dict[str, str], timeout: float
+        ) -> ChildResult:
+            module = command[-1]
+            environments[module] = dict(env)
+            (Path(env["TMPDIR"]) / "leak").write_text("left behind", encoding="utf-8")
+            return run_child(command, cwd=cwd, env=env, timeout=timeout)
+
+        with (
+            mock.patch.object(fake, "run_child", side_effect=record_tmpdir),
+            TemporaryDirectory() as directory,
+        ):
+            temp_root = Path(directory)
+            with (
+                mock.patch.dict(os.environ, {"TMPDIR": directory}, clear=False),
+                mock.patch.object(
+                    runner.tempfile, "gettempdir", return_value=directory
+                ),
+            ):
+                code, _, _ = self.drive(root, fake)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(set(environments), {"tests.test_a", "tests.test_b"})
+            child_tmpdirs = {
+                Path(environment["TMPDIR"]) for environment in environments.values()
+            }
+            self.assertEqual(len(child_tmpdirs), 2)
+            for child_tmpdir in child_tmpdirs:
+                with self.subTest(child_tmpdir=child_tmpdir):
+                    self.assertEqual(child_tmpdir.parent, temp_root)
+                    self.assertFalse(child_tmpdir.exists())
+            self.assertEqual(list(temp_root.iterdir()), [])
+
     def test_a_green_run_combines_and_returns_zero(self) -> None:
         root = self.make_root()
         fake = FakeSubprocess()
