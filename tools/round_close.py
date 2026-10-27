@@ -2682,7 +2682,7 @@ def ledger_init(
 
 def _committed_text(root: Path, value: str) -> tuple[str, str]:
     path = artifact_file(root, value)
-    physical = path.relative_to(root).as_posix()
+    physical = path.relative_to(root.resolve()).as_posix()
     head = git(root, "resume/head", "rev-parse", "HEAD")
     blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
     if blob != path.read_bytes() or git(
