@@ -3771,6 +3771,7 @@ def declare(
                     verification=root / verification
                     if verification is not None
                     else None,
+                    measurement_repairs=measurement_repairs,
                 )
             except wave_driver.WaveDriverError as error:
                 raise RoundEvidenceError(str(error)) from error

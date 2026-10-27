@@ -9714,6 +9714,120 @@ class DecisionsSlotTests(GitFixture):
         )
         self.assertEqual(render(agents[0], {"IMPL-2": ["x"]}), render(agents[0]))
 
+    def test_measurement_repair_supplement_is_card_scoped_and_digest_bound(
+        self,
+    ) -> None:
+        from tools import context_packet
+        from tools import round_evidence
+
+        feedback = self.root / "fixtures/verification.md"
+        feedback.parent.mkdir(parents=True, exist_ok=True)
+        feedback.write_text("# Independent feedback\n", encoding="utf-8")
+        supplement = "fixtures/measurement-repair.md"
+        supplement_path = self.root / supplement
+        supplement_path.write_text("# Measurement repair\n", encoding="utf-8")
+        git(
+            self.root,
+            "add",
+            "--",
+            feedback.relative_to(self.root).as_posix(),
+            supplement,
+        )
+        git(self.root, "commit", "--quiet", "-m", "measurement repair fixture")
+        base = git(self.root, "rev-parse", "HEAD")
+        run_dir = (self.directory / "runs" / "run-1").resolve()
+        agents = subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)
+        correction = {
+            "card": f"{GUIDE_PATH}#IMPL-1",
+            "supplement": supplement,
+            "reader_scope": "tests/test_wave_driver.py",
+        }
+
+        def render(agent: subject.WaveAgent, repairs: str | None) -> str:
+            brief = (
+                run_dir / "briefs" / f"{agent.plan.name.lower().replace(' ', '-')}.txt"
+            )
+            worktree = run_dir / "worktrees" / subject._worktree_name(agent)
+            return subject.render_brief(
+                guide_path=(self.root / GUIDE_PATH).resolve(),
+                guide=LAUNCHABLE_GUIDE,
+                wave=1,
+                base=base,
+                agent=agent,
+                prefix=context_packet.full_worker_prefix(subject.TOOLKIT_ROOT).decode(
+                    "utf-8"
+                ),
+                brief=brief,
+                workspace_path=worktree,
+                verification=feedback,
+                measurement_repairs=repairs,
+                native_declaration=run_dir / tier_honouring.RESOLUTION_FILENAME,
+            )
+
+        with patch.object(
+            round_evidence,
+            "repair_measurement_corrections",
+            return_value=(correction,),
+        ):
+            rendered = render(agents[0], supplement)
+            self.assertIn(supplement, rendered)
+            self.assertIn(
+                hashlib.sha256(supplement_path.read_bytes()).hexdigest(), rendered
+            )
+            self.assertIn("tests/test_wave_driver.py", rendered)
+            self.assertEqual(1, rendered.count(supplement))
+            self.assertEqual(1, rendered.count(feedback.name))
+            baseline = subject.render_brief(
+                guide_path=self.root / GUIDE_PATH,
+                guide=LAUNCHABLE_GUIDE,
+                wave=1,
+                base=base,
+                agent=agents[0],
+                prefix="PREFIX\n",
+                brief=self.directory / "baseline.txt",
+                verification=feedback,
+            )
+            self.assertNotIn(supplement, baseline)
+            self.assertEqual(render(agents[1], supplement), render(agents[1], None))
+            brief = run_dir / "briefs" / "agent-1.txt"
+            brief.parent.mkdir(parents=True, exist_ok=True)
+            brief.write_text(rendered, encoding="utf-8")
+            worktree = run_dir / "worktrees" / subject._worktree_name(agents[0])
+            prompt = subject.brief_instruction(
+                str(brief.resolve()), hashlib.sha256(brief.read_bytes()).hexdigest()
+            )
+            call = {
+                "agent": agents[0].plan.name,
+                "worktree": str(worktree),
+                "arguments": {
+                    "model": "fixture-model",
+                    "effort": "max",
+                    "cwd": str(worktree),
+                    "prompt": prompt,
+                },
+                "writer_dispatch": subject.writer_dispatch(agents[0], brief, base),
+            }
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH,
+                LAUNCHABLE_GUIDE,
+                1,
+                call,
+                verification=feedback,
+                measurement_repairs=supplement,
+            )
+            supplement_path.write_text("# Changed supplement\n", encoding="utf-8")
+            git(self.root, "add", "--", supplement)
+            git(self.root, "commit", "--quiet", "-m", "change supplement digest")
+            with self.assertRaisesRegex(subject.WaveDriverError, "brief differs"):
+                subject.validate_writer_call(
+                    self.root / GUIDE_PATH,
+                    LAUNCHABLE_GUIDE,
+                    1,
+                    call,
+                    verification=feedback,
+                    measurement_repairs=supplement,
+                )
+
     def test_a_decision_bearing_call_without_or_beside_its_input_is_refused(
         self,
     ) -> None:

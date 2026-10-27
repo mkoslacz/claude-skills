@@ -350,6 +350,7 @@ def _read_prompts(
     base: str,
     cards: Sequence[str] | None = None,
     verification: Path | None = None,
+    measurement_repairs: str | None = None,
     decisions: wave_driver.Decisions | None = None,
 ) -> tuple[str, ...]:
     if len(prompt_files) != len(agents):
@@ -379,7 +380,13 @@ def _read_prompts(
         }
         try:
             wave_driver.validate_writer_call(
-                guide, guide_text, wave, call, cards=cards, verification=verification
+                guide,
+                guide_text,
+                wave,
+                call,
+                cards=cards,
+                verification=verification,
+                measurement_repairs=measurement_repairs,
             )
         except wave_driver.WaveDriverError as error:
             raise CodexWaveError(str(error)) from error
@@ -888,6 +895,7 @@ def execute_wave(
         base=base,
         cards=cards,
         verification=root / verification if verification is not None else None,
+        measurement_repairs=measurement_repairs,
         decisions=_read_decisions(decisions, guide_text, wave, cards),
     )
     _require_reservation(root, guide, wave, agents, base, execution_budget)
