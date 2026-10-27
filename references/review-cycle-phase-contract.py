@@ -100,7 +100,7 @@ SEVERITY_FLOOR_RANK = MappingProxyType(
         SeverityFloor.LOW: 2,
     }
 )
-LIFECYCLE_ID = re.compile(r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF|IMPL)-\d+")
+LIFECYCLE_ID = re.compile(r"(?:CR|LCR|PROD|PR|UX|CONV|LEG|VAULT|IV|OP|EFF|IMPL)-\d+")
 CODE_REVIEW_REPORT = re.compile(r"^code-review-report-v(\d+)\.md$")
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 GIT_COMMIT_HEX = re.compile(r"^[0-9a-f]{40}$")
