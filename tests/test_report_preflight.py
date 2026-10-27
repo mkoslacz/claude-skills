@@ -41,6 +41,53 @@ class SourceIdentityTests(unittest.TestCase):
         )
 
 
+class AttemptBaseTests(unittest.TestCase):
+    def test_attempt_base_is_the_guide_admission_commit_on_a_first_attempt(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "config",
+                    "user.email",
+                    "test@example.invalid",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.name", "fixture"],
+                check=True,
+            )
+            guide = root / "docs/impl-guides/guide.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text("# Guide\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "--all"], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-qm", "guide"], check=True
+            )
+            guide_commit = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            (root / "src").mkdir()
+            (root / "src/product.py").write_text("value = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "--all"], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-qm", "product"], check=True
+            )
+            text = (
+                "**Source:** `docs/impl-guides/guide.md`, `none`\n\n## Card results\n"
+            )
+            self.assertEqual(guide_commit, subject.attempt_base_commit(text, root))
+
+
 class WaveGateStatusTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

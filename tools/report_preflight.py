@@ -1643,23 +1643,11 @@ def _skipped_card_errors(
                 f"receiptless card {', '.join(sorted(named))} has integrated bytes from "
                 f"writer {receipt.get('owner')!r}; record the outcome its writer reached"
             )
-    sources = standalone_sources(text)
     try:
-        pair = _tuple(sources[0]) if len(sources) == 1 else []
-    except DraftError:
-        pair = []
-    if len(pair) != 2:
-        return [
-            *errors,
-            "a receiptless card needs the report's Source tuple to read its attempt base",
-        ]
+        base = attempt_base_commit(text, root)
+    except DraftError as error:
+        return [*errors, str(error)]
     try:
-        admitting = round_close.artifact_file(
-            root, pair[0] if pair[1] == "none" else pair[1]
-        )
-        base = round_close._adding_commit(
-            root, "HEAD", admitting.relative_to(root.resolve()).as_posix()
-        )
         origin = round_close.git(
             root,
             "skipped/origin",
@@ -1690,6 +1678,33 @@ def _skipped_card_errors(
             "receiptless label could hide them"
         )
     return errors
+
+
+def attempt_base_commit(text: str, root: Path) -> str:
+    """Read the commit that first admitted the report's verification chain."""
+
+    from tools import round_close
+
+    sources = standalone_sources(text)
+    try:
+        pair = _tuple(sources[0]) if len(sources) == 1 else []
+    except DraftError:
+        pair = []
+    if len(pair) != 2:
+        raise DraftError(
+            "a receiptless card needs the report's Source tuple to read its attempt base"
+        )
+    try:
+        admitting = round_close.artifact_file(
+            root, pair[0] if pair[1] == "none" else pair[1]
+        )
+        return round_close._adding_commit(
+            root, "HEAD", admitting.relative_to(root.resolve()).as_posix()
+        )
+    except round_close.RoundCloseError as error:
+        raise DraftError(
+            f"a receiptless card's attempt base is unreadable: {error}"
+        ) from error
 
 
 def required_readings_errors(

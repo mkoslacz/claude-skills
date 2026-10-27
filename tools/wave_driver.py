@@ -4195,159 +4195,69 @@ def _collect_between_collections(
     admitted_head: str,
     output: Path,
     toolkit: Path,
+    attempt_base: str | None = None,
 ) -> list[Path]:
-    if len(collections) < 2:
+    if not collections or (len(collections) < 2 and attempt_base is None):
         return list(collections)
+    from tools import round_evidence
+
     output.mkdir(parents=True, exist_ok=True)
     collected: list[Path] = []
     for index, path in enumerate(collections):
-        if index:
-            previous = _collection_reached_head(root, collected)
-            next_base = _collection_expected_base(root, path)
-            if previous is not None and next_base is not None and previous != next_base:
-                if not _is_ancestor(root, previous, next_base):
+        previous = (
+            attempt_base if index == 0 else _collection_reached_head(root, collected)
+        )
+        next_base = _collection_expected_base(root, path)
+        if previous is not None and next_base is not None and previous != next_base:
+            if not _is_ancestor(root, previous, next_base):
+                if index == 0:
                     raise WaveDriverError(
-                        "WAVE_DRIVER_VERIFY: collections have no sequential base "
-                        f"between {previous} and {next_base}"
+                        "WAVE_DRIVER_VERIFY: first collection does not descend from "
+                        f"attempt base {previous}"
                     )
-                changed = _git(
-                    root,
-                    "diff",
-                    "--name-only",
-                    "--no-renames",
-                    "-z",
-                    previous,
-                    next_base,
-                ).split("\0")
-                changed_paths = sorted(path for path in changed if path)
-                if changed_paths:
+                raise WaveDriverError(
+                    "WAVE_DRIVER_VERIFY: collections have no sequential base "
+                    f"between {previous} and {next_base}"
+                )
+            changed = _git(
+                root,
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                previous,
+                next_base,
+            ).split("\0")
+            changed_paths = sorted(
+                changed_path for changed_path in changed if changed_path
+            )
+            if index == 0:
+                changed_paths = [
+                    changed_path
+                    for changed_path in changed_paths
+                    if not changed_path.startswith(round_evidence.LIFECYCLE_ROOTS)
+                ]
+            if changed_paths:
+                if index == 0:
+                    collection_path = output / "collection-leading-gap.json"
+                    owner = "orchestrator:launch-verify-leading-gap"
+                else:
                     gap_index = len(collected)
-                    gap_root = output / f"between-collections-{gap_index}"
-                    capture_path = (
-                        output / f"capture-between-collections-{gap_index}.json"
-                    )
                     collection_path = (
                         output / f"collection-between-collections-{gap_index}.json"
                     )
-                    if (
-                        gap_root.exists()
-                        or capture_path.exists()
-                        or collection_path.exists()
-                    ):
-                        raise WaveDriverError(
-                            "WAVE_DRIVER_VERIFY: refusing to replace an existing "
-                            f"between-collections artifact at {gap_root}"
-                        )
-                    cloned = subprocess.run(
-                        [
-                            "git",
-                            "clone",
-                            "--shared",
-                            "--no-checkout",
-                            str(root),
-                            str(gap_root),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    if cloned.returncode:
-                        detail = (cloned.stderr or cloned.stdout).strip()
-                        raise WaveDriverError(
-                            f"WAVE_DRIVER_VERIFY: between-collections clone failed: {detail}"
-                        )
-                    checkout = subprocess.run(
-                        ["git", "-C", str(gap_root), "checkout", "--detach", next_base],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    if checkout.returncode:
-                        detail = (checkout.stderr or checkout.stdout).strip()
-                        raise WaveDriverError(
-                            f"WAVE_DRIVER_VERIFY: between-collections checkout failed: {detail}"
-                        )
-                    evidence = toolkit / "tools" / "round_evidence.py"
-                    capture = subprocess.run(
-                        [
-                            sys.executable,
-                            str(evidence),
-                            "capture",
-                            "--root",
-                            str(gap_root),
-                            "--expected-base",
-                            previous,
-                            "--integration-owner",
-                            f"orchestrator:launch-verify-gap-{gap_index}",
-                        ],
-                        cwd=root,
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    if capture.returncode:
-                        detail = (capture.stderr or capture.stdout).strip()
-                        raise WaveDriverError(
-                            f"WAVE_DRIVER_VERIFY: between-collections capture failed: {detail}"
-                        )
-                    try:
-                        capture_document = json.loads(capture.stdout)
-                    except json.JSONDecodeError as error:
-                        raise WaveDriverError(
-                            "WAVE_DRIVER_VERIFY: between-collections capture returned invalid JSON"
-                        ) from error
-                    capture_path.write_text(
-                        json.dumps(capture_document, indent=2, sort_keys=True) + "\n",
-                        encoding="utf-8",
-                    )
-                    collect_argv = [
-                        sys.executable,
-                        str(evidence),
-                        "collect",
-                        "--root",
-                        str(root),
-                        "--guide",
+                    owner = f"orchestrator:launch-verify-gap-{gap_index}"
+                collected.append(
+                    round_evidence.gap_collection(
+                        root,
                         guide,
-                        "--wave",
-                        str(wave),
-                        "--admitted-head",
+                        wave,
+                        previous,
                         next_base,
-                        "--capture",
-                        str(capture_path),
-                        "--integration-only",
-                    ]
-                    for changed_path in changed_paths:
-                        collect_argv.extend(("--integration-path", changed_path))
-                        collect_argv.extend(
-                            (
-                                "--integration-repair",
-                                f"{changed_path}=captured between admitted collections",
-                            )
-                        )
-                    collect = subprocess.run(
-                        collect_argv,
-                        cwd=root,
-                        capture_output=True,
-                        text=True,
-                        check=False,
+                        owner,
+                        collection_path,
                     )
-                    if collect.returncode:
-                        detail = (collect.stderr or collect.stdout).strip()
-                        raise WaveDriverError(
-                            f"WAVE_DRIVER_VERIFY: between-collections collect failed: {detail}"
-                        )
-                    try:
-                        collection_document = json.loads(collect.stdout)
-                    except json.JSONDecodeError as error:
-                        raise WaveDriverError(
-                            "WAVE_DRIVER_VERIFY: between-collections collect returned invalid JSON"
-                        ) from error
-                    collection_path.write_text(
-                        json.dumps(collection_document, indent=2, sort_keys=True)
-                        + "\n",
-                        encoding="utf-8",
-                    )
-                    collected.append(collection_path)
+                )
         collected.append(path)
     return collected
 
@@ -6679,6 +6589,16 @@ def launch_verify(
         )
     except RoundEvidenceError as error:
         raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {error}") from error
+    leading_attempt_base: str | None = None
+    if receiptless:
+        try:
+            leading_attempt_base = report_preflight.attempt_base_commit(
+                report_text, root
+            )
+        except report_preflight.DraftError:
+            # An unreadable base only forgoes the leading-gap fill; the ordinary
+            # preflight still reads the same Source tuple for the receiptless cards.
+            leading_attempt_base = None
     selected_cards = inputs.cards or tuple(
         card for card in attempted_cards if card not in receiptless
     )
@@ -6857,6 +6777,7 @@ def launch_verify(
                 admitted_head=inputs.head,
                 output=out / "integration-collections",
                 toolkit=toolkit,
+                attempt_base=leading_attempt_base,
             )
             collected = [
                 str(path) for path in (*collection_paths, paths["collect-final"])

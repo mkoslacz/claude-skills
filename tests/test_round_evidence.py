@@ -1514,6 +1514,87 @@ class RoundEvidenceTests(unittest.TestCase):
                 1,
             )
 
+    def test_gap_cli_captures_and_collects_one_integration_only_range(self) -> None:
+        guide = self.root / "docs/impl-guides/guide.md"
+        guide.parent.mkdir(parents=True)
+        guide.write_text(
+            "# Guide\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: first** — IMPL-1 — files: `alpha.txt` — "
+            "complexity: S — reasoning: standard\n\n"
+            "### IMPL-1: First\n\n#### Scope\n- Files: `alpha.txt`\n",
+            encoding="utf-8",
+        )
+        guide_base = self.commit("guide")
+        (self.root / "alpha.txt").write_text("alpha integrated\n", encoding="utf-8")
+        head = self.commit("integrated alpha")
+        output_path = Path(self.directory.name) / "collection-gap.json"
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            status = evidence.main(
+                [
+                    "gap",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    "docs/impl-guides/guide.md",
+                    "--wave",
+                    "1",
+                    "--base",
+                    guide_base,
+                    "--head",
+                    head,
+                    "--owner",
+                    "orchestrator:fixture-gap",
+                    "--output",
+                    str(output_path),
+                ]
+            )
+        self.assertEqual(0, status)
+        self.assertEqual(
+            str(output_path.resolve()), json.loads(stdout.getvalue())["collection"]
+        )
+        capture_path = output_path.with_name("capture-gap.json")
+        self.assertTrue(capture_path.is_file())
+        collection = json.loads(output_path.read_text(encoding="utf-8"))
+        capture = json.loads(capture_path.read_text(encoding="utf-8"))
+        self.assertEqual("orchestrator:fixture-gap", collection["writers"][0]["owner"])
+        self.assertEqual("orchestrator:fixture-gap", capture["owner"])
+        self.assertEqual("integration", collection["manifest"]["workers"][0]["role"])
+        self.assertEqual(head, collection["writers"][0]["final_head"])
+        collection_bytes = output_path.read_bytes()
+        capture_bytes = capture_path.read_bytes()
+        refusal = io.StringIO()
+        with redirect_stderr(refusal):
+            status = evidence.main(
+                [
+                    "gap",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    "docs/impl-guides/guide.md",
+                    "--wave",
+                    "1",
+                    "--base",
+                    guide_base,
+                    "--head",
+                    head,
+                    "--owner",
+                    "orchestrator:fixture-gap",
+                    "--output",
+                    str(output_path),
+                ]
+            )
+        self.assertEqual(1, status)
+        self.assertEqual(
+            1,
+            refusal.getvalue().count(
+                "refusing to replace existing gap collection artifact"
+            ),
+        )
+        self.assertEqual(collection_bytes, output_path.read_bytes())
+        self.assertEqual(capture_bytes, capture_path.read_bytes())
+
     def cli(self, *arguments: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -2632,6 +2713,9 @@ class RoundEvidenceTests(unittest.TestCase):
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id == "generate_round"
+            # The CLI call is the one that fills the signature from `args.<dest>`;
+            # `gap_collection` also calls it, with plain local names.
+            and any(isinstance(argument, ast.Attribute) for argument in node.args)
         )
         flags = sorted(
             {

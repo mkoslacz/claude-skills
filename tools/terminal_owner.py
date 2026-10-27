@@ -1776,6 +1776,41 @@ def launch(
     if spec["expected_base"] != head:
         raise ValueError("terminal owner: expected base is stale")
     collected = [json.loads(Path(path).read_text()) for path in spec["collected"]]
+    collected_head = None
+    if spec["collected"]:
+        from tools import wave_driver
+
+        collected_head = wave_driver._collection_reached_head(
+            root, [Path(path) for path in spec["collected"]]
+        )
+    if (
+        collected_head is not None
+        and collected_head != head
+        and round_close._is_ancestor(root, collected_head, head)
+    ):
+        from tools import worker_terminal_record
+
+        if worker_terminal_record.lifecycle_apart(root, collected_head, head):
+            gap_path = context.with_name(f"{context.stem}.gap-collection.json")
+            if gap_path.exists():
+                raise ValueError(
+                    f"terminal owner: gap collection already exists: {gap_path}"
+                )
+            gap_path = round_evidence.gap_collection(
+                root,
+                spec["guide"],
+                0,
+                collected_head,
+                head,
+                "orchestrator:terminal-gap",
+                gap_path,
+            )
+            spec["collected"] = [*spec["collected"], str(gap_path)]
+            spec["gap_collection"] = {
+                "path": str(gap_path),
+                "sha256": _digest(gap_path.read_text(encoding="utf-8")),
+            }
+            collected.append(json.loads(gap_path.read_text(encoding="utf-8")))
     round_evidence.admitted_probe(root, collected, head)
     tier = (
         "standard"
@@ -1989,6 +2024,17 @@ def collect(context: Path) -> dict[str, Any]:
 
     metadata = json.loads(context.read_text())
     require_external_terminal_outputs(context, metadata)
+    gap = metadata["terminal_owner"].get("gap_collection")
+    if gap is not None:
+        path = Path(gap.get("path", ""))
+        if (
+            not path.is_file()
+            or _digest(path.read_text(encoding="utf-8")) != gap.get("sha256")
+            or str(path) not in metadata["terminal_owner"].get("collected", ())
+        ):
+            raise ValueError(
+                "terminal owner: launch-bound gap collection is absent or changed"
+            )
     # An aborted transport is a distinct fact even if later documentation moved
     # HEAD. No publication admission is relaxed by this earlier diagnosis.
     if (

@@ -4790,6 +4790,81 @@ def admitted_probe(
     }
 
 
+def gap_collection(
+    root: Path,
+    guide: str,
+    wave: int,
+    base: str,
+    head: str,
+    owner: str,
+    output: Path,
+) -> Path:
+    """Capture and collect one integration-only range without replacing evidence."""
+
+    root, output = root.resolve(), output.resolve()
+    relative_guide = Path(guide)
+    if relative_guide.is_absolute():
+        relative_guide = relative_guide.resolve().relative_to(root)
+    guide_ref = relative_guide.as_posix()
+    stem = output.name.removesuffix(".json")
+    artifact_stem = stem.removeprefix("collection-")
+    capture_path = output.with_name(f"capture-{artifact_stem}.json")
+    checkout = output.with_name(artifact_stem)
+    if output.exists() or capture_path.exists() or checkout.exists():
+        raise RoundEvidenceError(
+            f"refusing to replace existing gap collection artifact at {output}"
+        )
+    if not owner.startswith("orchestrator:"):
+        raise RoundEvidenceError(
+            "gap collection owner must be an orchestrator identity"
+        )
+    git(root, "merge-base", "--is-ancestor", base, head)
+    changed = (
+        git(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+        .decode()
+        .split("\0")
+    )
+    paths = sorted(path for path in changed if path)
+    cloned = subprocess.run(
+        ["git", "clone", "--shared", "--no-checkout", str(root), str(checkout)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if cloned.returncode:
+        detail = (cloned.stderr or cloned.stdout).strip()
+        raise RoundEvidenceError(f"gap collection clone failed: {detail}")
+    try:
+        checked = subprocess.run(
+            ["git", "-C", str(checkout), "checkout", "--detach", head],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if checked.returncode:
+            detail = (checked.stderr or checked.stdout).strip()
+            raise RoundEvidenceError(f"gap collection checkout failed: {detail}")
+        snapshot = capture(checkout, base, integration_owner=owner)
+        capture_path.write_text(canonical_json(snapshot) + "\n", encoding="utf-8")
+        guide_text = git(root, "show", f"{head}:{guide_ref}").decode("utf-8")
+        result = generate_round(
+            root,
+            guide_text,
+            wave,
+            [snapshot],
+            head,
+            declared=paths,
+            integration_repairs=dict.fromkeys(
+                paths, "captured by the integration gap collection"
+            ),
+            integration_only=True,
+        )
+        output.write_text(canonical_json(result) + "\n", encoding="utf-8")
+        return output
+    finally:
+        shutil.rmtree(checkout, ignore_errors=True)
+
+
 def admitted_state(
     root: Path,
     collected: Mapping[str, Any] | Sequence[Mapping[str, Any]],
@@ -4874,6 +4949,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "then names an optional partial transcript, retained by digest"
         ),
     )
+    gap = commands.add_parser("gap", help="capture one integration-only gap collection")
+    gap.add_argument("--root", type=Path, required=True)
+    gap.add_argument("--guide", required=True)
+    gap.add_argument("--wave", type=int, required=True)
+    gap.add_argument("--base", required=True)
+    gap.add_argument("--head", required=True)
+    gap.add_argument("--owner", required=True)
+    gap.add_argument("--output", type=Path, required=True)
     collection = commands.add_parser("collect")
     collection.add_argument("--root", type=Path, required=True)
     collection.add_argument("--guide", type=Path, required=True)
@@ -5154,6 +5237,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 integration_owner=args.integration_owner,
                 lost=args.lost,
             )
+        elif args.command == "gap":
+            result = {
+                "collection": str(
+                    gap_collection(
+                        args.root,
+                        args.guide,
+                        args.wave,
+                        args.base,
+                        args.head,
+                        args.owner,
+                        args.output,
+                    )
+                )
+            }
         elif args.command == "collect":
             if args.verification is not None:
                 repair_dispatch_context(

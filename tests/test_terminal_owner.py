@@ -16,6 +16,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
@@ -185,6 +186,16 @@ class TerminalOwnerTests(unittest.TestCase):
             root=self.root,
         )[0]
         collected = {
+            "manifest": {
+                "workers": [
+                    {
+                        "owner": owner,
+                        "cards": [],
+                        "owned_paths": [],
+                        "role": "integration",
+                    }
+                ]
+            },
             "receipts": [receipt],
             "writers": [
                 {
@@ -497,6 +508,74 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ),
         )
         return projection
+
+    def _advance_with_lifecycle_tail(
+        self, path: str = "docs/impl-guides/gap-note.md"
+    ) -> str:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("lifecycle tail\n", encoding="utf-8")
+        self.fixture.commit()
+        head = git(self.root, "rev-parse", "HEAD")
+        metadata = json.loads(self.context.read_text(encoding="utf-8"))
+        metadata["terminal_owner"]["expected_base"] = head
+        self.context.write_text(json.dumps(metadata), encoding="utf-8")
+        return head
+
+    def test_terminal_launch_collects_a_lifecycle_only_tail(self) -> None:
+        self._advance_with_lifecycle_tail()
+        result, _ = self.dispatch()
+        metadata = json.loads(self.context.read_text(encoding="utf-8"))
+        binding = metadata["terminal_owner"]["gap_collection"]
+        gap_path = Path(binding["path"])
+        self.assertTrue(gap_path.is_file())
+        self.assertEqual(
+            binding["sha256"], subject._digest(gap_path.read_text(encoding="utf-8"))
+        )
+        self.assertIn(str(gap_path), metadata["terminal_owner"]["collected"])
+        subject.collect(self.context)
+        self.assertTrue((self.root / result["ledger"]).is_file())
+
+    def test_terminal_launch_still_refuses_a_product_tail(self) -> None:
+        product = self.root / "src" / "product-after-collection.py"
+        product.parent.mkdir(parents=True, exist_ok=True)
+        product.write_text("value = 1\n", encoding="utf-8")
+        self.fixture.commit()
+        metadata = json.loads(self.context.read_text(encoding="utf-8"))
+        metadata["terminal_owner"]["expected_base"] = git(
+            self.root, "rev-parse", "HEAD"
+        )
+        self.context.write_text(json.dumps(metadata), encoding="utf-8")
+
+        with self.assertRaisesRegex(
+            ValueError, "admitted tree changed paths differ from terminal writer union"
+        ):
+            subject.launch(self.context)
+        self.assertFalse(
+            self.context.with_name(f"{self.context.stem}.gap-collection.json").exists()
+        )
+
+    def test_terminal_collect_refuses_a_gap_collection_changed_after_launch(
+        self,
+    ) -> None:
+        self._advance_with_lifecycle_tail()
+        self.claude_fixture()
+        collect = subject.collect
+
+        def tamper_then_collect(context: Path) -> dict[str, Any]:
+            metadata = json.loads(context.read_text(encoding="utf-8"))
+            gap_path = Path(metadata["terminal_owner"]["gap_collection"]["path"])
+            gap_path.write_text("{}\n", encoding="utf-8")
+            return collect(context)
+
+        with (
+            patch.object(subject, "_launch_claude"),
+            patch.object(subject, "collect", side_effect=tamper_then_collect),
+            self.assertRaisesRegex(
+                ValueError, "launch-bound gap collection is absent or changed"
+            ),
+        ):
+            subject.launch(self.context)
 
     def test_claude_public_cli_result_gate_commit_handoff_and_idempotent_collect(self):
         self.claude_fixture()

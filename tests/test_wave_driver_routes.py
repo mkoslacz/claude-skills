@@ -589,6 +589,146 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual("integration", middle["manifest"]["workers"][0]["role"])
         self.assertEqual(intervening_head, middle["receipts"][0]["final_head"])
 
+    def test_launch_verify_fills_a_leading_product_gap_before_preflight(self) -> None:
+        fixture = self.fixture(
+            wave_driver_tests.LaunchVerifyTests,
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
+        )
+        product = fixture.root / "src" / "a.py"
+        product.write_text("attempt-base product change\n", encoding="utf-8")
+        git(fixture.root, "add", "--", "src/a.py")
+        git(
+            fixture.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "product before first collection",
+        )
+        first_base = git(fixture.root, "rev-parse", "HEAD")
+        report = fixture.root / fixture.REPORT
+        report.write_text(
+            "# report\n\n"
+            f"**Source:** `{GUIDE_PATH}`, `none`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{GUIDE_PATH}#IMPL-1` | blocked | no writer receipt |\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", fixture.REPORT)
+        git(fixture.root, "commit", "--quiet", "--message", "receiptless report")
+        fixture.head = git(fixture.root, "rev-parse", "HEAD")
+        from tools import report_preflight
+
+        attempt_base = report_preflight.attempt_base_commit(
+            report.read_text(encoding="utf-8"), fixture.root
+        )
+        owner = "orchestrator:prior-integration"
+        fixture.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": first_base}],
+                    "receipts": [
+                        {
+                            "owner": owner,
+                            "expected_base": first_base,
+                            "final_head": first_base,
+                            "actual_changed_paths": [],
+                            "cards": [],
+                        }
+                    ],
+                    "terminal_records": [
+                        {
+                            "owner": owner,
+                            "expected_base": first_base,
+                            "final_head": first_base,
+                        }
+                    ],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, stderr = fixture.launch_verify(integration_base=first_base)
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, stderr))
+        before = next(
+            row for row in result["steps"] if row["step"] == "before-verifier"
+        )
+        self.assertEqual(0, before["exit"])
+        gap_path = (
+            fixture.out / "integration-collections" / "collection-leading-gap.json"
+        )
+        self.assertTrue(gap_path.is_file())
+        gap = json.loads(gap_path.read_text(encoding="utf-8"))
+        capture = json.loads(
+            (gap_path.parent / "capture-leading-gap.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            "orchestrator:launch-verify-leading-gap", gap["writers"][0]["owner"]
+        )
+        self.assertEqual(first_base, gap["writers"][0]["final_head"])
+        self.assertEqual(attempt_base, capture["expected_base"])
+        self.assertEqual(attempt_base, gap["receipts"][0]["expected_base"])
+
+    def test_leading_gap_skips_equal_base_and_lifecycle_only_changes(self) -> None:
+        fixture = self.fixture(wave_driver_tests.GitFixture)
+
+        def collection(base: str, name: str) -> Path:
+            path = fixture.directory / f"{name}.json"
+            path.write_text(
+                json.dumps({"terminal_records": [{"expected_base": base}]}),
+                encoding="utf-8",
+            )
+            return path
+
+        same = collection(fixture.base, "same-base")
+        equal_output = fixture.directory / "equal-base-output"
+        equal = subject._collect_between_collections(
+            root=fixture.root,
+            collections=(same,),
+            guide=GUIDE_PATH,
+            wave=1,
+            admitted_head=fixture.base,
+            output=equal_output,
+            toolkit=subject.TOOLKIT_ROOT,
+            attempt_base=fixture.base,
+        )
+        self.assertEqual([same], equal)
+        self.assertFalse((equal_output / "collection-leading-gap.json").exists())
+
+        lifecycle = fixture.root / "docs" / "impl-guides" / "lifecycle-note.md"
+        lifecycle.write_text(
+            "# Implementation guide\n\n"
+            "### IMPL-1: Lifecycle note\n\n"
+            "**Wave:** 1\n"
+            "**Source:** `docs/audits/lifecycle-source.md#OP-01`\n\n"
+            "#### Scope\n- Files: `src/a.py`\n- New files: none\n\n"
+            "## Handoff\n"
+            "- Source: `docs/audits/lifecycle-source.md`\n"
+            "- Scope: `docs/audits/lifecycle-source.md#OP-01`\n"
+            "- State: `planned`\n"
+            "- Evidence: `fixture`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", "docs/impl-guides/lifecycle-note.md")
+        git(fixture.root, "commit", "--quiet", "--message", "lifecycle only")
+        lifecycle_head = git(fixture.root, "rev-parse", "HEAD")
+        after_lifecycle = collection(lifecycle_head, "lifecycle-base")
+        lifecycle_output = fixture.directory / "lifecycle-output"
+        result = subject._collect_between_collections(
+            root=fixture.root,
+            collections=(after_lifecycle,),
+            guide=GUIDE_PATH,
+            wave=1,
+            admitted_head=lifecycle_head,
+            output=lifecycle_output,
+            toolkit=subject.TOOLKIT_ROOT,
+            attempt_base=fixture.base,
+        )
+        self.assertEqual([after_lifecycle], result)
+        self.assertFalse((lifecycle_output / "collection-leading-gap.json").exists())
+
     def test_collection_start_base_is_the_ancestor_of_every_writer_base(self) -> None:
         fixture = self.fixture(wave_driver_tests.GitFixture)
         later = fixture.root / "src" / "later.py"
