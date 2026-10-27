@@ -1331,20 +1331,7 @@ def _close_agent(
             if (
                 not (test_rows or no_test_owed_rows)
                 or "reading" not in kinds
-                or (
-                    no_test_owed_rows
-                    and (
-                        len(no_test_owed_rows) != 1
-                        or (
-                            test_rows
-                            and not (
-                                corpus_sweep_required
-                                and card == cards[-1]
-                                and all(_corpus_sweep_run(row[2]) for row in test_rows)
-                            )
-                        )
-                    )
-                )
+                or (no_test_owed_rows and len(no_test_owed_rows) != 1)
                 or any(not all(row) for row in own)
             ):
                 raise ValueError(

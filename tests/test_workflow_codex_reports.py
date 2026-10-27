@@ -490,7 +490,15 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             commit, measured_at = commits["IMPL-8"]
             for invalid_rows in (
                 [
-                    f"| IMPL-8 | no-test-owed | DoD names no test | 0 | no test owed | {commit} | {measured_at} |"
+                    f"| IMPL-8 | reading | documentation effect | 0 | PASS | {commit} | {measured_at} |"
+                ],
+                [
+                    f"| IMPL-8 | test | focused test | 0 | PASS | {commit} | {measured_at} |"
+                ],
+                [
+                    f"| IMPL-8 | no-test-owed | DoD names no test | 0 | no test owed | {commit} | {measured_at} |",
+                    f"| IMPL-8 | no-test-owed | DoD names no test | 0 | no test owed | {commit} | {measured_at} |",
+                    f"| IMPL-8 | reading | documentation effect | 0 | PASS | {commit} | {measured_at} |",
                 ],
                 [
                     f"| IMPL-8 | no-test-owed |  | 0 | no test owed | {commit} | {measured_at} |",
@@ -504,6 +512,44 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     refused.refusals[0]["reason"],
                     "DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks named tests/readings",
                 )
+
+    def test_test_and_no_test_owed_rows_admit_card_and_later_card(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+            )
+            commits = {
+                row[0]: (row[5], row[6])
+                for row in workflow_codex._table_rows(original_table)
+                if row[1] == "test"
+            }
+            rows = []
+            for card in ("IMPL-8", "IMPL-9"):
+                commit, measured_at = commits[card]
+                rows.extend(
+                    (
+                        f"| {card} | test | focused test | 0 | PASS | {commit} | {measured_at} |",
+                        f"| {card} | reading | focused reading | 0 | PASS | {commit} | {measured_at} |",
+                    )
+                )
+            commit, measured_at = commits["IMPL-8"]
+            rows.append(
+                "| IMPL-8 | no-test-owed | DoD edge case not testable | 0 | "
+                f"no test owed | {commit} | {measured_at} |"
+            )
+            prefix = workflow_codex.read_spec(Path(agent["workflow_executor"]))[
+                "prefix"
+            ]
+            _write_table(prefix, rows)
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual(closed.refusals, [])
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(
+            {row["card"] for row in closed[0]["commits"] if row.get("card")},
+            {"IMPL-8", "IMPL-9"},
+        )
 
     def test_first_refused_commit_refuses_every_later_card_commit(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
@@ -606,6 +652,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 if item[0].startswith("IMPL-")
             ]
             row = original_rows[0]
+            reading_row = next(item for item in original_rows if item[1] == "reading")
             original_collect = workflow_codex.collect
 
             def collect_test_delivery(spec_path):
@@ -627,6 +674,10 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 f"| IMPL-8 | test | {workflow_codex.CORPUS_CHECK} | 0 | PASS | "
                 f"{row[5]} | {row[6]} |"
             )
+            no_test_owed_row = (
+                f"| IMPL-8 | no-test-owed | Corpus sweep required by delivery | 0 | "
+                f"no additional test owed | {row[5]} | {row[6]} |"
+            )
             failed_row = (
                 f"| IMPL-8 | test | {workflow_codex.CORPUS_CHECK} | 1 | FAIL | "
                 f"{row[5]} | {row[6]} |"
@@ -637,6 +688,18 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 write_rows([successful_row])
                 passed = workflow_codex.close_receipts({"agents": [agent]})
                 self.assertEqual((len(passed), passed.refusals), (1, []))
+
+                _write_table(
+                    spec["prefix"],
+                    [successful_row, no_test_owed_row, _row_line(reading_row)],
+                )
+                passed_with_no_test_owed = workflow_codex.close_receipts(
+                    {"agents": [agent]}
+                )
+                self.assertEqual(
+                    (len(passed_with_no_test_owed), passed_with_no_test_owed.refusals),
+                    (1, []),
+                )
 
                 write_rows([failed_row])
                 failed = workflow_codex.close_receipts({"agents": [agent]})
