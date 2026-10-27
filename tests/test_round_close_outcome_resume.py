@@ -807,6 +807,68 @@ class OutcomeResumeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.fixture = OutcomeResumeFixture(Path(temporary.name))
 
+    def test_public_observe_runs_at_the_outcome_commit_with_and_without_eff(self):
+        for scoped, target in ((None, "eff"), ("achieved", "empty")):
+            with (
+                self.subTest(target=target),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                fixture = OutcomeResumeFixture(
+                    Path(directory), scoped=scoped, with_closing=True
+                )
+                head = git(fixture.root, "rev-parse", "HEAD")
+                self.assertEqual(
+                    head,
+                    subject._adding_commit(fixture.root, head, fixture.outcome),
+                )
+                previous = (
+                    fixture.root
+                    / subject.EVIDENCE_ROOT
+                    / "round-1"
+                    / "ledger-open-refs-1.json"
+                )
+                accounting = Path(directory) / "outcome-accounting.json"
+                accounting.write_text(json.dumps(fixture.accounting), encoding="utf-8")
+                argv = [
+                    "observe",
+                    "--root",
+                    str(fixture.root),
+                    "--ledger",
+                    str(fixture.ledger),
+                    "--iter",
+                    "2",
+                    "--delivery-round",
+                    "1",
+                    "--phase",
+                    "verify-complete",
+                    "--guide",
+                    fixture.guide,
+                    "--round-cost",
+                    "2",
+                    "--progress",
+                    "fixture observation",
+                    "--gate",
+                    "PASS",
+                    "--terminator",
+                    "none",
+                    "--previous",
+                    str(previous),
+                ]
+                if fixture.scoped_outcome is not None:
+                    argv.extend(("--outcome", fixture.scoped_outcome))
+                argv.extend(
+                    (
+                        "--outcome",
+                        fixture.outcome,
+                        "--outcome-accounting",
+                        str(accounting),
+                    )
+                )
+                if target == "eff":
+                    argv.extend(("--target-subset", fixture.effect))
+                status, _out, error = drive(*argv)
+                self.assertEqual((0, ""), (status, error))
+
     def test_public_resume_retains_old_empty_observation_then_real_effect_and_roots(
         self,
     ):

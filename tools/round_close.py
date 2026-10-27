@@ -3180,7 +3180,7 @@ class _ClosingOutcomeReplay:
                 != machine.pointers.verification_chain_head
             ):
                 break
-            if before_commit is not None:
+            if before_commit is not None and before_commit != AFTER_HEAD:
                 added = _adding_commit(
                     self.root,
                     git(self.root, "resume/head", "rev-parse", "HEAD"),
@@ -3254,7 +3254,7 @@ def _replay_not_read_recovery(
         root, git(root, "resume/head", "rev-parse", "HEAD"), physical
     )
     for previous in (observation_commit, history.previous_commit):
-        if previous is not None:
+        if previous is not None and previous != AFTER_HEAD:
             _require_history_order(
                 root, previous, added, where="outcome recovery publication", strict=True
             )
@@ -3268,7 +3268,7 @@ def _replay_not_read_recovery(
         ):
             raise ValueError("recovery closing report differs from reconstructed head")
         for previous in (observation_commit, history.previous_commit):
-            if previous is not None:
+            if previous is not None and previous != AFTER_HEAD:
                 _require_history_order(
                     root,
                     previous,
@@ -3856,6 +3856,7 @@ def _replay_outcome_group(
                 != earlier
             )
             for earlier in (observation_commit, previous_commit)
+            if earlier is not None and earlier != AFTER_HEAD
         ):
             raise RoundCloseError(
                 "resume/outcome: report precedes its observation or prior outcome"
@@ -4463,9 +4464,16 @@ def _adding_commit(root: Path, head: str, path: str) -> str:
     return _first_write(root, head, path)[0][0]
 
 
+AFTER_HEAD = "after-head"
+
+
 def _require_history_order(
     root: Path, earlier: str, later: str, *, where: str, strict: bool = False
 ) -> None:
+    if earlier == AFTER_HEAD:
+        raise RoundCloseError(f"resume: {where} contradicts committed history order")
+    if later == AFTER_HEAD:
+        return
     if (strict and earlier == later) or git(
         root, "resume/history-order", "merge-base", earlier, later
     ) != earlier:
@@ -6177,7 +6185,7 @@ def resume_machine(
         if _prospective_observation is not None:
             snapshot_history[int(_prospective_observation[0])] = (
                 opened,
-                git(root, "resume/head", "rev-parse", "HEAD"),
+                AFTER_HEAD,
             )
         historical_opened = snapshot_history[int(rows[-1][1][0])][0]
     observations = _resume_observations(
