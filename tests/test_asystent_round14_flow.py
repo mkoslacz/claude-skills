@@ -46,7 +46,11 @@ LIVE_LEDGER = (
 
 
 def synthetic_writer_call(
-    root: Path, guide_text: str, feedback: str, records: Path
+    root: Path,
+    guide_text: str,
+    feedback: str,
+    records: Path,
+    measurement_repairs: str | None = None,
 ) -> dict:
     """Generate real admission inputs without launching a product worker."""
 
@@ -83,6 +87,7 @@ def synthetic_writer_call(
             brief=brief,
             workspace_path=worktree,
             verification=root / feedback,
+            measurement_repairs=measurement_repairs,
         )
     )
     return {

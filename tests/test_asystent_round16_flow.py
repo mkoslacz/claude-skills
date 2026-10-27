@@ -196,6 +196,7 @@ class AsystentRound16FlowTests(unittest.TestCase):
                             ),
                             report,
                             temporary,
+                            supplement,
                         )
                     ]
                 )
