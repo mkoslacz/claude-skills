@@ -254,6 +254,52 @@ def generate(
     guide_ref = _display(guide_path, root)
     card_ids = [f"{guide_ref}#{name}" for name in card_names]
     run_paths = [_input_path(root, path, directory=True) for path in run_dirs]
+    attempt_contexts: set[Path] = set()
+    for run_path in run_paths:
+        launch_path = run_path / "launch-input.json"
+        if not launch_path.is_file():
+            continue
+        try:
+            launch = json.loads(launch_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise round_close.RoundCloseError(
+                f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
+            ) from error
+        context = launch.get("attempt_context") if isinstance(launch, dict) else None
+        if context is not None:
+            if not isinstance(context, str) or not context:
+                raise round_close.RoundCloseError(
+                    f"report-kit: launch input has an invalid attempt context: {launch_path}"
+                )
+            attempt_contexts.add(_input_path(root, Path(context), directory=False))
+    if len(attempt_contexts) > 1:
+        raise round_close.RoundCloseError(
+            "report-kit: run directories name different attempt contexts: "
+            + ", ".join(sorted(map(str, attempt_contexts)))
+        )
+    if attempt_contexts:
+        context_path = next(iter(attempt_contexts))
+        try:
+            context = json.loads(context_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise round_close.RoundCloseError(
+                f"report-kit: attempt context is not readable JSON: {context_path}: {error}"
+            ) from error
+        attempted = (
+            context.get("attempted_cards") if isinstance(context, dict) else None
+        )
+        if not isinstance(attempted, list) or any(
+            not isinstance(card, str) for card in attempted
+        ):
+            raise round_close.RoundCloseError(
+                f"report-kit: attempt context has no card list: {context_path}"
+            )
+        selected = set(attempted)
+        card_ids = [card for card in card_ids if card in selected]
+        if not card_ids:
+            raise round_close.RoundCloseError(
+                f"report-kit: attempt context names no card from {guide_ref}: {context_path}"
+            )
     collection_paths = [
         _input_path(root, path, directory=False) for path in collections
     ]

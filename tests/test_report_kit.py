@@ -171,6 +171,84 @@ class ReportKitTests(unittest.TestCase):
             )
         self.assertEqual("keep this\n", existing.read_text(encoding="utf-8"))
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_attempt_context_selects_its_cards_in_both_briefs(self) -> None:
+        context_path = self.root / "attempt-context.json"
+        context_path.write_text(
+            json.dumps(
+                {
+                    "attempted_cards": [
+                        "docs/impl-guides/fixture.md#IMPL-1",
+                        "docs/impl-guides/fixture.md#IMPL-3",
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(context_path)}), encoding="utf-8"
+        )
+        second_run = self.root / "runs" / "wave-2"
+        second_run.mkdir()
+        (second_run / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(context_path)}), encoding="utf-8"
+        )
+
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[
+                self.run_dir.relative_to(self.root),
+                second_run.relative_to(self.root),
+            ],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.root / "attempt-report",
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        for role in ("drafter", "signer"):
+            brief = (self.root / "attempt-report" / f"{role}-brief.md").read_text(
+                encoding="utf-8"
+            )
+            card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+            self.assertEqual(
+                [
+                    "docs/impl-guides/fixture.md#IMPL-1",
+                    "docs/impl-guides/fixture.md#IMPL-3",
+                ],
+                re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            )
+
+    def test_different_attempt_contexts_refuse_and_name_both_paths(self) -> None:
+        first = self.root / "first-context.json"
+        second = self.root / "second-context.json"
+        first.write_text(json.dumps({"attempted_cards": ["IMPL-1"]}), encoding="utf-8")
+        second.write_text(json.dumps({"attempted_cards": ["IMPL-2"]}), encoding="utf-8")
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(first)}), encoding="utf-8"
+        )
+        second_run = self.root / "runs" / "wave-2"
+        second_run.mkdir()
+        (second_run / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(second)}), encoding="utf-8"
+        )
+
+        with self.assertRaisesRegex(
+            round_close.RoundCloseError, "different attempt contexts"
+        ) as refused:
+            report_kit.generate(
+                root=self.root,
+                guide=self.guide.relative_to(self.root),
+                run_dirs=[self.run_dir.relative_to(self.root), second_run],
+                collections=[self.collection.relative_to(self.root)],
+                output_dir=self.root / "mismatched-report",
+                runtime="codex",
+                catalogue=self.catalogue,
+            )
+        self.assertIn(str(first), str(refused.exception))
+        self.assertIn(str(second), str(refused.exception))
+
     def test_route_refusal_writes_no_kit_files(self) -> None:
         with (
             patch.object(
