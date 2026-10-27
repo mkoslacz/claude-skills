@@ -1496,11 +1496,36 @@ class CloseFixture:
     """A prepared two-writer wave whose agents have returned uncommitted output."""
 
     def __init__(
-        self, case: unittest.TestCase, cards: Sequence[str] | None = None
+        self,
+        case: unittest.TestCase,
+        cards: Sequence[str] | None = None,
+        *,
+        manual_reading: bool = False,
     ) -> None:
         self.case = case
         self.cards = cards
         self.wave = WaveFixture(case)
+        if manual_reading:
+            text = self.wave.guide.read_text(encoding="utf-8")
+            self.wave.guide.write_text(
+                text.replace(
+                    "#### Scope\n- Files: `a.py`\n",
+                    "#### Scope\n- Files: `a.py`\n\n"
+                    "#### Reading at guide time\n"
+                    "`tools/codex_wave.py` — From the repository root: Manual fixture reading\n",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            git(
+                self.wave.root,
+                "add",
+                "--",
+                str(self.wave.guide.relative_to(self.wave.root)),
+            )
+            git(self.wave.root, "commit", "--quiet", "-m", "fixture manual reading")
+            self.wave.base = git(self.wave.root, "rev-parse", "HEAD")
+            self.wave.refresh_prompts()
         text = self.wave.guide.read_text(encoding="utf-8")
         agents = subject.read_wave_agents(text, 1, cards)
         # A repair's briefs follow the agents it selected, and each agent's own
@@ -1630,6 +1655,20 @@ class CodexWaveCloseTests(unittest.TestCase):
 
         return run_tool
 
+    def install_overlay_gate(self, fixture: WaveFixture) -> None:
+        (fixture.root / "check.sh").write_text(
+            "#!/bin/sh\nPYTHONPATH=.venv python3 -c 'import overlay_only'\n",
+            encoding="utf-8",
+        )
+        git(fixture.root, "add", "--", "check.sh")
+        git(fixture.root, "commit", "--quiet", "-m", "overlay gate")
+        virtualenv = fixture.root / ".venv"
+        virtualenv.mkdir()
+        (virtualenv / "overlay_only.py").write_text("value = True\n", encoding="utf-8")
+        exclude = fixture.root / ".git" / "info" / "exclude"
+        old = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        exclude.write_text(old + ".venv/\n", encoding="utf-8")
+
     def test_final_close_plan_and_parser_require_integration_and_target_argv(
         self,
     ) -> None:
@@ -1662,6 +1701,10 @@ class CodexWaveCloseTests(unittest.TestCase):
             (
                 ["close", "--gate-command", "python3"],
                 "--gate-command requires --final",
+            ),
+            (
+                ["close", "--gate-overlay", ".venv"],
+                "--gate-overlay requires --final",
             ),
         ):
             with (
@@ -1835,6 +1878,60 @@ class CodexWaveCloseTests(unittest.TestCase):
         self.assertTrue((final_dir / "target-gate.record.json").is_file())
         self.assertTrue((final_dir / "target-gate.log").is_file())
         self.assertTrue((final_dir / "target-gate.log.environment.json").is_file())
+
+    def test_cli_final_close_uses_gate_overlay_for_ignored_environment(self) -> None:
+        fixture = CloseFixture(self, cards=("IMPL-1",), manual_reading=True)
+        self.install_overlay_gate(fixture.wave)
+        arguments = fixture.arguments(
+            "--integration",
+            "--integration-base",
+            fixture.base,
+            "--final",
+            "--gate-overlay",
+            ".venv",
+            "--gate-command",
+            "sh",
+            "check.sh",
+        )
+        output, errors = io.StringIO(), io.StringIO()
+        with (
+            patch.object(subject, "close_integration", return_value={"status": "ok"}),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            status = subject.main(arguments)
+        self.assertEqual(0, status, errors.getvalue())
+        final = json.loads(output.getvalue())["final"]
+        self.assertEqual(0, final["target_gate_exit"])
+        self.assertEqual([".venv"], final["gate_overlays"])
+        clone = Path(final["clone"])
+        self.assertTrue((clone / ".venv").is_symlink())
+        exclude = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+        self.assertEqual(1, exclude.count("/.venv"))
+
+    def test_codex_final_gate_without_overlay_fails_the_ignored_environment_check(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self, cards=("IMPL-1",), manual_reading=True)
+        self.install_overlay_gate(fixture.wave)
+        arguments = fixture.arguments(
+            "--integration",
+            "--integration-base",
+            fixture.base,
+            "--final",
+            "--gate-command",
+            "sh",
+            "check.sh",
+        )
+        output, errors = io.StringIO(), io.StringIO()
+        with (
+            patch.object(subject, "close_integration", return_value={"status": "ok"}),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            status = subject.main(arguments)
+        self.assertEqual(1, status)
+        self.assertEqual(1, errors.getvalue().count("CODEX_WAVE_TARGET_GATE: exit 1"))
 
     def test_final_close_refuses_when_a_selected_card_has_no_reading(self) -> None:
         fixture = self.final_fixture(second_reading=False)

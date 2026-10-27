@@ -1799,6 +1799,12 @@ def _close_parser() -> argparse.ArgumentParser:
         help="run the target gate and selected guide readings after integration",
     )
     close.add_argument(
+        "--gate-overlay",
+        action="append",
+        default=[],
+        help="ignored root path exposed to the final gate; repeat for more paths",
+    )
+    close.add_argument(
         "--gate-command",
         nargs=argparse.REMAINDER,
         help="target gate argv for --final; place this option last",
@@ -1826,7 +1832,11 @@ def _close_parser() -> argparse.ArgumentParser:
 
 
 def close_steps(
-    *, integration: bool, final: bool, target_gate: Sequence[str] | None
+    *,
+    integration: bool,
+    final: bool,
+    target_gate: Sequence[str] | None,
+    gate_overlays: Sequence[str] = (),
 ) -> list[str]:
     """Return the ordered close phases selected by the command line."""
 
@@ -1836,6 +1846,8 @@ def close_steps(
         raise CodexWaveError("CODEX_WAVE_FINAL: --final requires --gate-command")
     if target_gate and not final:
         raise CodexWaveError("CODEX_WAVE_FINAL: --gate-command requires --final")
+    if not final and gate_overlays:
+        raise CodexWaveError("CODEX_WAVE_FINAL: --gate-overlay requires --final")
     steps = (
         ["capture", "integration-commit", "wave-gate", "tier-honouring"]
         if integration
@@ -1854,10 +1866,12 @@ def _close_final(
     cards: Sequence[str] | None,
     records: Path,
     target_gate: Sequence[str],
+    gate_overlays: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Run the final gate and selected readings in a clean integrated clone."""
 
     root, guide, records = root.resolve(), guide.resolve(), records.resolve()
+    gate_overlays = wave_driver.validate_gate_overlays(root, gate_overlays)
     integrated_head = _git(root, "rev-parse", "HEAD")
     final_dir = records / f"close-final-wave-{wave}"
     clone = final_dir / "checkout"
@@ -1881,6 +1895,7 @@ def _close_final(
         raise CodexWaveError(
             f"CODEX_WAVE_FINAL_CLONE: clone is not at integrated head {integrated_head}"
         )
+    wave_driver.apply_gate_overlays(root, clone, gate_overlays)
     gate = _run_tool(
         "round_evidence.py",
         tuple(wave_driver.target_gate_arguments(clone, log, target_gate)),
@@ -1922,6 +1937,7 @@ def _close_final(
         "target_gate_log": str(log),
         "readings": rows,
         "readings_path": str(readings_path),
+        "gate_overlays": list(gate_overlays),
     }
 
 
@@ -1957,6 +1973,7 @@ def _close_main(argv: Sequence[str]) -> int:
             integration=args.integration,
             final=args.final,
             target_gate=target_gate,
+            gate_overlays=args.gate_overlay,
         )
     except CodexWaveError as error:
         parser.error(str(error))
@@ -1971,6 +1988,11 @@ def _close_main(argv: Sequence[str]) -> int:
         parser.error("close needs one --message-file per agent in plan order")
     if args.records is None or args.worktrees is None:
         parser.error("close needs --records and --worktrees")
+    try:
+        gate_overlays = wave_driver.validate_gate_overlays(args.root, args.gate_overlay)
+    except (OSError, ValueError, wave_driver.WaveDriverError) as error:
+        print(f"codex wave close blocked: {error}", file=sys.stderr)
+        return 1
     guide = args.guide if args.guide.is_absolute() else args.root / args.guide
     try:
         cards = parse_cards(args.cards)
@@ -2014,6 +2036,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 cards=cards,
                 records=args.records,
                 target_gate=target_gate,
+                gate_overlays=gate_overlays,
             )
         if args.output is not None:
             _write_json(args.output, result)

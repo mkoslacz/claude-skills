@@ -4706,6 +4706,15 @@ class CloseRoundTests(StubToolkitFixture):
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
+        if self._testMethodName in {
+            "test_close_round_final_gate_overlay_supplies_ignored_environment",
+            "test_close_round_final_gate_without_overlay_cannot_import_ignored_environment",
+        }:
+            (self.root / "check.sh").write_text(
+                "#!/bin/sh\nPYTHONPATH=.venv python3 -c 'import overlay_only'\n",
+                encoding="utf-8",
+            )
+            (self.root / "check.sh").chmod(0o755)
         reading = self.READING
         if (
             self._testMethodName
@@ -4792,6 +4801,8 @@ class CloseRoundTests(StubToolkitFixture):
                 )
             text = text.replace(files, files + card_reading.format(n=number), 1)
         guide.write_text(text, encoding="utf-8")
+        if (self.root / "check.sh").exists():
+            git(self.root, "add", "--", "check.sh")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
         self.base = git(self.root, "rev-parse", "HEAD")
         if (
@@ -5624,6 +5635,100 @@ class CloseRoundTests(StubToolkitFixture):
         )
         handover = (self.run_dir / "close-round" / "handover.md").read_text()
         self.assertEqual(1, handover.splitlines().count("- Exit status: 7"))
+
+    def _install_overlay_gate(self) -> None:
+        virtualenv = self.root / ".venv"
+        virtualenv.mkdir()
+        (virtualenv / "overlay_only.py").write_text("value = True\n", encoding="utf-8")
+        exclude = self.root / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        prior = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        exclude.write_text(prior + ".venv/\n", encoding="utf-8")
+
+    def _run_target_gate_from_clone(self, exit_code: int | None = None) -> Any:
+        original = subject.StepLog.command
+
+        def command(log, name, argv, *, cwd, artifact=None, parse=False):
+            if name != "target-gate":
+                return original(
+                    log, name, argv, cwd=cwd, artifact=artifact, parse=parse
+                )
+            clone = Path(argv[argv.index("--root") + 1])
+            gate = argv[argv.index("--") + 1 :]
+            done = subprocess.run(gate, cwd=clone, capture_output=True, text=True)
+            actual = done.returncode if exit_code is None else exit_code
+            record = {
+                "schema": "full-gate-run-v1",
+                "gates": ["full regression"],
+                "exit": actual,
+            }
+            step = log.keep(
+                subject.StepResult(
+                    name,
+                    "ok" if actual == 0 else "failed",
+                    actual,
+                    (done.stderr or done.stdout).strip(),
+                    tuple(argv),
+                ),
+                json.dumps(record),
+                done.stderr,
+            )
+            return step, {}
+
+        return patch.object(subject.StepLog, "command", new=command)
+
+    def test_close_round_final_gate_overlay_supplies_ignored_environment(self) -> None:
+        self._install_overlay_gate()
+        with self._run_target_gate_from_clone():
+            code, result, err = self.close_round(
+                "--final", "--gate-overlay", ".venv", "--gate-command", "./check.sh"
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        clone = self.run_dir / "close-round" / "final-clone"
+        self.assertTrue((clone / ".venv").is_symlink())
+        self.assertEqual(".venv", Path(os.readlink(clone / ".venv")).name)
+        exclude = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+        self.assertEqual(1, exclude.count("/.venv"))
+        self.assertEqual([".venv"], result["gate_overlays"])
+
+    def test_close_round_final_gate_without_overlay_cannot_import_ignored_environment(
+        self,
+    ) -> None:
+        self._install_overlay_gate()
+        with self._run_target_gate_from_clone():
+            code, result, _ = self.close_round(
+                "--final", "--gate-command", "./check.sh"
+            )
+        self.assertEqual((1, "failed"), (code, result["status"]))
+        self.assertEqual("target-gate", result["failed_step"])
+
+    def test_close_round_rejects_invalid_gate_overlays_before_any_step(self) -> None:
+        for overlay in (
+            str(self.root / "absolute-overlay"),
+            "../outside",
+            GUIDE_PATH,
+            "missing-overlay",
+        ):
+            with self.subTest(overlay=overlay):
+                code, out, err = drive(
+                    "close-round",
+                    "1",
+                    "run-1",
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--toolkit",
+                    str(self.toolkit),
+                    "--final",
+                    "--gate-overlay",
+                    overlay,
+                    "--gate-command",
+                    "./check.sh",
+                )
+                self.assertNotEqual(0, code)
+                self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
+                self.assertEqual([], self.calls())
 
     def test_close_round_readings_accept_the_read_how_lead(self) -> None:
         code, result, err = self.close_round("--final")

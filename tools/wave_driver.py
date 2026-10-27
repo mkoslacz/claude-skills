@@ -3163,6 +3163,7 @@ class CloseInputs:
     integration_repairs: tuple[str, ...] = ()
     sibling_runs: tuple[str, ...] = ()
     target_gate: tuple[str, ...] = ()
+    gate_overlays: tuple[str, ...] = ()
     has_context_budget: bool = True
     no_context_budget: bool = False
 
@@ -4700,6 +4701,56 @@ def target_gate_arguments(clone: Path, log: Path, gate: Sequence[str]) -> list[s
     ]
 
 
+def validate_gate_overlays(root: Path, overlays: Sequence[str]) -> tuple[str, ...]:
+    """Admit only existing, untracked repository paths as final-gate overlays."""
+
+    root = root.resolve()
+    admitted: list[str] = []
+    for value in overlays:
+        path = Path(value)
+        if path.is_absolute() or ".." in path.parts or not value:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_GATE_OVERLAY: invalid repository-relative path {value!r}"
+            )
+        relative = path.as_posix()
+        source = root / relative
+        if not source.exists():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_GATE_OVERLAY: {relative} does not exist in the root"
+            )
+        if _git(root, "ls-files", "-z", "--", relative):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_GATE_OVERLAY: {relative} is tracked in the root"
+            )
+        if relative not in admitted:
+            admitted.append(relative)
+    return tuple(admitted)
+
+
+def apply_gate_overlays(root: Path, clone: Path, overlays: Sequence[str]) -> None:
+    """Expose admitted local paths in a final clone and exclude them there."""
+
+    root, clone = root.resolve(), clone.resolve()
+    exclude = clone / ".git" / "info" / "exclude"
+    existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    for relative in overlays:
+        source = root / relative
+        destination = clone / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() or destination.is_symlink():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_GATE_OVERLAY: clone already contains {relative}"
+            )
+        destination.symlink_to(source, target_is_directory=source.is_dir())
+        rule = f"/{relative}"
+        if rule not in existing.splitlines():
+            existing += "" if not existing or existing.endswith("\n") else "\n"
+            existing += rule + "\n"
+    if overlays:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text(existing, encoding="utf-8")
+
+
 def _publish_text_artifact(path: Path, text: str) -> None:
     """Publish complete artifact bytes through a temporary sibling."""
 
@@ -5341,6 +5392,11 @@ def close_round(
     """Retain, commit every writer, close the wave and, with `--final`, run the official gates."""
 
     try:
+        gate_overlays = validate_gate_overlays(root, inputs.gate_overlays)
+        if gate_overlays and not inputs.final:
+            raise WaveDriverError(
+                "WAVE_DRIVER_GATE_OVERLAY: --gate-overlay requires --final"
+            )
         skips = parse_skip_declarations(
             inputs.skip_declarations, allowed_steps=("retain", *CLOSE_STEPS, "readings")
         )
@@ -5592,6 +5648,11 @@ def close_round(
                     step,
                     f"WAVE_DRIVER_CLONE: the clone is not at the integrated head {final_head}",
                 )
+            if step.status == "ok" and gate_overlays:
+                try:
+                    apply_gate_overlays(root, clone, gate_overlays)
+                except (OSError, WaveDriverError) as error:
+                    log.reject(step, str(error))
         elif name == "integration-lane":
             following_wave = wave + 1
             plan = plan_section((root / guide).read_text(encoding="utf-8"))
@@ -6095,6 +6156,7 @@ def close_round(
         "next_command": next_command,
         "handover_refusals": admission_refusals,
         "replaced_prior_complete": bool(closed.get("replaced_prior_complete")),
+        "gate_overlays": list(gate_overlays),
     }
     _write_close_round_record(run_dir, wave, result, invocation)
     return result
@@ -8230,6 +8292,12 @@ def _parser() -> argparse.ArgumentParser:
         "--trailer", action="append", default=[], help="a commit trailer line"
     )
     closing_round.add_argument(
+        "--gate-overlay",
+        action="append",
+        default=[],
+        help="ignored root path exposed to the final gate; repeat for more paths",
+    )
+    closing_round.add_argument(
         "--gate-command",
         type=shlex.split,
         help="target repository gate argv, parsed once as a shlex string",
@@ -8618,6 +8686,7 @@ def main(
             integration_repairs=tuple(args.integration_repair),
             sibling_runs=tuple(args.sibling_runs),
             target_gate=tuple(getattr(args, "gate_command", None) or ()),
+            gate_overlays=tuple(getattr(args, "gate_overlay", ())),
             has_context_budget=(args.root.resolve() / CONTEXT_BUDGET_FIXTURE).is_file(),
             no_context_budget=getattr(args, "no_context_budget", False),
         )
