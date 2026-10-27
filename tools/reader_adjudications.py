@@ -15,7 +15,7 @@ from tools.worker_terminal_record import CommittedReport
 HEADING = "## Reader adjudications"
 HEADER = ["Finding", "Source", "Card", "Reader scope", "Preserved acceptance"]
 PRESERVED = "source requirement; at_target; all other acceptance conjuncts"
-SOURCE_ID = re.compile(r"\b(?:OP|CR|LCR|PR|UX|CONV|LEG|VAULT|EFF)-\d+\b")
+SOURCE_ID = re.compile(r"\b(?:OP|CR|LCR|PROD|PR|UX|CONV|LEG|VAULT|EFF)-\d+\b")
 
 
 class ReaderAdjudicationError(ValueError):
