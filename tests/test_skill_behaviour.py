@@ -834,13 +834,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 192_452,
-        "delta_bytes": 76_624,
+        "current_measured_max_bytes": 192_799,
+        "delta_bytes": 76_971,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 702,
             "references/memory-schema.md": 3_404,
-            "references/review-areas.md": 1_438,
+            "references/review-areas.md": 1_785,
             "references/review-lifecycle.md": 20_043,
             "references/runtime-execution.md": 48_923,
             "references/artifact-roots.md": 2_011,
@@ -850,8 +850,8 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 238_847,
-        "delta_bytes": 111_256,
+        "current_measured_max_bytes": 238_924,
+        "delta_bytes": 111_333,
         "trim_action": "none",
         "component_deltas": {
             "start-impl/SKILL.md": 19_420,
@@ -868,6 +868,7 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
             "references/untrusted-content.md": 103,
             "impl-verify/SKILL.md": 101,
             "the delivery maximum changing hands from start-impl to impl-verify": -31,
+            "references/measurement-corrections.md": 77,
         },
     },
     "experience": {
