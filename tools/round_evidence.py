@@ -4014,6 +4014,19 @@ def capture(
         paths = {p for p in paths if not outside_ownership(native_ownership, [p])}
     entries: dict[str, str | None] = {}
     for relative in sorted(paths):
+        parent = root
+        blocked_by_symlink = False
+        for component in PurePosixPath(relative).parts[:-1]:
+            parent /= component
+            if parent.is_symlink():
+                # Git paths are leaves in the index/tree. A tracked descendant
+                # below a replaced directory is deleted even when resolving
+                # its filesystem path through the new symlink finds a file.
+                blocked_by_symlink = True
+                break
+        if blocked_by_symlink:
+            entries[relative] = None
+            continue
         path = root / relative
         if path.is_symlink():
             mode, data = "120000", os.fsencode(os.readlink(path))
