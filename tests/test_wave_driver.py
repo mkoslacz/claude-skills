@@ -11103,12 +11103,81 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         handover = (self.run_dir / "close-round" / "handover.md").read_text(
             encoding="utf-8"
         )
-        self.assertEqual(
-            f"- `python3 {shlex.quote(str(self.toolkit / 'tools' / 'wave_driver.py'))} "
-            f"retain run-2 --records-root {shlex.quote(str(self.records_root))} "
-            "--workflow-dir <dir>` for the sibling launched by another Workflow.",
-            handover.partition("\n\n## Sibling Workflow records\n\n")[2],
+        self.assertNotIn("## Sibling Workflow records", handover)
+
+    def test_close_round_retains_each_sibling_run_from_its_workflow_dir(self) -> None:
+        main = self.load_launch()
+        main_agent = next(row for row in main["agents"] if row["name"] == "Agent 1")
+        main["agents"] = [main_agent]
+        main["cards"] = ["IMPL-1"]
+        self.save_launch("run-1", main)
+        main_calls = json.loads(Path(main["calls"]).read_text(encoding="utf-8"))
+        main_calls = [row for row in main_calls if row["agent"] == "Agent 1"]
+        Path(main["calls"]).write_text(json.dumps(main_calls), encoding="utf-8")
+        main_worktree = Path(main_agent["worktree"])
+        self.commit_in_worktree(
+            main_worktree, "src/a.py", "main workflow writer\n", "main writer"
         )
+        sibling, delegated = self.add_sibling_run(
+            "run-2",
+            agent_name="Agent 2",
+            card="IMPL-2",
+            worktree_name="B",
+            commits=(("src/b.py", "sibling workflow writer\n"),),
+        )
+        sibling_agent = sibling["agents"][0]
+        sibling_agent.pop("workflow_executor")
+        sibling_agent["runtime"] = "codex"
+        sibling_prompt = subject.brief_instruction("sibling-brief.md", "a" * 64)
+        sibling_agent["arguments"] = {"prompt": sibling_prompt}
+        Path(sibling["calls"]).write_text(json.dumps([sibling_agent]), encoding="utf-8")
+        self.save_launch("run-2", sibling)
+        sibling_record = Path(sibling_agent["record"])
+        shutil.rmtree(sibling_record.parent)
+        self.assertFalse(sibling_record.parent.exists())
+
+        main_workflow = self.directory / "workflow-main"
+        sibling_workflow = self.directory / "workflow-sibling"
+        main_workflow.mkdir()
+        sibling_workflow.mkdir()
+        recorder = object.__new__(NativeRecordRetentionTests)
+        recorder.calls = main_calls
+        recorder.workflow = main_workflow
+        recorder.transcript(
+            "main", main_calls[0]["arguments"]["prompt"], workflow_dir=main_workflow
+        )
+        (main_workflow / "journal.jsonl").write_text(
+            recorder.result_event("main") + "\n", encoding="utf-8"
+        )
+        recorder.calls = [sibling_agent]
+        recorder.transcript("sibling", sibling_prompt, workflow_dir=sibling_workflow)
+        (sibling_workflow / "journal.jsonl").write_text(
+            recorder.result_event("sibling") + "\n", encoding="utf-8"
+        )
+
+        receipt = self.delegated_receipts({"Agent 2": delegated})
+        with self.admissions({"run-1": self.delegated_receipts({}), "run-2": receipt}):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(sibling_runs=("run-2",)),
+                workflow_dir=(main_workflow, sibling_workflow),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        sibling_precommit = next(
+            row for row in result["steps"] if row["step"] == "precommit-run-2-agent-2"
+        )
+        self.assertEqual("ok", sibling_precommit["status"])
+        self.assertTrue(sibling_record.is_file())
+        self.assertTrue(sibling_record.with_suffix(".meta.json").is_file())
+        handover = (self.run_dir / "close-round" / "handover.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("## Sibling Workflow records", handover)
 
     def test_sibling_base_and_agent_conflicts_refuse_before_any_step(self) -> None:
         self.add_sibling_run(

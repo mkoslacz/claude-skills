@@ -5391,9 +5391,28 @@ def close_round(
                 )
             else:
                 kept = retain_workflow_records(run_dir, workflow_dir)
+                sibling_kept = {
+                    sibling_id: retain_workflow_records(
+                        records_root / sibling_id, workflow_dir
+                    )
+                    for sibling_id in inputs.sibling_runs
+                }
                 log.keep(
-                    StepResult(name, "ok", 0, "workflow transcripts retained"),
-                    json.dumps(kept, indent=2, sort_keys=True),
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        "workflow transcripts retained for main run and siblings"
+                        if sibling_kept
+                        else "workflow transcripts retained",
+                    ),
+                    json.dumps(
+                        {"main": kept, "siblings": sibling_kept}
+                        if sibling_kept
+                        else kept,
+                        indent=2,
+                        sort_keys=True,
+                    ),
                 )
         elif name == "operator-acts":
             reached_head = _collection_reached_head(root, inputs.collections)
@@ -5970,15 +5989,6 @@ def close_round(
         for number, step in enumerate(log.steps, 1)
     )
     handover = log.directory / "handover.md"
-    sibling_retention = ""
-    if inputs.sibling_runs:
-        commands = "\n".join(
-            f"- `python3 {shlex.quote(str(tools / 'wave_driver.py'))} retain "
-            f"{shlex.quote(sibling_id)} --records-root {shlex.quote(str(records_root))} "
-            "--workflow-dir <dir>` for the sibling launched by another Workflow."
-            for sibling_id in inputs.sibling_runs
-        )
-        sibling_retention = f"\n\n## Sibling Workflow records\n\n{commands}"
     target_gate_section = ""
     if inputs.target_gate:
         record_path = log.directory / "target-gate.record.json"
@@ -6030,8 +6040,7 @@ def close_round(
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
         f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
         f"{admission_section}"
-        f"{target_gate_section}"
-        f"{sibling_retention}",
+        f"{target_gate_section}",
         encoding="utf-8",
     )
     result = {
