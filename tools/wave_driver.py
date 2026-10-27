@@ -6591,7 +6591,9 @@ def launch_verify(
             raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {flag} needs --verification")
     if verification is not None:
         verification = report_preflight._guard()._canonical_artifact_path(verification)
-    physical_verification = verification
+    physical_verification = (
+        _physical(root, inputs.head, verification) if verification is not None else None
+    )
     target = inputs.target or (out / "target")
 
     model_evidence = claude_models.capture(

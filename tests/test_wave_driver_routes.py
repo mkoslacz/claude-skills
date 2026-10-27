@@ -446,7 +446,10 @@ class WaveDriverRouteTests(unittest.TestCase):
             f"## Card results{report_table}",
             encoding="utf-8",
         )
+        verification_path = fixture.root / verification
+        verification_path.write_text("# Previous verification\n", encoding="utf-8")
         git(fixture.root, "add", "--", fixture.REPORT)
+        git(fixture.root, "add", "--", verification)
         git(fixture.root, "commit", "--quiet", "--message", "repair subset report")
         fixture.head = git(fixture.root, "rev-parse", "HEAD")
         fixture.readings.write_text(
@@ -743,6 +746,73 @@ class WaveDriverRouteTests(unittest.TestCase):
                 guide_text,
                 {"feedback": "initial", "record": ledger_ref},
             )
+        )
+
+    def test_launch_verify_collect_receives_physical_verification_with_attempt_context(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        fixture = self.fixture(
+            wave_driver_tests.LaunchVerifyTests,
+            "test_launch_verify_reads_canonical_and_physical_paths_under_docs_plumbrule",
+        )
+        canonical_verification = "docs/impl-guides/previous-verification.md"
+        physical_verification = canonical_verification.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        (fixture.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(fixture.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        (fixture.root / physical_verification).write_text(
+            "# Previous verification\n", encoding="utf-8"
+        )
+        git(fixture.root, "add", "--all", "--")
+        git(fixture.root, "commit", "--quiet", "-m", "physical verification fixture")
+        fixture.head = git(fixture.root, "rev-parse", "HEAD")
+        context = fixture.directory / "attempt-context.json"
+        context.write_text("{}", encoding="utf-8")
+        inputs = subject.LaunchVerifyInputs(
+            guide=GUIDE_PATH,
+            report=fixture.REPORT,
+            head=fixture.head,
+            wave=2,
+            integration_base=fixture.base,
+            captures=(fixture.directory / "capture-1.json",),
+            collections=(fixture.earlier,),
+            required_readings=fixture.readings,
+            model="opus",
+            effort="max",
+            run_nonce="physical-with-context",
+            out=fixture.directory / "launch-verify-physical-context",
+            target=fixture.target,
+            claude_catalogue=fixture.claude_catalogue,
+            verification=canonical_verification,
+            attempt_context=str(context),
+        )
+        with (
+            patch.object(
+                round_evidence,
+                "repair_guide_text",
+                return_value=wave_driver_tests.LAUNCHABLE_GUIDE,
+            ),
+        ):
+            result = subject.launch_verify(
+                root=fixture.root, inputs=inputs, toolkit=fixture.toolkit
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        collect = next(row for row in result["steps"] if row["step"] == "collect")
+        self.assertEqual(0, collect["exit"])
+        collect_argv = collect["argv"]
+        self.assertIn("--verification", collect_argv)
+        self.assertEqual(
+            physical_verification,
+            collect_argv[collect_argv.index("--verification") + 1],
+        )
+        self.assertIn("--attempt-context", collect_argv)
+        self.assertEqual(
+            str(context),
+            collect_argv[collect_argv.index("--attempt-context") + 1],
         )
 
     def test_prepare_reports_model_evidence_expiry_used_by_launch_script(self) -> None:

@@ -5081,6 +5081,21 @@ class CloseRoundTests(StubToolkitFixture):
         """Commit a report, fill in a final handover's command, run it on the stub toolkit; its collect argv."""
 
         report = "docs/impl-guides/fixture-impl-report-20260907-1500.md"
+        command_words = shlex.split(command.split(" (add --collection", 1)[0])
+        if "--verification" in command_words:
+            verification = command_words[command_words.index("--verification") + 1]
+            verification_path = self.root / verification
+            if not verification_path.exists():
+                verification_path.parent.mkdir(parents=True, exist_ok=True)
+                verification_path.write_text("# Verification\n", encoding="utf-8")
+                git(self.root, "add", "--", verification)
+                git(
+                    self.root,
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    "verification fixture",
+                )
         rows = "".join(
             f"| `{GUIDE_PATH}#{card}` | implemented | change made |\n"
             for card in ("IMPL-1", "IMPL-2")
@@ -7331,6 +7346,11 @@ class LaunchVerifyTests(StubToolkitFixture):
 
         # `--verification` alone, or beside both repair inputs, launches as before.
         verification = f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md"
+        verification_path = self.root / verification
+        verification_path.write_text("# Verification fixture\n", encoding="utf-8")
+        git(self.root, "add", "--", verification)
+        git(self.root, "commit", "--quiet", "--message", "verification fixture")
+        self.head = git(self.root, "rev-parse", "HEAD")
         for extra in (
             ["--verification", verification],
             [
@@ -7348,6 +7368,17 @@ class LaunchVerifyTests(StubToolkitFixture):
                 self.assertEqual(0, code, (result, err))
                 collect = self.tool_argv("round_evidence.py", "collect")
                 self.assertEqual(extra, collect[collect.index("--verification") :])
+
+    def test_launch_verify_refuses_an_uncommitted_verification_before_any_step(
+        self,
+    ) -> None:
+        verification = "docs/impl-guides/missing-verification.md"
+        code, result, err = self.launch_verify("--verification", verification)
+        self.assertEqual(2, code, (result, err))
+        self.assertIn(
+            f"source has missing or ambiguous physical identity: {verification}", err
+        )
+        self.assertEqual(([], False), (self.calls(), self.out.exists()))
 
     def test_launch_verify_hands_closed_by_declarations_to_collect(self) -> None:
         closed_by = [
