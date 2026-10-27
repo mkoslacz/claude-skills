@@ -875,6 +875,7 @@ ProbeSpecValidator = Callable[
 ]
 ProbeGroupingSelector = Callable[[bytes, str], dict[str, Any]]
 NodeTestPathPredicate = Callable[[Path], bool]
+PythonTestPathPredicate = Callable[[Path], bool]
 ProbeBaselineInheritance = Callable[
     [str, str, str | None, str | None, str | None, str | None], bool
 ]
@@ -3326,6 +3327,7 @@ def _virtual_probe_files(
     snapshots: Sequence[_OverlaySnapshot],
     target_paths: Sequence[Path],
     node_test_path: NodeTestPathPredicate,
+    python_test_path: PythonTestPathPredicate,
 ) -> dict[str, tuple[str, bytes]]:
     """Build only semantic target/test bytes from Git blobs plus admitted snapshots."""
     needed: set[Path] = set(target_paths)
@@ -3334,10 +3336,7 @@ def _virtual_probe_files(
     needed.update(
         path
         for path in entries
-        if path.parts
-        and (
-            (path.parts[0] == "tests" and path.suffix == ".py") or node_test_path(path)
-        )
+        if path.parts and (python_test_path(path) or node_test_path(path))
     )
     for snapshot in snapshots:
         needed.add(snapshot.relative)
@@ -3835,6 +3834,7 @@ class ScratchWorkspace:
         _probe_spec_requirements: ProbeSpecRequirements | None = None,
         _probe_spec_validator: ProbeSpecValidator | None = None,
         _node_test_path: NodeTestPathPredicate | None = None,
+        _python_test_path: PythonTestPathPredicate | None = None,
         _preselected_probe_selections: Mapping[Path, Mapping[str, Any]] | None = None,
         _probe_grouping_selector: ProbeGroupingSelector | None = None,
         _generated_specs: Mapping[Path, bytes] | None = None,
@@ -3903,6 +3903,7 @@ class ScratchWorkspace:
         self._probe_spec_requirements = _probe_spec_requirements
         self._probe_spec_validator = _probe_spec_validator
         self._node_test_path = _node_test_path
+        self._python_test_path = _python_test_path
         preselected_selections: dict[Path, dict[str, Any]] = {}
         for raw_path, selection in (_preselected_probe_selections or {}).items():
             path = _safe_relative_path(raw_path)
@@ -4158,6 +4159,7 @@ class ScratchWorkspace:
                         self._probe_spec_requirements is None
                         or self._probe_spec_validator is None
                         or self._node_test_path is None
+                        or self._python_test_path is None
                     ):
                         raise ScratchWorkspaceSafetyError(
                             "required probe specs need the toolkit's pure semantic validator"
@@ -4187,6 +4189,7 @@ class ScratchWorkspace:
                         snapshots,
                         safe_targets,
                         self._node_test_path,
+                        self._python_test_path,
                     )
                     for required in sorted(self._required_regular_paths, key=os.fspath):
                         snapshot = snapshot_by_path[required]
@@ -5121,6 +5124,7 @@ def _probe_spec_tools(
     ProbeGroupingSelector,
     NodeTestPathPredicate,
     ProbeBaselineInheritance,
+    PythonTestPathPredicate,
 ]:
     """Load the installed runner's pure validators and plan rule, never its CLI route."""
     module_name = "_codex_managed_probe_runner_schema"
@@ -5147,6 +5151,7 @@ def _probe_spec_tools(
     validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
     selector_candidate = getattr(module, "read_grouping_selection", None)
     node_test_path_candidate = getattr(module, "is_node_test_path", None)
+    python_test_path_candidate = getattr(module, "is_python_test_path", None)
     baseline_inheritance_candidate = getattr(
         module, "baseline_inheritance_allowed", None
     )
@@ -5155,6 +5160,7 @@ def _probe_spec_tools(
         or not callable(validator_candidate)
         or not callable(selector_candidate)
         or not callable(node_test_path_candidate)
+        or not callable(python_test_path_candidate)
         or not callable(baseline_inheritance_candidate)
     ):
         raise ScratchWorkspaceSafetyError(
@@ -5260,6 +5266,14 @@ def _probe_spec_tools(
             )
         return result
 
+    def python_test_path(relative: Path) -> bool:
+        result = python_test_path_candidate(relative)
+        if not isinstance(result, bool):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit Python test path predicate returned invalid evidence"
+            )
+        return result
+
     def baseline_inheritance(
         command: str,
         target_path: str,
@@ -5282,7 +5296,14 @@ def _probe_spec_tools(
             )
         return result
 
-    return requirements, validate, select, node_test_path, baseline_inheritance
+    return (
+        requirements,
+        validate,
+        select,
+        node_test_path,
+        baseline_inheritance,
+        python_test_path,
+    )
 
 
 @functools.lru_cache(maxsize=1)
@@ -6498,6 +6519,7 @@ def _run_probes(
             grouping_selector,
             node_test_path,
             baseline_inheritance_rule,
+            python_test_path,
         ) = _probe_spec_tools(runner)
         spec_paths = tuple(_safe_relative_path(path) for path in specs)
         overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
@@ -6579,6 +6601,7 @@ def _run_probes(
             _probe_spec_requirements=spec_requirements,
             _probe_spec_validator=spec_validator,
             _node_test_path=node_test_path,
+            _python_test_path=python_test_path,
             _preselected_probe_selections=selections,
             _probe_grouping_selector=grouping_selector,
             _generated_specs=generated_documents,

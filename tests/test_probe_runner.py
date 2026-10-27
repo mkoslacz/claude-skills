@@ -4922,7 +4922,9 @@ class NodeTestInventoryTests(unittest.TestCase):
             "deep/test/nested/anything.js": True,
             "a.js": False,
             "testing.js": False,
-            "a.test.ts": False,
+            "a.test.ts": True,
+            "a.test.cts": True,
+            "a.test.mts": True,
             "a.test.txt": False,
             "node_modules/x/a.test.js": False,
             "deep/node_modules/a.test.js": False,
@@ -4934,6 +4936,35 @@ class NodeTestInventoryTests(unittest.TestCase):
                 self.assertEqual(
                     probe_runner.is_node_test_path(Path(raw)), expected, raw
                 )
+
+    def test_typescript_node_test_files_are_collected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            sources = {
+                "suite/a.test.ts": "test('TypeScript title', () => {});\n",
+                "suite/b.test.cts": "test('CommonJS TypeScript title', () => {});\n",
+                "suite/c.test.mts": "test('ES module TypeScript title', () => {});\n",
+            }
+            for relative, source in sources.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding="utf-8")
+
+            self.assertEqual(
+                {
+                    path.relative_to(root).as_posix()
+                    for path in probe_runner.node_test_files(root)
+                },
+                set(sources),
+            )
+            self.assertEqual(
+                probe_runner.node_test_inventory(root),
+                {
+                    "TypeScript title",
+                    "CommonJS TypeScript title",
+                    "ES module TypeScript title",
+                },
+            )
 
     def test_a_vendored_or_hidden_tree_is_never_walked(self) -> None:
         """Walking `node_modules` would enumerate titles this project never declared."""
@@ -5050,9 +5081,57 @@ class NodeTestInventoryTests(unittest.TestCase):
                 )
 
             self.assertEqual(probe_runner.validate(probe(("test_declared",)), root), [])
-            refused = probe_runner.validate(probe(("test_absent",)), root)
+            refused = probe_runner.validate(probe(("test_does_not_exist_xyz",)), root)
             self.assertEqual(len(refused), 1, refused)
             self.assertIn("predicted-test-unknown", refused[0])
+
+    def test_python_test_paths_include_unittest_discovery_outside_tests(self) -> None:
+        cases = {
+            "trial/part/test_mod.py": True,
+            "tests/helpers.py": True,
+            "trial/helpers.py": False,
+            "node_modules/vendor/test_mod.py": False,
+            ".hidden/test_mod.py": False,
+        }
+        for raw, expected in cases.items():
+            with self.subTest(path=raw):
+                self.assertEqual(
+                    probe_runner.is_python_test_path(Path(raw)), expected, raw
+                )
+
+    def test_python_and_virtual_inventories_admit_external_test_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            test_path = root / "trial" / "part" / "test_mod.py"
+            test_path.parent.mkdir(parents=True)
+            test_path.write_text("def test_x():\n    pass\n", encoding="utf-8")
+            (root / "trial" / "part" / "helpers.py").write_text(
+                "def test_helper():\n    pass\n", encoding="utf-8"
+            )
+            vendored = root / "node_modules" / "vendor" / "test_vendor.py"
+            vendored.parent.mkdir(parents=True)
+            vendored.write_text("def test_vendor():\n    pass\n", encoding="utf-8")
+
+            self.assertEqual(probe_runner.python_test_inventory(root), {"test_x"})
+            self.assertEqual(
+                probe_runner._virtual_inventory(
+                    {
+                        "trial/part/test_mod.py": (
+                            "regular",
+                            b"def test_x():\n    pass\n",
+                        ),
+                        "trial/part/helpers.py": (
+                            "regular",
+                            b"def test_helper():\n    pass\n",
+                        ),
+                        "node_modules/vendor/test_vendor.py": (
+                            "regular",
+                            b"def test_vendor():\n    pass\n",
+                        ),
+                    }
+                ),
+                {"test_x"},
+            )
 
     def test_the_preflight_inventory_learns_a_node_source_it_is_handed(self) -> None:
         """The virtual arm, isolated from whichever caller selects the corpus.

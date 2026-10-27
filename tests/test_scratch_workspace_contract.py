@@ -2992,9 +2992,14 @@ print("nested-config-stable", config_path.read_bytes() == before)
         identity = resolve_repository(repository)
         entries, directories = scratch_workspace._pinned_tree_entries(identity, base)
         runner = scratch_workspace._resolved_probe_runner()
-        _requirements, _validator, _selector, node_test_path, _baseline_rule = (
-            scratch_workspace._probe_spec_tools(runner)
-        )
+        (
+            _requirements,
+            _validator,
+            _selector,
+            node_test_path,
+            _baseline_rule,
+            python_test_path,
+        ) = scratch_workspace._probe_spec_tools(runner)
 
         self.assertTrue(node_test_path(Path("suite/real.test.cjs")))
         self.assertFalse(node_test_path(Path("plain.js")))
@@ -3005,6 +3010,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             (),
             (Path("tracked.txt"),),
             lambda _path: False,
+            python_test_path,
         )
         self.assertNotIn(
             "declared Node title", probe_runner._virtual_inventory(without_node_tests)
@@ -3016,6 +3022,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
             (),
             (Path("tracked.txt"),),
             node_test_path,
+            python_test_path,
         )
 
         self.assertEqual(
@@ -3025,6 +3032,58 @@ print("nested-config-stable", config_path.read_bytes() == before)
         self.assertEqual(
             probe_runner._virtual_inventory(files),
             {"test_python", "declared Node title"},
+        )
+
+    def test_virtual_preflight_materializes_python_tests_outside_tests(self) -> None:
+        repository, _base = self._fixture_repository("virtual-python-tests")
+        sources = {
+            "trial/part/test_mod.py": "def test_x():\n    pass\n",
+            "trial/part/helpers.py": "def test_helper():\n    pass\n",
+            "tests/helpers.py": "def test_helpers_in_tests():\n    pass\n",
+            "node_modules/vendor/test_vendor.py": "def test_vendor():\n    pass\n",
+            ".hidden/test_hidden.py": "def test_hidden():\n    pass\n",
+        }
+        for relative, content in sources.items():
+            path = repository / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        self._git("-C", repository, "add", ".")
+        self._git("-C", repository, "commit", "-qm", "Python test inventories")
+        base = self._git("-C", repository, "rev-parse", "HEAD").stdout.strip()
+        identity = resolve_repository(repository)
+        entries, directories = scratch_workspace._pinned_tree_entries(identity, base)
+        runner = scratch_workspace._resolved_probe_runner()
+        (
+            _requirements,
+            _validator,
+            _selector,
+            node_test_path,
+            _baseline_rule,
+            python_test_path,
+        ) = scratch_workspace._probe_spec_tools(runner)
+
+        self.assertTrue(python_test_path(Path("trial/part/test_mod.py")))
+        self.assertTrue(python_test_path(Path("tests/helpers.py")))
+        self.assertFalse(python_test_path(Path("trial/part/helpers.py")))
+        self.assertFalse(python_test_path(Path("node_modules/vendor/test_vendor.py")))
+        self.assertFalse(python_test_path(Path(".hidden/test_hidden.py")))
+        files = scratch_workspace._virtual_probe_files(
+            identity,
+            entries,
+            directories,
+            (),
+            (Path("tracked.txt"),),
+            node_test_path,
+            python_test_path,
+        )
+
+        self.assertEqual(
+            set(files),
+            {"tracked.txt", "trial/part/test_mod.py", "tests/helpers.py"},
+        )
+        self.assertEqual(
+            probe_runner._virtual_inventory(files),
+            {"test_x", "test_helpers_in_tests"},
         )
 
     def test_estimator_bounds_the_ordinary_production_repository_shapes(self) -> None:

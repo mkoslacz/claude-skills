@@ -277,7 +277,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import FrameType
@@ -341,7 +341,7 @@ NODE_SUBTEST_DEFINITION = re.compile(
     re.MULTILINE,
 )
 
-NODE_TEST_SUFFIXES = frozenset({".js", ".cjs", ".mjs"})
+NODE_TEST_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"})
 """The extensions `node --test` itself collects, and no others."""
 
 UNWALKED_DIRECTORIES = frozenset({".git", "node_modules"})
@@ -1363,8 +1363,18 @@ def is_node_test_path(relative: Path) -> bool:
     )
 
 
-def node_test_files(root: Path) -> list[Path]:
-    """Every Node test source under `root`, pruning what must never be read."""
+def is_python_test_path(relative: Path) -> bool:
+    """Whether this path matches `tests/**/*.py` or unittest's `test*.py` pattern."""
+    if relative.suffix != ".py" or not relative.parts:
+        return False
+    parents = relative.parts[:-1]
+    if any(part in UNWALKED_DIRECTORIES or part.startswith(".") for part in parents):
+        return False
+    return relative.parts[0] == "tests" or relative.name.startswith("test")
+
+
+def _test_files(root: Path, path_predicate: Callable[[Path], bool]) -> list[Path]:
+    """Collect matching sources through the inventory's pruned tree walk."""
     found: list[Path] = []
     for current, directories, files in os.walk(root):
         directories[:] = sorted(
@@ -1375,18 +1385,20 @@ def node_test_files(root: Path) -> list[Path]:
         base = Path(current)
         for name in sorted(files):
             candidate = base / name
-            if is_node_test_path(candidate.relative_to(root)):
+            if path_predicate(candidate.relative_to(root)):
                 found.append(candidate)
     return found
 
 
+def node_test_files(root: Path) -> list[Path]:
+    """Every Node test source under `root`, pruning what must never be read."""
+    return _test_files(root, is_node_test_path)
+
+
 def python_test_inventory(root: Path) -> set[str]:
-    """Every `test_*` method defined under `root/tests`, or an empty set."""
-    directory = root / "tests"
-    if not directory.is_dir():
-        return set()
+    """Every `test_*` method in `tests/**/*.py` or a `test*.py` source."""
     names: set[str] = set()
-    for path in sorted(directory.rglob("*.py")):
+    for path in _test_files(root, is_python_test_path):
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -2248,7 +2260,7 @@ def _virtual_inventory(files: Mapping[str, tuple[str, bytes]]) -> set[str]:
         relative = Path(path)
         if kind != "regular" or not relative.parts:
             continue
-        python = relative.parts[0] == "tests" and relative.suffix == ".py"
+        python = is_python_test_path(relative)
         if not python and not is_node_test_path(relative):
             continue
         try:
