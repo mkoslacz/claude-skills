@@ -9,6 +9,7 @@ report unchanged since its first write validates from its committed bytes alone.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import fnmatch
 from functools import lru_cache
@@ -27,6 +28,7 @@ if __package__ in {None, ""}:
 from tools import context_packet, report_preflight, round_close, round_evidence  # noqa: E402
 from tools import tier_honouring  # noqa: E402
 from tools import codex_native, protected_runtime_record as runtime  # noqa: E402
+from tools import worker_terminal_record  # noqa: E402
 from tools.worker_terminal_record import CommittedReport  # noqa: E402
 
 SCHEMA = "outcome-measurement-recovery-v1"
@@ -35,6 +37,7 @@ RESULT_SCHEMA = "outcome-measurement-recovery-result-v1"
 AUTHORIZE_TOOL = "plumbrule_recovery_authorize"
 HEADING = "## Recovery evidence"
 MODE = "not-read-recovery"
+_SOURCE_SUBJECT_MEMO: dict[tuple[Path, str], dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -514,6 +517,17 @@ def _repair(repair: dict[str, Any], *, live: bool) -> None:
 
 
 def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str, Any]:
+    if live or _SOURCE_SUBJECT_MEMO is None:
+        return _source_subject_uncached(root, spec, live=live)
+    key = (root.resolve(), round_close.canonical_json(spec))
+    if key not in _SOURCE_SUBJECT_MEMO:
+        _SOURCE_SUBJECT_MEMO[key] = _source_subject_uncached(root, spec, live=False)
+    return copy.deepcopy(_SOURCE_SUBJECT_MEMO[key])
+
+
+def _source_subject_uncached(
+    root: Path, spec: dict[str, Any], *, live: bool
+) -> dict[str, Any]:
     """Pure structural/Git eligibility. Never invokes the lifecycle graph or resume."""
     commit, source, closing = (
         spec["expected_base"],
@@ -1542,18 +1556,29 @@ def validate_report(
     root: Path, path: str, text: str, *, publication_commit: str | None = None
 ) -> RecoveryProof:
     """Fail closed with the guard's ordinary validation exception for malformed proof."""
+    global _SOURCE_SUBJECT_MEMO
+    previous_read_memo = worker_terminal_record._READ_MEMO
+    previous_subject_memo = _SOURCE_SUBJECT_MEMO
+    worker_terminal_record._READ_MEMO = {}
+    _SOURCE_SUBJECT_MEMO = {}
     try:
-        return _validate_report(root, path, text, publication_commit=publication_commit)
-    except (
-        KeyError,
-        TypeError,
-        IndexError,
-        AttributeError,
-        subprocess.CalledProcessError,
-    ) as error:
-        raise ValueError(
-            "outcome recovery: malformed or unavailable proof: " + str(error)
-        ) from error
+        try:
+            return _validate_report(
+                root, path, text, publication_commit=publication_commit
+            )
+        except (
+            KeyError,
+            TypeError,
+            IndexError,
+            AttributeError,
+            subprocess.CalledProcessError,
+        ) as error:
+            raise ValueError(
+                "outcome recovery: malformed or unavailable proof: " + str(error)
+            ) from error
+    finally:
+        worker_terminal_record._READ_MEMO = previous_read_memo
+        _SOURCE_SUBJECT_MEMO = previous_subject_memo
 
 
 def _validate_report(

@@ -62,6 +62,7 @@ FULL_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
 _PROVENANCE_SUCCESS_MAXSIZE = 128
 _provenance_successes: OrderedDict[tuple[object, ...], None] = OrderedDict()
+_READ_MEMO: dict[tuple[object, ...], subprocess.CompletedProcess[bytes]] | None = None
 
 
 def clear_writer_provenance_cache() -> None:
@@ -223,6 +224,17 @@ def _git_bytes(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes
         capture_output=True,
         check=False,
     )
+
+
+def _memoized_git_bytes(
+    root: Path, *arguments: str
+) -> subprocess.CompletedProcess[bytes]:
+    if _READ_MEMO is None:
+        return _git_bytes(root, *arguments)
+    key = (root.resolve(), *arguments)
+    if key not in _READ_MEMO:
+        _READ_MEMO[key] = _git_bytes(root, *arguments)
+    return _READ_MEMO[key]
 
 
 def lifecycle_record(path: str) -> bool:
@@ -559,7 +571,9 @@ def _record_paths(
 def _commit_tree(root: Path, commit: str, owner: str) -> dict[str, bytes]:
     if not isinstance(commit, str) or FULL_SHA.fullmatch(commit) is None:
         raise WorkerReceiptError([f"writer {owner!r} provenance commit is malformed"])
-    result = _git_bytes(root, "ls-tree", "-rz", "--full-tree", f"{commit}^{{commit}}")
+    result = _memoized_git_bytes(
+        root, "ls-tree", "-rz", "--full-tree", f"{commit}^{{commit}}"
+    )
     if result.returncode:
         raise WorkerReceiptError([f"writer {owner!r} provenance commit is unreadable"])
     return {
@@ -571,7 +585,15 @@ def _commit_tree(root: Path, commit: str, owner: str) -> dict[str, bytes]:
 
 
 def _ancestor(root: Path, base: str, head: str, owner: str) -> None:
-    if _git_bytes(root, "merge-base", "--is-ancestor", base, head).returncode:
+    git_bytes = (
+        _memoized_git_bytes
+        if isinstance(base, str)
+        and isinstance(head, str)
+        and FULL_SHA.fullmatch(base)
+        and FULL_SHA.fullmatch(head)
+        else _git_bytes
+    )
+    if git_bytes(root, "merge-base", "--is-ancestor", base, head).returncode:
         raise WorkerReceiptError(
             [f"writer {owner!r} provenance HEAD is unreachable from expected base"]
         )
