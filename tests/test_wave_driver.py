@@ -9828,15 +9828,17 @@ class DecisionsSlotTests(GitFixture):
         feedback = self.root / "fixtures/verification.md"
         feedback.parent.mkdir(parents=True, exist_ok=True)
         feedback.write_text("# Independent feedback\n", encoding="utf-8")
-        supplement = "fixtures/measurement-repair.md"
-        supplement_path = self.root / supplement
+        supplement = "docs/plumbrule/impl-guides/measurement-repair.md"
+        supplement_physical = "docs/impl-guides/measurement-repair.md"
+        supplement_path = self.root / supplement_physical
+        supplement_path.parent.mkdir(parents=True, exist_ok=True)
         supplement_path.write_text("# Measurement repair\n", encoding="utf-8")
         git(
             self.root,
             "add",
             "--",
             feedback.relative_to(self.root).as_posix(),
-            supplement,
+            supplement_physical,
         )
         git(self.root, "commit", "--quiet", "-m", "measurement repair fixture")
         base = git(self.root, "rev-parse", "HEAD")
@@ -9875,12 +9877,13 @@ class DecisionsSlotTests(GitFixture):
             return_value=(correction,),
         ):
             rendered = render(agents[0], supplement)
-            self.assertIn(supplement, rendered)
+            self.assertIn(supplement_physical, rendered)
+            self.assertNotIn(f"`{supplement}`", rendered)
             self.assertIn(
                 hashlib.sha256(supplement_path.read_bytes()).hexdigest(), rendered
             )
             self.assertIn("tests/test_wave_driver.py", rendered)
-            self.assertEqual(1, rendered.count(supplement))
+            self.assertEqual(1, rendered.count(supplement_physical))
             self.assertEqual(1, rendered.count(feedback.name))
             baseline = subject.render_brief(
                 guide_path=self.root / GUIDE_PATH,
@@ -9921,7 +9924,7 @@ class DecisionsSlotTests(GitFixture):
                 measurement_repairs=supplement,
             )
             supplement_path.write_text("# Changed supplement\n", encoding="utf-8")
-            git(self.root, "add", "--", supplement)
+            git(self.root, "add", "--", supplement_physical)
             git(self.root, "commit", "--quiet", "-m", "change supplement digest")
             with self.assertRaisesRegex(subject.WaveDriverError, "brief differs"):
                 subject.validate_writer_call(

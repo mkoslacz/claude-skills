@@ -1170,12 +1170,12 @@ def render_brief(
                     not in owned_cards
                 ):
                     continue
-                _physical, supplement_text = round_close._committed_text(
+                supplement_physical, supplement_text = round_close._committed_text(
                     root, correction["supplement"]
                 )
                 digest = hashlib.sha256(supplement_text.encode("utf-8")).hexdigest()
                 repair_feedback += (
-                    f"- Supplement `{correction['supplement']}` SHA-256 `{digest}` "
+                    f"- Supplement `{supplement_physical}` SHA-256 `{digest}` "
                     "admits editing its reader only within this scope: "
                     f"{correction['reader_scope']}\n"
                 )
