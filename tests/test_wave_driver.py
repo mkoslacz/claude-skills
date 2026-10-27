@@ -11240,7 +11240,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         handover = (self.run_dir / "close-round" / "handover.md").read_text(
             encoding="utf-8"
         )
-        self.assertNotIn("## Sibling Workflow records", handover)
+        self.assertEqual(0, handover.count("## Sibling Workflow records"))
 
     def test_close_round_retains_each_sibling_run_from_its_workflow_dir(self) -> None:
         main = self.load_launch()
@@ -11314,7 +11314,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         handover = (self.run_dir / "close-round" / "handover.md").read_text(
             encoding="utf-8"
         )
-        self.assertNotIn("## Sibling Workflow records", handover)
+        self.assertEqual(0, handover.count("## Sibling Workflow records"))
 
     def test_sibling_base_and_agent_conflicts_refuse_before_any_step(self) -> None:
         self.add_sibling_run(
