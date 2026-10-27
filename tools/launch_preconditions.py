@@ -1834,6 +1834,7 @@ def resolved_codex_path() -> Path:
     ]
     paths.append(codex_home() / "packages/standalone/current/bin/codex")
     candidates: dict[Path, tuple[int, ...]] = {}
+    unreadable: list[str] = []
     for path in paths:
         path = path.expanduser().resolve()
         if path == wrapper or path in candidates or not path.is_file():
@@ -1842,13 +1843,17 @@ def resolved_codex_path() -> Path:
             continue
         try:
             version = installed_codex_version(path)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            unreadable.append(f"{path}: {error}")
             continue
         match = re.fullmatch(r"codex-cli (\d+)\.(\d+)\.(\d+)", version)
         if match is not None:
             candidates[path] = tuple(map(int, match.groups()))
     if not candidates:
-        raise ValueError("CODEX_RUNTIME_UNAVAILABLE: no executable Codex installation")
+        raise ValueError(
+            "CODEX_RUNTIME_UNAVAILABLE: no executable Codex installation"
+            + "".join(f"; {reason}" for reason in unreadable)
+        )
     return max(candidates, key=lambda path: candidates[path])
 
 
@@ -1885,6 +1890,8 @@ def installed_codex_version(
     if result.returncode:
         raise ValueError(
             "DELEGATED_MODEL_UNREACHABLE: installed codex-cli version is unreadable"
+            f" (exit {result.returncode}: "
+            f"{next(iter(result.stderr.splitlines()), '').strip() or 'no stderr'})"
         )
     return result.stdout.strip()
 

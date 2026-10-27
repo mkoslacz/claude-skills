@@ -97,6 +97,21 @@ for line in sys.stdin:
     return binary
 
 
+def failed_codex_version_fixture(
+    directory: Path, *, stderr: str, exit_code: int
+) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / "codex"
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"sys.stderr.write({stderr!r})\n"
+        f"raise SystemExit({exit_code})\n"
+    )
+    binary.chmod(0o755)
+    return binary
+
+
 class FreshRuntimeTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -339,6 +354,95 @@ class FreshRuntimeTests(unittest.TestCase):
 
 
 class RuntimeSelectionTests(unittest.TestCase):
+    def test_failed_version_probe_includes_exit_and_first_stderr_line(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            binary = failed_codex_version_fixture(
+                Path(directory), stderr="dyld[1]: x\nsecond line\n", exit_code=134
+            )
+            with self.assertRaises(ValueError) as raised:
+                launch_preconditions.installed_codex_version(binary)
+
+        self.assertTrue(str(raised.exception).endswith("(exit 134: dyld[1]: x)"))
+
+    def test_failed_version_probe_without_stderr_says_no_stderr(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            binary = failed_codex_version_fixture(
+                Path(directory), stderr="", exit_code=9
+            )
+            with self.assertRaises(ValueError) as raised:
+                launch_preconditions.installed_codex_version(binary)
+
+        self.assertTrue(str(raised.exception).endswith("(exit 9: no stderr)"))
+
+    def test_unreadable_candidate_refusal_names_path_and_diagnostic(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            message = "dyld[1]: Library not loaded: /usr/lib/libexample.dylib"
+            candidate = failed_codex_version_fixture(
+                root / "npm", stderr=f"{message}\n", exit_code=134
+            )
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "PATH": str(candidate.parent),
+                        "CODEX_HOME": str(root / "codex-home"),
+                        "PLUMBRULE_CODEX_BINARY": "",
+                    },
+                ),
+                self.assertRaises(ValueError) as raised,
+            ):
+                launch_preconditions.resolved_codex_path()
+
+        self.assertEqual(
+            str(raised.exception),
+            "CODEX_RUNTIME_UNAVAILABLE: no executable Codex installation"
+            f"; {candidate.resolve()}: DELEGATED_MODEL_UNREACHABLE: "
+            "installed codex-cli version is unreadable "
+            f"(exit 134: {message})",
+        )
+
+    def test_older_candidate_is_selected_after_newer_candidate_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            failed_codex_version_fixture(
+                root / "npm", stderr="dyld[1]: Library not loaded\n", exit_code=134
+            )
+            older = codex_runtime_fixture(
+                root / "packages/standalone/current/bin", version="0.154.0"
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "PATH": os.pathsep.join((str(root / "npm"), str(older.parent))),
+                    "CODEX_HOME": str(root),
+                    "PLUMBRULE_CODEX_BINARY": "",
+                },
+            ):
+                self.assertEqual(
+                    older.resolve(), launch_preconditions.resolved_codex_path()
+                )
+
+    def test_no_candidates_keeps_bare_refusal(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(
+                os.environ,
+                {
+                    "PATH": str(Path(launch_preconditions.__file__).parent),
+                    "CODEX_HOME": directory,
+                    "PLUMBRULE_CODEX_BINARY": "",
+                },
+            ),
+            self.assertRaises(ValueError) as raised,
+        ):
+            launch_preconditions.resolved_codex_path()
+
+        self.assertEqual(
+            str(raised.exception),
+            "CODEX_RUNTIME_UNAVAILABLE: no executable Codex installation",
+        )
+
     def test_newer_npm_candidate_wins_over_stale_standalone_path(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
