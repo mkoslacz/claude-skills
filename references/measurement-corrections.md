@@ -60,7 +60,7 @@ The performer cannot declare its own probe defective. The executable gate is
 
 Write a new, minute-stamped Markdown supplement beside the guide; commit it before launch. Never
 append to the committed guide or rewrite the IV report, source, earlier outcomes or ledger rows.
-Keep the supplement limited to this table and its exact guide/feedback explanation:
+Keep the supplement limited to this table and its exact guide/feedback explanation; place the table under the exact heading `## Repair measurement corrections`:
 
 | Source | Card | Adjudication | Reader scope | Preserved acceptance |
 |---|---|---|---|---|
