@@ -96,6 +96,10 @@ def _copy_sources(root: Path, destination: Path) -> None:
         shutil.copyfile(root / relative, target)
 
 
+def _without_line(error: str) -> str:
+    return re.sub(r"^([^:]+):\d+ ", r"\1 ", error)
+
+
 def _find_error(errors: list[str], *parts: str) -> str:
     return next(
         (error for error in errors if all(part in error for part in parts)),
@@ -122,7 +126,11 @@ class FindingPrefixCensusTests(unittest.TestCase):
             error = _find_error(
                 _census_errors(scratch), "tools/reader_adjudications.py:", "SOURCE_ID"
             )
-            self.assertIn("'PROD'", error)
+            self.assertEqual(
+                "tools/reader_adjudications.py SOURCE_ID expected exclusion "
+                "missing=['IV']; missing=['IV', 'PROD'] extra=[]",
+                _without_line(error),
+            )
 
             reader.write_text(reader_text, encoding="utf-8")
             contract = scratch / "references/review-cycle-phase-contract.py"
@@ -134,7 +142,11 @@ class FindingPrefixCensusTests(unittest.TestCase):
                 _census_errors(scratch),
                 "references/review-cycle-phase-contract.py:",
             )
-            self.assertIn("missing=['PROD']", error)
+            self.assertEqual(
+                "references/review-cycle-phase-contract.py LIFECYCLE_ID "
+                "missing=['PROD'] extra=[]",
+                _without_line(error),
+            )
 
             contract.write_text(contract_text, encoding="utf-8")
             reader.write_text(
@@ -143,8 +155,11 @@ class FindingPrefixCensusTests(unittest.TestCase):
             error = _find_error(
                 _census_errors(scratch), "tools/reader_adjudications.py:", "SOURCE_ID"
             )
-            self.assertIn("expected exclusion missing=['IV']", error)
-            self.assertIn("missing=[] extra=[]", error)
+            self.assertEqual(
+                "tools/reader_adjudications.py SOURCE_ID expected exclusion "
+                "missing=['IV']; missing=[] extra=[]",
+                _without_line(error),
+            )
 
             reader.write_text(reader_text, encoding="utf-8")
             error = _find_error(
@@ -152,7 +167,10 @@ class FindingPrefixCensusTests(unittest.TestCase):
                 "tools/reader_adjudications.py:",
                 "SOURCE_ID",
             )
-            self.assertIn("missing=['IV']", error)
+            self.assertEqual(
+                "tools/reader_adjudications.py SOURCE_ID missing=['IV'] extra=[]",
+                _without_line(error),
+            )
 
 
 if __name__ == "__main__":
