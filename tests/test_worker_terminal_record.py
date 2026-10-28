@@ -304,6 +304,120 @@ class CommittedWriterTests(unittest.TestCase):
             validate_writer_provenance(history.root, [receipt])
 
 
+class NetZeroWriterUnionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.history = WriterHistory(Path(temporary.name))
+
+    def repair_receipt(self, value: str) -> tuple[Path, dict[str, object]]:
+        history = self.history
+        repair = history.root.parent / "repair"
+        history.git("worktree", "add", "--detach", str(repair), history.worker_head)
+        for path in history.paths:
+            (repair / path).write_text(
+                value if path == history.paths[0] else "before\n"
+            )
+        history.git("add", ".", root=repair)
+        history.git("-c", "user.name=Repair", "commit", "-qm", "repair", root=repair)
+        head = history.git("rev-parse", "HEAD", root=repair)
+        return repair, {
+            "actual_changed_paths": history.paths,
+            "cards": ["IMPL-1"],
+            "collector_status": "normal",
+            "expected_base": history.worker_head,
+            "final_head": head,
+            "owner": "worker:repair",
+            "schema": SCHEMA,
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+        }
+
+    def planned_receipt(self) -> dict[str, object]:
+        receipt = self.history.receipt()
+        receipt["cards"] = ["IMPL-1"]
+        return receipt
+
+    def test_planned_writer_and_repair_that_restores_paths_are_admitted(self) -> None:
+        history = self.history
+        _, repair = self.repair_receipt("before\n")
+        validate_writer_provenance(
+            history.root,
+            [self.planned_receipt(), repair],
+            str(repair["final_head"]),
+        )
+
+    def test_unattributed_commit_refuses_with_the_union_message(self) -> None:
+        history = self.history
+        path = history.root.parent / "unattributed"
+        history.git("worktree", "add", "--detach", str(path), history.worker_head)
+        (path / "unattributed.txt").write_text("outside writer union\n")
+        history.git("add", "unattributed.txt", root=path)
+        history.git(
+            "-c", "user.name=Integrator", "commit", "-qm", "unattributed", root=path
+        )
+        admitted = history.git("rev-parse", "HEAD", root=path)
+        with self.assertRaises(WorkerReceiptError) as caught:
+            validate_writer_provenance(history.root, [history.receipt()], admitted)
+        self.assertEqual(
+            str(caught.exception),
+            "admitted tree changed paths differ from terminal writer union",
+        )
+
+    def test_restoring_writer_with_a_third_value_does_not_excuse_the_path(self) -> None:
+        history = self.history
+        _, repair = self.repair_receipt("third value\n")
+        restore = history.root.parent / "integration-restore"
+        history.git(
+            "worktree", "add", "--detach", str(restore), str(repair["final_head"])
+        )
+        (restore / history.paths[0]).write_text("before\n")
+        history.git("add", history.paths[0], root=restore)
+        history.git(
+            "-c", "user.name=Integrator", "commit", "-qm", "restore", root=restore
+        )
+        admitted = history.git("rev-parse", "HEAD", root=restore)
+        with self.assertRaises(WorkerReceiptError) as caught:
+            validate_writer_provenance(
+                history.root, [self.planned_receipt(), repair], admitted
+            )
+        self.assertEqual(
+            str(caught.exception),
+            "admitted tree changed paths differ from terminal writer union",
+        )
+
+    def test_unread_recorded_writers_do_not_excuse_net_zero_paths(self) -> None:
+        history = self.history
+        second = history.root.parent / "unread-writer"
+        history.git("worktree", "add", "--detach", str(second), history.base)
+        (second / history.paths[0]).write_text("unread output\n")
+        history.git("add", history.paths[0], root=second)
+        history.git("-c", "user.name=Unread", "commit", "-qm", "unread", root=second)
+        second_head = history.git("rev-parse", "HEAD", root=second)
+        unread = {
+            "actual_changed_paths": [history.paths[0]],
+            "cards": ["IMPL-1"],
+            "collector_status": "normal",
+            "expected_base": history.base,
+            "final_head": second_head,
+            "owner": "worker:unread",
+            "schema": SCHEMA,
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+        }
+        with self.assertRaises(WorkerReceiptError) as caught:
+            _writer_provenance(
+                history.root,
+                [self.planned_receipt(), unread],
+                history.base,
+                recorded_from=history.base,
+            )
+        self.assertEqual(
+            str(caught.exception),
+            "admitted tree changed paths differ from terminal writer union",
+        )
+
+
 class PrunedWriterHistory:
     """Two writers on throw-away branches, cherry-picked, admitted, then reported.
 

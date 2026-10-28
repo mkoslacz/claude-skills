@@ -826,7 +826,7 @@ def writer_provenance_defects(runtime: str, executor: str) -> list[str]:
     clauses = {
         "barrier": "No commit may land between the last writer's terminal event and admission",
         "writer binding": "`final_head` is bound to the writer's own terminal receipt",
-        "complete union": "must equal the union of terminal writer paths",
+        "complete union": "must be contained in the union of terminal writer paths, and every other union path must hold a value an admitted, re-read writer produced",
         "produced bytes": "path's mode, type and object ID",
         "report writer": "Report and stage-table commits need their own terminal evidence writers",
     }
@@ -7902,7 +7902,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         for fragment in (
             "No commit may land between the last writer",
             "`final_head` is bound to the writer's own terminal receipt",
-            "must equal the union of terminal writer paths",
+            "must be contained in the union of terminal writer paths, and every other union path must hold a value an admitted, re-read writer produced",
             "path's mode, type and object ID",
             "Report and stage-table commits need their own",
         ):

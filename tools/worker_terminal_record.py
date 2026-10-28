@@ -982,7 +982,11 @@ def _writer_provenance(
         base = newest_card_base
     before = _commit_tree(root, base, "integration")
     after = _commit_tree(root, admitted_head, "integration")
-    if _tree_paths(before, after) != set(produced):
+    changed = _tree_paths(before, after)
+    union = set(produced)
+    if changed - union or any(
+        after.get(path) not in produced[path] for path in union - changed
+    ):
         raise WorkerReceiptError(
             ["admitted tree changed paths differ from terminal writer union"]
         )

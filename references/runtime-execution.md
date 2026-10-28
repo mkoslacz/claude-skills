@@ -446,7 +446,7 @@ is an ancestor of its final HEAD and the receipt's paths exactly equal that comm
 
 For provenance admission every writer supplies that receipt. The verifier's admitted HEAD
 must descend from every writer base; the bases have a common earliest member. The diff from
-that base to admission must equal the union of terminal writer paths, and every delivered
+that base to admission must be contained in the union of terminal writer paths, and every other union path must hold a value an admitted, re-read writer produced; every delivered
 path's mode, type and object ID (including absence for deletion) must match a producing
 writer. Cherry-picks preserve this proof. Report and stage-table commits need their own
 terminal evidence writers: no path class is exempt. `produce_record` reads Git at the
