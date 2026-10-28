@@ -5187,9 +5187,13 @@ class CloseRoundTests(StubToolkitFixture):
                 self.root, "rev-list", f"{self.base}..{result['integration_head']}"
             ).split(),
         )
-        self.assertIn(
-            "docs/impl-guides/between-waves.md",
-            integration_capture["produced_entries"],
+        self.assertEqual(
+            ["docs/impl-guides/between-waves.md"],
+            [
+                entry
+                for entry in integration_capture["produced_entries"]
+                if entry == "docs/impl-guides/between-waves.md"
+            ],
         )
         integrate = next(
             call["argv"]
@@ -5975,7 +5979,14 @@ class CloseRoundTests(StubToolkitFixture):
             ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
         )
         handover = Path(result["handover"]).read_text(encoding="utf-8")
-        self.assertIn("- Replaced prior complete admission: true", handover)
+        self.assertEqual(
+            ["- Replaced prior complete admission: true"],
+            [
+                line
+                for line in handover.splitlines()
+                if line.startswith("- Replaced prior complete admission")
+            ],
+        )
 
     def test_close_round_final_refused_admission_stops_at_close(self) -> None:
         refused = {
@@ -10665,8 +10676,17 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             step for step in unowned["steps"] if step["step"] == "collect"
         )
         self.assertEqual("failed", unowned_collect["status"], unowned_collect)
-        self.assertIn("src/orchestrator.py", unowned_collect["detail"])
-        self.assertIn("changed outside guide ownership", unowned_collect["detail"])
+        prefix, owner, middle, path, close = unowned_collect["detail"].split("'")
+        self.assertEqual(
+            (
+                "round evidence blocked: writer ",
+                "orchestrator:integration-w1-",
+                " changed outside guide ownership: [",
+                "src/orchestrator.py",
+                "]",
+            ),
+            (prefix, owner[: len("orchestrator:integration-w1-")], middle, path, close),
+        )
 
         lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
         lifecycle.parent.mkdir(parents=True, exist_ok=True)
