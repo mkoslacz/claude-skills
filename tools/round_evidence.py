@@ -3866,43 +3866,155 @@ def declare(
     return payload
 
 
-def start_native(root: Path, declaration: Path, agent: str) -> dict[str, Any]:
-    """Read-only startup admission carried by the complete generated native brief."""
-    from tools import codex_native, wave_driver
+def start_native(
+    root: Path,
+    declaration: Path,
+    agent: str,
+    *,
+    continue_admission: bool = False,
+) -> dict[str, Any]:
+    """Admit a native writer's first start or continue its retained admission."""
+    from tools import codex_native, inner_redispatch, wave_driver, writer_checks
 
-    payload = json.loads(declaration.read_text())
+    declaration_bytes = declaration.read_bytes()
+    declaration_sha256 = hashlib.sha256(declaration_bytes).hexdigest()
+    payload = json.loads(declaration_bytes)
     calls = [entry["native_call"] for entry in payload["agents"]]
-    ownership = {}
-    bases = set()
-    for call in calls:
-        codex_native.validate_call(call, root)
-        dispatch = call["writer_dispatch"]
-        brief = Path(dispatch["brief"])
-        expected = wave_driver.brief_instruction(
-            str(brief), hashlib.sha256(brief.read_bytes()).hexdigest(), native=True
+    selected = [call for call in calls if call.get("agent") == agent]
+    if len(selected) != 1:
+        raise RoundEvidenceError(
+            "CODEX_NATIVE_OWNERSHIP: agent is not uniquely declared"
         )
-        if call["arguments"]["message"] != expected:
-            raise RoundEvidenceError(
-                "CODEX_NATIVE_EVIDENCE: startup brief changed after declaration"
-            )
-        if call["agent"] in ownership:
-            raise RoundEvidenceError("CODEX_NATIVE_OWNERSHIP: duplicate declared agent")
-        ownership[call["agent"]] = dispatch["test_scope"]["owned_files"]
-        bases.add(dispatch["base"])
-    if len(bases) != 1:
-        raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
-    reserved = codex_native.admit_workspace(
-        root,
-        bases.pop(),
-        ownership,
-        starting_agent=agent,
-        cost_records=payload.get("native_cost_records", {}),
+    call = selected[0]
+    dispatch = call["writer_dispatch"]
+    task_name = call["arguments"]["task_name"]
+    base = dispatch["base"]
+    brief = Path(dispatch["brief"])
+    admission_path = writer_checks.ledger_path(brief, agent).with_suffix(
+        ".start-native.jsonl"
     )
-    return {
-        "decision": "proceed",
-        "agent": agent,
-        "committed_cost_records": list(reserved),
-    }
+
+    def append(row: Mapping[str, Any]) -> None:
+        admission_path.parent.mkdir(parents=True, exist_ok=True)
+        with admission_path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(row, sort_keys=True) + "\n")
+
+    def admission_row(mode: str, decision: str, **extra: Any) -> dict[str, Any]:
+        return {
+            "mode": mode,
+            "decision": decision,
+            "declaration_sha256": declaration_sha256,
+            "agent": agent,
+            "task_name": task_name,
+            "dispatch": dispatch,
+            "base": base,
+            "head": inner_redispatch._git(root, "rev-parse", "HEAD").strip(),
+            "time": datetime.now(UTC).isoformat(),
+            **extra,
+        }
+
+    try:
+        calls_by_agent: dict[str, list[str]] = {}
+        bases = set()
+        for declared_call in calls:
+            codex_native.validate_call(declared_call, root)
+            declared_dispatch = declared_call["writer_dispatch"]
+            declared_brief = Path(declared_dispatch["brief"])
+            expected = wave_driver.brief_instruction(
+                str(declared_brief),
+                hashlib.sha256(declared_brief.read_bytes()).hexdigest(),
+                native=True,
+            )
+            if declared_call["arguments"]["message"] != expected:
+                raise RoundEvidenceError(
+                    "CODEX_NATIVE_EVIDENCE: startup brief changed after declaration"
+                )
+            name = declared_call["agent"]
+            if name in calls_by_agent:
+                raise RoundEvidenceError(
+                    "CODEX_NATIVE_OWNERSHIP: duplicate declared agent"
+                )
+            calls_by_agent[name] = declared_dispatch["test_scope"]["owned_files"]
+            bases.add(declared_dispatch["base"])
+        if len(bases) != 1:
+            raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
+
+        history: list[dict[str, Any]] = []
+        if admission_path.exists():
+            try:
+                history = [
+                    json.loads(line)
+                    for line in admission_path.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+            except (OSError, json.JSONDecodeError) as error:
+                raise RoundEvidenceError(
+                    "CODEX_NATIVE_EVIDENCE: first-admission ledger is unreadable"
+                ) from error
+        first_rows = [
+            row
+            for row in history
+            if row.get("mode") == "first"
+            and row.get("decision") == "proceed"
+            and row.get("agent") == agent
+            and row.get("declaration_sha256") == declaration_sha256
+        ]
+        if not continue_admission and first_rows:
+            raise RoundEvidenceError(
+                "CODEX_NATIVE_EVIDENCE: this declaration already has a first admission; use --continue"
+            )
+        if continue_admission:
+            identity = {
+                "agent": agent,
+                "task_name": task_name,
+                "dispatch": dispatch,
+                "base": base,
+                "declaration_sha256": declaration_sha256,
+            }
+            matching = [
+                row
+                for row in first_rows
+                if all(row.get(key) == value for key, value in identity.items())
+            ]
+            if len(matching) != 1:
+                raise RoundEvidenceError(
+                    "CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission"
+                )
+            if inner_redispatch._git(root, "rev-parse", "HEAD").strip() != base:
+                raise ValueError(
+                    "CODEX_NATIVE_HEAD: shared checkout differs from expected base"
+                )
+            reserved = codex_native.admit_workspace(
+                root,
+                base,
+                calls_by_agent,
+                continuing_agent=agent,
+                cost_records=payload.get("native_cost_records", {}),
+            )
+            append(admission_row("continue", "continue"))
+            return {
+                "decision": "continue",
+                "agent": agent,
+                "committed_cost_records": list(reserved),
+            }
+
+        reserved = codex_native.admit_workspace(
+            root,
+            base,
+            calls_by_agent,
+            starting_agent=agent,
+            cost_records=payload.get("native_cost_records", {}),
+        )
+        append(admission_row("first", "proceed"))
+        return {
+            "decision": "proceed",
+            "agent": agent,
+            "committed_cost_records": list(reserved),
+        }
+    except (ValueError, OSError) as error:
+        if continue_admission:
+            append(admission_row("continue", "refuse", reason=str(error)))
+        raise
 
 
 def capture(
@@ -4936,6 +5048,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     native_start.add_argument("--declaration", type=Path, required=True)
     native_start.add_argument("--agent", required=True)
     native_start.add_argument("--root", type=Path, required=True)
+    native_start.add_argument(
+        "--continue", dest="continue_admission", action="store_true"
+    )
     snapshot = commands.add_parser("capture")
     snapshot.add_argument("--root", type=Path, required=True)
     snapshot.add_argument("--expected-base", required=True)
@@ -5218,7 +5333,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             result = codex_native.bind(args.declaration, args.agent, args.child_record)
         elif args.command == "start-native":
-            result = start_native(args.root, args.declaration, args.agent)
+            result = start_native(
+                args.root,
+                args.declaration,
+                args.agent,
+                continue_admission=args.continue_admission,
+            )
         elif args.command == "declare":
             result = declare(
                 args.guide,

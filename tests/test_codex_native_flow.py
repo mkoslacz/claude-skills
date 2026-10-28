@@ -215,9 +215,10 @@ class NativeFlowTests(unittest.TestCase):
         change: tuple[str, object] | None = None,
         terminal: bool = True,
         final_message: str | None = None,
+        direct_start: bool = False,
+        admit_start: bool = True,
     ) -> Path:
         """Follow the emitted startup contract before simulating a writer's output."""
-        self.start_writer(call)
         args = copy.deepcopy(call["arguments"])
         if change:
             args[change[0]] = change[1]
@@ -249,6 +250,10 @@ class NativeFlowTests(unittest.TestCase):
             },
         ]
         write_rows(self.parent, parent_rows)
+        if direct_start:
+            self.start_native(call)
+        elif admit_start:
+            self.start_writer(call)
         child = self.native_dir / f"child-{number}.jsonl"
         records = [
             {
@@ -309,11 +314,66 @@ class NativeFlowTests(unittest.TestCase):
         command = re.search(r"```bash\n([^\n]+)\n```", section)
         self.assertIsNotNone(command, "writer must receive an executable startup check")
         assert command is not None
+        after_fence = section.split("```bash\n", 1)[1].split("\n```", 1)[1]
+        self.assertIn(
+            "Run this command once before your first write; after writing (for example after a context summary), run the same command with `--continue`, never the first start again.",
+            after_fence,
+        )
         result = subprocess.run(
             shlex.split(command[1]), cwd=self.root, text=True, capture_output=True
         )
         self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
         return {"error": result.stderr} if expected else json.loads(result.stdout)
+
+    def start_native(
+        self, call: dict, *, continue_admission: bool = False, expected: int = 0
+    ) -> dict:
+        arguments = [
+            "start-native",
+            "--root",
+            str(self.root),
+            "--declaration",
+            str(self.declaration),
+            "--agent",
+            call["agent"],
+        ]
+        if continue_admission:
+            arguments.append("--continue")
+        return self.cli(round_evidence.main, arguments, expected)
+
+    @contextlib.contextmanager
+    def prepared_native_run(self, run: str):
+        """Prepare in-process so the temporary writer-check ledger stays visible."""
+        from tools import writer_checks
+
+        self.setUp()
+        original_run = wave_driver._run
+
+        def run_declare(argv, *, cwd):
+            if (
+                len(argv) > 2
+                and Path(argv[1]).name == "round_evidence.py"
+                and argv[2] == "declare"
+            ):
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    contextlib.chdir(cwd),
+                    contextlib.redirect_stdout(out),
+                    contextlib.redirect_stderr(err),
+                ):
+                    code = round_evidence.main(list(argv[2:]))
+                detail = (err.getvalue() or out.getvalue()).strip().splitlines()
+                return code, detail[-1] if detail else ""
+            return original_run(argv, cwd=cwd)
+
+        with (
+            patch.object(
+                writer_checks, "LEDGER_ROOT", self.directory / "writer-checks"
+            ),
+            patch.object(wave_driver, "_run", side_effect=run_declare),
+        ):
+            self.prepare(run=run)
+            yield self.calls[0]
 
     def bind(self, call: dict, child: Path, expected: int = 0) -> dict:
         return self.cli(
@@ -1065,8 +1125,8 @@ class NativeFlowTests(unittest.TestCase):
         git(self.root, "add", "ledger.md")
         self.assertEqual(
             self.start_writer(self.calls[0], 1)["error"].strip(),
-            "round evidence blocked: CODEX_NATIVE_EVIDENCE: the shared checkout "
-            "carries unrelated or altered paths: ledger.md",
+            "round evidence blocked: CODEX_NATIVE_EVIDENCE: this declaration "
+            "already has a first admission; use --continue",
         )
 
     def test_shared_start_refuses_foreign_self_ledger_and_head_changes(self) -> None:
@@ -1122,6 +1182,161 @@ class NativeFlowTests(unittest.TestCase):
             self.start_writer(call, 1)["error"].strip(),
             "round evidence blocked: CODEX_NATIVE_HEAD: shared checkout differs from expected base",
         )
+
+    def test_start_native_continuation_binds_the_first_admission(self) -> None:
+        from tools import writer_checks
+
+        with self.prepared_native_run("continuation") as call:
+            first = self.start_native(call)
+            self.assertEqual("proceed", first["decision"])
+            (self.root / "f1.py").write_text("writer has begun\n")
+            continued = self.start_native(call, continue_admission=True)
+            self.assertEqual("continue", continued["decision"])
+            admission_path = writer_checks.ledger_path(
+                Path(call["writer_dispatch"]["brief"]), call["agent"]
+            ).with_suffix(".start-native.jsonl")
+            rows = [
+                json.loads(line)
+                for line in admission_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(
+                [("first", "proceed"), ("continue", "continue")],
+                [(row["mode"], row["decision"]) for row in rows],
+            )
+            self.assertEqual(call["writer_dispatch"], rows[0]["dispatch"])
+            self.assertEqual(call["arguments"]["task_name"], rows[0]["task_name"])
+            self.assertEqual(self.base, rows[0]["head"])
+
+        with self.prepared_native_run("continuation-no-first") as missing_call:
+            missing = self.start_native(
+                missing_call, continue_admission=True, expected=1
+            )
+            self.assertEqual(
+                (
+                    "round evidence blocked: CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission"
+                ),
+                missing["error"].strip(),
+            )
+            missing_path = writer_checks.ledger_path(
+                Path(missing_call["writer_dispatch"]["brief"]),
+                missing_call["agent"],
+            ).with_suffix(".start-native.jsonl")
+            self.assertEqual(
+                ("continue", "refuse"),
+                tuple(
+                    json.loads(missing_path.read_text().splitlines()[-1])[key]
+                    for key in ("mode", "decision")
+                ),
+            )
+
+        for run, field, replacement in (
+            ("continuation-other-declaration", "declaration_sha256", "0" * 64),
+            ("continuation-other-dispatch", "dispatch", {"different": True}),
+        ):
+            with (
+                self.subTest(identity=field),
+                self.prepared_native_run(run) as changed_call,
+            ):
+                self.start_native(changed_call)
+                changed_path = writer_checks.ledger_path(
+                    Path(changed_call["writer_dispatch"]["brief"]),
+                    changed_call["agent"],
+                ).with_suffix(".start-native.jsonl")
+                first_row = json.loads(changed_path.read_text().splitlines()[0])
+                first_row[field] = replacement
+                changed_path.write_text(json.dumps(first_row) + "\n")
+                refused = self.start_native(
+                    changed_call, continue_admission=True, expected=1
+                )
+                self.assertEqual(
+                    (
+                        "round evidence blocked: CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission"
+                    ),
+                    refused["error"].strip(),
+                )
+
+        with self.prepared_native_run("continuation-moved-head") as moved_call:
+            self.start_native(moved_call)
+            self.commit("HEAD moved after first native admission")
+            self.base = git(self.root, "rev-parse", "HEAD")
+            moved = self.start_native(moved_call, continue_admission=True, expected=1)
+            self.assertEqual(
+                "round evidence blocked: CODEX_NATIVE_HEAD: shared checkout differs "
+                "from expected base",
+                moved["error"].strip(),
+            )
+
+        with self.prepared_native_run("continuation-foreign-path") as foreign_call:
+            self.start_native(foreign_call)
+            (self.root / "foreign.txt").write_text("foreign\n")
+            foreign = self.start_native(
+                foreign_call, continue_admission=True, expected=1
+            )
+            self.assertEqual(
+                "round evidence blocked: CODEX_NATIVE_EVIDENCE: the shared checkout "
+                "carries unrelated or altered paths: foreign.txt",
+                foreign["error"].strip(),
+            )
+
+        with (
+            self.prepared_native_run("continuation-overlap"),
+            self.assertRaisesRegex(ValueError, "overlapping ownership"),
+        ):
+            codex_native.admit_workspace(
+                self.root,
+                self.base,
+                {"Agent 1": ["f1.py"], "Agent 2": ["f1.py"]},
+                continuing_agent="Agent 1",
+                cost_records={},
+            )
+
+        with self.prepared_native_run("claimed-start-without-row") as claimed_call:
+            claimed_child = self.fake_spawn(
+                claimed_call,
+                final_message="start-native PASS",
+                admit_start=False,
+            )
+            claimed = self.bind(claimed_call, claimed_child, expected=1)
+            self.assertEqual(
+                (
+                    "round evidence blocked: CODEX_NATIVE_EVIDENCE: first start-native "
+                    "admission is missing or unreadable"
+                ),
+                claimed["error"].strip(),
+            )
+
+        with self.prepared_native_run("no-edits-claim") as no_edits_call:
+            no_edits_child = self.fake_spawn(
+                no_edits_call,
+                final_message="No edits.",
+                direct_start=True,
+            )
+            (self.root / "f1.py").write_text("an owned change\n")
+            self.bind(no_edits_call, no_edits_child)
+            capture = self.capture(no_edits_call)
+            self.assertEqual({"f1.py"}, set(capture["produced_entries"]))
+
+    def test_bind_native_refuses_a_first_admission_outside_the_child_window(
+        self,
+    ) -> None:
+        from tools import writer_checks
+
+        with self.prepared_native_run("continuation-time-window") as call:
+            child = self.fake_spawn(call, direct_start=True)
+            admission_path = writer_checks.ledger_path(
+                Path(call["writer_dispatch"]["brief"]), call["agent"]
+            ).with_suffix(".start-native.jsonl")
+            row = json.loads(admission_path.read_text(encoding="utf-8"))
+            row["time"] = "2000-01-01T00:00:00+00:00"
+            admission_path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+            refused = self.bind(call, child, expected=1)
+            self.assertEqual(
+                "round evidence blocked: CODEX_NATIVE_EVIDENCE: first start-native "
+                "admission time lies outside the native child's spawn-to-terminal "
+                "window",
+                refused["error"].strip(),
+            )
 
     def test_prepare_and_declare_reject_an_altered_committed_reservation(self) -> None:
         prepared = self.prepare()
@@ -1509,52 +1724,18 @@ class NativeFlowTests(unittest.TestCase):
             restore()
 
         with self.subTest("the declaration's tier is forged at its original instant"):
-            # Both entries now claim `standard`, which does resolve to the launched
-            # pair, so the binding still proves itself; the plan still says
-            # `economy`, and the binding carries the forged tier to the reader.
+            # Preserving mtime cannot substitute for the retained first admission's
+            # declaration digest.
             forge("standard")
             os.utime(self.declaration, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
             code, out, err = check()
+            self.assertEqual((tier_honouring.EXIT_REFUSED, ""), (code, out))
             self.assertEqual(
-                (
-                    code,
-                    err,
-                    [
-                        (row["agent"], row["verdict"], row["notes"])
-                        for row in json.loads(out)["rows"]
-                    ],
-                ),
-                (
-                    tier_honouring.EXIT_MISMATCH,
-                    "tier honouring: ROUTING_TIER_COLLAPSE: Agent 1 (economy) and Agent 2 (standard) both "
-                    "launched at model=gpt-6-luna effort=max\n"
-                    "tier honouring: the plan names 2 distinct tiers across these "
-                    "agents and their launch records carry 1 distinct model/effort "
-                    "pair\n",
-                    [
-                        (
-                            "Agent 1",
-                            "mismatch",
-                            [
-                                "declared tier standard is not the plan's economy",
-                                "resolution reason: resolved native: gpt-6-luna/max "
-                                "from economy/default",
-                                "the plan's tiers collapse to fewer distinct "
-                                "model/effort pairs",
-                            ],
-                        ),
-                        (
-                            "Agent 2",
-                            "mismatch",
-                            [
-                                "resolution reason: resolved native: gpt-6-luna/max "
-                                "from standard/default",
-                                "the plan's tiers collapse to fewer distinct "
-                                "model/effort pairs",
-                            ],
-                        ),
-                    ],
-                ),
+                f"tier honouring: cannot read launch record {records[0].name}: "
+                "CODEX_NATIVE_EVIDENCE: no unique matching first start-native "
+                "admission; retry with explicit --record <path> arguments to select "
+                "readable records\n",
+                err,
             )
             restore()
 

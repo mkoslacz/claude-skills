@@ -58,7 +58,9 @@ ownership and any uncommitted ledger change refuse. The ephemeral declaration na
 reservation's event, which startup re-reads from the ledger committed at the base, so restoring
 or rewriting the ledger cannot erase it. This is launch evidence, not another ledger. Never
 commit, discard or manually exempt work to pass startup. Isolated writers retain their
-clean-worktree requirement.
+clean-worktree requirement. Run the command once before your first write; after writing (for
+example after a context summary), run the same command with `--continue`, never the first start
+again.
 
 Collect each child through the native wait tool. Locate its own rollout by the returned task path
 and parent identity, then run `round_evidence.py bind-native --declaration <tier-resolution.json>

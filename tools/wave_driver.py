@@ -1087,6 +1087,8 @@ def render_brief(
             "PROCEED only on exit 0. It admits declared sibling changes over the reservation committed "
             "at the base, never your own pre-existing edits, foreign changes, changed HEAD or altered cost history. "
             "On refusal STOP and report blocked; do not clean, commit or change the ledger.\n"
+            "Run this command once before your first write; after writing (for example after a context summary), "
+            "run the same command with `--continue`, never the first start again.\n"
         )
     declared_install = install_command if install_command not in (None, "") else "none"
     setup = (

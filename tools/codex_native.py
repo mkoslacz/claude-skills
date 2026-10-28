@@ -164,12 +164,48 @@ def task_name(call: Mapping[str, Any]) -> str:
     )
 
 
+def _first_start_admission(
+    call: Mapping[str, Any], declaration: Path, agent: str
+) -> Mapping[str, Any]:
+    from tools import writer_checks
+
+    dispatch = call["writer_dispatch"]
+    arguments = call["arguments"]
+    path = writer_checks.ledger_path(Path(dispatch["brief"]), agent).with_suffix(
+        ".start-native.jsonl"
+    )
+    try:
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    except (OSError, json.JSONDecodeError) as error:
+        raise refuse("first start-native admission is missing or unreadable") from error
+    digest = hashlib.sha256(declaration.read_bytes()).hexdigest()
+    matching = [
+        row
+        for row in rows
+        if row.get("mode") == "first"
+        and row.get("decision") == "proceed"
+        and row.get("declaration_sha256") == digest
+        and row.get("agent") == agent
+        and row.get("task_name") == arguments.get("task_name")
+        and row.get("dispatch") == dispatch
+        and row.get("base") == dispatch.get("base")
+    ]
+    if len(matching) != 1:
+        raise refuse("no unique matching first start-native admission")
+    return matching[0]
+
+
 def admit_workspace(
     root: Path,
     base: str,
     ownership: Mapping[str, list[str]],
     *,
     starting_agent: str | None = None,
+    continuing_agent: str | None = None,
     cost_records: Mapping[str, Any] | None = None,
 ) -> tuple[str, ...]:
     """Admit a clean shared checkout at its base, plus declared siblings at writer start.
@@ -204,13 +240,15 @@ def admit_workspace(
         raise ValueError("CODEX_NATIVE_OWNERSHIP: " + "; ".join(errors))
     dirty = git_changed_paths(root, base)
     allowed: set[str] = set()
-    if starting_agent is not None:
-        if starting_agent not in ownership or cost_records is None:
+    if starting_agent is not None or continuing_agent is not None:
+        owner = starting_agent if starting_agent is not None else continuing_agent
+        if owner not in ownership or cost_records is None:
             raise refuse("startup requires a declared agent and cost-record baseline")
-        siblings = [
-            p for owner, paths in scopes if owner != starting_agent for p in paths
-        ]
-        allowed = dirty - set(outside_ownership(siblings, sorted(dirty)))
+        siblings = [p for sibling, paths in scopes if sibling != owner for p in paths]
+        allowed_paths = siblings
+        if continuing_agent is not None:
+            allowed_paths = [*ownership[owner], *siblings]
+        allowed = dirty - set(outside_ownership(allowed_paths, sorted(dirty)))
     if not dirty <= allowed:
         raise refuse(
             "the shared checkout carries unrelated or altered paths: "
@@ -387,6 +425,30 @@ def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
             for r in child_rows
         ):
             raise refuse("writer launched uncollected descendants")
+        first_admission = _first_start_admission(
+            call, declaration_path, str(binding["agent"])
+        )
+        terminal_rows = [
+            row
+            for row in child_rows
+            if row.get("type") == "event_msg"
+            and isinstance(row.get("payload"), Mapping)
+            and row["payload"].get("type") in {"task_complete", "turn_aborted"}
+            and row["payload"].get("turn_id") == turn
+        ]
+        try:
+            admitted_at = datetime.fromisoformat(
+                str(first_admission["time"]).replace("Z", "+00:00")
+            )
+            terminal_at = datetime.fromisoformat(
+                str(terminal_rows[-1]["timestamp"]).replace("Z", "+00:00")
+            )
+        except (IndexError, KeyError, ValueError) as error:
+            raise refuse("first start-native admission has no bounded time") from error
+        if not issued <= admitted_at <= terminal_at:
+            raise refuse(
+                "first start-native admission time lies outside the native child's spawn-to-terminal window"
+            )
         launch_values = ADAPTERS["codex"].launch_coordinates(child_path)
         if (
             datetime.fromisoformat(
