@@ -993,8 +993,9 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         model: str | None = None,
         effort: str | None = None,
         session_id: str | None = None,
+        append: bool = False,
     ) -> None:
-        directory.mkdir()
+        directory.mkdir(exist_ok=append)
         task = "[Workflow harness — computed task] The task text below was computed at runtime by a workflow script.\n"
         task += "\n".join("  " + line for line in prompt.splitlines())
         transcript = directory / f"agent-{identity}.jsonl"
@@ -1036,8 +1037,10 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         transcript.with_suffix(".meta.json").write_text(
             json.dumps({"worktreePath": str(self.root)}), encoding="utf-8"
         )
-        (directory / "journal.jsonl").write_text(
-            json.dumps({"type": "result", "agentId": identity}) + "\n",
+        journal = directory / "journal.jsonl"
+        earlier = journal.read_text(encoding="utf-8") if append else ""
+        journal.write_text(
+            earlier + json.dumps({"type": "result", "agentId": identity}) + "\n",
             encoding="utf-8",
         )
 
@@ -1976,6 +1979,28 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             model=model,
             effort=effort,
             session_id="00000000-0000-4000-8000-000000000001",
+        )
+        # An all-measure-only executor runs on past its empty delivery: the
+        # generated pipeline's integrator stage follows the launcher.
+        launch = json.loads(
+            (self.records / "launcher-relaunch" / "launch-input.json").read_text()
+        )
+        call = next(
+            row
+            for row in json.loads(Path(launch["calls"]).read_text())
+            if row["agent"] == "Agent 1"
+        )
+        integrator = next(
+            stage for stage in call["workflow_stages"] if stage["role"] == "integrator"
+        )
+        self._workflow_transcript(
+            integrator["prompt"],
+            second,
+            "integrator",
+            assistant_text="fixture integrator\nREMEASUREMENT=PASS",
+            model=integrator.get("model"),
+            effort=integrator.get("effort"),
+            append=True,
         )
         retained = self.step(
             "launcher_relaunch",
