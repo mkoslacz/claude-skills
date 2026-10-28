@@ -936,7 +936,7 @@ def stages(
                     for file in getattr(agent, "files", ())
                 ):
                     last_card = (spec.get("cards") or agent.plan.cards)[-1]
-                    text += f"If your delivery changes a path under `tests/`, add one `test` row on the last card `{last_card}` for `{CORPUS_CHECK}` at that card's commit; close refuses the card if the row is absent or its exit is non-zero.\n"
+                    text += f"If your delivery changes a path under `tests/`, add one `test` row for `{CORPUS_CHECK}` at the last card with a commit: `{last_card}` unless it is declared measure-only, then the last earlier card that commits; close refuses the judged card if the row is absent or its exit is non-zero.\n"
             else:
                 text += (
                     "You run when the executor declared a `FAILED` card or `blocked` state, or the integrator's re-measurement failed. Make at most one fix pass over the failing "
@@ -1291,11 +1291,30 @@ def _close_agent(
         cards.append(normalised)
     measure_only_cards: set[str] = set()
     card_errors: dict[str, str] = {}
-    judged_sweep: tuple[str, ...] | None = None
+    judged_sweep: tuple[str, tuple[str, ...]] | None = None
     corpus_sweep_required = (
         bool(cards)
         and (Path(spec["worktree"]) / "tests/test_lightweight_contract.py").is_file()
         and any(path.startswith("tests/") for path in receipt["delivery_paths"])
+    )
+    declared_measure_only = {
+        card
+        for card in cards
+        if len(
+            measure_rows := [
+                row
+                for row in rows
+                if len(row) == 7
+                and _normalise_card_cell(row[0]) == card
+                and row[1] == "measure-only"
+            ]
+        )
+        == 1
+        and measure_rows[0][5] in {"none", "none — record-only"}
+    }
+    sweep_card = next(
+        (card for card in reversed(cards) if card not in declared_measure_only),
+        None,
     )
     for card in cards:
         own = [
@@ -1307,7 +1326,7 @@ def _close_agent(
             kinds = {row[1] for row in own}
             test_rows = [row for row in own if row[1] == "test"]
             no_test_owed_rows = [row for row in own if row[1] == "no-test-owed"]
-            if corpus_sweep_required and card == cards[-1]:
+            if corpus_sweep_required and card == sweep_card:
                 # The fix stage appends its re-run after the integrator's row:
                 # the newest measurement in Git order is the one judged.
                 sweep_rows = [row for row in test_rows if _corpus_sweep_run(row[2])]
@@ -1328,7 +1347,7 @@ def _close_agent(
                     raise ValueError(
                         f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks a successful test row for {CORPUS_CHECK}"
                     )
-                judged_sweep = sweep_rows[0]
+                judged_sweep = (card, sweep_rows[0])
             if (
                 not (test_rows or no_test_owed_rows)
                 or "reading" not in kinds
@@ -1419,9 +1438,9 @@ def _close_agent(
             record["cards"] = named_cards
         commit_records.append(record)
     if judged_sweep is not None:
-        last_card = cards[-1]
+        last_card, sweep_row = judged_sweep
         if not any(
-            record["commit"] == judged_sweep[6] and last_card in _record_cards(record)
+            record["commit"] == sweep_row[6] and last_card in _record_cards(record)
             for record in commit_records
         ):
             card_errors.setdefault(

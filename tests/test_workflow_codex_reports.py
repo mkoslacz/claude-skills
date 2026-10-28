@@ -240,6 +240,83 @@ class ExecutorReportTests(unittest.TestCase):
 
 
 class DelegatedCardAdmissionTests(unittest.TestCase):
+    def test_a_measure_only_last_card_takes_the_corpus_row_at_the_last_committed_card(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK — measure-only\nTerminal state: complete",
+                cards=("IMPL-8", "IMPL-9"),
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            (Path(spec["worktree"]) / "tests").mkdir()
+            (Path(spec["worktree"]) / "tests/test_lightweight_contract.py").write_text(
+                "class Fixture: pass\n", encoding="utf-8"
+            )
+            original_rows = workflow_codex._table_rows(original_table)
+            first_commit = next(
+                row[5]
+                for row in original_rows
+                if row[0] == "IMPL-8" and row[1] == "test"
+            )
+            base = spec["base"]
+            sweep_row = (
+                "IMPL-8",
+                "test",
+                workflow_codex.CORPUS_CHECK,
+                "0",
+                "PASS",
+                first_commit,
+                first_commit,
+            )
+            measure_only_row = (
+                "IMPL-9",
+                "measure-only",
+                "no delivered paths",
+                "0",
+                "unchanged",
+                "none",
+                base,
+            )
+            original_collect = workflow_codex.collect
+
+            def collect_test_delivery(spec_path):
+                receipt = original_collect(spec_path)
+                receipt["delivery_paths"] = ["tests/changed.py"]
+                receipt["no_delivery"] = False
+                return receipt
+
+            def write_rows(include_sweep):
+                _write_table(
+                    spec["prefix"],
+                    [
+                        *([_row_line(sweep_row)] if include_sweep else []),
+                        *(_row_line(row) for row in original_rows),
+                        _row_line(measure_only_row),
+                    ],
+                )
+
+            with patch.object(
+                workflow_codex, "collect", side_effect=collect_test_delivery
+            ):
+                write_rows(True)
+                admitted = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual((len(admitted), admitted.refusals), (1, []))
+                self.assertEqual(
+                    [row["card"] for row in admitted[0]["commits"] if row.get("card")],
+                    ["IMPL-8", "IMPL-9"],
+                )
+
+                write_rows(False)
+                missing = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual(len(missing), 0)
+        self.assertEqual(
+            missing.refusals[0]["reason"],
+            f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
+        )
+
     def test_no_delivery_all_measure_only_is_admitted_and_recorded(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, base = _no_delivery_fixture(
