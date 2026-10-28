@@ -904,7 +904,7 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
 | `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
-| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`; report signer effort `high`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
+| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
 | `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
 
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.

@@ -7849,10 +7849,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_standard_claude_cell_scopes_the_signer_effort_to_the_promoted_rung(
+    def test_standard_claude_cell_keeps_the_two_rung_pairs_unannotated(
         self,
     ) -> None:
-        # The note moves report signing alone: the rung's own pair stays Opus `xhigh`.
         reference = self.runtime_reference()
         heading = self.advisory_heading(reference)
         self.assertIsNotNone(heading, "dated advisory calibration section missing")
@@ -7861,7 +7860,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             standard[header.index("Claude family ($/MTok in/out)")],
             "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → "
-            "Opus 5.5 at `xhigh` (`promoted`; report signer effort `high`)",
+            "Opus 5.5 at `xhigh` (`promoted`)",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -9367,9 +9366,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "round_close.py report-route",
             "round_close.py report-author",
             "`sign()`",
-            "standard/promoted",
             "`round_close.py draft",
-            "`REPORT_DRAFTER_REQUIRED`",
             "`signer_run_id`",
             "`card_outcomes`",
             "`report_sha256` may be omitted",

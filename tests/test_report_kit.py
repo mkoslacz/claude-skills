@@ -95,7 +95,9 @@ class ReportKitTests(unittest.TestCase):
         ]
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_report_kit_cli_writes_both_briefs_hashes_and_route_scripts(self) -> None:
+    def test_report_kit_cli_writes_the_single_authors_brief_hash_and_route_script(
+        self,
+    ) -> None:
         environment = os.environ.copy()
         search_paths = [
             value
@@ -123,42 +125,53 @@ class ReportKitTests(unittest.TestCase):
         result = json.loads(completed.stdout)
         template = round_close.report_template(ROOT / "start-impl" / "SKILL.md")
         template_lines = template.splitlines()
-        for role in ("drafter", "signer"):
-            brief_path = self.output / f"{role}-brief.md"
-            digest_path = self.output / f"{role}-brief.sha256"
-            script_path = self.output / f"{role}-run" / f"{role}.workflow.js"
-            brief = brief_path.read_text(encoding="utf-8")
-            script = script_path.read_text(encoding="utf-8")
-            digest = hashlib.sha256(brief_path.read_bytes()).hexdigest()
-            self.assertEqual(digest + "\n", digest_path.read_text(encoding="utf-8"))
-            self.assertIn(digest, script)
-            self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
-            self.assertIn(str(self.run_dir.relative_to(self.root)), brief)
-            self.assertIn(str(self.collection.relative_to(self.root)), brief)
-            for number in range(1, 4):
-                self.assertIn(
-                    f"{self.guide.relative_to(self.root)}#IMPL-{number}", brief
-                )
-            for heading in ("## Card walk", "## Probe results"):
-                table = round_close._table_header_rows(
-                    round_close._section_body_lines(template_lines, heading)
-                )[0]
-                self.assertIn(heading, brief)
-                self.assertIn(table[0], brief)
-                self.assertIn(table[1], brief)
-            route = round_close.implementation_authorship.resolve_route(
-                role, "codex", catalogue=self.catalogue
-            )
-            self.assertEqual(route["resolved"]["model"], result["roles"][role]["model"])
-            self.assertEqual(
-                route["resolved"]["effort"], result["roles"][role]["effort"]
-            )
-            self.assertIn(json.dumps(route["resolved"]["model"]), script)
-            self.assertIn(json.dumps(route["resolved"]["effort"]), script)
+        self.assertEqual({"signer"}, set(result["roles"]))
+        self.assertEqual(
+            {
+                "signer-brief.md",
+                "signer-brief.sha256",
+                "signer-run/signer.workflow.js",
+                "signer-run/signer-route.json",
+            },
+            {
+                path.relative_to(self.output).as_posix()
+                for path in self.output.rglob("*")
+                if path.is_file()
+            },
+        )
+        role = "signer"
+        brief_path = self.output / f"{role}-brief.md"
+        digest_path = self.output / f"{role}-brief.sha256"
+        script_path = self.output / f"{role}-run" / f"{role}.workflow.js"
+        brief = brief_path.read_text(encoding="utf-8")
+        script = script_path.read_text(encoding="utf-8")
+        digest = hashlib.sha256(brief_path.read_bytes()).hexdigest()
+        self.assertEqual(digest + "\n", digest_path.read_text(encoding="utf-8"))
+        self.assertIn(digest, script)
+        self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
+        self.assertIn(str(self.run_dir.relative_to(self.root)), brief)
+        self.assertIn(str(self.collection.relative_to(self.root)), brief)
+        for number in range(1, 4):
+            self.assertIn(f"{self.guide.relative_to(self.root)}#IMPL-{number}", brief)
+        for heading in ("## Card walk", "## Probe results"):
+            table = round_close._table_header_rows(
+                round_close._section_body_lines(template_lines, heading)
+            )[0]
+            self.assertIn(heading, brief)
+            self.assertIn(table[0], brief)
+            self.assertIn(table[1], brief)
+        route = round_close.implementation_authorship.resolve_route(
+            role, "codex", catalogue=self.catalogue
+        )
+        self.assertEqual(route["resolved"]["model"], result["roles"][role]["model"])
+        self.assertEqual(route["resolved"]["effort"], result["roles"][role]["effort"])
+        self.assertIn(json.dumps(route["resolved"]["model"]), script)
+        self.assertIn(json.dumps(route["resolved"]["effort"]), script)
+
 
     def test_existing_brief_is_refused_without_overwrite(self) -> None:
         self.output.mkdir()
-        existing = self.output / "drafter-brief.md"
+        existing = self.output / "signer-brief.md"
         existing.write_text("keep this\n", encoding="utf-8")
         with self.assertRaisesRegex(round_close.RoundCloseError, "already contains"):
             report_kit.generate(
@@ -207,18 +220,17 @@ class ReportKitTests(unittest.TestCase):
             catalogue=self.catalogue,
         )
 
-        for role in ("drafter", "signer"):
-            brief = (self.root / "attempt-report" / f"{role}-brief.md").read_text(
-                encoding="utf-8"
-            )
-            card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
-            self.assertEqual(
-                [
-                    "docs/impl-guides/fixture.md#IMPL-1",
-                    "docs/impl-guides/fixture.md#IMPL-3",
-                ],
-                re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
-            )
+        brief = (self.root / "attempt-report" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            [
+                "docs/impl-guides/fixture.md#IMPL-1",
+                "docs/impl-guides/fixture.md#IMPL-3",
+            ],
+            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+        )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_attempt_context_selects_canonical_cards_for_plumbrule_guide(self) -> None:
@@ -266,18 +278,17 @@ class ReportKitTests(unittest.TestCase):
             catalogue=self.catalogue,
         )
 
-        for role in ("drafter", "signer"):
-            brief = (
-                self.root / "attempt-report-plumbrule" / f"{role}-brief.md"
-            ).read_text(encoding="utf-8")
-            card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
-            self.assertEqual(
-                [
-                    "docs/plumbrule/impl-guides/fixture.md#IMPL-1",
-                    "docs/plumbrule/impl-guides/fixture.md#IMPL-3",
-                ],
-                re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
-            )
+        brief = (self.root / "attempt-report-plumbrule" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            [
+                "docs/plumbrule/impl-guides/fixture.md#IMPL-1",
+                "docs/plumbrule/impl-guides/fixture.md#IMPL-3",
+            ],
+            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+        )
 
     def test_different_attempt_contexts_refuse_and_name_both_paths(self) -> None:
         first = self.root / "first-context.json"
@@ -363,7 +374,7 @@ class ReportKitTests(unittest.TestCase):
             "resolved"
         ]
 
-    def test_an_attempt_four_shaped_kit_pins_the_standard_tier_signer(self) -> None:
+    def test_a_single_author_kit_uses_its_admitted_outcome_map(self) -> None:
         result, cache = self.claude_kit()
         signer = result["roles"]["signer"]
         pinned = {"model": signer["model"], "effort": signer["effort"]}
@@ -376,10 +387,8 @@ class ReportKitTests(unittest.TestCase):
             re.findall(r'model: "([^"]+)", effort: "([^"]+)"', script),
         )
         routes = sorted((self.root / "kit").rglob("*-route.json"))
-        self.assertEqual(
-            ["drafter-route.json", "signer-route.json"], [path.name for path in routes]
-        )
-        written = json.loads(routes[1].read_text(encoding="utf-8"))
+        self.assertEqual(["signer-route.json"], [path.name for path in routes])
+        written = json.loads(routes[0].read_text(encoding="utf-8"))
         self.assertEqual(
             (pinned, {"docs/impl-guides/fixture.md#IMPL-2": "implemented"}),
             (written["route"]["resolved"], written["basis"]["outcomes"]),
@@ -392,7 +401,7 @@ class ReportKitTests(unittest.TestCase):
         single = self.signer_route(cache, outcomes={"g.md#IMPL-2": "implemented"})
         self.assertNotEqual(floor, single)
         self.assertEqual(
-            floor, self.signer_route(cache, outcomes={"g.md#IMPL-2": "failed"})
+            single, self.signer_route(cache, outcomes={"g.md#IMPL-2": "failed"})
         )
         three, _ = self.claude_kit(("IMPL-1", "IMPL-2", "IMPL-3"), output="three")
         failed, _ = self.claude_kit(
@@ -400,7 +409,7 @@ class ReportKitTests(unittest.TestCase):
         )
         for kit in (three, failed):
             signer = kit["roles"]["signer"]
-            self.assertEqual(
+            self.assertNotEqual(
                 floor, {"model": signer["model"], "effort": signer["effort"]}
             )
         route = json.loads(Path(failed["roles"]["signer"]["route"]).read_text())

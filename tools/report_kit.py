@@ -57,20 +57,12 @@ def _brief(
     probe_table: tuple[str, str],
     probe_owed: bool,
 ) -> str:
-    if role == "drafter":
-        title = "Evidence-only implementation report drafter"
-        assignment = (
-            "Assemble a draft from the cited inputs. Treat outcomes, deviations, "
-            "warnings and Handoff State as proposals for the signer."
-        )
-        output = "`facts-draft.json`"
-    else:
-        title = "Independent final implementation report signer"
-        assignment = (
-            "Check the draft against the cited inputs, correct transcription, and "
-            "decide outcomes, deviations, warnings and Handoff State."
-        )
-        output = "`facts-signed.json`"
+    title = "Single implementation report author"
+    assignment = (
+        "Assemble the report from the cited inputs and decide outcomes, deviations, "
+        "warnings and Handoff State."
+    )
+    output = "`facts-signed.json`"
     lines = [
         f"# {title}",
         "",
@@ -237,7 +229,7 @@ def generate(
     claude_probes: Path | None = None,
     report: Path | None = None,
 ) -> dict[str, Any]:
-    """Write both report briefs, their route-bound launch scripts and route files.
+    """Write the single report-author brief, its route-bound launch script and route file.
 
     The signer's route binds a card-outcome map: the drafted *report*'s when one
     is named, else the map the collections predict, each card a collection
@@ -361,14 +353,9 @@ def generate(
         raise round_close.RoundCloseError(
             f"report-kit: output path is not a directory: {output}"
         )
-    artifacts = [
-        output / f"{role}-brief{suffix}"
-        for role in ("drafter", "signer")
-        for suffix in (".md", ".sha256")
-    ] + [
-        output / f"{role}-run" / name
-        for role in ("drafter", "signer")
-        for name in (f"{role}.workflow.js", f"{role}-route.json")
+    artifacts = [output / f"signer-brief{suffix}" for suffix in (".md", ".sha256")] + [
+        output / "signer-run" / name
+        for name in ("signer.workflow.js", "signer-route.json")
     ]
     existing = [path for path in artifacts if path.exists()]
     if existing:
@@ -376,23 +363,22 @@ def generate(
             f"report-kit: output already contains a kit artifact: {existing[0]}"
         )
     routes = {
-        role: _route(
-            role,
+        "signer": _route(
+            "signer",
             runtime,
             root=root,
             catalogue=catalogue,
             claude_probes=claude_probes,
-            report=draft if role == "signer" else None,
-            outcomes=predicted if role == "signer" and draft is None else None,
+            report=draft if draft is not None else None,
+            outcomes=predicted if draft is None else None,
         )
-        for role in ("drafter", "signer")
     }
-    bases = {"drafter": {"source": "role"}, "signer": basis}
+    bases = {"signer": basis}
     displayed_runs = [_display(path, root) for path in run_paths]
     displayed_collections = [_display(path, root) for path in collection_paths]
     briefs = {
-        role: _brief(
-            role,
+        "signer": _brief(
+            "signer",
             guide=guide_ref,
             card_ids=card_ids,
             run_dirs=displayed_runs,
@@ -403,7 +389,6 @@ def generate(
             probe_table=probe_table[0],
             probe_owed=_probe_owed(guide_text),
         )
-        for role in ("drafter", "signer")
     }
     if any(re.search(r"\{[A-Z][A-Z0-9_]*\}", text) for text in briefs.values()):
         raise round_close.RoundCloseError(

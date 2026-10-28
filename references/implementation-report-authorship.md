@@ -14,47 +14,32 @@ The embedded section is report content, not a separate state store.
 
 ### Draft and sign
 
-The evidence-only drafter assembles a complete draft from durable wave/workstream records,
-integrator readings, gate logs, and Git. Identities, outcomes, and deviations remain proposals.
-The drafter follows the calibrated report-only route and recorded operator reason, then passes
-`round_close.py preflight` and `finding_guard.py check`.
+One standard/default author on either runtime gathers the evidence from durable wave/workstream
+records, integrator readings, gate logs, and Git; decides identities, outcomes, deviations,
+warnings, and Handoff State; and signs the report. The author follows the standard/default route,
+then passes `round_close.py preflight` and `finding_guard.py check`.
 For each attempted card, record its literal `Read how` command and full literal result measured at
 the report's `Result` commit in that card's `Card results` Evidence cell or detailed `### IMPL-nn`
 section. Before signing or committing the editable draft, run
 `round_close.py preflight --required-readings <readings.json>`; the same readings list is required
 by the signer below.
 
-Run `round_close.py report-kit` to generate the drafter's and signer's briefs and route-bound launch scripts from the
-guide, run directories, and collection files. Resolve each role before launch with `round_close.py report-route --role drafter|signer --runtime
-claude-code|codex`. It resolves the canonical pair through the existing route authority and returns
-the resolution to bind to that launch. After the native launch, `round_close.py report-author
---role drafter --resolution <resolution.json> --native <launch-record>` records its observed
-coordinates; a drafter supplies no final decisions.
+Run `round_close.py report-kit` to generate the single author's brief and route-bound launch script
+from the guide, run directories, and collection files. Resolve the author before launch with
+`round_close.py report-route --role signer --runtime claude-code|codex`. It resolves the canonical
+pair through the existing route authority and returns the resolution to bind to that launch. The
+author assembles the report in `facts-signed.json`, then the native launch is recorded with
+`round_close.py report-author --role signer --resolution <resolution.json> --native
+<launch-record>`.
 
-The draft handed to the signer must already embed that drafter record: put the drafter's
-`report-author` output under the facts' `authorship` key and render the draft with
-`round_close.py draft --facts <facts.json> --artifact-path <report path>`. A draft without it is
-refused `REPORT_DRAFTER_REQUIRED`, unless it belongs to the single-author class below.
-
-A fresh final synthesis/integration signer independently checks the cited evidence, corrects
-transcription, and decides outcomes, deviations, warnings, and Handoff State. The signer must use a
-separate launch in the same runtime family, meet at least the `standard/promoted` judgment floor,
-and resolve at or above its declared rung. The signer is therefore stronger than the
-evidence-only `economy/default` drafter. For Claude, the route also retains newest-in-family model
-evidence. A Claude signer outside the single-author class resolves the promoted rung's model at the
-contract's `report signer effort` (a note on the `standard` row that only report signing reads),
-which is its floor: an Opus signer below that effort is refused `REPORT_SIGNER_BELOW_FLOOR`, and a
-contract without the note keeps the rung's own effort.
-
-One class has one author. A report whose own `card_outcomes` map holds one or two cards, every
-one `implemented`, needs no drafter and only a `standard/default` signer, so one standard-tier
-author signs it on either runtime: its draft embeds no drafter record, `report-author --role
-signer` signs that draft and `round_close.py report` publishes the signer-only record. `sign()`
-and the report reader derive the class from the signed report's bytes, never from a caller flag,
-and `resolve_route` and `record_author` take the draft as `report` to resolve and record that
-rung. A third card, any other outcome or an unreadable map keeps the drafter
-(`REPORT_DRAFTER_REQUIRED`) and the `standard/promoted` signer floor (`REPORT_SIGNER_BELOW_FLOOR`),
-and a route or record taken without `report` keeps that floor.
+The author's report draft has no drafter record. Render it with
+`round_close.py draft --facts <facts.json> --artifact-path <report path>`, and pass that draft as
+`--report` to `report-kit` and `report-author` so the route and record use its card outcomes. The
+author's `report-author` output replaces the draft facts' `authorship` value. `sign()` and the
+report reader derive the one-author class from the signed report's bytes, never from a caller flag.
+The one author uses at least the `standard/default` floor; a lower route is refused
+`REPORT_SIGNER_BELOW_FLOOR`. A route or record resolved without a readable outcome map keeps the
+runtime floor. Existing committed reports with drafter and signer records continue to validate.
 
 The signer runs `round_close.py report-author --role signer --resolution <resolution.json>
 --native <launch-record> --draft <draft> --artifact-path <report path> --decisions

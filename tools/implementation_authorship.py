@@ -27,11 +27,8 @@ from tools.protected_runtime_record import (
 SCHEMA = "implementation-report-authorship-v1"
 HEADING = "Implementation report authorship"
 ROLES = {"drafter": "mechanical evidence gathering", "signer": "synthesis/integration"}
-#: A report this small whose every card is `implemented` has nothing for the promoted
-#: signer to judge that the staged readers do not read; its one author is a standard-tier
-#: signer, with no separate drafter. Three cards, or any other outcome, keep the drafter
-#: and the `standard/promoted` floor.
-SINGLE_AUTHOR_CARDS = 2
+#: Every readable non-empty card map has one standard/default author; committed
+#: reports that already carry drafter and signer records remain readable.
 SINGLE_AUTHOR_FLOOR = ("standard", "default")
 
 
@@ -124,10 +121,8 @@ def embed(text: str, record: Mapping[str, Any]) -> str:
 
 
 def single_author_class(outcomes: Mapping[str, str]) -> bool:
-    """Whether a report's own card-outcome map lets a standard-tier author sign it."""
-    return 1 <= len(outcomes) <= SINGLE_AUTHOR_CARDS and all(
-        outcome == "implemented" for outcome in outcomes.values()
-    )
+    """Whether a readable non-empty card map lets one standard-tier author sign."""
+    return bool(outcomes)
 
 
 def _signer_floor(
@@ -204,18 +199,6 @@ def resolve_route(
         catalogue=catalogue,
         claude_probes=probes,
     )
-    signer_arm = _signer_arm(contract) if role == "signer" else None
-    if (
-        signer_arm is not None
-        and runtime == "claude-code"
-        and (result["tier"], result["profile"]) == ("standard", "promoted")
-    ):
-        # The promoted rung's model, at the effort only report signing reads.
-        model, effort = claude_models.resolve(
-            signer_arm.model, signer_arm.effort, result["model_evidence"]
-        )
-        result["resolved"] = {"model": model, "effort": effort}
-        result["arguments"] = {"model": model, "effort": effort}
     if runtime == "codex" and catalogue is not None:
         result["catalogue"] = json.loads(catalogue.read_text())
     return _with_claude_model_validity(result, runtime)
@@ -241,22 +224,6 @@ def _drafter_arm(contract: str) -> routes.ClaudeArm:
     if len(arms) < 2 or arms[1] is None or len(efforts) != 1:
         raise AuthorshipError("REPORT_DRAFTER_CALIBRATION: missing report-only effort")
     return routes.ClaudeArm(arms[1].model, (efforts[0],))
-
-
-def _signer_arm(contract: str) -> routes.ClaudeArm | None:
-    """The promoted rung's model at the report signer effort its row names, if any."""
-    rungs = routes.advisory_claude_column(contract).get("standard", ())
-    efforts = re.findall(
-        r"^\| `standard` \| [^|\n]*→[^|\n]*report signer effort `([^`]+)`",
-        contract,
-        re.M,
-    )
-    if not efforts:
-        return None
-    arm = rungs[1][0] if len(rungs) > 1 and rungs[1] else None
-    if len(efforts) != 1 or arm is None:
-        raise AuthorshipError("REPORT_SIGNER_CALIBRATION: unreadable signer effort")
-    return routes.ClaudeArm(arm.model, (efforts[0],))
 
 
 def _git_text(root: Path, *args: str) -> str | None:
@@ -395,13 +362,6 @@ def _signer_placement(
 
     column = routes.advisory_claude_column(contract)
     placed = routes._calibrated_rungs(column, PROFILE_WORDS, model, effort)
-    signer_arm = _signer_arm(contract)
-    if (
-        signer_arm is not None
-        and routes.model_at_or_above(model, signer_arm.model)
-        and effort in signer_arm.efforts
-    ):
-        placed = [*placed, "standard/promoted"]
     if not placed:
         return None
     tier, profile = max(
@@ -418,6 +378,7 @@ def _validate_author(
     contract: str | None = None,
     recheck_native: bool = False,
     require_placement: bool = False,
+    allow_recorded_placement: bool = False,
     outcomes: Mapping[str, str] | None = None,
 ) -> None:
     if not isinstance(author, Mapping) or set(author) != {
@@ -513,6 +474,23 @@ def _validate_author(
                 PROFILE_WORDS.index(floor[1]),
             )
             placement = _signer_placement(r, contract)
+            recorded = r.get("placement")
+            if (
+                placement is None
+                and allow_recorded_placement
+                and isinstance(recorded, Mapping)
+                and set(recorded) == {"tier", "profile"}
+                and recorded == {"tier": tier, "profile": profile}
+                and tier in TIER_WORDS
+                and profile in PROFILE_WORDS
+            ):
+                rung_arms = routes.advisory_claude_column(contract).get(tier, ())
+                rung_index = PROFILE_WORDS.index(profile)
+                if len(rung_arms) > rung_index and any(
+                    arm is not None and routes.model_at_or_above(model, arm.model)
+                    for arm in rung_arms[rung_index]
+                ):
+                    placement = dict(recorded)
             if (
                 placement is None
                 or (
@@ -705,6 +683,7 @@ def errors(
             "signer",
             contract=contract,
             recheck_native=recheck_native,
+            allow_recorded_placement=committed,
             outcomes=report_outcomes,
         )
         s = record["signer"]["launch_receipt"]

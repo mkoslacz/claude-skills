@@ -8502,7 +8502,7 @@ def _parser() -> argparse.ArgumentParser:
 
     kit = commands.add_parser(
         "report-kit",
-        help="generate the report drafter and signer briefs and launch scripts",
+        help="generate the single report author's brief and launch script",
     )
     kit.add_argument("--root", type=Path, default=Path.cwd())
     kit.add_argument("--guide", type=Path, required=True)
@@ -8519,8 +8519,7 @@ def _parser() -> argparse.ArgumentParser:
     kit.add_argument(
         "--report",
         type=Path,
-        help="the drafted report whose card outcomes bind the signer's route; "
-        "without it the collections' admitted cards predict them",
+        help="the single report author's draft and its card outcomes",
     )
 
     route = commands.add_parser(

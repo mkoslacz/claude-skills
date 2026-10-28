@@ -1281,15 +1281,6 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         draft_path = self.directory / f"{path}-implementation-draft.md"
         draft_path.write_text(draft, encoding="utf-8")
         kit = self.report_route(path, run_ids, draft=draft_path)
-        drafter = self._report_author_record(
-            kit["roles"]["drafter"]["route"], "drafter", path
-        )
-        facts["authorship"] = {
-            "schema": implementation_authorship.SCHEMA,
-            "drafter": drafter,
-        }
-        draft = self._render_implementation_draft(report, facts)
-        draft_path.write_text(draft, encoding="utf-8")
         signer_native = self._report_native(
             kit["roles"]["signer"]["route"], "signer", path
         )
@@ -1349,13 +1340,6 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             encoding="utf-8",
         )
         return native
-
-    def _report_author_record(
-        self, route_path: str, role: str, path: str
-    ) -> dict[str, Any]:
-        route = json.loads(Path(route_path).read_text(encoding="utf-8"))["route"]
-        native = self._report_native(route_path, role, path)
-        return implementation_authorship.record_author(role, route, native)
 
     def _report_facts(
         self,
