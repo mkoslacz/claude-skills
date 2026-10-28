@@ -280,6 +280,96 @@ class InnerRedispatchTests(RedispatchFixture):
             "message": "user-1",
         }
 
+    def test_amend_refusal_names_the_observe_route_and_accepts_implement(self) -> None:
+        request = self.recovery_request()
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                "| 1 | 1 | implementation |", "| 1 | 1 | package |"
+            )
+        )
+        self.commit()
+        request_file = self.root / "package-only-amendment.json"
+        request_file.write_text(json.dumps(request))
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = budget.main(
+                [
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(self.guide),
+                    "--amend-request",
+                    str(request_file),
+                ]
+            )
+        self.assertEqual(status, 2)
+        self.assertEqual(
+            stderr.getvalue().strip(),
+            "INNER_REDISPATCH: latest ledger row Iter 1, phase 'package', "
+            "guide 'docs/impl-guides/guide.md' is not this guide's pending "
+            "implementation. Persist the in-flight attempt with "
+            "round_close.py observe as the exact O(n) predecessor in the same "
+            "delivery round (costs unchanged), commit, then amend; never re-run replay",
+        )
+
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                "| 1 | 1 | package |", "| 1 | 1 | implement |"
+            )
+        )
+        self.commit()
+        grant = budget.amend(root=self.root, guide=self.guide, request=request)
+        self.assertEqual(grant["effective_limit"], 3)
+        self.assertFalse(grant["reserved"])
+
+    def test_amend_refusal_names_a_non_ledger_record(self) -> None:
+        request = self.recovery_request()
+        (self.root / "notes.md").write_text("# Notes\n")
+        self.commit()
+        request["record"] = "notes.md"
+
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            budget.amend(root=self.root, guide=self.guide, request=request)
+
+        self.assertEqual(
+            str(caught.exception),
+            "INNER_REDISPATCH: amendment record is not an execution ledger",
+        )
+
+    def test_amend_refusal_names_a_wrong_cycle_parent(self) -> None:
+        request = self.recovery_request()
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                "**Cycle plan:** `cycle.md`",
+                "**Cycle plan:** `other-cycle.md`",
+            )
+        )
+        self.commit()
+
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            budget.amend(root=self.root, guide=self.guide, request=request)
+
+        self.assertEqual(
+            str(caught.exception),
+            "INNER_REDISPATCH: amendment ledger parent does not match this guide's cycle",
+        )
+
+    def test_amend_refusal_names_another_cycle_ledger(self) -> None:
+        request = self.recovery_request()
+        (self.root / "other-ledger.md").write_text(
+            "# Other Ledger\n\n**Cycle plan:** `cycle.md`\n"
+        )
+        self.commit()
+
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            budget.amend(root=self.root, guide=self.guide, request=request)
+
+        self.assertEqual(
+            str(caught.exception),
+            "INNER_REDISPATCH: amendment cycle has another execution ledger; "
+            "retain its single ledger",
+        )
+
     def claude_row(
         self,
         uuid: str,

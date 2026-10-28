@@ -588,6 +588,16 @@ def replay_cycle_identities(
 
 def _pending_implementation(text: str, guide: str) -> bool:
     """The last observation must still be this guide's unfinished implementation."""
+    latest = _latest_ledger_row(text)
+    return bool(
+        latest is not None
+        and latest.get("Phase") in {"implement", "implementation"}
+        and latest.get("Current guide") == guide
+    )
+
+
+def _latest_ledger_row(text: str) -> dict[str, str] | None:
+    """Read the final row under the ledger's iteration table header."""
     columns: list[str] = []
     latest: list[str] | None = None
     for line in text.splitlines():
@@ -596,13 +606,7 @@ def _pending_implementation(text: str, guide: str) -> bool:
             columns = cells
         elif columns and len(cells) == len(columns) and cells[0].isdigit():
             latest = cells
-    return bool(
-        latest is not None
-        and "Phase" in columns
-        and "Current guide" in columns
-        and latest[columns.index("Phase")] == "implementation"
-        and latest[columns.index("Current guide")] == guide
-    )
+    return dict(zip(columns, latest, strict=True)) if latest is not None else None
 
 
 def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
@@ -638,14 +642,28 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         )
     record = _relative(root, request["record"])
     committed = _git(root, "show", f"HEAD:{record}")
-    if (
-        not _is_ledger(committed)
-        or ledger_parent(committed) != _parent_cycle(guide_text)
-        or cycle_ledgers(root, str(_parent_cycle(guide_text))) != (record,)
-        or not _pending_implementation(committed, guide_path)
-    ):
+    if not _is_ledger(committed):
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: amendment needs the existing pending implementation ledger"
+            "INNER_REDISPATCH: amendment record is not an execution ledger"
+        )
+    if ledger_parent(committed) != _parent_cycle(guide_text):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment ledger parent does not match this guide's cycle"
+        )
+    if cycle_ledgers(root, str(_parent_cycle(guide_text))) != (record,):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: amendment cycle has another execution ledger; retain its single ledger"
+        )
+    if not _pending_implementation(committed, guide_path):
+        latest = _latest_ledger_row(committed) or {}
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: latest ledger row Iter "
+            f"{latest.get('Iter', '<missing>')}, phase "
+            f"{latest.get('Phase', '<missing>')!r}, guide "
+            f"{latest.get('Current guide', '<missing>')!r} is not this guide's "
+            "pending implementation. Persist the in-flight attempt with "
+            "round_close.py observe as the exact O(n) predecessor in the same "
+            "delivery round (costs unchanged), commit, then amend; never re-run replay"
         )
     report_ref = request.get("report", "none")
     if not isinstance(report_ref, str) or (
