@@ -2344,6 +2344,7 @@ def retain_workflow_records(
         raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
 
     from tools.delegated_routing import (
+        _launcher_all_measure_only,
         _launcher_end,
         _launcher_header,
         _reattached_return,
@@ -2777,6 +2778,12 @@ def retain_workflow_records(
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {error}"
                 ) from error
+        if (
+            ended == "DELEGATED_NO_DELIVERY"
+            and isinstance(executor, str)
+            and _launcher_all_measure_only(returned, executor)
+        ):
+            ended = None
         for role, target, prompt in stages:
             if role == "launcher":
                 continue

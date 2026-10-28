@@ -159,6 +159,35 @@ def _launcher_header(returned: str) -> dict[str, list[str]]:
     return header
 
 
+def _launcher_all_measure_only(returned: str, spec_path: str) -> bool:
+    """Whether the pipeline ran past an empty delivery because every card is measure-only.
+
+    `workflow_codex.render_workflow` returns `DELEGATED_NO_DELIVERY` on an empty
+    `CODEX-DELIVERY` list only when the relayed final block does not mark every
+    expected card `OK — measure-only` in a complete report; otherwise its later
+    stages run. *spec_path* is the run's executor spec, whose `cards` it reads.
+    """
+    from tools import workflow_codex
+
+    try:
+        spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    cards = spec.get("cards") if isinstance(spec, Mapping) else None
+    if not isinstance(cards, list) or not cards:
+        return False
+    lines = [line.rstrip(" \t") for line in _JS_LINE_TERMINATOR.split(returned)]
+    if lines.count("CODEX-FINAL-BEGIN") != 1 or lines.count("CODEX-FINAL-END") != 1:
+        return False
+    begin, end = lines.index("CODEX-FINAL-BEGIN"), lines.index("CODEX-FINAL-END")
+    if end < begin:
+        return False
+    block = "\n".join(lines[begin + 1 : end])
+    return workflow_codex._all_measure_only(
+        f"CODEX-FINAL-BEGIN\n{block}\nCODEX-FINAL-END\n", [str(card) for card in cards]
+    )
+
+
 def _launcher_end(header: Mapping[str, list[str]], source: str) -> str | None:
     """The code the generated pipeline ended at its launcher with, else ``None``.
 

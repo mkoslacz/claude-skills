@@ -1117,3 +1117,39 @@ class StageDueTests(unittest.TestCase):
         returned.write_bytes(b"\xff\n")
         with self.assertRaisesRegex(ValueError, "integrator return .* is unreadable"):
             self.due()
+
+
+class LauncherMeasureOnlyTests(unittest.TestCase):
+    """Retain reads an empty delivery as the pipeline does: all measure-only runs on."""
+
+    def test_an_all_measure_only_launcher_return_continues_past_empty_delivery(
+        self,
+    ) -> None:
+        from tools.delegated_routing import _launcher_all_measure_only
+
+        with tempfile.TemporaryDirectory() as directory:
+            spec = Path(directory) / "codex-A.launch.json"
+            spec.write_text(json.dumps({"cards": ["IMPL-1"]}))
+            header = f"CODEX-OUT-SHA256={'0' * 64}\nCODEX-EXIT=0\nCODEX-DELIVERY=[]\nWRAPPER-EXIT=0\n"
+
+            def returned(card_line: str) -> str:
+                return (
+                    header
+                    + "CODEX-FINAL-BEGIN\nAgent 1 — Workstream A: Census — complete\n"
+                    + f"{card_line}\nTerminal state: complete\nCODEX-FINAL-END\nEXIT=0"
+                )
+
+            self.assertTrue(
+                _launcher_all_measure_only(
+                    returned("IMPL-1: **OK — measure-only**"), str(spec)
+                )
+            )
+            self.assertFalse(
+                _launcher_all_measure_only(returned("IMPL-1: **OK**"), str(spec))
+            )
+            self.assertFalse(
+                _launcher_all_measure_only(
+                    returned("IMPL-1: **OK — measure-only**"),
+                    str(Path(directory) / "absent.json"),
+                )
+            )
