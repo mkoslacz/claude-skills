@@ -15066,5 +15066,27 @@ class TargetIVDecisionClosureTests(unittest.TestCase):
         self.assertEqual(subject.pointers.current_guide, iv_guide)
 
 
+class ExactRefTests(unittest.TestCase):
+    def test_a_comma_joined_identity_names_its_value(self) -> None:
+        value = "docs/audits/a.md#CR-01,docs/audits/b.md#CR-02"
+
+        with self.assertRaises(CONTRACT.EvidenceViolation) as caught:
+            CONTRACT._exact_ref(value)
+
+        self.assertEqual(
+            str(caught.exception),
+            "identity path of 'docs/audits/a.md#CR-01,docs/audits/b.md#CR-02' "
+            "must be one exact Markdown path",
+        )
+        exact = "docs/audits/a.md#CR-01"
+        self.assertEqual(CONTRACT._exact_ref(exact), exact)
+
+        with self.assertRaises(CONTRACT.EvidenceViolation) as caught:
+            CONTRACT._normalise_ref_set(
+                {value}, boundary="public input", label="sources"
+            )
+        self.assertIn(value, str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

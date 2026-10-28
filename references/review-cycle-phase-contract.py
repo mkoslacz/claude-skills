@@ -161,7 +161,7 @@ def _exact_ref(value: str, *, prefix: str | None = None) -> str:
     path, separator, identity = value.rpartition("#")
     if not separator or LIFECYCLE_ID.fullmatch(identity) is None:
         raise EvidenceViolation(f"{value!r} is not one exact Markdown identity")
-    _exact_markdown_path(path, kind="identity path")
+    _exact_markdown_path(path, kind=f"identity path of {value!r}")
     if prefix is not None and not identity.startswith(prefix):
         raise EvidenceViolation(f"{value!r} must name a {prefix} identity")
     return value
