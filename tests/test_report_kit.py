@@ -168,6 +168,34 @@ class ReportKitTests(unittest.TestCase):
         self.assertIn(json.dumps(route["resolved"]["model"]), script)
         self.assertIn(json.dumps(route["resolved"]["effort"]), script)
 
+    def test_the_signer_brief_keeps_the_drafter_record(self) -> None:
+        draft = report_kit.implementation_authorship.embed(
+            DRAFT.format(outcome="implemented"),
+            {
+                "schema": report_kit.implementation_authorship.SCHEMA,
+                "drafter": {"resolution": {}, "launch_receipt": {}},
+            },
+        )
+        result, _ = self.claude_kit(report=draft, output="with-draft")
+        brief = Path(result["roles"]["signer"]["brief"]).read_text(encoding="utf-8")
+        lines = brief.splitlines()
+        guide_line = lines.index("- Guide: `docs/impl-guides/fixture.md`")
+        self.assertEqual("- Draft: `draft-report.md`", lines[guide_line + 1])
+        self.assertEqual(
+            "Edit the draft's facts into facts-signed.json and keep their authorship value unchanged: round_close.py report-author --role signer reads it, and the signature excludes it.",
+            lines[guide_line + 2],
+        )
+
+        without_draft, _ = self.claude_kit(output="without-draft")
+        no_draft_brief = Path(without_draft["roles"]["signer"]["brief"]).read_text(
+            encoding="utf-8"
+        )
+        no_draft_lines = no_draft_brief.splitlines()
+        no_draft_guide = no_draft_lines.index("- Guide: `docs/impl-guides/fixture.md`")
+        self.assertEqual(
+            (lines[:guide_line], lines[guide_line + 3 :]),
+            (no_draft_lines[:no_draft_guide], no_draft_lines[no_draft_guide + 1 :]),
+        )
 
     def test_existing_brief_is_refused_without_overwrite(self) -> None:
         self.output.mkdir()

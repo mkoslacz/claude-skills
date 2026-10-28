@@ -56,6 +56,7 @@ def _brief(
     card_walk_table: tuple[str, str],
     probe_table: tuple[str, str],
     probe_owed: bool,
+    draft: str | None = None,
 ) -> str:
     title = "Single implementation report author"
     assignment = (
@@ -74,6 +75,14 @@ def _brief(
         "## Inputs",
         "",
         f"- Guide: `{guide}`",
+        *(
+            [
+                f"- Draft: `{draft}`",
+                "Edit the draft's facts into facts-signed.json and keep their authorship value unchanged: round_close.py report-author --role signer reads it, and the signature excludes it.",
+            ]
+            if draft is not None
+            else []
+        ),
         "- Run directories:",
         *(f"  - `{path}`" for path in run_dirs),
         "- Collections:",
@@ -320,6 +329,7 @@ def generate(
                     predicted[f"{guide_ref}#{card}"] = str(state)
     if report is None:
         draft = None
+        draft_display = None
         basis: dict[str, Any] = {
             "source": "collections",
             "collections": [_display(path, root) for path in collection_paths],
@@ -328,9 +338,10 @@ def generate(
     else:
         report_path = _input_path(root, report, directory=False)
         draft = report_path.read_text(encoding="utf-8")
+        draft_display = _display(report_path, root)
         basis = {
             "source": "report",
-            "report": _display(report_path, root),
+            "report": draft_display,
             "outcomes": implementation_authorship.card_outcomes(draft),
         }
     template_path = round_close.TOOLKIT_ROOT / "start-impl" / "SKILL.md"
@@ -388,6 +399,7 @@ def generate(
             card_walk_table=card_walk_table[0],
             probe_table=probe_table[0],
             probe_owed=_probe_owed(guide_text),
+            draft=draft_display,
         )
     }
     if any(re.search(r"\{[A-Z][A-Z0-9_]*\}", text) for text in briefs.values()):
