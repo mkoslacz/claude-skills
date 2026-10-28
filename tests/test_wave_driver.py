@@ -9936,6 +9936,77 @@ class DecisionsSlotTests(GitFixture):
                     measurement_repairs=supplement,
                 )
 
+    def test_measurement_repair_supplement_uses_physical_consumer_path(self) -> None:
+        from tools import context_packet
+        from tools import round_evidence
+
+        feedback = self.root / "fixtures/verification.md"
+        feedback.parent.mkdir(parents=True, exist_ok=True)
+        feedback.write_text("# Independent feedback\n", encoding="utf-8")
+        supplement = "docs/impl-guides/measurement-repair.md"
+        supplement_physical = "docs/plumbrule/impl-guides/measurement-repair.md"
+        supplement_path = self.root / supplement_physical
+        supplement_path.parent.mkdir(parents=True, exist_ok=True)
+        supplement_path.write_text("# Measurement repair\n", encoding="utf-8")
+        git(
+            self.root,
+            "add",
+            "--",
+            feedback.relative_to(self.root).as_posix(),
+            supplement_physical,
+        )
+        git(self.root, "commit", "--quiet", "-m", "measurement repair fixture")
+        base = git(self.root, "rev-parse", "HEAD")
+        run_dir = (self.directory / "runs" / "run-1").resolve()
+        agents = subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)
+        correction = {
+            "card": f"{GUIDE_PATH}#IMPL-1",
+            "supplement": supplement,
+            "reader_scope": "tests/test_wave_driver.py",
+        }
+
+        def render(agent: subject.WaveAgent) -> str:
+            brief = (
+                run_dir / "briefs" / f"{agent.plan.name.lower().replace(' ', '-')}.txt"
+            )
+            worktree = run_dir / "worktrees" / subject._worktree_name(agent)
+            return subject.render_brief(
+                guide_path=(self.root / GUIDE_PATH).resolve(),
+                guide=LAUNCHABLE_GUIDE,
+                wave=1,
+                base=base,
+                agent=agent,
+                prefix=context_packet.full_worker_prefix(subject.TOOLKIT_ROOT).decode(
+                    "utf-8"
+                ),
+                brief=brief,
+                workspace_path=worktree,
+                verification=feedback,
+                measurement_repairs=supplement,
+                native_declaration=run_dir / tier_honouring.RESOLUTION_FILENAME,
+            )
+
+        with patch.object(
+            round_evidence,
+            "repair_measurement_corrections",
+            return_value=(correction,),
+        ):
+            rendered = render(agents[0])
+
+        supplement_lines = [
+            line for line in rendered.splitlines() if line.startswith("- Supplement ")
+        ]
+        self.assertEqual(
+            [
+                f"- Supplement `{supplement_physical}` SHA-256 `"
+                f"{hashlib.sha256(supplement_path.read_bytes()).hexdigest()}` "
+                "admits editing its reader only within this scope: "
+                "tests/test_wave_driver.py"
+            ],
+            supplement_lines,
+        )
+        self.assertTrue((self.root / supplement_physical).is_file())
+
     def test_a_decision_bearing_call_without_or_beside_its_input_is_refused(
         self,
     ) -> None:
