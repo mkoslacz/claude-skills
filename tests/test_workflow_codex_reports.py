@@ -255,10 +255,10 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 "class Fixture: pass\n", encoding="utf-8"
             )
             original_rows = workflow_codex._table_rows(original_table)
-            first_commit = next(
+            final_commit = next(
                 row[5]
                 for row in original_rows
-                if row[0] == "IMPL-8" and row[1] == "test"
+                if row[0] == "IMPL-9" and row[1] == "test"
             )
             base = spec["base"]
             sweep_row = (
@@ -267,8 +267,8 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 workflow_codex.CORPUS_CHECK,
                 "0",
                 "PASS",
-                first_commit,
-                first_commit,
+                final_commit,
+                final_commit,
             )
             measure_only_row = (
                 "IMPL-9",
@@ -312,10 +312,84 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 missing = workflow_codex.close_receipts({"agents": [agent]})
 
         self.assertEqual(len(missing), 0)
+        self.assertEqual(missing.refusals[0]["cards"], ["IMPL-8", "IMPL-9"])
         self.assertEqual(
             missing.refusals[0]["reason"],
-            f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
+            f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
         )
+
+    def test_final_corpus_sweep_rejects_failure_and_earlier_measurement(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+                cards=("IMPL-8", "IMPL-9"),
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
+            test_module.parent.mkdir()
+            test_module.write_text("class Fixture: pass\n", encoding="utf-8")
+            original_rows = workflow_codex._table_rows(original_table)
+            first_commit = next(row[5] for row in original_rows if row[1] == "test")
+            worktree = Path(spec["worktree"])
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(worktree),
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "later fix [IMPL-8]\n\n"
+                    "Executed-by: codex gpt-6-luna max (delegated)",
+                ],
+                check=True,
+            )
+            final_commit = subprocess.check_output(
+                ["git", "-C", str(worktree), "rev-parse", "HEAD"], text=True
+            ).strip()
+            original_collect = workflow_codex.collect
+
+            def collect_test_delivery(spec_path):
+                receipt = original_collect(spec_path)
+                receipt["delivery_paths"] = ["tests/changed.py"]
+                receipt["no_delivery"] = False
+                return receipt
+
+            def write_sweep(exit_code, measured_at):
+                _write_table(
+                    spec["prefix"],
+                    [
+                        _row_line(
+                            (
+                                "IMPL-8",
+                                "test",
+                                workflow_codex.CORPUS_CHECK,
+                                str(exit_code),
+                                "PASS" if exit_code == 0 else "FAIL",
+                                measured_at,
+                                measured_at,
+                            )
+                        ),
+                        *(_row_line(row) for row in original_rows),
+                    ],
+                )
+
+            with patch.object(
+                workflow_codex, "collect", side_effect=collect_test_delivery
+            ):
+                for exit_code, measured_at in ((1, final_commit), (0, first_commit)):
+                    with self.subTest(exit_code=exit_code, measured_at=measured_at):
+                        write_sweep(exit_code, measured_at)
+                        refused = workflow_codex.close_receipts({"agents": [agent]})
+                        self.assertEqual((len(refused), len(refused.refusals)), (0, 1))
+                        self.assertEqual(
+                            refused.refusals[0]["cards"], ["IMPL-8", "IMPL-9"]
+                        )
+                        self.assertIn(
+                            workflow_codex.CORPUS_CHECK, refused.refusals[0]["reason"]
+                        )
+                        self.assertIn(final_commit, refused.refusals[0]["reason"])
 
     def test_orchestrator_remeasurement_credits_only_the_failed_card_at_its_commit(
         self,
@@ -792,6 +866,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 if item[0].startswith("IMPL-")
             ]
             row = original_rows[0]
+            final_commit = row[6]
             reading_row = next(item for item in original_rows if item[1] == "reading")
             original_collect = workflow_codex.collect
 
@@ -818,9 +893,16 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 f"| IMPL-8 | no-test-owed | Corpus sweep required by delivery | 0 | "
                 f"no additional test owed | {row[5]} | {row[6]} |"
             )
-            failed_row = (
-                f"| IMPL-8 | test | {workflow_codex.CORPUS_CHECK} | 1 | FAIL | "
-                f"{row[5]} | {row[6]} |"
+            failed_row = _row_line(
+                (
+                    "IMPL-8",
+                    "test",
+                    workflow_codex.CORPUS_CHECK,
+                    "1",
+                    "FAIL",
+                    final_commit,
+                    final_commit,
+                )
             )
             with patch.object(
                 workflow_codex, "collect", side_effect=collect_test_delivery
@@ -846,7 +928,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 self.assertEqual(len(failed), 0)
                 self.assertEqual(
                     failed.refusals[0]["reason"],
-                    f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
                 )
 
                 write_rows([])
@@ -854,7 +936,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 self.assertEqual(len(missing), 0)
                 self.assertEqual(
                     missing.refusals[0]["reason"],
-                    f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
                 )
 
     def test_close_receipts_admits_ok_card_and_refuses_only_failed_card(self):
