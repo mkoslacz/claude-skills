@@ -11223,8 +11223,9 @@ class WaveAxisRelationTests(unittest.TestCase):
             with self.subTest(relation=key):
                 self.assertGreater(value, 0, reading)
         section = planner.split("### Step 4:")[1].split("### Step 5:")[0]
-        self.assertNotIn("does not own", section)
-        self.assertNotIn("not its own", section)
+        self.assertEqual(
+            (section.count("does not own"), section.count("not its own")), (0, 0)
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_same_agent_and_fail_closed_sentences_are_load_bearing(self) -> None:
