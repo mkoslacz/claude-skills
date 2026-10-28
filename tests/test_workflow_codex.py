@@ -2124,6 +2124,28 @@ class WorkflowCodexTests(DelegatedRunFixture):
             [(0, 0, digest) for digest in digests],
         )
 
+    def test_an_executor_that_changed_nothing_names_the_decisions_relaunch(self):
+        prepared = self.prepare()
+        script = subject.render_workflow(
+            guide=Path(fixtures.GUIDE_PATH),
+            wave=1,
+            agents=prepared["agents"][:1],
+        )
+        no_delivery = LAUNCHER_RETURN.replace(
+            'CODEX-DELIVERY=["delivered.txt"]', "CODEX-DELIVERY=[]"
+        )
+        result, _seen = self.node_run(
+            script, no_delivery, launched_at=int(time.time() * 1000)
+        )
+        returned = json.loads(result.stdout.splitlines()[-2])
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(returned[0]["status"], "DELEGATED_NO_DELIVERY")
+        self.assertEqual(
+            returned[0]["next"],
+            "A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <json> under a repair execution budget.",
+        )
+        self.assertEqual(script.count(returned[0]["next"]), 1)
+
 
 class DelegatedStageTests(DelegatedRunFixture):
     """The delegated pipeline is launcher, integrator and a fix pass only after a failure."""

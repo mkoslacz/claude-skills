@@ -1145,7 +1145,7 @@ def render_workflow(
         "        const declaredMeasureOnly = new Set(cardRows.filter((row) => row[2] === 'OK' && row[3].trim() === '\\u2014 measure-only').map((row) => row[1]));\n"
         "        const expectedCards = PIPELINE_CARDS[pipelineIndex] || [];\n"
         "        const allMeasureOnly = completeTerminal && !executorRequiresFix && expectedCards.length > 0 && cardRows.length === expectedCards.length && new Set(cardRows.map((row) => row[1])).size === expectedCards.length && expectedCards.every((card) => declaredMeasureOnly.has(card));\n"
-        "        if (delivery.length === 0 && !allMeasureOnly) return {status: 'DELEGATED_NO_DELIVERY', results};\n"
+        "        if (delivery.length === 0 && !allMeasureOnly) return {status: 'DELEGATED_NO_DELIVERY', results, next: 'A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <json> under a repair execution budget.'};\n"
         "      } else {\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "      }\n"
