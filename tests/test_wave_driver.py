@@ -10504,152 +10504,6 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         )
         self.assertEqual([first], round_close._parser().parse_args(integrate).writers)
 
-    def test_partial_admission_collects_each_writer_at_its_last_admitted_commit(
-        self,
-    ) -> None:
-        guide_path = self.root / GUIDE_PATH
-        guide_text = guide_path.read_text(encoding="utf-8")
-        guide_text = guide_text.replace(
-            "— IMPL-1 — files: `src/a.py` — complexity: S",
-            "— IMPL-1, IMPL-2 — files: `src/a.py`, `src/b.py` — complexity: S",
-        )
-        guide_text = guide_text.replace(
-            "— IMPL-2 — files: `src/b.py` — complexity: S",
-            "— IMPL-3 — files: `src/c.py` — complexity: S",
-        )
-        guide_text = guide_text.replace(
-            "### IMPL-3: The next wave's card", "### IMPL-3: The second agent's card"
-        ).replace("**Wave:** 2", "**Wave:** 1")
-        guide_path.write_text(guide_text, encoding="utf-8")
-        git(self.root, "add", "--", GUIDE_PATH)
-        git(self.root, "commit", "--quiet", "--message", "partial admission fixture")
-        self.base = git(self.root, "rev-parse", "HEAD")
-        run_id = "run-1"
-        self.run_dir = self.records_root / run_id
-        launch = self.load_launch(run_id)
-        launch["base"] = self.base
-        for name, cards, worktree_name in (
-            ("Agent 1", ["IMPL-1", "IMPL-2"], "partial-A"),
-            ("Agent 2", ["IMPL-3"], "partial-B"),
-        ):
-            agent = next(row for row in launch["agents"] if row["name"] == name)
-            worktree = self.run_dir / "worktrees" / worktree_name
-            git(
-                self.root,
-                "worktree",
-                "add",
-                "--quiet",
-                "--detach",
-                str(worktree),
-                self.base,
-            )
-            agent["cards"] = cards
-            agent["worktree"] = str(worktree)
-
-        first_agent = self.delegate_agent(launch, "Agent 1")
-        first_worktree = Path(first_agent["worktree"])
-        admitted = self.commit_in_worktree(
-            first_worktree, "src/a.py", "admitted\n", "admitted card"
-        )
-        self.commit_in_worktree(first_worktree, "src/b.py", "refused\n", "refused card")
-        second_agent = self.delegate_agent(launch, "Agent 2")
-        second_worktree = Path(second_agent["worktree"])
-        second_commit = self.commit_in_worktree(
-            second_worktree, "src/c.py", "second writer\n", "second writer"
-        )
-        self.save_launch(run_id, launch)
-
-        captures = []
-        for name, worktree in (
-            ("Agent 1", first_worktree),
-            ("Agent 2", second_worktree),
-        ):
-            position = name.rsplit(" ", 1)[1]
-            record = self.directory / f"{name.replace(' ', '-')}.jsonl"
-            record.write_text(
-                json.dumps(
-                    {
-                        "type": "session_meta",
-                        "timestamp": "2026-10-15T00:00:00+00:00",
-                        "payload": {
-                            "id": f"worker:agent-{position}",
-                            "model": "gpt-6.1-sol",
-                            "effort": "ultra",
-                        },
-                    }
-                )
-                + "\n"
-                + json.dumps(
-                    {"type": "event_msg", "payload": {"type": "task_complete"}}
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-            snapshot = round_evidence.capture(
-                worktree,
-                self.base,
-                agent=name,
-                runtime="codex",
-                record=record,
-            )
-            captured = self.directory / f"{name.replace(' ', '-')}-capture.json"
-            captured.write_text(json.dumps(snapshot), encoding="utf-8")
-            captures.append(captured)
-
-        receipts = self.delegated_receipts(
-            {"Agent 1": [admitted], "Agent 2": [second_commit]},
-            (
-                {
-                    "workstream": "Agent 1",
-                    "cards": ["IMPL-2"],
-                    "reason": "fixture refusal",
-                },
-            ),
-        )
-        next(row for row in receipts if row["workstream"] == "Agent 2")["commits"][0][
-            "card"
-        ] = "IMPL-3"
-        inputs = subject.CloseInputs(
-            captures=tuple(captures),
-            skip_declarations=tuple(
-                f"{name}=fixture omits {name}"
-                for name in subject.CLOSE_STEPS
-                if name not in {"integrate", "collect"}
-            ),
-        )
-
-        # The real collector reads the admitted snapshots; only admission is fixture data.
-        with self.admissions({run_id: receipts}):
-            result = subject.close(
-                root=self.root,
-                records_root=self.records_root,
-                run_id=run_id,
-                wave=1,
-                inputs=inputs,
-                toolkit=ROOT,
-            )
-
-        self.assertEqual("partial", result["status"], result)
-        self.assertEqual("partial", result["delegated_admission"]["status"])
-        collect = next(step for step in result["steps"] if step["step"] == "collect")
-        self.assertEqual("ok", collect["status"], collect)
-        admitted_capture = self.run_dir / f"{captures[0].stem}.admitted.json"
-        self.assertTrue(admitted_capture.is_file())
-        admitted_snapshot = json.loads(admitted_capture.read_text(encoding="utf-8"))
-        self.assertEqual(admitted, admitted_snapshot["observed_head"])
-        self.assertEqual({"src/a.py"}, set(admitted_snapshot["produced_entries"]))
-        collection = json.loads(
-            (self.run_dir / "collect.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            {"Agent 1", "Agent 2"},
-            {
-                worker["agent"]
-                for worker in collection["manifest"]["workers"]
-                if worker.get("agent")
-            },
-        )
-
     def test_wholly_refused_workstream_is_not_selected_for_collect(self) -> None:
         guide_path = self.root / GUIDE_PATH
         guide_text = guide_path.read_text(encoding="utf-8")
@@ -10744,7 +10598,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
                 {
                     "workstream": "Agent 1",
                     "cards": ["IMPL-1", "IMPL-2"],
-                    "reason": "fixture refusal after product commits",
+                    "reason": "DELEGATED_REMEASUREMENT_REQUIRED: corpus sweep failed at the final commit",
                 },
             ),
         )
@@ -10791,6 +10645,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         }
         self.assertIsNone(manifest_cards.get("Agent 1"), collection)
         self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
+        self.assertEqual([], list(self.run_dir.rglob("*.admitted.json")))
 
         operator_code = self.root / "src" / "orchestrator.py"
         operator_code.write_text("VALUE = 'integrator'\n", encoding="utf-8")

@@ -1266,7 +1266,6 @@ def _close_agent(
                 "DELEGATED_CARD_ID: executor spec contains an invalid card id"
             )
         cards.append(normalised)
-    card_errors: dict[str, str] = {}
     corpus_sweep_required = (
         bool(cards)
         and (Path(spec["worktree"]) / "tests/test_lightweight_contract.py").is_file()
@@ -1324,96 +1323,6 @@ def _close_agent(
         if len(named_cards) > 1:
             record["cards"] = named_cards
         commit_records.append(record)
-    # Admit a Git prefix. A card refused through a later commit (a fix naming
-    # it) moves the cut back to its own first commit, so repeat to a fixpoint.
-    while True:
-        cut = next(
-            (
-                index
-                for index, record in enumerate(commit_records)
-                if set(_record_cards(record)) & card_errors.keys()
-            ),
-            None,
-        )
-        if cut is None:
-            break
-        first_refused = next(
-            card
-            for card in cards
-            if card in _record_cards(commit_records[cut]) and card in card_errors
-        )
-        later = [
-            card
-            for record in commit_records[cut + 1 :]
-            for card in _record_cards(record)
-            if card in cards and card not in card_errors
-        ]
-        if not later:
-            break
-        for card in later:
-            card_errors.setdefault(
-                card, f"DELEGATED_CARD_COMMIT: {card} follows refused {first_refused}"
-            )
-    workstream = agent.get("name", agent.get("agent", "unknown"))
-    refusals = [
-        {"workstream": workstream, "cards": [card], "reason": card_errors[card]}
-        for card in cards
-        if card in card_errors
-    ]
-    admitted_cards = [card for card in cards if card not in card_errors]
-    if not admitted_cards:
-        return None, refusals
-
-    if card_errors:
-        retained_lines = []
-        for line in table.splitlines():
-            if line.startswith("|") and line.count("|") >= 2:
-                row_card = _normalise_card_cell(line.split("|", 2)[1])
-                if row_card is not None and row_card not in admitted_cards:
-                    continue
-            retained_lines.append(line)
-        table = "\n".join(retained_lines) + ("\n" if table.endswith("\n") else "")
-        retained_commits = []
-        for record in commit_records:
-            named = record.get("cards")
-            if isinstance(named, list):
-                kept = [card for card in named if card in admitted_cards]
-                if kept:
-                    filtered = dict(record)
-                    if len(kept) == 1:
-                        filtered.pop("cards")
-                        filtered["card"] = kept[0]
-                    else:
-                        filtered["cards"] = kept
-                    retained_commits.append(filtered)
-            elif record.get("card") in admitted_cards:
-                retained_commits.append(record)
-        commit_records = retained_commits
-        admitted_paths: set[str] = set()
-        for record in commit_records:
-            if not set(_record_cards(record)).intersection(admitted_cards):
-                continue
-            commit = record["commit"]
-            changed = subprocess.check_output(
-                [
-                    "git",
-                    "diff-tree",
-                    "--no-commit-id",
-                    "--name-only",
-                    "--no-renames",
-                    "-r",
-                    "-z",
-                    commit,
-                ],
-                cwd=spec["worktree"],
-            )
-            admitted_paths.update(
-                os.fsdecode(path) for path in changed.split(b"\0") if path
-            )
-        receipt["delivery_paths"] = [
-            path for path in receipt["delivery_paths"] if path in admitted_paths
-        ]
-
     return {
         "workstream": agent.get("name", agent.get("agent", "unknown")),
         "launcher_model": agent.get("stages", [{}])[0].get("model", "unavailable"),
@@ -1427,7 +1336,7 @@ def _close_agent(
         "remeasurement_table": table,
         "commits": commit_records,
         "run_directory": str(spec_path.parent),
-    }, refusals
+    }, []
 
 
 def _compare_kept_stage_records(
