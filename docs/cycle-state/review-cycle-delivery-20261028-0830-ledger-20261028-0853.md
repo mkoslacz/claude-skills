@@ -21,3 +21,4 @@
 | docs/impl-guides/pragmatic-review-report-v23-impl-guide-20261028-0830.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | p2-attempt1-wave1 | launch:91514a0f42ea1103d4a93fa3c09a8d8a4cd6d6804e0be2e4b9c90634d5377a3c |
 | docs/impl-guides/pragmatic-review-report-v23-impl-guide-20261028-0830.md | initial | 1 | 1 | repair | 1 | Agent 1 | p2-attempt1-wave1b | launch:249de735a65f45536de2f86b4c96e5314e5369c1cb7c8e403fbfd16743dd9862 |
 | docs/impl-guides/pragmatic-review-report-v23-impl-guide-20261028-0830.md | initial | 1 | 2 | repair | 1 | Agent 1 | p2-attempt1-wave1c | launch:4acf1e2d72a402f12636555d810374196f19421c757f6a9000537bbe623551b9 |
+| docs/impl-guides/pragmatic-review-report-v23-impl-guide-20261028-0830.md | initial | 1 | 3 | repair | 1 | Agent 1 | p2-attempt1-wave1d | launch:8d8c7b4332267d1b9503a8f157458e0a165f5df921cb3cfd97363750540d7209 |
