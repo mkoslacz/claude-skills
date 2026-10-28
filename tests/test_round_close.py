@@ -228,7 +228,7 @@ class RoundCloseIntegrateTests(GitFixture):
             "the writers must land in the order they were passed, integrator last",
         )
         self.assertEqual(
-            ["done", "done", "committed", "captured"],
+            ["captured", "done", "done", "committed", "captured"],
             [step["state"] for step in result["steps"]],
         )
         self.assertEqual(
@@ -681,6 +681,20 @@ class RoundCloseIntegrateTests(GitFixture):
         self.assertEqual(
             "round close blocked: integrate --wave must be a positive wave number\n",
             refuses(self, *self.arguments("--wave", "0")),
+        )
+
+    def test_integrate_at_the_wave_base_writes_no_pre_integration_capture(self) -> None:
+        capture = self.directory / "integration-capture.json"
+
+        result = succeeds(
+            self,
+            *self.arguments("--wave", "1", "--capture-output", str(capture)),
+        )
+
+        self.assertIsNone(result["pre_integration_capture"])
+        self.assertFalse((self.directory / "capture-pre-integration.json").exists())
+        self.assertNotIn(
+            "pre-integration-capture", [step["step"] for step in result["steps"]]
         )
 
     def agent_capture(self, base: str, agent: str) -> dict[str, Any]:

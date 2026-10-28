@@ -3520,7 +3520,12 @@ def close(
                 json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
             writer_captures[index] = derived
-        for capture in (*writer_captures, integration_capture):
+        pre_integration_capture = run_dir / "capture-pre-integration.json"
+        captures_to_collect = [*writer_captures]
+        if pre_integration_capture.is_file():
+            captures_to_collect.append(pre_integration_capture)
+        captures_to_collect.append(integration_capture)
+        for capture in captures_to_collect:
             arguments.extend(("--capture", str(capture)))
         arguments.extend(
             collect_flags(
@@ -3665,7 +3670,7 @@ def close(
                     "--root",
                     str(root),
                     "--base",
-                    base,
+                    newest_base,
                     "--wave",
                     str(wave),
                     "--capture-output",

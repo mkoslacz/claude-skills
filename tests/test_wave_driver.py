@@ -149,6 +149,23 @@ root = pathlib.Path(sys.argv[sys.argv.index("--root") + 1]) if "--root" in sys.a
 def git(*argv):
     subprocess.run(["git", "-C", str(root), *argv], check=True)
 if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
+    capture = pathlib.Path(sys.argv[sys.argv.index("--capture-output") + 1])
+    base = sys.argv[sys.argv.index("--base") + 1]
+    observed = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    pre_capture = capture.with_name("capture-pre-integration.json")
+    if observed != base and not pre_capture.exists():
+        wave = sys.argv[sys.argv.index("--wave") + 1]
+        pre_capture.write_text(
+            json.dumps(
+                {
+                    "expected_base": base,
+                    "observed_head": observed,
+                    "owner": f"orchestrator:pre-integration-w{wave}-{observed[:12]}",
+                }
+            )
+        )
     produced = os.environ.get("WAVE_DRIVER_STUB_INTEGRATED_PATH")
     deleted = os.environ.get("WAVE_DRIVER_STUB_DELETED_PATH")
     renamed = os.environ.get("WAVE_DRIVER_STUB_RENAME_PATH")
@@ -168,7 +185,6 @@ if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
         git("commit", "--quiet", "-m", "fixture integration", "--", produced)
     else:
         git("commit", "--quiet", "--allow-empty", "--only", "-m", "fixture integration")
-    capture = pathlib.Path(sys.argv[sys.argv.index("--capture-output") + 1])
     capture_owner = (
         sys.argv[sys.argv.index("--capture-owner") + 1]
         if "--capture-owner" in sys.argv
@@ -5131,6 +5147,41 @@ class CloseRoundTests(StubToolkitFixture):
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
         self.assertFalse((directory / "required-readings.json").exists())
 
+    def test_close_round_captures_orchestrator_commits_made_before_integration(
+        self,
+    ) -> None:
+        pre_integration_path = self.root / "docs" / "impl-guides" / "between-waves.md"
+        pre_integration_path.parent.mkdir(parents=True, exist_ok=True)
+        pre_integration_path.write_text(
+            "# Lifecycle report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
+            "| implemented | lifecycle update |\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "docs/impl-guides/between-waves.md")
+        git(self.root, "commit", "--quiet", "--message", "lifecycle update")
+        orchestrator_head = git(self.root, "rev-parse", "HEAD")
+
+        code, result, err = self.close_round()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        pre_capture_path = self.run_dir / "capture-pre-integration.json"
+        pre_capture = json.loads(pre_capture_path.read_text(encoding="utf-8"))
+        self.assertEqual(self.base, pre_capture["expected_base"])
+        self.assertEqual(orchestrator_head, pre_capture["observed_head"])
+        self.assertEqual(
+            f"orchestrator:pre-integration-w1-{orchestrator_head[:12]}",
+            pre_capture["owner"],
+        )
+        arguments = self.collect_argv()
+        captures = [
+            arguments[index + 1]
+            for index, argument in enumerate(arguments[:-1])
+            if argument == "--capture"
+        ]
+        self.assertIn(str(pre_capture_path), captures)
+
     def test_close_round_refuses_removed_next_option(self) -> None:
         self.assert_removed_option("close-round", "--next", "3")
 
@@ -6693,8 +6744,10 @@ class SelfClosingWaveTests(StubToolkitFixture):
             str(path)
             for path in (
                 self.run_dir / "capture-integration.json",
+                self.run_dir / "capture-pre-integration.json",
                 self.run_dir / "collect.json",
                 self.records_root / "retry-1" / "capture-integration.json",
+                self.records_root / "retry-1" / "capture-pre-integration.json",
                 self.records_root / "retry-1" / "collect.json",
             )
         )

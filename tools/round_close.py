@@ -428,6 +428,89 @@ def integrate(
         raise RoundCloseError("integrate --wave must be a positive wave number")
     head = git(root, "integrate/head", "rev-parse", "HEAD")
     steps: list[dict[str, Any]] = []
+    pre_integration_capture: dict[str, Any] | None = None
+    pre_integration_output = (
+        capture_output.with_name("capture-pre-integration.json")
+        if capture_output is not None
+        else None
+    )
+    if (
+        pre_integration_output is not None
+        and head != base
+        and (
+            pre_integration_output.exists()
+            or capture_output is not None
+            and not capture_output.exists()
+        )
+    ):
+        if pre_integration_output.exists():
+            try:
+                pre_integration_capture = json.loads(
+                    pre_integration_output.read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError) as error:
+                raise RoundCloseError(
+                    f"integrate/pre-integration: {pre_integration_output}: {error}"
+                ) from error
+            steps.append(
+                {
+                    "step": "pre-integration-capture",
+                    "state": "done",
+                    "expected_base": base,
+                    "owner": pre_integration_capture.get("owner"),
+                    "output": str(pre_integration_output),
+                }
+            )
+        else:
+            pre_owner = f"orchestrator:pre-integration-w{wave}-{head[:12]}"
+            with tempfile.TemporaryDirectory(
+                prefix="plumbrule-pre-integration-"
+            ) as temporary:
+                checkout = Path(temporary) / "checkout"
+                run_step(
+                    "integrate/pre-integration-clone",
+                    [
+                        "git",
+                        "clone",
+                        "--shared",
+                        "--no-checkout",
+                        str(root),
+                        str(checkout),
+                    ],
+                )
+                run_step(
+                    "integrate/pre-integration-checkout",
+                    ["git", "-C", str(checkout), "checkout", "--detach", head],
+                )
+                stdout = run_step(
+                    "integrate/pre-integration-capture",
+                    [
+                        _python(),
+                        str(TOOLKIT_ROOT / "tools" / "round_evidence.py"),
+                        "capture",
+                        "--root",
+                        str(checkout),
+                        "--expected-base",
+                        base,
+                        "--integration-owner",
+                        pre_owner,
+                    ],
+                )
+            _write_exclusive(
+                pre_integration_output,
+                stdout,
+                step="integrate/pre-integration-capture",
+            )
+            pre_integration_capture = dict(json.loads(stdout))
+            steps.append(
+                {
+                    "step": "pre-integration-capture",
+                    "state": "captured",
+                    "expected_base": base,
+                    "owner": pre_owner,
+                    "output": str(pre_integration_output),
+                }
+            )
     record_only = {writer for writer in writers if _record_only(root, writer)}
     pending = [
         writer
@@ -545,6 +628,7 @@ def integrate(
         "integration_base": integration_base,
         "integration_commit": integration_commit,
         "capture": capture,
+        "pre_integration_capture": pre_integration_capture,
         "steps": steps,
     }
 
