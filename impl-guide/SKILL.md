@@ -277,29 +277,26 @@ the guide's first `/start-impl` invocation and its fresh independent verify form
 every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
 individual wave, outcome, and `O(n)` observation do not increment it.
 
-A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the five logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
+A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the four logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
 An agent that runs a sequence of cards carries one tier, because that sequence resolves to one model and one effort.
 
-**Five relations file ownership cannot see.** Derive each one for every pair of cards before
+**Four relations file ownership cannot see.** Derive each one for every pair of cards before
 packing, from what a card already declares — its `#### What to do`, `- Files:` list, Definition of
-Done, and `#### Test scenarios` — and, for the fourth, from what this repository binds to those paths:
+Done, and `#### Test scenarios` — and, for the third, from what this repository binds to those paths:
 
-1. **A card's test reads a file it does not own** — its `#### Test scenarios` name a path absent from
-   its own `- Files:` that a sibling owns, so the reading card takes a **later wave** than the
-   writing card and runs against final text.
-2. **A card records a measurement over another card's bytes** — its DoD states a byte count, payload
+1. **A card records a measurement over another card's bytes** — its DoD states a byte count, payload
    size or headroom figure over a path a sibling rewrites, so it takes a **later wave** than *every*
    byte-changing sibling and never runs beside one.
-3. **A card extends an artifact a sibling creates this round** — both go to the **same agent**, never
+2. **A card extends an artifact a sibling creates this round** — both go to the **same agent**, never
    a later wave, because a later wave means committed and a committed lifecycle artifact is
    immutable; the DoD that adds a row to a report another card's DoD creates is how a planner sees
    it.
-4. **A card's edit moves a value recorded elsewhere** — this repository binds recorded byte counts,
+3. **A card's edit moves a value recorded elsewhere** — this repository binds recorded byte counts,
    fixtures and baselines to the files they measure, so the paths its tests actually touch
    beyond its declared list are that card's too, and two cards forced to rewrite one recorded
    value take an **ordered wave**. Derive it by running the reader that writes the value; no
    card's prose names it.
-5. **A card whose subject exists only after a sibling's removal** — it takes a **later wave** than
+4. **A card whose subject exists only after a sibling's removal** — it takes a **later wave** than
    the removal card; an isolated worktree cannot measure that post-removal subject before the
    sibling's deletion has been integrated.
 
@@ -309,7 +306,7 @@ The context-budget re-record is the integration writer's step, so two cards that
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
 enough.
 
-**Beyond those five, a pair of cards may conflict on what they claim rather than on what they touch.**
+**Beyond those four, a pair of cards may conflict on what they claim rather than on what they touch.**
 When two cards' own Definition-of-Done claims are mutually unsatisfiable — one asserts an observable
 that the other card's own change makes false — that pair never shares a wave even with disjoint
 files; the plan separates them into ordered waves or names the conflict as a plan defect before
@@ -593,22 +590,22 @@ owns its listed files, and no agent line carries a tier range.
 - **Agent 2 — Workstream B: {name}** — IMPL-3, IMPL-6 — files: `src/reports/*` — complexity: S — reasoning: standard
 
 ### Guide execution wave 3 (after wave 2)
-- Relation forced by: a card's test reads a file it does not own — IMPL-7's scenarios read `src/api/*`
+- Relation forced by: dependency — Workstream C requires Workstream A
 - **Agent 3 — Workstream C: {name}** — IMPL-1, IMPL-4, IMPL-7 — requires: Workstream A — files: `src/auth/*` — complexity: M — reasoning: high
 
 ### Guide execution wave 4 (sequential) — Integration
 - Verify all changes together, integration + e2e tests, resolve conflicts
 
 Name, for every ordered wave pair and every shared agent, which relation forced it — one
-`- Relation forced by: {relation}` line under the wave heading, naming `a card's test reads a file it
-does not own`, `records a measurement over another card's bytes`, `extends an artifact a sibling
+`- Relation forced by: {relation}` line under the wave heading, naming `records a measurement over
+another card's bytes`, `extends an artifact a sibling
 creates`, `file ownership`, `dependency`, or `underivable — packed conservatively`. A wave ordered
 because a relation could not be derived says exactly that.
 
 A wave's `Reasoning` cell names the tiers its agent lines carry, in agent order and without repeats:
 one name for a single-tier wave, `economy, standard` for a wave whose first agent is `economy` and
 whose second is `standard`. Tier is an agent property and never partitions waves; only ownership,
-dependencies and the five relations do.
+dependencies and the four relations do.
 
 Add one line per wave that knowingly keeps a mixed bundle: the resolved tier, the cards paying the
 uplift, and the guide-execution-wave boundary the split would have cost. Omit it when every wave is

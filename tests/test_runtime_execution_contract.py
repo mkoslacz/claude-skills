@@ -11080,11 +11080,11 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 self.assertIn("`references/runtime-execution.md` Step 2", text)
 
 
-# --- the wave axis: five logical relations, and a dependency graph read both ways -----
+# --- the wave axis: four logical relations, and a dependency graph read both ways -----
 #
 # `docs/audits/operator-findings-20260903-2109-wave-axis-logic.md#OP-01`/`#OP-02` and
 # `…-1818-verify-report-20260903-2044.md#IV-11`. File ownership is not the whole axis:
-# five relations a path-disjointness packer cannot see decide wave order, and one of
+# four relations a path-disjointness packer cannot see decide wave order, and one of
 # them decides that two cards share an agent rather than an order at all.
 STEP_FOUR_EXTENDS_SENTENCE = (
     "**A card extends an artifact a sibling creates this round** — both go to the "
@@ -11094,12 +11094,12 @@ STEP_FOUR_FAIL_CLOSED_SENTENCE = (
     "**Fail closed.** A pair whose relation cannot be derived from those declarations "
     "shares one agent or"
 )
-# The fourth relation. `docs/audits/operator-findings-20260904-0559-guards-that-look-alive.md#OP-03`:
+# The third relation. `docs/audits/operator-findings-20260904-0559-guards-that-look-alive.md#OP-03`:
 # `IMPL-45` and `IMPL-61` of the `…-1818` guide both wrote
 # `tests/fixtures/skill-behaviour/context-budget.json`, which neither card names anywhere, so a
 # packer reading only declarations called them disjoint and they collided on cherry-pick.
 STEP_FOUR_BOUND_MEASUREMENT_SENTENCE = (
-    "4. **A card's edit moves a value recorded elsewhere** — this repository binds "
+    "3. **A card's edit moves a value recorded elsewhere** — this repository binds "
     "recorded byte counts,\n"
     "   fixtures and baselines to the files they measure, so the paths its tests "
     "actually touch\n"
@@ -11114,7 +11114,7 @@ STEP_FOUR_CONTEXT_BUDGET_EXCEPTION = (
     "stays unchanged for every other recorded value."
 )
 STEP_FOUR_POST_REMOVAL_SENTENCE = (
-    "5. **A card whose subject exists only after a sibling's removal** — it takes a "
+    "4. **A card whose subject exists only after a sibling's removal** — it takes a "
     "**later wave** than\n"
     "   the removal card; an isolated worktree cannot measure that post-removal "
     "subject before the\n"
@@ -11151,7 +11151,6 @@ def step_four_relation_reading(planner: str) -> dict[str, int]:
         return len(re.findall(pattern, section, re.IGNORECASE))
 
     return {
-        "reads_a_file_it_does_not_own": count("does not own") + count("not its own"),
         "measures_a_siblings_bytes": count(r"measure[^.]{0,80}byte")
         + count(r"record[^.]{0,80}byte"),
         "extends_a_created_artifact": count(r"extend[^.]{0,90}creat"),
@@ -11217,11 +11216,15 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertFalse(hasattr(module, "cross_owner_import_relation_defects"))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_step_four_names_five_derivable_wave_relations(self) -> None:
-        reading = step_four_relation_reading(self.planner())
+    def test_step_four_names_four_derivable_wave_relations(self) -> None:
+        planner = self.planner()
+        reading = step_four_relation_reading(planner)
         for key, value in reading.items():
             with self.subTest(relation=key):
                 self.assertGreater(value, 0, reading)
+        section = planner.split("### Step 4:")[1].split("### Step 5:")[0]
+        self.assertNotIn("does not own", section)
+        self.assertNotIn("not its own", section)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_same_agent_and_fail_closed_sentences_are_load_bearing(self) -> None:
@@ -11256,7 +11259,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_context_budget_rerecord_is_the_relation_four_integration_exception(
+    def test_context_budget_rerecord_is_the_relation_three_integration_exception(
         self,
     ) -> None:
         planner = self.planner()

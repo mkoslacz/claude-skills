@@ -355,18 +355,18 @@ scratch inventory and execution, and require complete TAP summaries with every u
   `references/protected-delivery-evidence.md#whole-block-evidence-reuse`, whose live-input rule
   reruns the block, plus `start-impl`'s "Run the **full tier**". The Python whole-tree rule is
   unchanged.
-- A guide execution wave is bounded by five **wave relations** that file ownership cannot see, and
-  never by tier: a card's test reads a file it does not own; a card records a measurement over
-  another card's bytes; a card extends an artifact a sibling creates this round; and a card's edit
-  moves a value recorded elsewhere. The third puts both cards in the **same agent**, never a later
+- A guide execution wave is bounded by four **wave relations** that file ownership cannot see, and
+  never by tier: a card records a measurement over another card's bytes; a card extends an artifact
+  a sibling creates this round; and a card's edit moves a value recorded elsewhere. The second puts
+  both cards in the **same agent**, never a later
   wave, because a later wave means committed and a committed lifecycle artifact is immutable — which
   is what keeps a round's one `docs/audits/operator-decisions-YYYYMMDD-HHMM.md` of record
-  (`impl-guide/SKILL.md` Step 6) creatable once and extendable at all. The fourth is derived by
+  (`impl-guide/SKILL.md` Step 6) creatable once and extendable at all. The third is derived by
   running the reader that writes the value, because no card's prose names the byte counts, fixtures
   and baselines this repository binds to a card's files. A pair whose relation cannot be derived
   fails closed into one agent or an ordered wave. `impl-guide/SKILL.md` `### Step 4` owns the text
   and `step_four_relation_reading` in `tests/test_runtime_execution_contract.py` is its reader — key
-  `binds_a_recorded_measurement` is the fourth relation, `same_agent_packing_rule` the third.
+  `binds_a_recorded_measurement` is the third relation, `same_agent_packing_rule` the second.
 - **Tier is a per-agent property, never a wave boundary.** One wave may carry agents of different
   tiers; the wave row's named tiers must be an ordered subsequence of its agents' tiers, and an
   agent running a sequence of cards carries one tier because that sequence resolves to one model and
