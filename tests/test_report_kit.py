@@ -220,6 +220,65 @@ class ReportKitTests(unittest.TestCase):
                 re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
             )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_attempt_context_selects_canonical_cards_for_plumbrule_guide(self) -> None:
+        guide = self.root / "docs" / "plumbrule" / "impl-guides" / "fixture.md"
+        guide.parent.mkdir(parents=True)
+        guide.write_text(
+            "".join(
+                f"### IMPL-{number}: card {number}\n\n"
+                "#### Definition of Done\n- [ ] Complete.\n\n"
+                for number in range(1, 4)
+            ),
+            encoding="utf-8",
+        )
+        context_path = self.root / "attempt-context-plumbrule.json"
+        context_path.write_text(
+            json.dumps(
+                {
+                    "attempted_cards": [
+                        "docs/impl-guides/fixture.md#IMPL-1",
+                        "docs/impl-guides/fixture.md#IMPL-3",
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(context_path)}), encoding="utf-8"
+        )
+        second_run = self.root / "runs" / "wave-2"
+        second_run.mkdir()
+        (second_run / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(context_path)}), encoding="utf-8"
+        )
+
+        report_kit.generate(
+            root=self.root,
+            guide=guide.relative_to(self.root),
+            run_dirs=[
+                self.run_dir.relative_to(self.root),
+                second_run.relative_to(self.root),
+            ],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.root / "attempt-report-plumbrule",
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        for role in ("drafter", "signer"):
+            brief = (
+                self.root / "attempt-report-plumbrule" / f"{role}-brief.md"
+            ).read_text(encoding="utf-8")
+            card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+            self.assertEqual(
+                [
+                    "docs/plumbrule/impl-guides/fixture.md#IMPL-1",
+                    "docs/plumbrule/impl-guides/fixture.md#IMPL-3",
+                ],
+                re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            )
+
     def test_different_attempt_contexts_refuse_and_name_both_paths(self) -> None:
         first = self.root / "first-context.json"
         second = self.root / "second-context.json"
