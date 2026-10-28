@@ -3838,11 +3838,17 @@ class RoundCloseCaptureOwnerTests(unittest.TestCase):
             and isinstance(previous := call.elts[index - 1], ast.Constant)
             and previous.value == "--integration-owner"
         ]
-        self.assertEqual(1, len(flags), "one capture call site, one owner argument")
-        self.assertIsInstance(
-            flags[0],
-            ast.Name,
-            "the owner reaches the capture as the parameter, never as a literal",
+        self.assertTrue(flags, "integrate takes at least one capture")
+        for flag in flags:
+            self.assertIsInstance(
+                flag,
+                ast.Name,
+                "every capture owner is a name, never a literal",
+            )
+        self.assertIn(
+            "capture_owner",
+            [flag.id for flag in flags],
+            "the integration capture's owner reaches it as the parameter",
         )
 
     def test_the_wave_default_keeps_the_owner_the_wave_path_already_had(self) -> None:

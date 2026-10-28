@@ -739,6 +739,19 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         self.parent_record.write_text(
             "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
         )
+        # The child runs start-native after its spawn and before its terminal event.
+        self.auxiliary_step(
+            run_id,
+            "start-native",
+            "round_evidence.py",
+            "start-native",
+            "--root",
+            str(self.root),
+            "--declaration",
+            str(declaration),
+            "--agent",
+            agent_name,
+        )
         child = self.native_children / f"{run_id}-{agent_name.replace(' ', '-')}.jsonl"
         turn_id = f"fixture-turn-{number}"
         child.write_text(
@@ -812,18 +825,6 @@ class DeliveryFlowE2ETests(unittest.TestCase):
     ) -> tuple[Path, str | None]:
         launch = json.loads((self.records / run_id / "launch-input.json").read_text())
         base = launch["base"]
-        self.auxiliary_step(
-            run_id,
-            "start-native",
-            "round_evidence.py",
-            "start-native",
-            "--root",
-            str(self.root),
-            "--declaration",
-            str(launch["tier_resolution"]),
-            "--agent",
-            agent_name,
-        )
         _record, call = self._native_child(run_id, agent_name)
         (self.root / target).write_text(contents, encoding="utf-8")
         capture = (
