@@ -26,7 +26,6 @@ and nothing else.
 from __future__ import annotations
 
 import argparse
-import ast
 import contextlib
 import importlib
 import json
@@ -40,7 +39,6 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -432,76 +430,6 @@ def run_modules(
                 with contextlib.suppress(ProcessLookupError):
                     process.terminate()
             raise
-
-
-def integration_modules(root: Path, changed_paths: Sequence[str]) -> list[str]:
-    """Select the wave modules and readers of the files changed by integration."""
-
-    root = root.resolve()
-    changed_modules: set[str] = set()
-    for raw_path in changed_paths:
-        path = Path(raw_path)
-        if path.is_absolute() or ".." in path.parts:
-            raise ValueError(f"changed path is not repository-relative: {raw_path!r}")
-        if path.suffix != ".py":
-            # A non-Python path adds no importer, whatever it is or resolves to.
-            continue
-        source = root / path
-        try:
-            resolved = source.resolve(strict=False)
-            resolved.relative_to(root)
-        except (OSError, ValueError) as error:
-            raise ValueError(
-                f"changed path does not resolve to one file: {raw_path}"
-            ) from error
-        if (source.exists() or source.is_symlink()) and not source.is_file():
-            raise ValueError(f"changed path does not resolve to one file: {raw_path}")
-        changed_modules.add(".".join(path.with_suffix("").parts))
-
-    def imported_modules(path: Path) -> set[str]:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        imported: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-            if isinstance(node, ast.ImportFrom) and node.module is not None:
-                imported.add(node.module)
-                imported.update(f"{node.module}.{alias.name}" for alias in node.names)
-        return imported
-
-    wave = modules_for_depth("wave", root)
-    readers: set[str] = set()
-    if changed_modules:
-        importers: dict[str, set[str]] = {}
-        test_modules: set[str] = set()
-        excluded_directories = {".git", ".venv", ".tox", "venv", "__pycache__"}
-        for path in sorted(root.rglob("*.py")):
-            relative = path.relative_to(root)
-            if excluded_directories.intersection(relative.parts[:-1]):
-                continue
-            module = ".".join(relative.with_suffix("").parts)
-            if relative.parent == Path("tests") and path.name.startswith("test_"):
-                test_modules.add(module)
-            for imported in imported_modules(path):
-                importers.setdefault(imported, set()).add(module)
-
-        pending = list(changed_modules)
-        discovered: set[str] = set()
-        while pending:
-            changed_module = pending.pop()
-            for importer in importers.get(changed_module, ()):
-                if importer not in discovered:
-                    discovered.add(importer)
-                    pending.append(importer)
-        readers = discovered & test_modules
-
-    forced = {
-        "tests.test_lightweight_contract",
-        "tests.test_finding_guard",
-        "tests.test_tier_honouring",
-        "tests.test_round_close",
-    }
-    return sorted(set(wave) | readers | forced)
 
 
 def missing_shards(root: Path, modules: list[str]) -> list[str]:

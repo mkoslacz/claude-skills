@@ -53,7 +53,7 @@ if __package__ in {None, ""}:
 
 from tools import context_packet, inner_redispatch, tier_honouring as tier
 from tools import worker_terminal_record
-from tools import host_gate_lock, writer_checks
+from tools import writer_checks
 from tools.launch_preconditions import (
     AdvisoryTableError,
     advisory_claude_column,
@@ -1246,7 +1246,7 @@ def render_brief(
         + json.dumps(scope, sort_keys=True, indent=2)
         + "\n```\n"
         "This is the sole test assignment. Run targeted reproductions and the tests of "
-        "your cards and owned modules; the wave close's integration lane runs every other "
+        "your cards and owned modules; the final close's full gate runs every other "
         "module importing a changed file. Select those tests from "
         "the repository; report their exact commands and results. A missing fast/wave lane "
         "does not authorize the whole suite. Run each targeted check as "
@@ -3619,7 +3619,7 @@ def close(
                     f"WAVE_DRIVER_RERUN: HEAD contains {', '.join(later_runs)}, "
                     "prepared after this run integrated; a rerun would capture their "
                     "commits as this wave's. This run's capture and collection stand; "
-                    "close-round --final's full gate supersedes the lane"
+                    "close-round --final's full gate supersedes this wave's check"
                 ),
             )
         elif name == "integrate":
@@ -5137,7 +5137,7 @@ def close_round_plan(
         )
     ]
     if not final:
-        return [*names, "clone", "integration-lane"]
+        return names
     final_steps = (
         ("clone", "target-gate", "readings") if target_gate else CLOSE_ROUND_FINAL_STEPS
     )
@@ -5163,102 +5163,6 @@ def _write_close_round_record(
         )
         stream.write("\n")
     return record_path
-
-
-def run_integration_lane(
-    root: Path,
-    changed_paths: Sequence[str],
-    gate_command: Sequence[str] = (),
-) -> tuple[StepResult, str, str]:
-    """Run selected integration readers in a child under the host gate lock."""
-
-    runner = root / "tools" / "concurrent_test_run.py"
-    consumer_gate = bool(gate_command) and not runner.is_file()
-    if consumer_gate:
-        argv = list(gate_command)
-    else:
-        from tools import concurrent_test_run
-
-        modules = concurrent_test_run.integration_modules(root, changed_paths)
-        argv = [
-            sys.executable,
-            str(runner),
-            "--root",
-            str(root),
-            *(argument for module in modules for argument in ("--module", module)),
-        ]
-
-    finished: list[subprocess.CompletedProcess[str]] = []
-
-    def run() -> int:
-        completed = subprocess.run(
-            argv,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        finished.append(completed)
-        return completed.returncode
-
-    try:
-        gate_status = host_gate_lock.call(
-            f"close-round integration lane in {root}", run
-        )
-    except OSError as error:
-        return (
-            StepResult("integration-lane", "failed", 127, str(error), tuple(argv)),
-            "",
-            str(error),
-        )
-    if not finished:
-        # The host gate lock refused: the child never ran, so it has no output.
-        reason = f"the host gate lock did not admit the integration lane (exit {gate_status})"
-        return (
-            StepResult("integration-lane", "failed", gate_status, reason, tuple(argv)),
-            "",
-            reason,
-        )
-    completed = finished[0]
-    if completed.returncode == 2 and not runner.exists() and not consumer_gate:
-        # The interpreter could not open the toolkit's runner: this target
-        # declares no integration lane, which is not a failure of the close.
-        reason = "the target declares no integration lane"
-        return (
-            StepResult(
-                "integration-lane", "skipped", detail=reason, skip_reason=reason
-            ),
-            "",
-            "",
-        )
-    lines = (completed.stderr or completed.stdout).strip().splitlines()
-    detail = lines[-1] if lines else ""
-    step = StepResult(
-        "integration-lane",
-        "ok" if completed.returncode == 0 else "failed",
-        completed.returncode,
-        detail,
-        tuple(argv),
-    )
-    return step, completed.stdout, completed.stderr
-
-
-def lane_inventory(root: Path, base: str, head: str) -> list[str]:
-    """Return every changed path, keeping both endpoints of Git renames."""
-
-    result = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-only", f"{base}..{head}", "--"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode:
-        detail = result.stderr.strip() or "git diff refused"
-        raise WaveDriverError(
-            f"WAVE_DRIVER_LANE_INVENTORY: git diff exited {result.returncode}: {detail}"
-        )
-    return sorted(result.stdout.splitlines())
 
 
 #: A handover step cell keeps the first line of a step's detail, bounded: the full
@@ -5570,37 +5474,6 @@ def close_round(
                     apply_gate_overlays(root, clone, gate_overlays)
                 except (OSError, WaveDriverError) as error:
                     log.reject(step, str(error))
-        elif name == "integration-lane":
-            following_wave = wave + 1
-            plan = plan_section((root / guide).read_text(encoding="utf-8"))
-            if not re.search(
-                rf"(?m)^### Guide execution wave {following_wave}\b", plan
-            ):
-                reason = (
-                    "last wave: close-round --final's full gate supersedes the lane"
-                )
-                log.keep(
-                    StepResult(
-                        "integration-lane",
-                        "skipped",
-                        detail=reason,
-                        skip_reason=reason,
-                    )
-                )
-            else:
-                changed_paths = lane_inventory(root, base, final_head)
-                step, stdout, stderr = run_integration_lane(
-                    clone, changed_paths, inputs.target_gate
-                )
-                step.detail = (
-                    f"integration readers selected from {len(changed_paths)} changed path(s)"
-                    + (f"; {step.detail}" if step.detail else "")
-                )
-                log.keep(
-                    step,
-                    "Changed paths:\n" + "\n".join(changed_paths) + "\n\n" + stdout,
-                    stderr,
-                )
         elif name in {"full-gate", "quality-gate"}:
             _archive_gate_artifacts(log.directory, name)
             full = name == "full-gate"

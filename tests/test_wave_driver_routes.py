@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -130,30 +129,6 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
         self.assertEqual(1, json.loads(first_record.read_text())["run"])
         self.assertEqual(2, json.loads(second_record.read_text())["run"])
-
-    def test_consumer_integration_lane_skips_without_a_runner_and_honours_a_gate(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            skipped, _, _ = subject.run_integration_lane(root, ("src/a.py",))
-            self.assertEqual(
-                ("skipped", "the target declares no integration lane"),
-                (skipped.status, skipped.skip_reason),
-            )
-            with patch.object(
-                subject.host_gate_lock, "call", side_effect=lambda _name, run: run()
-            ):
-                passed, _, _ = subject.run_integration_lane(
-                    root, ("src/a.py",), (sys.executable, "-c", "pass")
-                )
-                failed, _, _ = subject.run_integration_lane(
-                    root,
-                    ("src/a.py",),
-                    (sys.executable, "-c", "raise SystemExit(1)"),
-                )
-            self.assertEqual(("ok", 0), (passed.status, passed.exit_code))
-            self.assertEqual(("failed", 1), (failed.status, failed.exit_code))
 
     def test_context_fixture_absence_auto_skips_and_explicit_conflict_refuses(
         self,

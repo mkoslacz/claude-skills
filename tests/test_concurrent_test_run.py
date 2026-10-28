@@ -8,8 +8,8 @@ concurrent run reports a *green* result from an incomplete dataset — a lost
 shard, a stale shard standing in for a lost one, a combine that failed — rather
 than towards the ways it visibly falls over.
 
-Most subprocesses are faked in-process. The exact-module CLI has one real
-subprocess test (IMPL-12), while `tools/*` coverage stays on `main()` and the
+Most subprocesses are faked in-process. The exact-module CLI retains its real
+subprocess selection test, while `tools/*` coverage stays on `main()` and the
 module-launch seam (`_run_child`), exactly the shape `run_guard_in_process` has
 for the guard. `ChildRusageTests` also spawns a real child on purpose:
 `_run_child`'s whole reason to exist is what `os.wait4` actually returns for
@@ -190,289 +190,6 @@ class DiscoveryTests(unittest.TestCase):
                 code = runner.main(["--root", str(root)])
             self.assertEqual(code, 2)
             self.assertIn("no test module", err.getvalue())
-
-
-class IntegrationSelectionTests(unittest.TestCase):
-    def test_main_refuses_a_module_that_was_not_discovered(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "tests").mkdir()
-            (root / "tests" / "test_a.py").write_text("# test\n", encoding="utf-8")
-            err = io.StringIO()
-            with (
-                mock.patch.object(
-                    runner, "modules_for_depth", return_value=["tests.test_a"]
-                ),
-                mock.patch.object(runner, "run_modules") as run_modules,
-                redirect_stderr(err),
-                redirect_stdout(io.StringIO()),
-            ):
-                code = runner.main(
-                    ["--root", str(root), "--module", "tests.not_discovered"]
-                )
-        self.assertEqual(2, code)
-        self.assertIn("tests.not_discovered", err.getvalue())
-        self.assertIn("not a discovered test module", err.getvalue())
-        run_modules.assert_not_called()
-
-    def test_main_runs_only_named_modules_in_a_real_subprocess(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            tests = root / "tests"
-            tests.mkdir()
-            (tests / "__init__.py").write_text("", encoding="utf-8")
-            (tests / "test_selected.py").write_text(
-                "import unittest\n"
-                "class Selected(unittest.TestCase):\n"
-                "    def test_selected(self): self.assertTrue(True)\n",
-                encoding="utf-8",
-            )
-            (tests / "test_unselected.py").write_text(
-                "import unittest\n"
-                "class Unselected(unittest.TestCase):\n"
-                "    def test_unselected(self): self.fail('must not run')\n",
-                encoding="utf-8",
-            )
-            repository_root = Path(__file__).resolve().parents[1]
-            environment = dict(os.environ)
-            entries = environment.get("PYTHONPATH", "").split(os.pathsep)
-            retained = []
-            for entry in entries:
-                if not entry:
-                    continue
-                try:
-                    same_repository = Path(entry).resolve() == repository_root
-                except OSError:
-                    same_repository = False
-                if not same_repository:
-                    retained.append(entry)
-            if retained:
-                environment["PYTHONPATH"] = os.pathsep.join(retained)
-            else:
-                environment.pop("PYTHONPATH", None)
-            environment["COVERAGE_FILE"] = str(root / ".coverage")
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(runner.__file__).resolve()),
-                    "--root",
-                    str(root),
-                    "--module",
-                    "tests.test_selected",
-                    "--jobs",
-                    "1",
-                    "--timing-log",
-                    "",
-                ],
-                cwd=root,
-                env=environment,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        self.assertEqual(0, completed.returncode, completed.stderr)
-        self.assertIn("tests.test_selected", completed.stdout)
-        self.assertIn("Ran 1 tests", completed.stdout)
-        self.assertNotIn("tests.test_unselected", completed.stdout + completed.stderr)
-
-    def test_integration_selection_unions_wave_forced_and_nested_readers(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "tests").mkdir()
-            (root / "tools").mkdir()
-            (root / "tools" / "wave_driver.py").write_text("value = 1\n")
-            (root / "README.md").write_text("docs\n")
-            (root / "tests" / "test_direct.py").write_text(
-                "import tools.wave_driver as driver\n"
-            )
-            (root / "tests" / "test_nested.py").write_text(
-                "def load():\n    from tools import wave_driver\n"
-            )
-            (root / "tests" / "test_unrelated.py").write_text("value = 2\n")
-            with mock.patch.object(
-                runner,
-                "modules_for_depth",
-                return_value=["tests.test_wave_member"],
-            ):
-                selected = runner.integration_modules(
-                    root, ["tools/wave_driver.py", "README.md"]
-                )
-        self.assertEqual(
-            sorted(
-                {
-                    "tests.test_wave_member",
-                    "tests.test_direct",
-                    "tests.test_nested",
-                    "tests.test_lightweight_contract",
-                    "tests.test_finding_guard",
-                    "tests.test_tier_honouring",
-                    "tests.test_round_close",
-                }
-            ),
-            selected,
-        )
-
-    def test_integration_selection_follows_two_hop_test_helper_imports(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "tests").mkdir()
-            (root / "tools").mkdir()
-            (root / "tools" / "x.py").write_text("value = 1\n")
-            (root / "tests" / "helper.py").write_text("from tools.x import value\n")
-            (root / "tests" / "test_a.py").write_text("from tests import helper\n")
-            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
-                selected = runner.integration_modules(root, ["tools/x.py"])
-        self.assertIn("tests.test_a", selected)
-
-    def test_integration_selection_terminates_helper_import_cycles(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "tests").mkdir()
-            (root / "tools").mkdir()
-            (root / "tools" / "x.py").write_text("value = 1\n")
-            (root / "tests" / "helper.py").write_text(
-                "from tests import helper_two\nfrom tools.x import value\n"
-            )
-            (root / "tests" / "helper_two.py").write_text("from tests import helper\n")
-            (root / "tests" / "test_a.py").write_text("from tests import helper\n")
-            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
-                selected = runner.integration_modules(root, ["tools/x.py"])
-        self.assertEqual(1, selected.count("tests.test_a"))
-
-    def test_run_integration_lane_passes_two_hop_reader_from_fixture_commit(
-        self,
-    ) -> None:
-        from tools import wave_driver
-
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "tests").mkdir()
-            (root / "tools").mkdir()
-            (root / "tools" / "x.py").write_text("value = 1\n")
-            (root / "tests" / "helper.py").write_text("from tools.x import value\n")
-            (root / "tests" / "test_a.py").write_text("from tests import helper\n")
-
-            def git(*arguments: str) -> str:
-                return subprocess.run(
-                    ["git", *arguments],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout.strip()
-
-            git("init", "--quiet")
-            git("config", "user.name", "Fixture")
-            git("config", "user.email", "fixture@example.com")
-            git("add", "tools/x.py", "tests/helper.py", "tests/test_a.py")
-            git("commit", "--quiet", "-m", "fixture base")
-            base = git("rev-parse", "HEAD")
-            (root / "tools" / "x.py").write_text("value = 2\n")
-            git("add", "tools/x.py")
-            git("commit", "--quiet", "-m", "fixture change")
-            head = git("rev-parse", "HEAD")
-            changed_paths = git(
-                "diff", "--no-renames", "--name-only", f"{base}..{head}"
-            ).splitlines()
-
-            child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
-            with (
-                mock.patch.object(runner, "modules_for_depth", return_value=[]),
-                mock.patch.object(wave_driver.subprocess, "run", child),
-                mock.patch.object(
-                    wave_driver.host_gate_lock,
-                    "call",
-                    side_effect=lambda _name, run: run(),
-                ),
-            ):
-                step, _, _ = wave_driver.run_integration_lane(root, changed_paths)
-
-        self.assertEqual(0, step.exit_code)
-        argv = child.call_args.args[0]
-        selected = [
-            argv[index + 1]
-            for index, argument in enumerate(argv[:-1])
-            if argument == "--module"
-        ]
-        self.assertIn("tests.test_a", selected)
-
-    def test_integration_selection_includes_importers_of_deleted_python_paths(
-        self,
-    ) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "tests").mkdir()
-            (root / "tools").mkdir()
-            deleted = root / "tools" / "deleted.py"
-            deleted.write_text("def run(): pass\n")
-            (root / "tests" / "test_deleted_consumer.py").write_text(
-                "def test_consumer():\n    from tools.deleted import run\n    run()\n"
-            )
-            deleted.unlink()
-            with mock.patch.object(runner, "modules_for_depth", return_value=[]):
-                selected = runner.integration_modules(root, ["tools/deleted.py"])
-                non_python = runner.integration_modules(root, ["README.md"])
-        self.assertIn("tests.test_deleted_consumer", selected)
-        self.assertNotIn("tests.test_deleted_consumer", non_python)
-        self.assertEqual(
-            sorted(
-                {
-                    "tests.test_lightweight_contract",
-                    "tests.test_finding_guard",
-                    "tests.test_tier_honouring",
-                    "tests.test_round_close",
-                }
-            ),
-            non_python,
-        )
-
-    def test_integration_selection_ignores_non_python_paths_and_refuses_python_directory(
-        self,
-    ) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "references").mkdir()
-            skill = root / "newskill"
-            skill.mkdir()
-            (skill / "references").symlink_to("../references", target_is_directory=True)
-            (root / "docs").mkdir()
-            (root / "tools" / "directory.py").mkdir(parents=True)
-            for refused in (str(root / "tools" / "absolute.py"), "../tools/parent.py"):
-                with self.subTest(refused=refused):
-                    self.assertRaisesRegex(
-                        ValueError,
-                        "changed path is not repository-relative",
-                        runner.integration_modules,
-                        root,
-                        [refused],
-                    )
-            with TemporaryDirectory() as outside:
-                (root / "outside").symlink_to(outside, target_is_directory=True)
-                (root / "tools" / "escape.py").symlink_to(Path(outside) / "x.py")
-                with mock.patch.object(runner, "modules_for_depth", return_value=[]):
-                    selected = runner.integration_modules(
-                        root, ["newskill/references", "docs", "outside"]
-                    )
-                    for refused in ("tools/directory.py", "tools/escape.py"):
-                        with self.subTest(refused=refused):
-                            self.assertRaisesRegex(
-                                ValueError,
-                                "changed path does not resolve to one file",
-                                runner.integration_modules,
-                                root,
-                                [refused],
-                            )
-        self.assertEqual(
-            sorted(
-                {
-                    "tests.test_lightweight_contract",
-                    "tests.test_finding_guard",
-                    "tests.test_tier_honouring",
-                    "tests.test_round_close",
-                }
-            ),
-            selected,
-        )
 
 
 class ChildContractTests(unittest.TestCase):
@@ -1205,6 +922,90 @@ class TimingLogTests(ConcurrentRunnerHarness):
             'rows = [json.loads(line) for line in\n    open("gate-timings.jsonl")]\n',
         ):
             self.assertTrue(self._reads_the_log_back(reader), reader)
+
+
+class RunnerSelectionTests(unittest.TestCase):
+    def test_main_refuses_a_module_that_was_not_discovered(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_a.py").write_text("# test\n", encoding="utf-8")
+            err = io.StringIO()
+            with (
+                mock.patch.object(
+                    runner, "modules_for_depth", return_value=["tests.test_a"]
+                ),
+                mock.patch.object(runner, "run_modules") as run_modules,
+                redirect_stderr(err),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = runner.main(
+                    ["--root", str(root), "--module", "tests.not_discovered"]
+                )
+        self.assertEqual(2, code)
+        self.assertIn("tests.not_discovered", err.getvalue())
+        self.assertIn("not a discovered test module", err.getvalue())
+        run_modules.assert_not_called()
+
+    def test_main_runs_only_named_modules_in_a_real_subprocess(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "__init__.py").write_text("", encoding="utf-8")
+            (tests / "test_selected.py").write_text(
+                "import unittest\n"
+                "class Selected(unittest.TestCase):\n"
+                "    def test_selected(self): self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            (tests / "test_unselected.py").write_text(
+                "import unittest\n"
+                "class Unselected(unittest.TestCase):\n"
+                "    def test_unselected(self): self.fail('must not run')\n",
+                encoding="utf-8",
+            )
+            repository_root = Path(__file__).resolve().parents[1]
+            environment = dict(os.environ)
+            entries = environment.get("PYTHONPATH", "").split(os.pathsep)
+            retained = []
+            for entry in entries:
+                if not entry:
+                    continue
+                try:
+                    same_repository = Path(entry).resolve() == repository_root
+                except OSError:
+                    same_repository = False
+                if not same_repository:
+                    retained.append(entry)
+            if retained:
+                environment["PYTHONPATH"] = os.pathsep.join(retained)
+            else:
+                environment.pop("PYTHONPATH", None)
+            environment["COVERAGE_FILE"] = str(root / ".coverage")
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(runner.__file__).resolve()),
+                    "--root",
+                    str(root),
+                    "--module",
+                    "tests.test_selected",
+                    "--jobs",
+                    "1",
+                    "--timing-log",
+                    "",
+                ],
+                cwd=root,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertIn("tests.test_selected", completed.stdout)
+        self.assertIn("Ran 1 tests", completed.stdout)
+        self.assertNotIn("tests.test_unselected", completed.stdout + completed.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover
