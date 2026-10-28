@@ -338,6 +338,46 @@ class NetZeroWriterUnionTests(unittest.TestCase):
         receipt["cards"] = ["IMPL-1"]
         return receipt
 
+    def replayed_restoration(self) -> tuple[Path, str, str, dict[str, object]]:
+        history = self.history
+        repair_worktree = history.root.parent / "replay-repair"
+        history.git(
+            "worktree", "add", "--detach", str(repair_worktree), history.integrated_head
+        )
+        for path in history.paths:
+            (repair_worktree / path).write_text("before\n")
+        history.git("add", ".", root=repair_worktree)
+        history.git(
+            "-c", "user.name=Repair", "commit", "-qm", "repair", root=repair_worktree
+        )
+        repair_head = history.git("rev-parse", "HEAD", root=repair_worktree)
+        repair = {
+            "actual_changed_paths": history.paths,
+            "cards": ["IMPL-1"],
+            "collector_status": "normal",
+            "expected_base": history.integrated_head,
+            "final_head": repair_head,
+            "owner": "worker:repair",
+            "schema": SCHEMA,
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+        }
+        replay = history.root.parent / "replay"
+        history.git("worktree", "add", "--detach", str(replay), history.integrated_head)
+        history.git(
+            "-c",
+            "user.name=Integrator",
+            "cherry-pick",
+            str(repair["final_head"]),
+            root=replay,
+        )
+        admitted = history.git("rev-parse", "HEAD", root=replay)
+        (replay / "report.md").write_text("committed replay report\n")
+        history.git("add", "--", "report.md", root=replay)
+        history.git("-c", "user.name=Reporter", "commit", "-qm", "report", root=replay)
+        recorded_from = history.git("rev-parse", "HEAD", root=replay)
+        return replay, admitted, recorded_from, repair
+
     def test_planned_writer_and_repair_that_restores_paths_are_admitted(self) -> None:
         history = self.history
         _, repair = self.repair_receipt("before\n")
@@ -345,6 +385,24 @@ class NetZeroWriterUnionTests(unittest.TestCase):
             history.root,
             [self.planned_receipt(), repair],
             str(repair["final_head"]),
+        )
+
+    def test_dropping_the_repair_receipt_refuses_the_same_net_zero_history(
+        self,
+    ) -> None:
+        history = self.history
+        _, repair = self.repair_receipt("before\n")
+
+        with self.assertRaises(WorkerReceiptError) as caught:
+            validate_writer_provenance(
+                history.root,
+                [self.planned_receipt()],
+                str(repair["final_head"]),
+            )
+
+        self.assertEqual(
+            str(caught.exception),
+            "admitted tree changed paths differ from terminal writer union",
         )
 
     def test_unattributed_commit_refuses_with_the_union_message(self) -> None:
@@ -359,6 +417,30 @@ class NetZeroWriterUnionTests(unittest.TestCase):
         admitted = history.git("rev-parse", "HEAD", root=path)
         with self.assertRaises(WorkerReceiptError) as caught:
             validate_writer_provenance(history.root, [history.receipt()], admitted)
+        self.assertEqual(
+            str(caught.exception),
+            "admitted tree changed paths differ from terminal writer union",
+        )
+
+    def test_dropped_union_path_without_a_restoring_writer_refuses(self) -> None:
+        history = self.history
+        history.git("checkout", "-b", "landing", history.base)
+        (history.root / history.paths[1]).write_text("worker output\n")
+        history.commit("integration keeps one writer path")
+        history.git(
+            "-c",
+            "user.name=Integrator",
+            "merge",
+            "-s",
+            "ours",
+            "--no-edit",
+            history.worker_head,
+        )
+        admitted = history.git("rev-parse", "HEAD")
+
+        with self.assertRaises(WorkerReceiptError) as caught:
+            validate_writer_provenance(history.root, [history.receipt()], admitted)
+
         self.assertEqual(
             str(caught.exception),
             "admitted tree changed paths differ from terminal writer union",
@@ -415,6 +497,59 @@ class NetZeroWriterUnionTests(unittest.TestCase):
         self.assertEqual(
             str(caught.exception),
             "admitted tree changed paths differ from terminal writer union",
+        )
+
+    def test_replay_rereads_present_nonancestor_writer_pair_and_admits_restoration(
+        self,
+    ) -> None:
+        replay, admitted, recorded_from, repair = self.replayed_restoration()
+        history = self.history
+        receipts = [self.planned_receipt(), repair]
+
+        for receipt in receipts:
+            self.assertEqual(
+                history.git(
+                    "cat-file", "-e", f"{receipt['final_head']}^{{commit}}", root=replay
+                ),
+                "",
+            )
+            self.assertNotEqual(
+                subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(replay),
+                        "merge-base",
+                        "--is-ancestor",
+                        str(receipt["final_head"]),
+                        recorded_from,
+                    ],
+                    capture_output=True,
+                    check=False,
+                ).returncode,
+                0,
+            )
+
+        _writer_provenance(replay, receipts, admitted, recorded_from=recorded_from)
+
+    def test_replay_reread_rejects_a_nonancestor_receipt_with_forged_paths(
+        self,
+    ) -> None:
+        replay, admitted, recorded_from, repair = self.replayed_restoration()
+        planned = self.planned_receipt()
+        planned["actual_changed_paths"] = [*self.history.paths, "forged.txt"]
+
+        with self.assertRaises(WorkerReceiptError) as caught:
+            _writer_provenance(
+                replay,
+                [planned, repair],
+                admitted,
+                recorded_from=recorded_from,
+            )
+
+        self.assertEqual(
+            str(caught.exception),
+            "writer 'writer-a' provenance changed paths differ from terminal commit",
         )
 
 

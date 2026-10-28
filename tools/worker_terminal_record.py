@@ -802,8 +802,10 @@ def _writer_provenance(
     measurement and never makes the admission fresh. Every per-receipt check,
     each base tree, base→admitted ancestry, the common origin and the exact
     base→admitted union stay. A writer head is re-read — its tree, base→head
-    ancestry, exact paths and produced blobs — only when it is reachable from
-    ``C``, which holds for every clone of ``C``. An unreachable head is recorded,
+    ancestry, exact paths and produced blobs — when it is reachable from ``C``
+    or its commit object is still present. The former holds for every clone of
+    ``C``; the latter lets replay validate a cherry-picked writer whose original
+    commit survived. An unreachable head whose object is absent is recorded,
     not re-read: its paths join the union with an unknown blob, and blob
     attribution is checked only for paths whose every producer was re-read.
     """
@@ -890,8 +892,10 @@ def _writer_provenance(
         base = receipt.get("expected_base")
         head = receipt.get("final_head")
         before = _commit_tree(root, base, owner)  # type: ignore[arg-type]
-        if recorded_from is not None and _recorded_only(
-            root, head, recorded_from, owner
+        if (
+            recorded_from is not None
+            and _recorded_only(root, head, recorded_from, owner)
+            and _git_bytes(root, "cat-file", "-e", f"{head}^{{commit}}").returncode != 0
         ):
             assert isinstance(base, str)
             bases.append(base)

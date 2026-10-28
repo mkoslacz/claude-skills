@@ -1514,6 +1514,66 @@ class RoundEvidenceTests(unittest.TestCase):
                 1,
             )
 
+    def test_cli_collect_admits_a_repair_restoring_a_net_zero_path(self) -> None:
+        plan_text = guide(("Agent 1", "IMPL-1", "alpha.txt"))
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(plan_text)
+
+        self.git("checkout", "-b", "writer-planned", self.base)
+        (self.root / "alpha.txt").write_text("planned output\n")
+        planned_head = self.commit("planned writer")
+        planned_capture = self.capture()
+
+        self.git("checkout", "-b", "landing", self.base)
+        self.git("cherry-pick", planned_head)
+        landed_head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-b", "writer-repair", landed_head)
+        (self.root / "alpha.txt").write_text("alpha base\n")
+        repair_head = self.commit("repair restores path")
+        repair_capture = self.capture(owner="worker:repair", base=landed_head)
+
+        self.git("checkout", "landing")
+        self.git("cherry-pick", repair_head)
+        admitted = self.git("rev-parse", "HEAD")
+        self.assertEqual(
+            evidence.tree(self.root, self.base), evidence.tree(self.root, admitted)
+        )
+
+        argv = [
+            "collect",
+            "--root",
+            str(self.root),
+            "--guide",
+            str(plan),
+            "--wave",
+            "1",
+            "--admitted-head",
+            admitted,
+        ]
+        for index, snapshot in enumerate((planned_capture, repair_capture)):
+            capture = Path(self.directory.name) / f"net-zero-capture-{index}.json"
+            capture.write_text(json.dumps(snapshot))
+            argv += ["--capture", str(capture)]
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = evidence.main(argv)
+
+        self.assertEqual((status, stderr.getvalue()), (0, ""))
+        collected = json.loads(stdout.getvalue())
+        self.assertEqual(
+            [row["owner"] for row in collected["receipts"]],
+            ["worker:A", "worker:repair"],
+        )
+        self.assertEqual(
+            {
+                path
+                for row in collected["receipts"]
+                for path in row["actual_changed_paths"]
+            },
+            {"alpha.txt"},
+        )
+
     def test_gap_cli_captures_and_collects_one_integration_only_range(self) -> None:
         guide = self.root / "docs/impl-guides/guide.md"
         guide.parent.mkdir(parents=True)
