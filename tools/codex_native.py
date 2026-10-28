@@ -196,7 +196,7 @@ def _first_start_admission(
     ]
     if len(matching) != 1:
         raise refuse("no unique matching first start-native admission")
-    return matching[0]
+    return cast(Mapping[str, Any], matching[0])
 
 
 def admit_workspace(
@@ -241,7 +241,9 @@ def admit_workspace(
     dirty = git_changed_paths(root, base)
     allowed: set[str] = set()
     if starting_agent is not None or continuing_agent is not None:
-        owner = starting_agent if starting_agent is not None else continuing_agent
+        owner = cast(
+            str, starting_agent if starting_agent is not None else continuing_agent
+        )
         if owner not in ownership or cost_records is None:
             raise refuse("startup requires a declared agent and cost-record baseline")
         siblings = [p for sibling, paths in scopes if sibling != owner for p in paths]

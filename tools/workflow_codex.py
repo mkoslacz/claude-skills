@@ -1456,35 +1456,35 @@ def _close_agent(
     }
     for card in receipt["failed_cards"]:
         if card not in fixed:
-            record = remeasured_by_card.get(card)
-            mismatched_record = record is None and bool(remeasured_failures)
+            remeasured: Mapping[str, Any] | None = remeasured_by_card.get(card)
+            mismatched_record = remeasured is None and bool(remeasured_failures)
             if mismatched_record:
-                record = remeasured_failures[0]
+                remeasured = remeasured_failures[0]
             executor_commits = [
                 item["commit"]
                 for item in commit_records
                 if item.get("card") == card and item.get("attribution") == executor
             ]
             if (
-                record is not None
-                and record.get("card") == card
-                and record.get("exit") == 0
-                and record.get("commit") in executor_commits
+                remeasured is not None
+                and remeasured.get("card") == card
+                and remeasured.get("exit") == 0
+                and remeasured.get("commit") in executor_commits
                 and len(executor_commits) == 1
             ):
                 continue
             remeasurement = (
                 (
-                    f"; remeasurement exit {record.get('exit')} for {record.get('card')} does not match failed card {card}"
+                    f"; remeasurement exit {remeasured.get('exit')} for {remeasured.get('card')} does not match failed card {card}"
                     if mismatched_record
-                    else f"; remeasurement exit {record.get('exit')}"
+                    else f"; remeasurement exit {remeasured.get('exit')}"
                     + (
-                        f" at {record.get('commit')}"
-                        if record.get("commit") is not None
+                        f" at {remeasured.get('commit')}"
+                        if remeasured.get("commit") is not None
                         else ""
                     )
                 )
-                if record is not None
+                if remeasured is not None
                 else ""
             )
             card_errors.setdefault(
