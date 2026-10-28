@@ -228,7 +228,7 @@ class RoundCloseIntegrateTests(GitFixture):
             "the writers must land in the order they were passed, integrator last",
         )
         self.assertEqual(
-            ["captured", "done", "done", "committed", "captured"],
+            ["done", "done", "committed", "captured"],
             [step["state"] for step in result["steps"]],
         )
         self.assertEqual(
@@ -696,6 +696,22 @@ class RoundCloseIntegrateTests(GitFixture):
         self.assertNotIn(
             "pre-integration-capture", [step["step"] for step in result["steps"]]
         )
+
+    def test_a_rerun_after_the_picks_writes_no_pre_integration_capture(self) -> None:
+        succeeds(
+            self,
+            *self.arguments(
+                "--wave", "1", "--capture-output", str(self.directory / "first.json")
+            ),
+        )
+        rerun = self.directory / "capture-integration.next.json"
+
+        result = succeeds(
+            self, *self.arguments("--wave", "1", "--capture-output", str(rerun))
+        )
+
+        self.assertIsNone(result["pre_integration_capture"])
+        self.assertFalse((self.directory / "capture-pre-integration.json").exists())
 
     def agent_capture(self, base: str, agent: str) -> dict[str, Any]:
         """A Codex writer's capture of the integrated checkout, as `collect` reads it."""

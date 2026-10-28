@@ -1471,6 +1471,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         card_outcomes: dict[str, str],
         path: str = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0200.md",
         log_path: str = "verification_report",
+        findings: dict[str, Any] | None = None,
     ) -> str:
         head = git(self.root, "rev-parse", "HEAD")
         admission_started = datetime.now(UTC)
@@ -1583,6 +1584,8 @@ class DeliveryFlowE2ETests(unittest.TestCase):
                 "Next": "launch outcome",
             },
         }
+        if findings is not None:
+            facts["sections"].update(findings)
         self._report_publish(log_path, path, facts)
         return path
 
@@ -2413,6 +2416,117 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         )
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
+        )
+
+    def test_mid_round_observation(self) -> None:
+        # An inner re-dispatch amendment needs an `implement` observation inside
+        # round 1; resume replays it before that round's verification, whose IV
+        # it could not have carried.
+        self.prepare_writers_close("mid_round_observation", "mid-run-1", 1)
+        self.prepare_writers_close("mid_round_observation", "mid-run-2", 2)
+        targets = (f"{SOURCE}#OP-01", f"{SOURCE}#OP-02")
+        ledger = str(self.root / self.ledger)
+        common = ("--root", str(self.root), "--ledger", ledger, "--guide", GUIDE)
+        tail = ("--progress-render", "--gate", "none", "--terminator", "none")
+        mid = self.step(
+            "mid_round_observation",
+            "observe",
+            "round_close.py",
+            "observe",
+            *common,
+            "--iter",
+            "1",
+            "--delivery-round",
+            "1",
+            "--phase",
+            "implement",
+            "--round-cost",
+            "1",
+            *tail,
+            "--previous",
+            str(self.initial_snapshot_path),
+            *(arg for ref in targets for arg in ("--target-subset", ref)),
+        )
+        self.commit_observation(mid)
+        implementation = self._manual_implementation_report(
+            cards=("IMPL-1", "IMPL-2"),
+            wave_status="wave 1: blocked — non-final wave close; wave 2: blocked — mid-round fixture",
+        )
+        path = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0220.md"
+        iv = f"{path}#IV-01"
+        verification = self._verification_report(
+            implementation,
+            card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
+            path=path,
+            log_path="mid_round_observation",
+            findings={
+                "Findings": {
+                    "columns": [
+                        "ID",
+                        "Type",
+                        "Severity",
+                        "Source",
+                        "Location",
+                        "Problem",
+                        "Recommendation",
+                    ],
+                    "rows": [
+                        [
+                            "IV-01",
+                            "Fixture drift",
+                            "💡 low",
+                            "IMPL-1",
+                            "`fixture.txt`",
+                            "The fixture output is stale. Reach: pipeline; trigger: fixture reading; evidence: fixture",
+                            "Refresh the fixture output.",
+                        ]
+                    ],
+                },
+                "Expected effects": {
+                    "columns": [
+                        "Finding",
+                        "Observable",
+                        "Read how",
+                        "Value at emission",
+                    ],
+                    "rows": [
+                        [
+                            f"`{iv}`",
+                            "fixture output",
+                            "`python3 -c \"print('fixture')\"`",
+                            "stale",
+                        ]
+                    ],
+                },
+            },
+        )
+        observed = self.step(
+            "mid_round_observation",
+            "observe",
+            "round_close.py",
+            "observe",
+            *common,
+            "--iter",
+            "2",
+            "--delivery-round",
+            "1",
+            "--phase",
+            "verify dirty",
+            "--round-cost",
+            "0",
+            *tail,
+            "--previous",
+            mid["snapshot"],
+            "--target-subset",
+            targets[0],
+            "--target-subset",
+            iv,
+        )
+        self.commit_observation(observed)
+        resumed = self.resume("mid_round_observation", verification)
+        self.assertEqual(
+            ("verify dirty", [f"{GUIDE}#IMPL-1"]),
+            (resumed["phase"], resumed["dirty"]),
         )
 
     def test_sibling_runs_close(self) -> None:

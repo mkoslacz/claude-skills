@@ -436,6 +436,13 @@ def integrate(
         if capture_output is not None
         else None
     )
+    record_only = {writer for writer in writers if _record_only(root, writer)}
+    # A rerun after the picks would capture the integrated writers themselves.
+    integrated = any(
+        _already_applied(root, writer, head)
+        for writer in writers
+        if writer not in record_only
+    )
     if (
         pre_integration_output is not None
         and head != base
@@ -443,6 +450,7 @@ def integrate(
             pre_integration_output.exists()
             or capture_output is not None
             and not capture_output.exists()
+            and not integrated
         )
     ):
         if pre_integration_output.exists():
@@ -513,7 +521,6 @@ def integrate(
                     "output": str(pre_integration_output),
                 }
             )
-    record_only = {writer for writer in writers if _record_only(root, writer)}
     pending = [
         writer
         for writer in writers
@@ -3027,6 +3034,7 @@ def _resume_observations(
             {
                 "iteration": number,
                 "delivery_round": int(row["Delivery round"].split()[0]),
+                "phase": row["Phase"].strip(),
                 "guide": canonical_ref(row["Current guide"].strip("`")),
                 "open_set": current,
                 "target_subset": target,
@@ -6468,7 +6476,11 @@ def resume_machine(
         nonlocal observation_commit
         for observation in observations[1:]:
             observation_round = observation["delivery_round"]
-            if prospective and observation_round == completed + 1:
+            if observation["phase"] == "implement":
+                # Taken inside its round (an inner re-dispatch amendment needs
+                # one), so it replays before that round's verification.
+                observation_round -= 1
+            elif prospective and observation_round == completed + 1:
                 observation_round = completed
             if observation_round != number or (
                 len(segments) > 1 and index[observation["guide"]] != where
@@ -6671,7 +6683,7 @@ def resume_machine(
                     raise RoundCloseError(
                         f"resume: target-IV replan {segment.physical} from {segment.source_head_physical}: {error}"
                     ) from error
-            replay_observations(where, spent_before)
+        replay_observations(where, spent_before)
         for report, verify_text, implementation, impl_text, number in segment.links:
             refuse_after_stop(f"delivery round {number}")
             if segment.source_outcome is not None:
