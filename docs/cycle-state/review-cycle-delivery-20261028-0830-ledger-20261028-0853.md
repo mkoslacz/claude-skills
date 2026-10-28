@@ -12,6 +12,7 @@
 | Guide | Feedback | Previous limit | Additional | Effective limit | Prior cost rows | Prior cost SHA-256 | Pending report | Native record | User message | Message SHA-256 | Quote | Amendment event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/pragmatic-review-report-v23-impl-guide-20261028-0830.md | initial | 1 | 1 | 2 | 2 | 1e6063a3955db05571076bc6e8b2ab97ad1ecb589cbb7833c1967fda5a89ce84 | none | /Users/botmateusz/.claude/projects/-Users-botmateusz-workspaces-claude-claude-skills-overhead-cuts/1258f657-43fe-4670-8028-1e2563a71196.jsonl | ddb6f55c-8e8c-4447-87a8-ace0fc60a198 | b5ce60498b11e5648408f19931987c17d014444f97af51c9f07a68e0e44909c6 | zwiekszam limit | operator:4cf3005353fabb4bb98e0af136171ccab7a106c58b34690b0b993d36729332c9 |
+| docs/impl-guides/pragmatic-review-report-v23-impl-guide-20261028-0830.md | initial | 2 | 5 | 7 | 3 | 6e9d495882775c3660f87df2e6f98c97e4ac7153a280380d98bb40ef1a8ce549 | none | /Users/botmateusz/.claude/projects/-Users-botmateusz-workspaces-claude-claude-skills-overhead-cuts/1258f657-43fe-4670-8028-1e2563a71196.jsonl | d5fb69a3-d248-45c5-9ffc-98e0061e1310 | 1dbe631916f7aff4213e527641f2b37ae32d0416ab67a9703da8140b1dbb0093 | zwiekszam limit o 5 | operator:511f1e0825bf2903abb2f9427316b15892b4d39e5245d528a7f0a038420dfc09 |
 
 ## Internal dispatch cost
 
