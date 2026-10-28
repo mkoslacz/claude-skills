@@ -14,8 +14,9 @@ disappear silently:
 - every plan, attempt, and verification uses exact references;
 - closure requires an independent `verified` outcome, an operator-confirmed decision row
   (see `## Finding decisions`), or the constrained `not read` recovery below;
-- a committed lifecycle artifact is immutable — corrections create a new linked file.
-  When it is itself the defect, see `references/committed-artifact-repair.md`.
+- a committed lifecycle artifact is immutable — corrections create a new linked file. Legacy
+  documents without the five-field Handoff remain readable but are outside automatic state.
+  If defective, see `references/committed-artifact-repair.md`.
 
 This guarantees retention and routing of emitted findings. It cannot guarantee a reviewer detects
 every defect first. It also excludes `HAND-nn` conversion-review handoff-gap identities:
@@ -595,8 +596,7 @@ python3 "<skill-dir>/references/finding_guard.py" open --root .
 ```
 
 The command scans only active Markdown artifacts under `docs/audits/` and `docs/impl-guides/`.
-Legacy documents without the five-field Handoff remain readable but are outside automatic state;
-when needed, import their actionable rows into a new `OP-nn` Findings report first.
+When needed, import a legacy document's actionable rows into a new `OP-nn` Findings report first.
 
 A DoD bullet asserting that a ref **stays open** is checked against the open set derived at the
 guide's own base commit, not at the moment someone reads it: a ref already closed there makes the

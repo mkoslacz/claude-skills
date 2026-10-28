@@ -27,9 +27,11 @@ from tests.gate_scope import (
     E2E_LEVEL,
     GATE_SCOPE_ENVIRONMENT,
     GATE_SELECTORS,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     STAGED_SUBJECT_ENVIRONMENT,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
     declared_gate_scopes,
     flatten_suite,
     gate_scope,
@@ -2816,6 +2818,85 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
 
 @test_level(E2E_LEVEL)
 class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_immutability_bullet_states_the_handoff_scope_the_guard_enforces(
+        self,
+    ) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        legacy_path = "docs/audits/legacy.md"
+        guarded_path = history_report_path("absent-field")
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, HISTORY_GUIDE_PATH, HISTORY_GUIDE)
+        self.write(root, legacy_path, "# Legacy report\n\nNo five-field Handoff.\n")
+        self.write(root, guarded_path, history_report("baseline"))
+        self.git(root, "add", "--", "docs")
+        self.git(root, "commit", "-qm", "source, guide and both reports")
+
+        for path in (legacy_path, guarded_path):
+            with (root / path).open("a", encoding="utf-8") as report:
+                report.write("\nedited\n")
+            self.git(root, "add", "--", path)
+
+        status = self.git(
+            root, "status", "--porcelain", "--", legacy_path, guarded_path
+        ).stdout
+        self.assertEqual(status, f"M  {legacy_path}\nM  {guarded_path}\n")
+        check = self.run_guard(root, "check", "--base", "HEAD")
+        self.assertEqual(check.returncode, 1, check.stderr)
+        immutability_errors = [
+            line
+            for line in check.stderr.splitlines()
+            if "committed lifecycle artifact is immutable" in line
+        ]
+        self.assertEqual(len(immutability_errors), 1)
+        self.assertIn(
+            f"{guarded_path}: committed lifecycle artifact is immutable",
+            immutability_errors[0],
+        )
+        self.assertNotIn(legacy_path, "\n".join(immutability_errors))
+
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        guarantee = lifecycle.split("## Guarantee and boundary\n", 1)[1].split(
+            "\n## ", 1
+        )[0]
+        lines = guarantee.splitlines()
+        self.assertIn("`references/committed-artifact-repair.md`", guarantee)
+        start = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if line.startswith("- a committed lifecycle artifact is immutable")
+            ),
+            None,
+        )
+        bullet_lines: list[str] = []
+        if start is not None:
+            for line in lines[start:]:
+                if bullet_lines and "`references/committed-artifact-repair.md`" in line:
+                    break
+                if bullet_lines and not line.startswith("  "):
+                    break
+                bullet_lines.append(line)
+        bullet = " ".join(" ".join(bullet_lines).split())
+        expected = (
+            "- a committed lifecycle artifact is immutable — corrections create a new "
+            "linked file. Legacy documents without the five-field Handoff remain readable "
+            "but are outside automatic state."
+        )
+        self.assertEqual(bullet, expected)
+        self.assertEqual(
+            " ".join(lifecycle.split()).count(
+                "Legacy documents without the five-field Handoff"
+            ),
+            1,
+        )
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_role_protected_git_context_strips_ambient_routing(self) -> None:
         """Only the protected role context changes the guard's child boundary."""
