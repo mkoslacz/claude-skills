@@ -5905,6 +5905,77 @@ class CloseRoundTests(StubToolkitFixture):
             ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
         )
 
+    def test_close_round_final_partial_admission_runs_all_final_steps(self) -> None:
+        (self.run_dir / "close.json").write_text(
+            json.dumps({"partial_result": {"status": "complete"}}),
+            encoding="utf-8",
+        )
+        partial = {
+            "status": "partial",
+            "failed_step": None,
+            "integration_head": None,
+            "steps": [],
+            "delegated_admission": {
+                "status": "partial",
+                "admitted_workstreams": ["Agent 1"],
+                "refusals": [
+                    {
+                        "workstream": "Agent 2",
+                        "cards": ["IMPL-2"],
+                        "reason": "fixture refusal",
+                    }
+                ],
+            },
+        }
+        with (
+            patch.object(subject, "close", return_value=partial),
+            patch.object(subject, "final_readings", return_value=([], [])),
+        ):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((1, "partial"), (code, result["status"]), (result, err))
+        final_steps = [
+            name
+            for name in self.names(result)
+            if name in {"clone", "full-gate", "quality-gate", "readings"}
+        ]
+        self.assertEqual(
+            ["clone", "full-gate", "quality-gate", "readings"], final_steps
+        )
+        self.assertEqual(
+            ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
+        )
+        handover = Path(result["handover"]).read_text(encoding="utf-8")
+        self.assertIn("- Replaced prior complete admission: true", handover)
+
+    def test_close_round_final_refused_admission_stops_at_close(self) -> None:
+        refused = {
+            "status": "refused",
+            "failed_step": "close",
+            "integration_head": None,
+            "steps": [],
+            "delegated_admission": {
+                "status": "refused",
+                "admitted_workstreams": [],
+                "refusals": [
+                    {
+                        "workstream": "Agent 1",
+                        "cards": ["IMPL-1"],
+                        "reason": "no receipt",
+                    }
+                ],
+            },
+        }
+        with patch.object(subject, "close", return_value=refused):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((1, "refused"), (code, result["status"]), (result, err))
+        self.assertEqual("close", self.names(result)[-1])
+        self.assertFalse(
+            {"clone", "full-gate", "target-gate", "quality-gate", "readings"}
+            & set(self.names(result))
+        )
+
     def test_close_round_handover_reports_all_refused_admission(self) -> None:
         (self.run_dir / "close.json").write_text(
             json.dumps(

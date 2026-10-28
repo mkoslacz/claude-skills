@@ -5653,11 +5653,13 @@ def close_round(
                 ),
                 None,
             )
-            if result["status"] == "ok":
+            if result["status"] in {"ok", "partial"}:
                 final_head = _git(root, "rev-parse", "HEAD")
             step_status = (
                 "failed"
-                if result["status"] in {"partial", "refused"}
+                if result["status"] == "refused"
+                else "ok"
+                if result["status"] == "partial"
                 else result["status"]
             )
             log.keep(
