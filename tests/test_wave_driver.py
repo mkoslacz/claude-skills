@@ -151,21 +151,6 @@ def git(*argv):
 if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
     capture = pathlib.Path(sys.argv[sys.argv.index("--capture-output") + 1])
     base = sys.argv[sys.argv.index("--base") + 1]
-    observed = subprocess.check_output(
-        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
-    ).strip()
-    pre_capture = capture.with_name("capture-pre-integration.json")
-    if observed != base and not pre_capture.exists():
-        wave = sys.argv[sys.argv.index("--wave") + 1]
-        pre_capture.write_text(
-            json.dumps(
-                {
-                    "expected_base": base,
-                    "observed_head": observed,
-                    "owner": f"orchestrator:pre-integration-w{wave}-{observed[:12]}",
-                }
-            )
-        )
     produced = os.environ.get("WAVE_DRIVER_STUB_INTEGRATED_PATH")
     deleted = os.environ.get("WAVE_DRIVER_STUB_DELETED_PATH")
     renamed = os.environ.get("WAVE_DRIVER_STUB_RENAME_PATH")
@@ -196,7 +181,29 @@ if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
             ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
         ).strip()
         capture_owner = f"orchestrator:integration-w{wave}-{head[:12]}"
-    capture.write_text(json.dumps({"owner": capture_owner}))
+    else:
+        head = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+        ).strip()
+    capture_base = (
+        sys.argv[sys.argv.index("--capture-base") + 1]
+        if "--capture-base" in sys.argv
+        else base
+    )
+    paths = subprocess.check_output(
+        ["git", "-C", str(root), "diff", "--name-only", f"{capture_base}..{head}"],
+        text=True,
+    ).splitlines()
+    capture.write_text(
+        json.dumps(
+            {
+                "owner": capture_owner,
+                "expected_base": capture_base,
+                "observed_head": head,
+                "produced_entries": {path: "fixture" for path in paths},
+            }
+        )
+    )
 rerecorded = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PATH")
 if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
     (root / rerecorded).write_text("{}\\n")
@@ -5150,9 +5157,9 @@ class CloseRoundTests(StubToolkitFixture):
     def test_close_round_captures_orchestrator_commits_made_before_integration(
         self,
     ) -> None:
-        pre_integration_path = self.root / "docs" / "impl-guides" / "between-waves.md"
-        pre_integration_path.parent.mkdir(parents=True, exist_ok=True)
-        pre_integration_path.write_text(
+        lifecycle_path = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle_path.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle_path.write_text(
             "# Lifecycle report\n\n## Card results\n\n"
             "| Card | Outcome | Evidence |\n|---|---|---|\n"
             "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
@@ -5166,13 +5173,35 @@ class CloseRoundTests(StubToolkitFixture):
         code, result, err = self.close_round()
 
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        pre_capture_path = self.run_dir / "capture-pre-integration.json"
-        pre_capture = json.loads(pre_capture_path.read_text(encoding="utf-8"))
-        self.assertEqual(self.base, pre_capture["expected_base"])
-        self.assertEqual(orchestrator_head, pre_capture["observed_head"])
+        integration_capture_path = self.run_dir / "capture-integration.json"
+        integration_capture = json.loads(
+            integration_capture_path.read_text(encoding="utf-8")
+        )
+        self.assertEqual(self.base, integration_capture["expected_base"])
         self.assertEqual(
-            f"orchestrator:pre-integration-w1-{orchestrator_head[:12]}",
-            pre_capture["owner"],
+            result["integration_head"], integration_capture["observed_head"]
+        )
+        self.assertIn(
+            orchestrator_head,
+            git(
+                self.root, "rev-list", f"{self.base}..{result['integration_head']}"
+            ).split(),
+        )
+        self.assertIn(
+            "docs/impl-guides/between-waves.md",
+            integration_capture["produced_entries"],
+        )
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual(
+            ["--capture-base", self.base],
+            integrate[
+                integrate.index("--capture-base") : integrate.index("--capture-base")
+                + 2
+            ],
         )
         arguments = self.collect_argv()
         captures = [
@@ -5180,7 +5209,7 @@ class CloseRoundTests(StubToolkitFixture):
             for index, argument in enumerate(arguments[:-1])
             if argument == "--capture"
         ]
-        self.assertIn(str(pre_capture_path), captures)
+        self.assertIn(str(integration_capture_path), captures)
 
     def test_close_round_refuses_removed_next_option(self) -> None:
         self.assert_removed_option("close-round", "--next", "3")
@@ -6815,10 +6844,8 @@ class SelfClosingWaveTests(StubToolkitFixture):
             str(path)
             for path in (
                 self.run_dir / "capture-integration.json",
-                self.run_dir / "capture-pre-integration.json",
                 self.run_dir / "collect.json",
                 self.records_root / "retry-1" / "capture-integration.json",
-                self.records_root / "retry-1" / "capture-pre-integration.json",
                 self.records_root / "retry-1" / "collect.json",
             )
         )
@@ -10926,6 +10953,81 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         self.assertIsNone(manifest_cards.get("Agent 1"), collection)
         self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
 
+        operator_code = self.root / "src" / "orchestrator.py"
+        operator_code.write_text("VALUE = 'integrator'\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/orchestrator.py")
+        git(self.root, "commit", "--quiet", "--message", "orchestrator code")
+        with self.admissions({"run-1": receipts}):
+            unowned = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=inputs,
+                toolkit=ROOT,
+            )
+        self.assertEqual("failed", unowned["status"], unowned)
+        unowned_collect = next(
+            step for step in unowned["steps"] if step["step"] == "collect"
+        )
+        self.assertEqual("failed", unowned_collect["status"], unowned_collect)
+        self.assertIn("src/orchestrator.py", unowned_collect["detail"])
+        self.assertIn("changed outside guide ownership", unowned_collect["detail"])
+
+        lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle.write_text(
+            "# Lifecycle report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
+            "| implemented | lifecycle update |\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "docs/impl-guides/between-waves.md")
+        git(self.root, "commit", "--quiet", "--message", "lifecycle update")
+        repaired_inputs = subject.CloseInputs(
+            captures=tuple(captures),
+            integration_paths=("src/orchestrator.py",),
+            integration_repairs=("src/orchestrator.py=approved fixture repair",),
+            skip_declarations=inputs.skip_declarations,
+        )
+        with self.admissions({"run-1": receipts}):
+            rerun = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=repaired_inputs,
+                toolkit=ROOT,
+            )
+
+        self.assertEqual("partial", rerun["status"], rerun)
+        rerun_collect = next(
+            step for step in rerun["steps"] if step["step"] == "collect"
+        )
+        self.assertEqual("ok", rerun_collect["status"], rerun_collect)
+        integration_capture = self.run_dir / "capture-integration.json"
+        capture = json.loads(integration_capture.read_text(encoding="utf-8"))
+        self.assertEqual(self.base, capture["expected_base"])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), capture["observed_head"])
+        owners = [
+            worker["owner"]
+            for worker in json.loads(
+                (self.run_dir / "collect.json").read_text(encoding="utf-8")
+            )["manifest"]["workers"]
+            if worker.get("role") == "integration"
+        ]
+        self.assertEqual(1, len(owners))
+        self.assertEqual(1, len(set(owners)))
+        collection = json.loads((self.run_dir / "collect.json").read_text())
+        manifest_cards = {
+            worker["agent"]: set(worker["cards"])
+            for worker in collection["manifest"]["workers"]
+            if worker.get("agent")
+        }
+        self.assertIsNone(manifest_cards.get("Agent 1"), collection)
+        self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
+
     def test_all_refused_delegated_workstreams_stop_before_integration(self) -> None:
         launch = self.load_launch()
         self.delegate_agent(launch, "Agent 1")
@@ -11310,6 +11412,17 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         self.assertEqual(original, archived[0].read_text(encoding="utf-8"))
 
         previous = capture.read_bytes()
+        lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle.write_text(
+            "# Lifecycle report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
+            "| implemented | lifecycle update |\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "docs/impl-guides/between-waves.md")
+        git(self.root, "commit", "--quiet", "--message", "lifecycle update")
         second = subject.close(
             root=self.root,
             records_root=self.records_root,
@@ -11324,7 +11437,15 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             for call in self.calls()
             if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
         ][-1]
-        self.assertEqual(0, second_argv.count("--capture-base"))
+        self.assertEqual(1, second_argv.count("--capture-base"))
+        self.assertEqual(
+            self.base, second_argv[second_argv.index("--capture-base") + 1]
+        )
+        recaptured = json.loads(capture.read_text(encoding="utf-8"))
+        self.assertEqual(self.base, recaptured["expected_base"])
+        self.assertEqual(
+            git(self.root, "rev-parse", "HEAD"), recaptured["observed_head"]
+        )
         second_archive = [
             path
             for path in self.run_dir.glob("capture-integration.superseded-*.json")

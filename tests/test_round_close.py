@@ -683,35 +683,47 @@ class RoundCloseIntegrateTests(GitFixture):
             refuses(self, *self.arguments("--wave", "0")),
         )
 
-    def test_integrate_at_the_wave_base_writes_no_pre_integration_capture(self) -> None:
+    def test_base_anchored_capture_covers_orchestrator_and_writers_once(self) -> None:
+        lifecycle_path = "docs/impl-guides/between-waves.md"
+        lifecycle = self.root / lifecycle_path
+        lifecycle.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle.write_text("# Lifecycle update\n", encoding="utf-8")
+        orchestrator_commit = self.commit("lifecycle update")
         capture = self.directory / "integration-capture.json"
-
-        result = succeeds(
-            self,
-            *self.arguments("--wave", "1", "--capture-output", str(capture)),
+        arguments = self.arguments(
+            "--wave",
+            "1",
+            "--capture-base",
+            self.base,
+            "--capture-output",
+            str(capture),
         )
 
-        self.assertIsNone(result["pre_integration_capture"])
-        self.assertFalse((self.directory / "capture-pre-integration.json").exists())
-        self.assertNotIn(
-            "pre-integration-capture", [step["step"] for step in result["steps"]]
-        )
+        result = succeeds(self, *arguments)
 
-    def test_a_rerun_after_the_picks_writes_no_pre_integration_capture(self) -> None:
-        succeeds(
-            self,
-            *self.arguments(
-                "--wave", "1", "--capture-output", str(self.directory / "first.json")
-            ),
+        captured = json.loads(capture.read_text(encoding="utf-8"))
+        self.assertEqual(self.base, captured["expected_base"])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), captured["observed_head"])
+        self.assertIn(
+            orchestrator_commit,
+            git(
+                self.root, "rev-list", f"{self.base}..{captured['observed_head']}"
+            ).split(),
         )
-        rerun = self.directory / "capture-integration.next.json"
-
-        result = succeeds(
-            self, *self.arguments("--wave", "1", "--capture-output", str(rerun))
+        self.assertTrue(
+            {lifecycle_path, "src/a.py", "src/b.py"}.issubset(
+                captured["produced_entries"]
+            )
         )
+        self.assertEqual([capture], list(self.directory.glob("*capture*.json")))
+        self.assertIsNotNone(result["capture"])
 
-        self.assertIsNone(result["pre_integration_capture"])
-        self.assertFalse((self.directory / "capture-pre-integration.json").exists())
+        first_bytes = capture.read_bytes()
+        rerun = succeeds(self, *arguments)
+
+        self.assertEqual(first_bytes, capture.read_bytes())
+        self.assertIsNone(rerun["capture"])
+        self.assertEqual([capture], list(self.directory.glob("*capture*.json")))
 
     def agent_capture(self, base: str, agent: str) -> dict[str, Any]:
         """A Codex writer's capture of the integrated checkout, as `collect` reads it."""

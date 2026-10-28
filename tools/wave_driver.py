@@ -3522,12 +3522,7 @@ def close(
                 json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
             writer_captures[index] = derived
-        pre_integration_capture = run_dir / "capture-pre-integration.json"
-        captures_to_collect = [*writer_captures]
-        if pre_integration_capture.is_file():
-            captures_to_collect.append(pre_integration_capture)
-        captures_to_collect.append(integration_capture)
-        for capture in captures_to_collect:
+        for capture in (*writer_captures, integration_capture):
             arguments.extend(("--capture", str(capture)))
         arguments.extend(
             collect_flags(
@@ -3648,24 +3643,11 @@ def close(
                 )
             else:
                 capture_output = integration_capture
-                capture_base: str | None = None
+                capture_base = newest_base
                 replacing_capture = integration_capture.is_file()
                 next_capture = run_dir / "capture-integration.next.json"
                 if replacing_capture:
                     next_capture.unlink(missing_ok=True)
-                    try:
-                        saved_capture = json.loads(
-                            integration_capture.read_text(encoding="utf-8")
-                        )
-                        expected_base = saved_capture.get("expected_base")
-                    except (OSError, json.JSONDecodeError, AttributeError):
-                        expected_base = None
-                    capture_base = (
-                        expected_base
-                        if isinstance(expected_base, str)
-                        and FULL_SHA.fullmatch(expected_base)
-                        else None
-                    )
                     capture_output = next_capture
                 arguments = [
                     "integrate",
@@ -3680,8 +3662,7 @@ def close(
                 ]
                 for writer in writers:
                     arguments += ["--writer", writer]
-                if capture_base is not None:
-                    arguments += ["--capture-base", capture_base]
+                arguments += ["--capture-base", capture_base]
                 if inputs.message_file is not None:
                     arguments += ["--message-file", str(inputs.message_file)]
                 step = python_tool(name, "round_close.py", *arguments)
