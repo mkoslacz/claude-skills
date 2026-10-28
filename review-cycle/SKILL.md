@@ -169,8 +169,8 @@ and the exact dirty repair admission may coexist for the same guide. Keep the me
 pinned while repair writes elsewhere, under the runtime concurrency rule. Completion binds the
 frozen admission even if repair has since advanced the verification head. The report says `scoped`,
 names its measured commit and every measured finding/card ref, and retains their declared scopes.
-`finish_scoped_outcome` records ordinary EFF findings with their normal accounting and effect queue;
-no EFF is provisional and no original root is removed from the closing queue.
+`finish_scoped_outcome` reconciles measured and achieved refs with admission and opens no effect
+branch; no original root leaves the closing queue.
 
 At closing, account for every original root. Re-measure a scoped `achieved` finding if and only if
 any file in any of its cards' declared scopes changed since the commit its scoped report names.
@@ -178,8 +178,8 @@ Use the same `changed_declared_scope` facts and card selection rule as the Deliv
 do not introduce another change predicate. An untouched achievement is carried by its exact scoped
 report/ref/commit evidence, not re-read. Missing provenance or change evidence cannot authorize
 reuse. Eligible findings without a reusable achievement receive the ordinary fresh reading; all
-other source findings retain named exclusions. Pending scoped
-runs must join before closing so their ordinary EFF work cannot disappear. Closing still requires
+other source findings retain named exclusions. Pending scoped runs must join before closing; the
+closing outcome freshly measures every non-achieved scoped finding. Closing still requires
 cumulative clean, all global gates, every root, and a drained ordinary effect queue for success.
 
 ### Verification gate reuse
