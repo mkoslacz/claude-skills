@@ -3995,6 +3995,12 @@ FINAL_INTEGRATION_OWNER = "orchestrator:integration-final"
 GATE_ENVIRONMENT_SCHEMA = "full-gate-environment-v1"
 
 
+def integration_final_owner_for_commit(commit: str) -> str:
+    if FULL_SHA.fullmatch(commit) is None:
+        raise WaveDriverError("integration-final owner needs a full commit SHA")
+    return f"{FINAL_INTEGRATION_OWNER}-{commit[:12]}"
+
+
 def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
     """Read Markdown source paths in order using the progress reader's parser."""
 
@@ -6841,7 +6847,7 @@ def launch_verify(
                     "--expected-base",
                     integration_base,
                     "--integration-owner",
-                    FINAL_INTEGRATION_OWNER,
+                    integration_final_owner_for_commit(inputs.head),
                 ],
                 cwd=root,
                 artifact=paths["capture-integration-final"],
@@ -7314,6 +7320,93 @@ def _outcome_wave_captures(
     )
 
 
+def _outcome_collections_with_gaps(
+    root: Path,
+    collections: Sequence[Path],
+    head: str,
+    guide: str,
+    wave: int,
+    output: Path,
+) -> list[Path]:
+    """Order round collections and add the uncovered lifecycle ranges between them."""
+    if not collections:
+        return []
+    from tools import round_evidence
+
+    records: list[tuple[int, Path, str, str]] = []
+    for index, path in enumerate(collections):
+        base = _collection_expected_base(root, path)
+        reached = _collection_reached_head(root, (path,))
+        if base is None or reached is None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: --collection {path} has no readable base or head"
+            )
+        if not _is_ancestor(root, base, reached):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: --collection {path} does not reach its base"
+            )
+        records.append((index, path, base, reached))
+    records.sort(
+        key=lambda row: (
+            int(_git(root, "rev-list", "--count", row[2])),
+            int(_git(root, "rev-list", "--count", row[3])),
+            row[0],
+        )
+    )
+    for previous, current in zip(records, records[1:], strict=False):
+        if not _is_ancestor(root, previous[3], current[3]):
+            raise WaveDriverError(
+                "WAVE_DRIVER_OUTCOME: collections overlap or are not in one ancestry line"
+            )
+        if not _is_ancestor(root, previous[3], current[2]):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {previous[3]}"
+            )
+    if not _is_ancestor(root, records[-1][3], head):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: last collection head {records[-1][3]} is not an ancestor of --head {head}"
+        )
+
+    output.mkdir(parents=True, exist_ok=True)
+    result: list[Path] = []
+
+    def append_gap(start: str, end: str, index: int) -> None:
+        if start == end:
+            return
+        changed = _git(
+            root, "diff", "--name-only", "--no-renames", "-z", start, end
+        ).split("\0")
+        if not any(changed):
+            return
+        from tools.worker_terminal_record import lifecycle_record
+
+        non_lifecycle = [
+            path for path in changed if path and not lifecycle_record(path)
+        ]
+        if non_lifecycle:
+            raise WaveDriverError(
+                "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
+                + ", ".join(sorted(non_lifecycle))
+            )
+        gap_path = output / f"collection-outcome-gap-{index}.json"
+        owner = f"orchestrator:outcome-gap-{index}-{end[:12]}"
+        try:
+            result.append(
+                round_evidence.gap_collection(
+                    root, guide, wave, start, end, owner, gap_path
+                )
+            )
+        except round_evidence.RoundEvidenceError as error:
+            raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+
+    for index, (_original, path, _base, reached) in enumerate(records):
+        result.append(path)
+        if index + 1 < len(records):
+            append_gap(reached, records[index + 1][2], index + 1)
+    append_gap(records[-1][3], head, len(records) + 1)
+    return result
+
+
 def launch_outcome(
     *, root: Path, inputs: OutcomeLaunchInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -7461,9 +7554,12 @@ def launch_outcome(
             if isinstance(produced, Mapping):
                 entries.update(produced)
         other_capture_entries[card_wave] = entries
+    admission_collections = _outcome_collections_with_gaps(
+        root, inputs.collections, inputs.head, physical_guide, wave, inputs.out
+    )
     collection_head = (
-        _collection_reached_head(root, inputs.collections)
-        if inputs.collections
+        _collection_reached_head(root, admission_collections)
+        if admission_collections
         else None
     )
     wave_heads: dict[int, str] = {}
@@ -7787,7 +7883,9 @@ def launch_outcome(
     collect_argvs = [
         (card_wave, collect_paths[key], argv) for key, card_wave, argv in collect_specs
     ]
-    collected = [str(path) for path in (*inputs.collections, *collect_paths.values())]
+    collected = [
+        str(path) for path in (*admission_collections, *collect_paths.values())
+    ]
     collected_flags = [part for path in collected for part in ("--collected", path)]
     observation_step = (
         StepResult(
@@ -7836,7 +7934,7 @@ def launch_outcome(
                 [
                     *(
                         json.loads(path.read_text(encoding="utf-8"))
-                        for path in inputs.collections
+                        for path in admission_collections
                     ),
                     *(
                         json.loads(path.read_text(encoding="utf-8"))

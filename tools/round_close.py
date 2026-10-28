@@ -79,6 +79,7 @@ WAVE_INTEGRATION_OWNER = re.compile(
 COMMIT_INTEGRATION_OWNER = re.compile(
     rf"{re.escape(INTEGRATION_CAPTURE_OWNER)}-[0-9a-f]{{12}}"
 )
+FINAL_INTEGRATION_OWNER = re.compile(r"orchestrator:integration-final-[0-9a-f]{12}")
 #: The report render's own capture owner.  A round takes the wave's integration
 #: capture *and* the report's, and `collect_receipts` refuses two receipts sharing
 #: an owner (`duplicate terminal worker receipt`), so the report's default must be
@@ -192,6 +193,7 @@ def _require_capture_owner(value: str) -> str:
         value == INTEGRATION_CAPTURE_OWNER
         or COMMIT_INTEGRATION_OWNER.fullmatch(value)
         or WAVE_INTEGRATION_OWNER.fullmatch(value)
+        or FINAL_INTEGRATION_OWNER.fullmatch(value)
     ):
         raise RoundCloseError(
             f"report --capture-owner {value!r} is the wave's integration owner; a "

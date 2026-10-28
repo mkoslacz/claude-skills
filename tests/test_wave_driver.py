@@ -6781,7 +6781,11 @@ class LaunchVerifyTests(StubToolkitFixture):
                 {
                     "writers": [
                         {"owner": "Agent 1"},
-                        {"owner": "orchestrator:integration-final"},
+                        {
+                            "owner": subject.integration_final_owner_for_commit(
+                                self.head
+                            )
+                        },
                     ],
                     "receipts": [],
                     "manifest": {"workers": []},
@@ -6975,7 +6979,11 @@ class LaunchVerifyTests(StubToolkitFixture):
         )
         capture = next(c["argv"] for c in self.calls() if c["argv"][0] == "capture")
         self.assertEqual(
-            ["--integration-owner", "orchestrator:integration-final"], capture[-2:]
+            [
+                "--integration-owner",
+                subject.integration_final_owner_for_commit(self.head),
+            ],
+            capture[-2:],
         )
         readiness = json.loads((self.out / "readiness.json").read_text())
         self.assertEqual(
@@ -6985,7 +6993,7 @@ class LaunchVerifyTests(StubToolkitFixture):
         self.assertEqual(
             [
                 "Agent 1",
-                "orchestrator:integration-final",
+                subject.integration_final_owner_for_commit(self.head),
                 "orchestrator:integration-w1",
             ],
             [w["owner"] for w in readiness["collection"]["writers"]],
@@ -7926,7 +7934,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
         )
         os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collection)
         self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
-        self.ledger = self.root / "outcome-ledger.md"
+        self.ledger = self.root / "docs" / "cycle-state" / "outcome-ledger.md"
 
     def launch_outcome(
         self,
@@ -8045,6 +8053,116 @@ class LaunchOutcomeTests(StubToolkitFixture):
         self.assertIn("--collection", err)
         self.assertIn("--capture", err)
         self.assertEqual([], self.calls())
+
+    def test_launch_outcome_derives_lifecycle_gaps_and_distinct_final_owners(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+
+        def commit_lifecycle(path: str, body: str, message: str) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", message)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def collection(base: str, owner: str, label: str) -> Path:
+            snapshot = round_evidence.capture(self.root, base, integration_owner=owner)
+            value = round_evidence.generate_round(
+                self.root,
+                guide_text,
+                1,
+                [snapshot],
+                snapshot["observed_head"],
+                integration_only=True,
+            )
+            path = self.directory / f"{label}-collect.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return path
+
+        initial = self.head
+        first_head = commit_lifecycle(
+            "docs/impl-guides/round-one.md", "round one\n", "round one"
+        )
+        first = collection(initial, "orchestrator:integration-w1", "round-one")
+        second_base = commit_lifecycle(
+            "docs/cycle-state/inter-wave.md", "inter-wave lifecycle\n", "gap"
+        )
+        second_head = commit_lifecycle(
+            "docs/cycle-state/round-two.md", "round two\n", "round two"
+        )
+        second = collection(second_base, "orchestrator:integration-w2", "round-two")
+        final_head = commit_lifecycle(
+            "docs/impl-guides/after-round-two.md", "closing lifecycle\n", "tail"
+        )
+        self.head = final_head
+        out = self.directory / "derived-outcome"
+
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (second, first), final_head, GUIDE_PATH, 1, out
+        )
+
+        self.assertEqual(
+            [
+                first,
+                (out / "collection-outcome-gap-1.json").resolve(),
+                second,
+                (out / "collection-outcome-gap-3.json").resolve(),
+            ],
+            ordered,
+        )
+        gaps = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in ordered
+            if path not in {first, second}
+        ]
+        gap_owners = [row["owner"] for gap in gaps for row in gap["writers"]]
+        self.assertEqual(
+            [
+                f"orchestrator:outcome-gap-1-{second_base[:12]}",
+                f"orchestrator:outcome-gap-3-{final_head[:12]}",
+            ],
+            gap_owners,
+        )
+        self.assertEqual(
+            4,
+            len(
+                round_evidence.merge_collections(
+                    [json.loads(path.read_text(encoding="utf-8")) for path in ordered]
+                )["writers"]
+            ),
+        )
+        self.assertNotEqual(
+            subject.integration_final_owner_for_commit(first_head),
+            subject.integration_final_owner_for_commit(second_head),
+        )
+        self.assertEqual(
+            [second],
+            subject._outcome_collections_with_gaps(
+                self.root,
+                (second,),
+                second_head,
+                GUIDE_PATH,
+                1,
+                self.directory / "one-round-outcome",
+            ),
+        )
+
+        code_head = commit_lifecycle("src/unowned.py", "code\n", "code in gap")
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "non-lifecycle paths: src/unowned.py"
+        ):
+            subject._outcome_collections_with_gaps(
+                self.root,
+                (first, second),
+                code_head,
+                GUIDE_PATH,
+                1,
+                self.directory / "code-gap-outcome",
+            )
 
     def test_launch_outcome_refuses_a_stale_model_cache_before_its_first_step(
         self,
@@ -8356,6 +8474,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
     def write_ledger(
         self, target_subset: str = "none", *, iterations: tuple[int, ...] = (0,)
     ) -> None:
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
         rows = "".join(
             f"| {iteration} | {target_subset if iteration == iterations[-1] else 'none'} | `{'a' * 64}` · 0 |\n"
             for iteration in iterations

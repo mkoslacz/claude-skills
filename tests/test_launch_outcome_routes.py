@@ -319,19 +319,39 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             ],
         )
 
-    def test_integration_capture_starts_at_the_supplied_collection_head(self):
+    def test_integration_capture_starts_after_the_derived_lifecycle_gap(self):
         fixture = self.launch_fixture()
         collection_head = fixture.head
         fixture.write_ledger()
         fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
         supplied = fixture.directory / "supplied-collection.json"
+        owner = "orchestrator:integration-w1"
         supplied.write_text(
-            json.dumps({"writers": [], "receipts": [], "manifest": {"workers": []}}),
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": collection_head}],
+                    "receipts": [
+                        {
+                            "owner": owner,
+                            "expected_base": fixture.base,
+                            "final_head": collection_head,
+                        }
+                    ],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
             encoding="utf-8",
         )
 
+        original_reached = wave_driver._collection_reached_head
+
+        def reached_head(root, collections):
+            if tuple(collections) == (supplied,):
+                return collection_head
+            return original_reached(root, collections)
+
         with patch.object(
-            wave_driver, "_collection_reached_head", return_value=collection_head
+            wave_driver, "_collection_reached_head", side_effect=reached_head
         ) as reached:
             code, result, err = fixture.launch_outcome(
                 "--ledger",
@@ -341,11 +361,13 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 include_default_capture=False,
             )
 
-        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
-        reached.assert_called_once_with(fixture.root.resolve(), (supplied,))
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+        reached.assert_any_call(fixture.root.resolve(), (supplied,))
+        gaps = list(fixture.out.glob("collection-outcome-gap-*.json"))
+        self.assertEqual(1, len(gaps), gaps)
         capture = next(call for call in fixture.calls() if call["argv"][0] == "capture")
         expected_base = capture["argv"].index("--expected-base") + 1
-        self.assertEqual(collection_head, capture["argv"][expected_base])
+        self.assertEqual(fixture.head, capture["argv"][expected_base])
         collect = next(call for call in fixture.calls() if call["argv"][0] == "collect")
         self.assertIn("--integration-only", collect["argv"])
 
@@ -371,12 +393,32 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         collection_head = git(fixture.root, "rev-parse", "HEAD")
         fixture.write_ledger()
         supplied = fixture.directory / "supplied-collection.json"
+        owner = "orchestrator:integration-w1"
         supplied.write_text(
-            json.dumps({"writers": [], "receipts": [], "manifest": {"workers": []}}),
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": collection_head}],
+                    "receipts": [
+                        {
+                            "owner": owner,
+                            "expected_base": fixture.base,
+                            "final_head": collection_head,
+                        }
+                    ],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
             encoding="utf-8",
         )
+        original_reached = wave_driver._collection_reached_head
+
+        def reached_head(root, collections):
+            if tuple(collections) == (supplied,):
+                return collection_head
+            return original_reached(root, collections)
+
         with patch.object(
-            wave_driver, "_collection_reached_head", return_value=collection_head
+            wave_driver, "_collection_reached_head", side_effect=reached_head
         ):
             code, result, err = fixture.launch_outcome(
                 "--ledger",
@@ -395,7 +437,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 for argv in collects
             ],
         )
-        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
 
     def test_latest_subset_accepts_only_resume_effect_pending_refs(self):
         fixture = self.launch_fixture()
