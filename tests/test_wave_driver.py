@@ -6638,14 +6638,14 @@ class SelfClosingWaveTests(StubToolkitFixture):
             "partial", partial["status"], (partial.get("handover_refusals"), handover)
         )
         self.assertEqual(
-            [True, True], [card in handover for card in ("IMPL-2", "IMPL-3")]
+            [False, True], [card in handover for card in ("IMPL-2", "IMPL-3")]
         )
         close_record = json.loads((self.run_dir / "close.json").read_text())
         self.assertEqual(
             ["Agent 1"], close_record["partial_result"]["admitted_workstreams"]
         )
         self.assertEqual(
-            ["IMPL-1"],
+            ["IMPL-1", "IMPL-2"],
             [row["card"] for row in close_record["delegated_execution"][0]["commits"]],
         )
 
@@ -10277,10 +10277,7 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
     def admissions(self, by_run: dict[str, Any]) -> Any:
         from tools.workflow_codex import CloseReceipts
 
-        def admitted(
-            launch: dict[str, Any],
-            remeasured_failures: dict[str, list[dict[str, Any]]] | None = None,
-        ) -> Any:
+        def admitted(launch: dict[str, Any]) -> Any:
             delegated = [
                 agent
                 for agent in launch.get("agents", [])
@@ -10313,164 +10310,6 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
             json.dumps({"worktree": agent["worktree"]}), encoding="utf-8"
         )
         return agent
-
-    def test_close_cli_runs_a_remeasured_failure_at_its_card_commit(self) -> None:
-        from tools import workflow_codex
-
-        durable = tempfile.TemporaryDirectory(dir=ROOT / "tests")
-        self.addCleanup(durable.cleanup)
-        launch = self.load_launch()
-        agent = self.delegate_agent(launch, "Agent 1")
-        artifacts_dir = Path(durable.name)
-        worktree = artifacts_dir / "worktree"
-        git(
-            self.root,
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            str(worktree),
-            launch["base"],
-        )
-
-        def remove_worktree() -> None:
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(self.root),
-                    "worktree",
-                    "remove",
-                    "--force",
-                    str(worktree),
-                ],
-                check=False,
-                capture_output=True,
-            )
-
-        self.addCleanup(remove_worktree)
-        agent["worktree"] = str(worktree)
-        (worktree / "src/a.py").write_text("executor delivery\n", encoding="utf-8")
-        git(worktree, "add", "--", "src/a.py")
-        git(
-            worktree,
-            "commit",
-            "--quiet",
-            "--message",
-            "deliver IMPL-1 [IMPL-1]\n\nExecuted-by: codex gpt-6-luna max (delegated)",
-        )
-        commit = git(worktree, "rev-parse", "HEAD")
-        spec_path = artifacts_dir / "codex-Agent-1.launch.json"
-        agent["workflow_executor"] = str(spec_path)
-        agent["record"] = str(artifacts_dir / "records/Agent-1.jsonl")
-        prefix = Path(str(spec_path)[: -len(workflow_codex.SPEC_SUFFIX)])
-        source = (
-            "## Workspace setup\n"
-            "Declared install command (verbatim):\n"
-            "```text\nnone\n```\n"
-        )
-        brief_source = Path(str(prefix) + ".generated.txt")
-        stdin = Path(str(prefix) + ".brief.txt")
-        brief_source.write_text(source, encoding="utf-8")
-        stdin.write_text(source, encoding="utf-8")
-        model, effort = "gpt-6-luna", "max"
-        record_path = Path(agent["record"])
-        record_path.parent.mkdir(parents=True, exist_ok=True)
-        spec = {
-            "schema": workflow_codex.SCHEMA,
-            "root": str(self.root),
-            "guide": str(self.root / GUIDE_PATH),
-            "wave": 1,
-            "agent": agent["name"],
-            "cards": list(agent["cards"]),
-            "base": launch["base"],
-            "prefix": str(prefix),
-            "record": str(record_path),
-            "worktree": str(worktree),
-            "brief_source": str(brief_source),
-            "stdin": str(stdin),
-            "stdin_sha256": hashlib.sha256(source.encode()).hexdigest(),
-            "model": model,
-            "effort": effort,
-            "install_command": "none",
-            "argv": workflow_codex.executor_argv(
-                "codex", model, effort, worktree, prefix, False, [str(worktree)]
-            ),
-            "network_access": False,
-            "writable_roots": [str(worktree)],
-            "interpreter": sys.executable,
-        }
-        spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        data = (
-            "CODEX-EXIT=0\n"
-            f"CODEX-MODEL={model}\n"
-            f"CODEX-EFFORT={effort}\n"
-            "CODEX-SANDBOX=workspace-write\n"
-            f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
-            'CODEX-DELIVERY=["src/a.py"]\n'
-            "WRAPPER-EXIT=0\n"
-            "CODEX-FINAL-BEGIN\nIMPL-1: FAILED\nTerminal state: complete\n"
-            "CODEX-FINAL-END\n"
-        )
-        Path(str(prefix) + ".out").write_text(data, encoding="utf-8")
-        Path(str(prefix) + ".done").write_text(
-            hashlib.sha256(data.encode()).hexdigest() + "\n", encoding="utf-8"
-        )
-        Path(str(prefix) + ".launcher-return.txt").write_text(
-            workflow_codex._published(str(prefix)), encoding="utf-8"
-        )
-        (prefix.parent / f"{prefix.name}.integration.md").write_text(
-            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
-            "|---|---|---|---|---|---|---|\n"
-            f"| IMPL-1 | test | focused test | 0 | PASS | {commit} | {commit} |\n"
-            f"| IMPL-1 | reading | focused reading | 0 | PASS | {commit} | {commit} |\n",
-            encoding="utf-8",
-        )
-        self.save_launch("run-1", launch)
-
-        command_code = (
-            "import subprocess;head=subprocess.check_output(['git','rev-parse','HEAD'],"
-            f"text=True).strip();print(head);assert head == {commit!r}"
-        )
-        failure_argv = ["python3", "-c", command_code]
-        arguments = [
-            "close",
-            "1",
-            "run-1",
-            "--root",
-            str(self.root),
-            "--records-root",
-            str(self.records_root),
-            "--toolkit",
-            str(self.toolkit),
-            "--remeasured-failure",
-            "IMPL-1=" + shlex.join(failure_argv),
-        ]
-        arguments.extend(
-            item
-            for step in subject.CLOSE_STEPS
-            if step != "integrate"
-            for item in ("--skip", f"{step}=fixture does not run {step}")
-        )
-        code, out, err = drive(*arguments)
-        self.assertEqual(0, code, (out, err))
-
-        close_record = json.loads((self.run_dir / "close.json").read_text())
-        log = self.run_dir / "remeasured-failure-IMPL-1.log"
-        self.assertEqual(
-            close_record["remeasured_failures"],
-            [
-                {
-                    "card": "IMPL-1",
-                    "argv": failure_argv,
-                    "commit": commit,
-                    "exit": 0,
-                    "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
-                }
-            ],
-        )
-        self.assertEqual(log.read_text().strip(), commit)
-        self.assertEqual([], list(self.run_dir.glob(".remeasured-*")))
 
     def close_inputs(self, **changes: Any) -> Any:
         skip = tuple(

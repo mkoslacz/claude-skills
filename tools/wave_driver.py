@@ -3173,7 +3173,6 @@ class CloseInputs:
     sibling_runs: tuple[str, ...] = ()
     target_gate: tuple[str, ...] = ()
     gate_overlays: tuple[str, ...] = ()
-    remeasured_failures: tuple[str, ...] = ()
     has_context_budget: bool = True
     no_context_budget: bool = False
 
@@ -3312,12 +3311,6 @@ def close(
     runs = _validate_sibling_runs(
         root, records_root, run_id, wave, declared, inputs.sibling_runs
     )
-    remeasurements_by_run = _collect_remeasured_failures(
-        root,
-        records_root,
-        runs,
-        inputs.remeasured_failures,
-    )
     receipts_by_run: dict[str, Any] = {}
     admission_error: ValueError | None = None
     delegated_present = False
@@ -3329,7 +3322,6 @@ def close(
         receipts, refusal = _admit_delegated_run(
             records_root / sibling_id,
             sibling_declared,
-            remeasured_failures=remeasurements_by_run.get(sibling_id, {}),
         )
         receipts_by_run[sibling_id] = receipts
         if refusal is not None and admission_error is None:
@@ -4884,195 +4876,9 @@ def _combined_round_cards(
     )
 
 
-def _parse_remeasured_failures(
-    declarations: Sequence[str],
-) -> list[tuple[str, list[str]]]:
-    from tools.workflow_codex import _normalise_card_cell
-
-    parsed: list[tuple[str, list[str]]] = []
-    seen: set[str] = set()
-    for declaration in declarations:
-        card_value, separator, command = declaration.partition("=")
-        card = _normalise_card_cell(card_value)
-        if not separator or card is None or not command.strip():
-            raise WaveDriverError(
-                "WAVE_DRIVER_REMEASURED_FAILURE: use CARD=ARGV with a valid card id and non-empty command"
-            )
-        if card in seen:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_REMEASURED_FAILURE: {card} is named more than once"
-            )
-        try:
-            argv = shlex.split(command)
-        except ValueError as error:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_REMEASURED_FAILURE: {card} command is invalid: {error}"
-            ) from error
-        if not argv:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_REMEASURED_FAILURE: {card} command is empty"
-            )
-        parsed.append((card, argv))
-        seen.add(card)
-    return parsed
-
-
-def _remeasured_executor_commit(
-    agent: Mapping[str, Any], card: str, receipt: Mapping[str, Any]
-) -> str | None:
-    from tools.workflow_codex import _normalise_card_cell, read_spec
-
-    spec = read_spec(Path(agent["workflow_executor"]))
-    commits = _git(
-        Path(spec["worktree"]), "rev-list", "--reverse", f"{spec['base']}..HEAD"
-    ).splitlines()
-    expected = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
-    candidates = []
-    for commit in commits:
-        message = _git(Path(spec["worktree"]), "show", "-s", "--format=%B", commit)
-        attribution = [
-            line
-            for line in message.splitlines()
-            if line.startswith(("Executed-by:", "Fixed-by:"))
-        ]
-        lines = message.splitlines()
-        subject = lines[0] if lines else ""
-        card_list = re.search(r"\[((?:IMPL-\d+)(?:, IMPL-\d+)*)\]$", subject)
-        named = (
-            {
-                normalized
-                for value in card_list.group(1).split(", ")
-                if (normalized := _normalise_card_cell(value)) is not None
-            }
-            if card_list
-            else set()
-        )
-        if len(attribution) == 1 and attribution[0] == expected and card in named:
-            candidates.append(commit)
-    return candidates[0] if len(candidates) == 1 else None
-
-
-def _run_remeasured_failure(
-    root: Path,
-    run_dir: Path,
-    card: str,
-    argv: Sequence[str],
-    commit: str,
-) -> dict[str, Any]:
-    temporary = Path(
-        tempfile.mkdtemp(prefix=f".remeasured-{card.lower()}-", dir=run_dir)
-    )
-    checkout = temporary / "checkout"
-    log_path = run_dir / f"remeasured-failure-{card}.log"
-    output = b""
-    exit_code = 127
-    try:
-        cloned = subprocess.run(
-            ["git", "clone", "--shared", "--no-checkout", str(root), str(checkout)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
-        if cloned.returncode:
-            output = cloned.stdout
-            exit_code = cloned.returncode
-        else:
-            checked_out = subprocess.run(
-                ["git", "-C", str(checkout), "checkout", "--detach", commit],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                check=False,
-            )
-            if checked_out.returncode:
-                output = checked_out.stdout
-                exit_code = checked_out.returncode
-            else:
-                checked = subprocess.run(
-                    list(argv),
-                    cwd=checkout,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    check=False,
-                )
-                output = checked.stdout
-                exit_code = checked.returncode
-    except OSError as error:
-        output = f"{type(error).__name__}: {error}\n".encode()
-    finally:
-        shutil.rmtree(temporary, ignore_errors=True)
-    log_path.write_bytes(output)
-    return {
-        "card": card,
-        "argv": list(argv),
-        "commit": commit,
-        "exit": exit_code,
-        "log_sha256": hashlib.sha256(output).hexdigest(),
-    }
-
-
-def _collect_remeasured_failures(
-    root: Path,
-    records_root: Path,
-    runs: Sequence[tuple[str, Mapping[str, Any]]],
-    declarations: Sequence[str],
-) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    if not declarations:
-        return {}
-    from tools import workflow_codex
-
-    parsed = _parse_remeasured_failures(declarations)
-    by_run: dict[str, dict[str, list[dict[str, Any]]]] = {}
-    for card, argv in parsed:
-        owners = [
-            (run_id, agent)
-            for run_id, declared in runs
-            for agent in declared.get("agents") or ()
-            if isinstance(agent, Mapping)
-            and agent.get("workflow_executor")
-            and card
-            in {
-                normalized
-                for value in agent.get("cards") or ()
-                if isinstance(value, str)
-                and (normalized := workflow_codex._normalise_card_cell(value))
-                is not None
-            }
-        ]
-        if len(owners) != 1:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_REMEASURED_FAILURE: {card} must name exactly one delegated workstream in this close"
-            )
-        run_id, agent = owners[0]
-        spec_path = Path(agent["workflow_executor"])
-        spec = workflow_codex.read_spec(spec_path)
-        returned = Path(spec["prefix"] + ".launcher-return.txt")
-        receipt = (
-            workflow_codex.collect(spec_path)
-            if returned.is_file()
-            else workflow_codex.completed(spec)
-        )
-        if card not in receipt["failed_cards"]:
-            continue
-        commit = _remeasured_executor_commit(agent, card, receipt)
-        if commit is None:
-            continue
-        record = _run_remeasured_failure(
-            root,
-            records_root / run_id,
-            card,
-            argv,
-            commit,
-        )
-        name = str(agent.get("name", agent.get("agent", "unknown")))
-        by_run.setdefault(run_id, {}).setdefault(name, []).append(record)
-    return by_run
-
-
 def _admit_delegated_run(
     run_dir: Path,
     declared: Mapping[str, Any],
-    *,
-    remeasured_failures: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> tuple[Any, ValueError | None]:
     """Refresh delegated admissions, preserving a prior receipt after reclaim."""
 
@@ -5090,13 +4896,7 @@ def _admit_delegated_run(
     except (OSError, json.JSONDecodeError, AttributeError, TypeError):
         pass
 
-    failures_by_workstream = remeasured_failures or {}
-    records = [
-        record
-        for workstream_records in failures_by_workstream.values()
-        for record in workstream_records
-    ]
-    receipts = close_receipts(declared, failures_by_workstream)
+    receipts = close_receipts(declared)
     agents = {
         str(agent.get("name", agent.get("agent", "unknown"))): agent
         for agent in declared.get("agents") or ()
@@ -5118,7 +4918,7 @@ def _admit_delegated_run(
 
     if receipts:
         try:
-            write_close_record(run_dir, receipts, records)
+            write_close_record(run_dir, receipts)
         except ValueError as error:
             return receipts, error
     return receipts, None
@@ -8536,13 +8336,6 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
         metavar="RUN_ID",
         help="close another run from the same guide, wave and base",
     )
-    closing.add_argument(
-        "--remeasured-failure",
-        action="append",
-        default=[],
-        metavar="CARD=ARGV",
-        help="re-measure an executor-declared failed card at its attributed commit",
-    )
 
 
 def _alternatives(declared: Sequence[str]) -> dict[str, str]:
@@ -8785,7 +8578,6 @@ def main(
             sibling_runs=tuple(args.sibling_runs),
             target_gate=tuple(getattr(args, "gate_command", None) or ()),
             gate_overlays=tuple(getattr(args, "gate_overlay", ())),
-            remeasured_failures=tuple(args.remeasured_failure),
             has_context_budget=(args.root.resolve() / CONTEXT_BUDGET_FIXTURE).is_file(),
             no_context_budget=getattr(args, "no_context_budget", False),
         )

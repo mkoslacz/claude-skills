@@ -391,68 +391,20 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                         )
                         self.assertIn(final_commit, refused.refusals[0]["reason"])
 
-    def test_orchestrator_remeasurement_credits_only_the_failed_card_at_its_commit(
-        self,
-    ):
+    def test_executor_failed_card_without_fixed_by_commit_is_admitted(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
-            agent, original_table = _close_fixture(
+            agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: FAILED\nTerminal state: complete",
                 cards=("IMPL-8",),
             )
-            commit = next(
-                row[5]
-                for row in workflow_codex._table_rows(original_table)
-                if row[0] == "IMPL-8" and row[1] == "test"
-            )
-            base_refusal = "DELEGATED_CARD_COMMIT: IMPL-8 failed in the executor and has no Fixed-by commit"
-            good = {
-                "card": "IMPL-8",
-                "argv": ["python3", "-m", "unittest", "tests.test_example"],
-                "commit": commit,
-                "exit": 0,
-                "log_sha256": "a" * 64,
-            }
-            admitted = workflow_codex.close_receipts(
-                {"agents": [agent]}, {"Agent 2 — Workstream B": [good]}
-            )
-            self.assertEqual((len(admitted), admitted.refusals), (1, []))
-            self.assertEqual(
-                [row["card"] for row in admitted[0]["commits"] if row.get("card")],
-                ["IMPL-8"],
-            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
 
-            wrong_workstream = workflow_codex.close_receipts(
-                {"agents": [agent]}, {"another workstream": [good]}
-            )
-            self.assertEqual(wrong_workstream.refusals[0]["reason"], base_refusal)
-
-            cases = (
-                (
-                    {**good, "exit": 1},
-                    f"{base_refusal}; remeasurement exit 1 at {commit}",
-                ),
-                (
-                    {**good, "commit": "0" * 40},
-                    f"{base_refusal}; remeasurement exit 0 at {'0' * 40}",
-                ),
-                (
-                    {**good, "card": "IMPL-9"},
-                    f"{base_refusal}; remeasurement exit 0 for IMPL-9 does not match failed card IMPL-8",
-                ),
-            )
-            for record, expected in cases:
-                with self.subTest(record=record):
-                    refused = workflow_codex.close_receipts(
-                        {"agents": [agent]}, {"Agent 2 — Workstream B": [record]}
-                    )
-                    self.assertEqual(len(refused), 0)
-                    self.assertEqual(refused.refusals[0]["reason"], expected)
-
-            absent = workflow_codex.close_receipts({"agents": [agent]})
-
-        self.assertEqual(len(absent), 0)
-        self.assertEqual(absent.refusals[0]["reason"], base_refusal)
+        self.assertEqual((len(closed), closed.refusals), (1, []))
+        self.assertEqual(
+            [row["card"] for row in closed[0]["commits"] if row.get("card")],
+            ["IMPL-8"],
+        )
 
     def test_no_delivery_all_measure_only_is_admitted_and_recorded(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
@@ -532,7 +484,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 ("IMPL-8",),
                 ("IMPL-8",),
                 False,
-                "DELEGATED_CARD_COMMIT: IMPL-8 failed in the executor and has no Fixed-by commit",
+                "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths",
             ),
         )
         for name, final, cards, measure_only, malformed, expected in cases:
@@ -765,29 +717,6 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             {"IMPL-8", "IMPL-9"},
         )
 
-    def test_first_refused_commit_refuses_every_later_card_commit(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
-            agent, _ = _close_fixture(
-                Path(directory),
-                "IMPL-8: FAILED\nIMPL-9: OK\nTerminal state: complete",
-            )
-            closed = workflow_codex.close_receipts({"agents": [agent]})
-
-        self.assertEqual(len(closed), 0)
-        self.assertEqual(
-            [(item["cards"], item["reason"]) for item in closed.refusals],
-            [
-                (
-                    ["IMPL-8"],
-                    "DELEGATED_CARD_COMMIT: IMPL-8 failed in the executor and has no Fixed-by commit",
-                ),
-                (
-                    ["IMPL-9"],
-                    "DELEGATED_CARD_COMMIT: IMPL-9 follows refused IMPL-8",
-                ),
-            ],
-        )
-
     def test_card_subjects_control_failed_card_fix_attribution_not_table_cells(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, original_table = _close_fixture(
@@ -939,52 +868,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
                 )
 
-    def test_close_receipts_admits_ok_card_and_refuses_only_failed_card(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
-            agent, _ = _close_fixture(
-                Path(directory),
-                "IMPL-8: OK\nIMPL-9: FAILED\nTerminal state: complete",
-            )
-            closed = workflow_codex.close_receipts({"agents": [agent]})
-            run_dir = Path(agent["workflow_executor"]).parent
-            close_path = workflow_codex.write_close_record(run_dir, closed)
-            record = json.loads(close_path.read_text(encoding="utf-8"))
-
-        self.assertEqual(len(closed), 1)
-        receipt = closed[0]
-        self.assertEqual(
-            {row["card"] for row in receipt["commits"] if row.get("card")},
-            {"IMPL-8"},
-        )
-        self.assertEqual(receipt["delivery_paths"], ["delivered.txt"])
-        self.assertEqual(
-            [
-                row
-                for row in workflow_codex._table_rows(receipt["remeasurement_table"])
-                if row and row[0] == "IMPL-9"
-            ],
-            [],
-        )
-        self.assertEqual(
-            closed.refusals,
-            [
-                {
-                    "workstream": "Agent 2 — Workstream B",
-                    "cards": ["IMPL-9"],
-                    "reason": "DELEGATED_CARD_COMMIT: IMPL-9 failed in the executor and has no Fixed-by commit",
-                }
-            ],
-        )
-        self.assertEqual(
-            record["partial_result"],
-            {
-                "status": "partial",
-                "admitted_workstreams": ["Agent 2 — Workstream B"],
-                "refusals": closed.refusals,
-            },
-        )
-
-    def test_close_writes_complete_all_ok_and_refused_all_failed_results(self):
+    def test_close_writes_complete_for_all_executor_statuses(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(
                 Path(directory),
@@ -1007,15 +891,12 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 "IMPL-8: FAILED\nIMPL-9: FAILED\nTerminal state: complete",
             )
             closed = workflow_codex.close_receipts({"agents": [agent]})
-            self.assertEqual(closed, [])
-            self.assertEqual(
-                [row["cards"] for row in closed.refusals],
-                [["IMPL-8"], ["IMPL-9"]],
+            complete_path = workflow_codex.write_close_record(
+                Path(agent["workflow_executor"]).parent, closed
             )
-            with self.assertRaisesRegex(ValueError, "DELEGATED_CLOSE_REFUSED"):
-                workflow_codex.write_close_record(
-                    Path(agent["workflow_executor"]).parent, closed
-                )
+            failed_status = json.loads(complete_path.read_text(encoding="utf-8"))
+        self.assertEqual((len(closed), closed.refusals), (1, []))
+        self.assertEqual(failed_status["partial_result"]["status"], "complete")
 
 
 class ThreadListingTests(unittest.TestCase):

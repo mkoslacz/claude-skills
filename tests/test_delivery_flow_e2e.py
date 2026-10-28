@@ -2097,6 +2097,8 @@ class DeliveryFlowE2ETests(unittest.TestCase):
                 f"CODEX-DELIVERY={delivery}\n"
                 f"CODEX-FINAL-BEGIN\n{body}\nCODEX-FINAL-END\n"
             )
+            if agent_name == "Agent 2":
+                returned = "wrapper died before publishing a receipt\n"
             Path(str(prefix) + ".launcher-return.txt").write_text(
                 returned, encoding="utf-8"
             )
@@ -2231,7 +2233,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                refusal.startswith("Agent 1 (IMPL-1):")
+                refusal.startswith("Agent 2 (IMPL-2):")
                 for refusal in result["handover_refusals"]
             ),
             result,
@@ -2243,8 +2245,8 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             for worker in manifest["workers"]
             if worker.get("agent")
         }
-        self.assertEqual({"IMPL-2"}, cards_by_agent.get("Agent 2"), collection)
-        self.assertIsNone(cards_by_agent.get("Agent 1"), collection)
+        self.assertEqual({"IMPL-1"}, cards_by_agent.get("Agent 1"), collection)
+        self.assertIsNone(cards_by_agent.get("Agent 2"), collection)
 
     def test_skipped_card(self) -> None:
         self._rewrite_plan(both_in_wave_one=True)
