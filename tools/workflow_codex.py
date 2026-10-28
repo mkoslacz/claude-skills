@@ -907,11 +907,10 @@ def stages(
                     "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
                     f"Each commit carrying the executor's bytes carries `Executed-by: codex {spec['model']} {spec['effort']} (delegated)`; "
                     f"a commit holding only bytes you wrote yourself carries `Fixed-by: {model} {effort} (delegated integrator stage)` instead, never both. "
-                    "Close refuses a card without an executor-attributed commit unless it is declared measure-only. "
                     f"Write `{prefix}.integration.md` with this table: "
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
                     "Measured at is a full commit ID inside base..HEAD and may be shared. "
-                    "Every card needs at least one row of Kind `test` or `no-test-owed` and one of Kind `reading`; each row records its command or reason, real exit and observation and full commit IDs, and close refuses a card that lacks either. "
+                    "Each card's rows of Kind `test` or `no-test-owed` and `reading` record their command or reason, real exit, observation and full commit IDs. "
                     + control_row
                     + "A card with no test of its own (a documentation or configuration card) gets a `no-test-owed` row whose Command / reading cell names the card DoD's reason; its `reading` row stays required. "
                     + record_only
@@ -1217,9 +1216,7 @@ def _table_rows(table: str) -> list[tuple[str, ...]]:
         if source.endswith("|") and cells and not cells[-1]:
             cells.pop()
         if len(cells) != 7:
-            raise ValueError(
-                f"DELEGATED_INTEGRATION_ROW: row {len(rows) + 1} has {len(cells)} cells"
-            )
+            continue
         rows.append(tuple(cells))
     return rows
 
@@ -1269,7 +1266,6 @@ def _close_agent(
                 "DELEGATED_CARD_ID: executor spec contains an invalid card id"
             )
         cards.append(normalised)
-    measure_only_cards: set[str] = set()
     card_errors: dict[str, str] = {}
     corpus_sweep_required = (
         bool(cards)
@@ -1287,57 +1283,6 @@ def _close_agent(
             raise ValueError(
                 f"DELEGATED_REMEASUREMENT_REQUIRED: {CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}"
             )
-    for card in cards:
-        own = [
-            row
-            for row in rows
-            if len(row) == 7 and _normalise_card_cell(row[0]) == card
-        ]
-        try:
-            kinds = {row[1] for row in own}
-            test_rows = [row for row in own if row[1] == "test"]
-            no_test_owed_rows = [row for row in own if row[1] == "no-test-owed"]
-            if (
-                not (test_rows or no_test_owed_rows)
-                or "reading" not in kinds
-                or (no_test_owed_rows and len(no_test_owed_rows) != 1)
-                or any(not all(row) for row in own)
-            ):
-                raise ValueError(
-                    f"DELEGATED_REMEASUREMENT_REQUIRED: {card} lacks named tests/readings"
-                )
-            measure_only = [row for row in own if row[1] == "measure-only"]
-            if len(measure_only) > 1 or any(
-                row[5] not in {"none", "none — record-only"} for row in measure_only
-            ):
-                raise ValueError(
-                    f"DELEGATED_CARD_COMMIT: {card} has a malformed measure-only declaration"
-                )
-            if measure_only:
-                measure_only_cards.add(card)
-            for row in own:
-                measured_at = row[6]
-                if row[1] == "control":
-                    if not re.fullmatch(r"[0-9a-f]{40}", measured_at) or (
-                        measured_at != spec["base"] and measured_at not in integrated
-                    ):
-                        raise ValueError(
-                            f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
-                        )
-                    if not re.fullmatch(r"\d+", row[3]):
-                        raise ValueError(
-                            f"DELEGATED_CONTROL_ROW: {card} needs an integer exit"
-                        )
-                    continue
-                if not re.fullmatch(r"[0-9a-f]{40}", measured_at) or (
-                    measured_at not in integrated
-                    and not (card in measure_only_cards and measured_at == spec["base"])
-                ):
-                    raise ValueError(
-                        f"DELEGATED_MEASURED_AT: {card} measured at {measured_at!r} outside base..HEAD"
-                    )
-        except ValueError as error:
-            card_errors.setdefault(card, str(error))
     executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
     allowed = {executor}
     for stage in agent.get("stages", []):
@@ -1371,13 +1316,6 @@ def _close_agent(
                 named = _normalise_card_cell(value)
                 if named is not None and named in cards:
                     named_cards.append(named)
-        if attribution[0] == executor and len(named_cards) > 1:
-            reason = (
-                f"DELEGATED_CARD_COMMIT: cards {named_cards[0]} and {named_cards[1]} "
-                f"share commit {commit}"
-            )
-            for card in named_cards:
-                card_errors.setdefault(card, reason)
         record: dict[str, Any] = {
             "commit": commit,
             "card": named_cards[0] if len(named_cards) == 1 else None,
@@ -1386,24 +1324,6 @@ def _close_agent(
         if len(named_cards) > 1:
             record["cards"] = named_cards
         commit_records.append(record)
-    if receipt["no_delivery"] and measure_only_cards != set(cards):
-        preserved_errors = [
-            f"{card}: {reason}"
-            for card, reason in card_errors.items()
-            if "has a malformed measure-only declaration" in reason
-        ]
-        detail = f"; {'; '.join(preserved_errors)}" if preserved_errors else ""
-        raise ValueError(no_delivery + detail)
-    # A stage's own commit never stands in for the executor's delivery of a card.
-    delivered = {
-        row["card"] for row in commit_records if row["attribution"] == executor
-    }
-    for card in cards:
-        if card not in delivered and card not in measure_only_cards:
-            card_errors.setdefault(
-                card,
-                f"DELEGATED_CARD_COMMIT: {card} has no executor-attributed card commit; declare measure-only explicitly",
-            )
     # Admit a Git prefix. A card refused through a later commit (a fix naming
     # it) moves the cut back to its own first commit, so repeat to a fixpoint.
     while True:

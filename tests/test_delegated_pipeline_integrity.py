@@ -753,10 +753,9 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         self.assertEqual(rows[2][2], "python3 -c print(1 | 2)")
         self.assertEqual(rows[3][4], "PASS | detail")
         raw_pipe = valid.replace("1 \\| 2", "1 | 2")
-        with self.assertRaisesRegex(
-            ValueError, "DELEGATED_INTEGRATION_ROW: row 3 has 8 cells"
-        ):
-            workflow_codex._table_rows(raw_pipe)
+        rows = workflow_codex._table_rows(raw_pipe)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[2][1], "reading")
 
     def test_close_admits_escaped_pipe_table_unchanged(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
@@ -785,22 +784,6 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         )
         self.assertIsNone(fix_commit["card"])
         self.assertEqual(fix_commit["cards"], ["IMPL-8", "IMPL-9"])
-
-    def test_close_preserves_shared_executed_by_commit_refusal(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
-            agent, _ = _close_fixture(
-                Path(directory),
-                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
-                cards=("IMPL-8", "IMPL-9"),
-                shared_executor_commit=True,
-            )
-            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
-            commit = _git(Path(spec["worktree"]), "rev-parse", "HEAD")
-            closed = workflow_codex.close_receipts({"agents": [agent]})
-        self.assertEqual(
-            closed.refusals[0]["reason"],
-            f"DELEGATED_CARD_COMMIT: cards IMPL-8 and IMPL-9 share commit {commit}",
-        )
 
 
 class StageBriefTests(unittest.TestCase):

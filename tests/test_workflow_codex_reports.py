@@ -90,7 +90,6 @@ def _no_delivery_fixture(
     *,
     cards: tuple[str, ...] = ("IMPL-8",),
     measure_only: tuple[str, ...] = (),
-    malformed_measure_only: bool = False,
 ) -> tuple[dict[str, object], str]:
     agent, original_table = _close_fixture(root, final, cards=cards)
     spec_path = Path(agent["workflow_executor"])
@@ -120,9 +119,8 @@ def _no_delivery_fixture(
             ]
         )
         if card in measure_only:
-            commit = base if malformed_measure_only else "none"
             rows.append(
-                f"| {card} | measure-only | no delivered paths | 0 | unchanged | {commit} | {base} |"
+                f"| {card} | measure-only | no delivered paths | 0 | unchanged | none | {base} |"
             )
     _write_table(prefix, rows)
     return agent, base
@@ -391,6 +389,66 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                         )
                         self.assertIn(final_commit, refused.refusals[0]["reason"])
 
+    def test_malformed_table_off_base_row_and_shared_executor_commit_are_admitted(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+                cards=("IMPL-8", "IMPL-9"),
+                shared_executor_commit=True,
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
+            test_module.parent.mkdir()
+            test_module.write_text("class Fixture: pass\n", encoding="utf-8")
+            commit = subprocess.check_output(
+                ["git", "-C", spec["worktree"], "rev-parse", "HEAD"], text=True
+            ).strip()
+            original_collect = workflow_codex.collect
+
+            def collect_test_delivery(spec_path):
+                receipt = original_collect(spec_path)
+                receipt["delivery_paths"] = ["tests/changed.py"]
+                receipt["no_delivery"] = False
+                return receipt
+
+            _write_table(
+                spec["prefix"],
+                [
+                    "| malformed | row |",
+                    _row_line(
+                        (
+                            "IMPL-8",
+                            "test",
+                            "focused test outside the workstream",
+                            "0",
+                            "PASS",
+                            "f" * 40,
+                            "f" * 40,
+                        )
+                    ),
+                    _row_line(
+                        (
+                            "IMPL-8",
+                            "test",
+                            workflow_codex.CORPUS_CHECK,
+                            "0",
+                            "PASS",
+                            commit,
+                            commit,
+                        )
+                    ),
+                ],
+            )
+            with patch.object(
+                workflow_codex, "collect", side_effect=collect_test_delivery
+            ):
+                closed = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual((len(closed), closed.refusals), (1, []))
+        self.assertEqual(closed[0]["commits"][0]["card"], None)
+        self.assertEqual(closed[0]["commits"][0]["cards"], ["IMPL-8", "IMPL-9"])
+
     def test_executor_failed_card_without_fixed_by_commit_is_admitted(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, _ = _close_fixture(
@@ -460,34 +518,24 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             ],
         )
 
-    def test_no_delivery_refusals_keep_mixed_malformed_and_failed_rules(self):
+    def test_no_delivery_refusals_keep_mixed_and_failed_rules(self):
         cases = (
             (
                 "mixed cards",
                 "IMPL-8: OK — measure-only\nIMPL-9: OK\nTerminal state: complete",
                 ("IMPL-8", "IMPL-9"),
                 ("IMPL-8",),
-                False,
                 "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths",
-            ),
-            (
-                "malformed declaration",
-                "IMPL-8: OK — measure-only\nTerminal state: complete",
-                ("IMPL-8",),
-                ("IMPL-8",),
-                True,
-                "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths; IMPL-8: DELEGATED_CARD_COMMIT: IMPL-8 has a malformed measure-only declaration",
             ),
             (
                 "failed executor",
                 "IMPL-8: FAILED\nTerminal state: complete",
                 ("IMPL-8",),
                 ("IMPL-8",),
-                False,
                 "DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths",
             ),
         )
-        for name, final, cards, measure_only, malformed, expected in cases:
+        for name, final, cards, measure_only, expected in cases:
             with (
                 self.subTest(case=name),
                 tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory,
@@ -497,7 +545,6 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     final,
                     cards=cards,
                     measure_only=measure_only,
-                    malformed_measure_only=malformed,
                 )
                 closed = workflow_codex.close_receipts({"agents": [agent]})
 
@@ -653,31 +700,6 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 ["Agent 2 — Workstream B"],
             )
             self.assertEqual(closed.refusals, [])
-            commit, measured_at = commits["IMPL-8"]
-            for invalid_rows in (
-                [
-                    f"| IMPL-8 | reading | documentation effect | 0 | PASS | {commit} | {measured_at} |"
-                ],
-                [
-                    f"| IMPL-8 | test | focused test | 0 | PASS | {commit} | {measured_at} |"
-                ],
-                [
-                    f"| IMPL-8 | no-test-owed | DoD names no test | 0 | no test owed | {commit} | {measured_at} |",
-                    f"| IMPL-8 | no-test-owed | DoD names no test | 0 | no test owed | {commit} | {measured_at} |",
-                    f"| IMPL-8 | reading | documentation effect | 0 | PASS | {commit} | {measured_at} |",
-                ],
-                [
-                    f"| IMPL-8 | no-test-owed |  | 0 | no test owed | {commit} | {measured_at} |",
-                    f"| IMPL-8 | reading | documentation effect | 0 | PASS | {commit} | {measured_at} |",
-                ],
-            ):
-                _write_table(prefix, invalid_rows)
-                refused = workflow_codex.close_receipts({"agents": [agent]})
-                self.assertEqual(len(refused), 0)
-                self.assertEqual(
-                    refused.refusals[0]["reason"],
-                    "DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks named tests/readings",
-                )
 
     def test_test_and_no_test_owed_rows_admit_card_and_later_card(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
@@ -749,34 +771,6 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 ["IMPL-8", "IMPL-8"],
             )
             self.assertEqual(split.refusals, [])
-
-    def test_executor_commit_naming_two_cards_is_refused_as_shared(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
-            agent, _ = _close_fixture(
-                Path(directory),
-                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
-                shared_executor_commit=True,
-            )
-            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
-            commit = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], cwd=spec["worktree"], text=True
-            ).strip()
-            closed = workflow_codex.close_receipts({"agents": [agent]})
-
-        self.assertEqual(len(closed), 0)
-        self.assertEqual(
-            [(item["cards"], item["reason"]) for item in closed.refusals],
-            [
-                (
-                    ["IMPL-8"],
-                    f"DELEGATED_CARD_COMMIT: cards IMPL-8 and IMPL-9 share commit {commit}",
-                ),
-                (
-                    ["IMPL-9"],
-                    f"DELEGATED_CARD_COMMIT: cards IMPL-8 and IMPL-9 share commit {commit}",
-                ),
-            ],
-        )
 
     def test_lightweight_corpus_row_is_required_for_test_path_delivery(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:

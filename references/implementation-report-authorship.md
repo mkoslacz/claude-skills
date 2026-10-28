@@ -176,7 +176,7 @@ names the card's own commit carrying its bytes (its executor commit, or a stage'
 card), or `none — record-only` for an explicit measure-only card. The executor's card commits carry
 `Executed-by: codex <model> <effort> (delegated)`; a commit holding only a stage's own bytes carries
 that generated stage's `Fixed-by: <model> <effort> (delegated <stage> stage)` line, never both.
-Shared executor `Executed-by` commits remain refused. Every card needs its own test and reading rows. A `control` row records a negative control
+Every card needs its own test and reading rows. A `control` row records a negative control
 as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it satisfies neither row requirement and never makes remeasurement fail. An unchanged worktree result is
 `DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
 integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with

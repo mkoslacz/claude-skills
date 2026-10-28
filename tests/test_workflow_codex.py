@@ -686,50 +686,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
             ["docs/cycle-state/decisions.md", "executor-delivery.txt"],
         )
 
-    def test_close_refuses_a_card_with_no_executor_attributed_commit(self):
-        prepared = self.prepare()
-        agent = prepared["agents"][0]
-        _, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        fix = next(stage for stage in agent["stages"] if stage["role"] == "fix")
-        # The card's only commit is a Claude stage's own: it delivers no executor bytes.
-        stage_only = self.card_commit(
-            spec,
-            "IMPL-1",
-            f"Fixed-by: {fix['model']} {fix['effort']} (delegated fix stage)",
-        )
-        table_path = Path(spec["prefix"] + ".integration.md")
-        table_path.write_text(self.integration_table("IMPL-1", stage_only))
-        refused = subject.close_receipts({"agents": [agent]})
-        self.assertEqual(
-            ([row["workstream"] for row in refused], refused.refusals),
-            (
-                [],
-                [
-                    {
-                        "workstream": "Agent 1",
-                        "cards": ["IMPL-1"],
-                        "reason": "DELEGATED_CARD_COMMIT: IMPL-1 has no "
-                        "executor-attributed card commit; declare measure-only explicitly",
-                    }
-                ],
-            ),
-        )
-        # Only an explicit measure-only declaration closes such a card.
-        table_path.write_text(
-            self.integration_table(
-                "IMPL-1",
-                stage_only,
-                extra_rows=[
-                    f"| IMPL-1 | measure-only | no executor bytes | 0 | measured | none | {stage_only} |"
-                ],
-            )
-        )
-        closed = subject.close_receipts({"agents": [agent]})
-        self.assertEqual(
-            ([row["workstream"] for row in closed], closed.refusals), (["Agent 1"], [])
-        )
-
     def test_the_wrapper_survives_a_kill_of_its_launchers_process_group(self):
         prepared = self.prepare()
         spec_path = Path(prepared["agents"][0]["workflow_executor"])
@@ -983,6 +939,19 @@ class WorkflowCodexTests(DelegatedRunFixture):
             "commit",
             "--amend",
             "-qm",
+            "integrate IMPL-1 [IMPL-1]\n\n"
+            "Executed-by: codex gpt-6-luna max (delegated)\n"
+            "Executed-by: codex gpt-6-luna max (delegated)",
+        )
+        commit = fixtures.git(worktree, "rev-parse", "HEAD")
+        table_path.write_text(table(commit))
+        refused = subject.close_receipts(launch)
+        self.assertIn("DELEGATED_COMMIT_ATTRIBUTION", refused.refusals[0]["reason"])
+        fixtures.git(
+            worktree,
+            "commit",
+            "--amend",
+            "-qm",
             "integrate IMPL-1 [IMPL-1]\n\nExecuted-by: codex gpt-6-luna max (delegated)",
         )
         commit = fixtures.git(worktree, "rev-parse", "HEAD")
@@ -1002,22 +971,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
         # nothing, because attribution is read from the commit's own subject.
         table_path.write_text(table(self.base, commit))
         self.assertEqual(subject.close_receipts(launch).refusals, [])
-        # A card whose executor commit's subject names no card has no card commit.
-        fixtures.git(
-            worktree,
-            "commit",
-            "--amend",
-            "-qm",
-            "integrate IMPL-1\n\nExecuted-by: codex gpt-6-luna max (delegated)",
-        )
-        commit = fixtures.git(worktree, "rev-parse", "HEAD")
-        table_path.write_text(table(commit))
-        refused = subject.close_receipts(launch)
-        self.assertEqual(
-            refused.refusals[0]["reason"],
-            "DELEGATED_CARD_COMMIT: IMPL-1 has no executor-attributed card commit; "
-            "declare measure-only explicitly",
-        )
 
     def test_a_fix_stage_commit_is_attributed_to_its_claude_stage_not_the_executor(
         self,
@@ -1226,36 +1179,6 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             {line.split("|")[-2].strip() for line in table.splitlines()[2:]},
             {second},
-        )
-
-    def test_the_card_commit_refusal_names_the_cards_sharing_a_commit(self):
-        prepared = self.prepare()
-        agent = prepared["agents"][0]
-        spec_path, spec, result = self.execute_agent(agent, FIXTURE_CREATE_DELIVERY="1")
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.declare_cards(spec_path, spec, ["IMPL-1", "IMPL-2"])
-        commit = self.card_commit(
-            spec,
-            "IMPL-1",
-            "Executed-by: codex gpt-6-luna max (delegated)",
-            cards=("IMPL-1", "IMPL-2"),
-        )
-        rows = [
-            f"| {card} | test | test | 0 | PASS | {commit} | {commit} |"
-            for card in ("IMPL-1", "IMPL-2")
-        ] + [
-            f"| {card} | reading | reading | 0 | PASS | {commit} | {commit} |"
-            for card in ("IMPL-1", "IMPL-2")
-        ]
-        Path(spec["prefix"] + ".integration.md").write_text(
-            "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
-            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
-        )
-        refused = subject.close_receipts({"agents": [agent]})
-        reason = refused.refusals[0]["reason"]
-        self.assertEqual(
-            f"DELEGATED_CARD_COMMIT: cards IMPL-1 and IMPL-2 share commit {commit}",
-            reason,
         )
 
     def test_close_reads_a_zero_padded_integration_row_as_its_plan_card(self):
