@@ -317,6 +317,69 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             f"DELEGATED_REMEASUREMENT_REQUIRED: IMPL-8 lacks a successful test row for {workflow_codex.CORPUS_CHECK}",
         )
 
+    def test_orchestrator_remeasurement_credits_only_the_failed_card_at_its_commit(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: FAILED\nTerminal state: complete",
+                cards=("IMPL-8",),
+            )
+            commit = next(
+                row[5]
+                for row in workflow_codex._table_rows(original_table)
+                if row[0] == "IMPL-8" and row[1] == "test"
+            )
+            base_refusal = "DELEGATED_CARD_COMMIT: IMPL-8 failed in the executor and has no Fixed-by commit"
+            good = {
+                "card": "IMPL-8",
+                "argv": ["python3", "-m", "unittest", "tests.test_example"],
+                "commit": commit,
+                "exit": 0,
+                "log_sha256": "a" * 64,
+            }
+            admitted = workflow_codex.close_receipts(
+                {"agents": [agent]}, {"Agent 2 — Workstream B": [good]}
+            )
+            self.assertEqual((len(admitted), admitted.refusals), (1, []))
+            self.assertEqual(
+                [row["card"] for row in admitted[0]["commits"] if row.get("card")],
+                ["IMPL-8"],
+            )
+
+            wrong_workstream = workflow_codex.close_receipts(
+                {"agents": [agent]}, {"another workstream": [good]}
+            )
+            self.assertEqual(wrong_workstream.refusals[0]["reason"], base_refusal)
+
+            cases = (
+                (
+                    {**good, "exit": 1},
+                    f"{base_refusal}; remeasurement exit 1 at {commit}",
+                ),
+                (
+                    {**good, "commit": "0" * 40},
+                    f"{base_refusal}; remeasurement exit 0 at {'0' * 40}",
+                ),
+                (
+                    {**good, "card": "IMPL-9"},
+                    f"{base_refusal}; remeasurement exit 0 for IMPL-9 does not match failed card IMPL-8",
+                ),
+            )
+            for record, expected in cases:
+                with self.subTest(record=record):
+                    refused = workflow_codex.close_receipts(
+                        {"agents": [agent]}, {"Agent 2 — Workstream B": [record]}
+                    )
+                    self.assertEqual(len(refused), 0)
+                    self.assertEqual(refused.refusals[0]["reason"], expected)
+
+            absent = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual(len(absent), 0)
+        self.assertEqual(absent.refusals[0]["reason"], base_refusal)
+
     def test_no_delivery_all_measure_only_is_admitted_and_recorded(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
             agent, base = _no_delivery_fixture(

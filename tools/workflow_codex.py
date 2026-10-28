@@ -1253,6 +1253,7 @@ def fixed_by_cards(
 
 def _close_agent(
     agent: Mapping[str, Any],
+    remeasured_failures: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     spec_path = Path(agent["workflow_executor"])
     spec = read_spec(spec_path)
@@ -1448,11 +1449,47 @@ def _close_agent(
                 f"DELEGATED_REMEASUREMENT_REQUIRED: {last_card} {CORPUS_CHECK} row was not measured at that card's commit",
             )
     fixed = fixed_by_cards(commit_records, receipt["failed_cards"])
+    remeasured_by_card = {
+        str(record.get("card")): record
+        for record in remeasured_failures
+        if isinstance(record, Mapping) and isinstance(record.get("card"), str)
+    }
     for card in receipt["failed_cards"]:
         if card not in fixed:
+            record = remeasured_by_card.get(card)
+            mismatched_record = record is None and bool(remeasured_failures)
+            if mismatched_record:
+                record = remeasured_failures[0]
+            executor_commits = [
+                item["commit"]
+                for item in commit_records
+                if item.get("card") == card and item.get("attribution") == executor
+            ]
+            if (
+                record is not None
+                and record.get("card") == card
+                and record.get("exit") == 0
+                and record.get("commit") in executor_commits
+                and len(executor_commits) == 1
+            ):
+                continue
+            remeasurement = (
+                (
+                    f"; remeasurement exit {record.get('exit')} for {record.get('card')} does not match failed card {card}"
+                    if mismatched_record
+                    else f"; remeasurement exit {record.get('exit')}"
+                    + (
+                        f" at {record.get('commit')}"
+                        if record.get("commit") is not None
+                        else ""
+                    )
+                )
+                if record is not None
+                else ""
+            )
             card_errors.setdefault(
                 card,
-                f"DELEGATED_CARD_COMMIT: {card} failed in the executor and has no Fixed-by commit",
+                f"DELEGATED_CARD_COMMIT: {card} failed in the executor and has no Fixed-by commit{remeasurement}",
             )
     if receipt["no_delivery"] and measure_only_cards != set(cards):
         preserved_errors = [
@@ -1606,7 +1643,10 @@ def _compare_kept_stage_records(
                 raise ValueError(finding[1])
 
 
-def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
+def close_receipts(
+    launch: Mapping[str, Any],
+    remeasured_failures: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+) -> CloseReceipts:
     """Admit each workstream independently and retain its named refusal."""
     result = CloseReceipts()
     for agent in launch["agents"]:
@@ -1616,7 +1656,10 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
         cards = list(agent.get("cards", []))
         try:
             _compare_kept_stage_records(agent, launch)
-            receipt, card_refusals = _close_agent(agent)
+            receipt, card_refusals = _close_agent(
+                agent,
+                (remeasured_failures or {}).get(name, ()),
+            )
         except (
             OSError,
             ValueError,
@@ -1634,7 +1677,11 @@ def close_receipts(launch: Mapping[str, Any]) -> CloseReceipts:
     return result
 
 
-def write_close_record(run_dir: Path, receipts: Sequence[Mapping[str, Any]]) -> Path:
+def write_close_record(
+    run_dir: Path,
+    receipts: Sequence[Mapping[str, Any]],
+    remeasured_failures: Sequence[Mapping[str, Any]] = (),
+) -> Path:
     """Persist close's delegated-execution record in the wave's run directory.
 
     Wave close calls this before any step. A close that admitted no delegated
@@ -1653,6 +1700,8 @@ def write_close_record(run_dir: Path, receipts: Sequence[Mapping[str, Any]]) -> 
             "refusals": [],
         },
     }
+    if remeasured_failures:
+        payload["remeasured_failures"] = list(remeasured_failures)
     _publish(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode())
     refusals = getattr(receipts, "refusals", [])
     if refusals and len(receipts) == 0:
