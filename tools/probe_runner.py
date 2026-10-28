@@ -1428,6 +1428,9 @@ def node_test_inventory(root: Path) -> set[str]:
 def test_inventory(root: Path) -> set[str]:
     """Every test identity `root` declares, in either language, or an empty set.
 
+    The predicted-name check covers the runners this inventory can hold;
+    PHPUnit predictions are judged by the PHPUnit run.
+
     An empty inventory disables the predicted-name check rather than failing
     every probe: a repository laying its tests out differently must still be
     able to run one.
@@ -2220,11 +2223,14 @@ def validate_probe_content(
             f"{probe.target_path} byte-identical, so the probe exercises neither "
             "the old rule nor the new one"
         )
+    _, argument_lists = command_argv(probe.command)
+    is_phpunit = any(_is_phpunit_argv(argv) for argv in argument_lists)
     unknown = sorted(
         name
         for name in probe.predicted
         if probe.scenario_identity is None
         and inventory
+        and not is_phpunit
         and not _resolves(name, inventory)
     )
     if unknown:

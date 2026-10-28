@@ -880,6 +880,49 @@ class PhpUnitProbeTests(unittest.TestCase):
         executable.chmod(0o755)
         return executable
 
+    def test_phpunit_prediction_skips_the_python_and_node_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.phpunit(root, "print('OK (1 test, 1 assertion)')\n")
+            target = root / "source.php"
+            target.write_text("VALUE = 1\n", encoding="utf-8")
+            vendored_node_test = root / "vendor/cache/choices.test.js"
+            vendored_node_test.parent.mkdir(parents=True)
+            vendored_node_test.write_text(
+                "const test = require('node:test');\n"
+                "test('vendored title', () => {});\n",
+                encoding="utf-8",
+            )
+            phpunit_probe = probe_runner.Probe(
+                probe_id="P-PHPUNIT-INVENTORY",
+                target_path="source.php",
+                payload_old="VALUE = 1\n",
+                payload_new="VALUE = 2\n",
+                command="vendor/bin/phpunit",
+                predicted=("ATest::testF",),
+            )
+            python_probe = probe_runner.Probe(
+                probe_id="P-PYTHON-INVENTORY",
+                target_path="source.php",
+                payload_old="VALUE = 1\n",
+                payload_new="VALUE = 2\n",
+                command="python3 -m unittest",
+                predicted=("tests.test_missing.Case.test_absent",),
+            )
+
+            self.assertEqual(probe_runner.test_inventory(root), {"vendored title"})
+            self.assertEqual(probe_runner.validate(phpunit_probe, root), [])
+            self.assertEqual(
+                probe_runner.validate(python_probe, root),
+                [
+                    "predicted-test-unknown: tests.test_missing.Case.test_absent "
+                    "names no test this repository declares — no Python `test_*` "
+                    "method under tests/ and no `node:test` title in a file "
+                    "`node --test` collects; the prediction describes code that "
+                    "has since been revised"
+                ],
+            )
+
     def test_phpunit_command_forms_are_admitted_and_other_php_programs_refused(
         self,
     ) -> None:
