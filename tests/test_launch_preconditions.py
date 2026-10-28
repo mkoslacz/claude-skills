@@ -3845,9 +3845,9 @@ class RoundCloseCaptureOwnerTests(unittest.TestCase):
                 ast.Name,
                 "every capture owner is a name, never a literal",
             )
-        self.assertIn(
-            "capture_owner",
-            [flag.id for flag in flags],
+        self.assertEqual(
+            1,
+            [flag.id for flag in flags].count("capture_owner"),
             "the integration capture's owner reaches it as the parameter",
         )
 
