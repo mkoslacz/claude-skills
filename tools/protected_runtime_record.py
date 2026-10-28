@@ -354,7 +354,8 @@ def validate_record(
     ``committed`` is only for a reader of committed history: the claim that the
     record was parsed from a report Git proves unchanged since it was added.
     When Git establishes it and the report carries this record's canonical JSON,
-    writer heads unreachable from that commit are recorded, not re-read
+    a writer head is re-read when reachable from that commit or when its commit
+    object is present; only an absent object is recorded, not re-read
     (``worker_terminal_record._writer_provenance``). Otherwise validation is
     exactly the strict default, and a writer-provenance error names why the
     context was not established. It never makes an admission fresh.

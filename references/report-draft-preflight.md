@@ -240,7 +240,8 @@ committed historical attestation or closing outcome, a terminal ledger projectio
 are the one regular blob at that path in the resolved commit, the path was added once with those
 bytes, the blob occurs in no other commit (no rewrite, copy or move), and the report carries the
 record's canonical JSON. Every receipt field, base tree, base-to-admitted ancestry and the exact
-admitted union are still checked; a writer head is re-read only when reachable from that commit.
-An isolated writer's own commit, which no clone carries, is recorded, not re-read, and blob
-attribution skips its paths. An unproven claim is the strict check, naming why. This context
+admitted union are still checked; a writer head is re-read when reachable from that commit or
+when its commit object is present. Only a writer whose commit object is absent (an isolated
+writer's own commit, which no clone carries) is recorded, not re-read, and blob attribution skips
+its paths. An unproven claim is the strict check, naming why. This context
 never makes an admission fresh.
