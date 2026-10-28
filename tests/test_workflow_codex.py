@@ -2131,6 +2131,19 @@ class DelegatedStageTests(DelegatedRunFixture):
     def stages_of(self, prepared, index=0):
         return prepared["agents"][index]["stages"]
 
+    def test_the_fix_brief_names_the_card_list_grammar(self):
+        prepared = self.prepare()
+        stages = self.stages_of(prepared)
+        sentence = (
+            "End each commit subject with its card list `[IMPL-n]` (for example, "
+            "`[IMPL-8]` or `[IMPL-8, IMPL-9]`); the Commit cell is for display."
+        )
+        by_role = {stage["role"]: Path(stage["brief"]).read_text() for stage in stages}
+        self.assertEqual(by_role["integrator"].count(sentence), 1)
+        self.assertEqual(by_role["fix"].count(sentence), 1)
+        self.assertEqual(by_role["launcher"].count(sentence), 0)
+        self.assertEqual(Path(subject.__file__).read_text().count(sentence), 1)
+
     def test_a_delegated_card_renders_no_reviewer_and_card_tier_integrator_and_fix(
         self,
     ):

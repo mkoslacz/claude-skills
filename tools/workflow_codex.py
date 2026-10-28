@@ -901,7 +901,8 @@ def stages(
                 "The Workflow tool resets the shell to the orchestrator's checkout between commands. "
                 f"Start every shell command with `cd {quoted_worktree} && `; pass `--root {quoted_worktree}` to any commit route; "
                 f"before each commit, check that `git -C {quoted_worktree} rev-parse --show-toplevel` prints `{spec['worktree']}`.\n"
-                "Escape a literal pipe inside a cell with a backslash.\n"
+                "Escape a literal pipe inside a cell with a backslash. "
+                "End each commit subject with its card list `[IMPL-n]` (for example, `[IMPL-8]` or `[IMPL-8, IMPL-9]`); the Commit cell is for display.\n"
             )
             if role == "integrator":
                 text += (
@@ -918,7 +919,7 @@ def stages(
                     "Close refuses a card without an executor-attributed commit unless it is declared measure-only. "
                     f"Write `{prefix}.integration.md` with this table: "
                     "`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. "
-                    "End each commit subject with its card list `[IMPL-n]` (for example, `[IMPL-8]` or `[IMPL-8, IMPL-9]`); the Commit cell is for display. Measured at is a full commit ID inside base..HEAD and may be shared. "
+                    "Measured at is a full commit ID inside base..HEAD and may be shared. "
                     "Every card needs at least one row of Kind `test` or `no-test-owed` and one of Kind `reading`; each row records its command or reason, real exit and observation and full commit IDs, and close refuses a card that lacks either. "
                     + control_row
                     + "A card with no test of its own (a documentation or configuration card) gets a `no-test-owed` row whose Command / reading cell names the card DoD's reason; its `reading` row stays required. "
