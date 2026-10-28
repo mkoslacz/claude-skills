@@ -321,6 +321,24 @@ class FullGateRecordContractTests(unittest.TestCase):
                 self.assertIn(flag, consumer[1])
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_boundary_names_the_consumer_declaration_and_wave_repair_route(
+        self,
+    ) -> None:
+        reference = REFERENCE.read_text(encoding="utf-8")
+        boundary = reference.split("**Boundary.**", 1)[1].split(
+            "**What it does not prove.**", 1
+        )[0]
+        self.assertIn(
+            "A consumer whose reports are committed by "
+            "`lifecycle_gate_dispatch.py --execute --then-commit` declares a v2 "
+            "`receipt_roles` boundary (`implementation`, `verification`) and "
+            "commits it before its first `prepare`; a boundary committed during a "
+            "wave enters through the integration owner's `--integration-path`/"
+            "`--integration-repair`.",
+            " ".join(boundary.split()),
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_block_that_runs_the_sweep_is_recorded_and_reused_as_one_command(
         self,
     ) -> None:

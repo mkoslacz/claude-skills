@@ -1657,7 +1657,7 @@ def ownership_diagnosis(
     collection still refuses — it only says what would admit those bytes.
 
     ``agent`` is ``None`` for the integration writer, which belongs to no agent
-    line; the repair is then the same edit against whichever line owns the work.
+    line; its repair names the integration-path flags, leaving the guide unchanged.
     """
     named = agent if agent is not None else "an agent line"
     bodies = card_sections(guide)
@@ -1679,7 +1679,10 @@ def ownership_diagnosis(
             else "the `#### Scope` of the card whose instruction requires it"
         )
         edits.append(
-            f"add `{path}` to {named}'s files cell in the execution plan and to {scope}"
+            f"pass --integration-path {path} and --integration-repair "
+            f"{path}=<reason> to close or close-round; the guide stays unchanged"
+            if agent is None
+            else f"add `{path}` to {named}'s files cell in the execution plan and to {scope}"
         )
         repairs.append(
             {"path": path, "cards_naming_it": naming, "minimal_edit": edits[-1]}

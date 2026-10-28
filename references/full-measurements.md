@@ -349,6 +349,10 @@ toolkit's own gate reads its corpus, so its v2 boundary declares only `receipt_r
 and `verification`, after `ReceiptRoleCensusTests` in `tests/test_round_evidence.py` pinned every
 whole-tree reader of report paths inside those roles' staged gates; here the verifier reuses the run
 across a receipted report commit.
+A consumer whose reports are committed by `lifecycle_gate_dispatch.py --execute --then-commit` declares
+a v2 `receipt_roles` boundary (`implementation`, `verification`) and commits it before its first
+`prepare`; a boundary committed during a wave enters through the integration owner's
+`--integration-path`/`--integration-repair`.
 
 **What it does not prove.** The record is the producer's claim that a completed run produced it: the
 consumer re-checks the tree and the identity, not the log, and a hand-edited record is a reporting

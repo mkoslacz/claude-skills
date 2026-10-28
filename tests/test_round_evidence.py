@@ -2352,8 +2352,20 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(diagnosis["unadmitted_paths"], ["README.md"])
         self.assertEqual(
             diagnosis["repairs"][0]["minimal_edit"],
-            "add `README.md` to an agent line's files cell in the execution plan"
-            " and to the `#### Scope` of the card whose instruction requires it",
+            "pass --integration-path README.md and --integration-repair "
+            "README.md=<reason> to close or close-round; the guide stays unchanged",
+        )
+
+    def test_a_named_agent_keeps_the_guide_edit_diagnosis(self) -> None:
+        plan = guide(("Agent 1", "IMPL-1", "code/"))
+        diagnosis = evidence.ownership_diagnosis(
+            plan, 1, "worker:Agent 1", "Agent 1", ["README.md"]
+        )
+
+        self.assertEqual(
+            diagnosis["repairs"][0]["minimal_edit"],
+            "add `README.md` to Agent 1's files cell in the execution plan and to "
+            "the `#### Scope` of the card whose instruction requires it",
         )
 
     def test_an_integration_repair_requires_and_records_a_nonempty_reason(
