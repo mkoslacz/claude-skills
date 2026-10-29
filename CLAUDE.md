@@ -509,7 +509,20 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.8.3`.
+- Version: `16.9.0`.
+- **16.9.0: consumer gaps, then subtraction** (pragmatic reviews v22 to v32; guides
+  `docs/impl-guides/pragmatic-review-report-v22-impl-guide-20261027-1111.md`, `…-v23-impl-guide-20261028-0830.md` and
+  `…-v31-impl-guide-20261028-2120.md`; every guide verify clean, the last closed by hand under G-125 to G-127). Part 1
+  closed the consumer queue (G-105/G-106, SPA, asystent-2, szallasappsource). Part 2 cut per-wave overhead. A non-final
+  `close-round` ends after `close`, with no per-wave clone and no integration lane. One standard/default author drafts
+  and signs every implementation report. `launch-outcome` derives the lifecycle gaps between rounds, and each
+  launch-verify final capture owner carries its head. Part 3 was subtraction only. Wave relation 1 is gone (four
+  relations remain). A delegated workstream is admitted whole or refused whole, with its corpus-sweep row judged once
+  at its final commit. The executor-FAILED refusal, `--remeasured-failure`, the per-card table-shape refusals and the
+  pre-integration capture are deleted, and a partial admission no longer stops `--final`. Wave machinery is frozen
+  after 16.9.0 unless a consumer reports a real failure (Q-05). The closing outcomes of part 2 (eight roots) and
+  part 3 (v31, v32) are owed and not claimed achieved (G-124, G-128). `inner_redispatch.protected_hunt` reads its
+  source tuple through `committed_artifact_path`, so a `docs/plumbrule/` closing outcome launches (Litoralul).
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
   The `standard` tier's default rung and a multi-card report signer's effort were lowered;
@@ -539,8 +552,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   closes a consumer repository's final wave on its own gate. `collect` lets the
   integration owner adopt a named writer's declared out-of-ownership path, recorded under
   `integration_adoption` (operator decision D9-A). The delegated pipeline reads executor
-  statuses from the wrapper's `.out`: an executor-declared failure starts the fix stage and
-  needs a `Fixed-by` commit. Close a delegated run prepared before 16.3.0 with the toolkit
+  statuses from the wrapper's `.out`: an executor-declared failure starts the fix stage (its
+  `Fixed-by` requirement was deleted in 16.9.0). Close a delegated run prepared before 16.3.0 with the toolkit
   that prepared it.
 - **Delivery close and Codex parity** (16.3.0;
   `docs/audits/operator-findings-20261015-1428-delivery-close-and-codex-parity.md` and its guide).
@@ -549,9 +562,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   collects once per wave of the verified cards, writes `authority: final`, and with
   `--runtime codex --codex-catalogue <file>` writes a protected app-server outcome dispatch.
   `close-round` reports `partial` for a partial delegated admission, runs final readings through
-  `/bin/sh -c`, and runs an `integration-lane` of the readers a wave can break before
-  `full-gate`. `codex_wave.py close` keeps a close journal and takes `--final --gate-command`. One
-  `Fixed-by` commit credits every failed card it fixes, writer briefs list the owned files, and a
+  `/bin/sh -c`, and ran an `integration-lane` of the readers a wave can break before
+  `full-gate` until 16.9.0. `codex_wave.py close` keeps a close journal and takes `--final --gate-command`. Writer
+  briefs list the owned files, and a
   launcher waits `--seconds 50 --rounds 5` per call (16.6.0). A protected Codex verification refuses a
   missing or mismatched judged tier.
 - **SPA consumer delivery gaps** (16.3.1;
@@ -575,7 +588,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - **Self-closing delivery and consumer routes** (16.5.0;
   `docs/audits/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes.md` and its guide; 26 of
   28 cards verified, released during repair attempt 2 by operator decision G-26). A delegated wave closes itself:
-  admission is per card, the integration lane runs after every wave over the transitive importer closure, and
+  admission was per card and an integration lane ran after every wave until 16.9.0, and
   `close` no longer installs, prepares the next wave or re-tests (`--no-install`, `--next`, `--retest` and
   `--after-close` are gone). `round_close.py report-kit` writes both report roles' briefs and launch scripts,
   `launch-outcome`/`launch-verify` read Git through physical paths for a `docs/plumbrule/` root, a committed not-read
@@ -619,9 +632,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   verified, `IMPL-8` partial with OP-17 discharged by G-66, released by G-67 without a closing outcome). One
   `global-gate-resumption-v1` act continues a `GLOBAL_GATE` stop through `observe`, `resume` and `repair-preflight`.
   `prepare` commits the ledger reservation, so a wave closes in one `close-round` run with no hand commit; the last
-  wave's lane is skipped. Delegated close attributes cards from the commit subject's `[IMPL-n]` list and admits only
-  the prefix before a refused card. `launch-verify` derives its inputs and exempts receiptless skipped/failed cards (and `blocked` ones since 16.8.0).
-  Writers test only their cards and owned modules; the lane measures the importer closure once. Pipeline defects found
+  wave's lane is skipped. Delegated close attributes cards from the commit subject's `[IMPL-n]` list and admitted only
+  the prefix before a refused card until 16.9.0, which admits a workstream whole or refuses it whole. `launch-verify` derives its inputs and exempts receiptless skipped/failed cards (and `blocked` ones since 16.8.0).
+  Writers test only their cards and owned modules; the final gate measures the whole tree. Pipeline defects found
   mid-delivery go through `pragmatic-review` into the version being built (v6..v9, closed `landed` by G-65). Open:
   `resume` keeps a card dirty after its sole finding is discharged, and `launch-outcome` needs a capture per wave of a
   multi-run round; 16.7.0 starts with an end-to-end delivery-flow test as its release gate.

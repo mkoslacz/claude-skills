@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.9.0] - 2026-10-29
+
+Evidence: pragmatic reviews [v22](docs/audits/pragmatic-review-report-v22.md) to
+[v32](docs/audits/pragmatic-review-report-v32.md), delivered by three guides. Each guide's verification chain is clean.
+Part 3 was closed by hand
+([decision register](docs/audits/operator-decisions-20261029-0350-part-three-closure.md)). The closing outcomes of
+parts 2 and 3 are owed and not claimed achieved (G-124, G-128).
+
+### Fixed
+- `launch-outcome` takes its captures from `--collection` or `--capture` (G-105), and the closing observation runs at the
+  outcome commit (G-106). Scoped reuse reads each card's scope from the guide that owns it.
+- Consumer routes under `docs/plumbrule/`: `launch-verify` hands `collect` the physical verification path, `report-kit`
+  lists cards from the attempt context, a repair brief names its measurement-repair supplement by its physical path, and
+  `inner_redispatch.protected_hunt` reads its source tuple through `committed_artifact_path`, so a closing outcome
+  launches.
+- `launch-outcome` derives the lifecycle gaps between rounds itself, and each launch-verify final capture owner carries
+  its head. Hand-built gap collections and duplicate-owner refusals are no longer needed.
+- A committing fix stage re-runs the corpus sweep at its own final commit (IV-01).
+
+### Removed
+- A non-final `close-round` no longer clones or runs an integration lane; it ends after `close`.
+- Wave relation 1 (a card's test imports a module another agent owns) and its import derivation.
+- Per-card delegated admission: a workstream is admitted whole or refused whole, and its corpus-sweep row is judged once
+  at its final commit. A partial admission no longer stops `close-round --final` before its gates.
+- The executor-FAILED `Fixed-by` refusal and the `--remeasured-failure` route. The fix stage still starts on a declared
+  failure.
+- The per-card table-shape, measurement and commit-shape refusals over the integrator table.
+- The pre-integration capture. Integration captures anchor at the wave base.
+
+### Changed
+- One standard/default author drafts, decides and signs every implementation report.
+- Each test module runs under its own `TMPDIR`, removed when the module exits.
+
 ## [16.8.3] - 2026-10-26
 
 Evidence: [pragmatic review v21](docs/audits/pragmatic-review-report-v21.md), reported by the SPA mobile cycle and
