@@ -1760,8 +1760,12 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     implementations = []
     verifications = []
     source_findings: dict[str, set[str]] = {}
+    from tools.context_packet import committed_artifact_path
+
     for source in dispatch.get("source_paths", []):
-        text = _git(root, "show", f"HEAD:{source}", optional=True)
+        # A tuple names canonical identities; a docs/plumbrule/ root commits there.
+        physical = committed_artifact_path(root, "HEAD", str(source))
+        text = _git(root, "show", f"HEAD:{physical}", optional=True)
         artifact, _ = _guard()._artifact_from_text(str(source), text)
         if artifact.findings:
             from tools import round_close

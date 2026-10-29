@@ -1777,6 +1777,36 @@ class InnerRedispatchTests(RedispatchFixture):
         ):
             budget.protected_hunt(hunt, reserve=False)
 
+    def test_closing_outcome_reads_its_sources_under_a_plumbrule_root(self) -> None:
+        source = "docs/audits/source-report-20261019-1200.md"
+        verification = "docs/impl-guides/fixture-verify-report-20261019-1200.md"
+        for path, text in (
+            (
+                source,
+                "# Source findings\n\n## Findings\n\n"
+                "| ID | Sev. | Finding |\n|---|---|---|\n| OP-01 | critical | A finding. |\n",
+            ),
+            (
+                verification,
+                "# Verification report\n\n## Card verification\n\n"
+                "| Card | Outcome | Evidence |\n|---|---|---|\n"
+                "| `docs/impl-guides/guide.md#IMPL-1` | verified | measured |\n",
+            ),
+        ):
+            physical = self.root / path.replace("docs/", "docs/plumbrule/", 1)
+            physical.parent.mkdir(parents=True, exist_ok=True)
+            physical.write_text(text, encoding="utf-8")
+        self.commit()
+        metadata = {
+            "protected_dispatch": {
+                "root": str(self.root),
+                "instruction": f"/outcome-review {source} {verification}",
+                "source_paths": [source, verification],
+                "envelope": {},
+            }
+        }
+        budget.protected_hunt(metadata, reserve=False)
+
     def test_a_reservation_is_one_commit_of_the_record_alone(self) -> None:
         original = self.ledger.read_text()
         head = self.git("rev-parse", "HEAD")
