@@ -106,7 +106,8 @@ class IntegratorBriefRowsTests(DelegatedRunFixture):
             ),
             0,
         )
+        # A committing fix stage moves the final commit, so it re-runs the sweep (IV-01).
         self.assertEqual(
             briefs["fix"].count("python3 -m unittest tests.test_lightweight_contract"),
-            0,
+            1,
         )
