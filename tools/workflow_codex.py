@@ -801,6 +801,13 @@ def _corpus_sweep_run(command: str) -> bool:
     )
 
 
+def _corpus_owed(spec: Mapping[str, Any], agent: Any) -> bool:
+    """Whether this workstream owes a corpus-sweep row at its final commit."""
+    return _base_holds_corpus_module(spec) and any(
+        str(file).startswith("tests/") for file in getattr(agent, "files", ())
+    )
+
+
 def _base_holds_corpus_module(spec: Mapping[str, Any]) -> bool:
     """Whether the run's base commit carries the corpus-sweep module.
 
@@ -921,10 +928,7 @@ def stages(
                     "or missed its card's expectation, else `REMEASUREMENT=PASS`; an executor-declared `FAILED` card or `blocked` state also starts a fix stage. "
                     "Return the card commits, table path and unresolved claims.\n"
                 )
-                if _base_holds_corpus_module(spec) and any(
-                    str(file).startswith("tests/")
-                    for file in getattr(agent, "files", ())
-                ):
+                if _corpus_owed(spec, agent):
                     text += f"If your delivery changes a path under `tests/`, add one `test` row for `{CORPUS_CHECK}` measured at the workstream's final commit under any card; close refuses the workstream if the row is absent or its exit is non-zero.\n"
             else:
                 text += (
@@ -940,6 +944,9 @@ def stages(
                     "If you find nothing to fix, make no edits or commits. Return remaining failures explicitly; "
                     "the ordinary independent verification still owns closure.\n"
                 )
+                if _corpus_owed(spec, agent):
+                    # Close judges the row at the final commit, which a fix commit moves.
+                    text += f"If you commit a fix, re-run `{CORPUS_CHECK}` at your final commit and add its `test` row measured there; close refuses the workstream if the newest such row is absent or its exit is non-zero.\n"
         path = spec_path.parent / f"{prefix.name}.{role}.md"
         if write:
             path.write_text(text)

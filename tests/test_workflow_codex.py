@@ -2089,6 +2089,41 @@ class DelegatedStageTests(DelegatedRunFixture):
         self.assertEqual(by_role["launcher"].count(sentence), 0)
         self.assertEqual(Path(subject.__file__).read_text().count(sentence), 1)
 
+    def test_the_fix_stage_brief_re_measures_the_corpus_sweep_at_its_final_commit(
+        self,
+    ):
+        # A base holding the corpus module and an agent owning a test path owe the row.
+        guide = self.root / fixtures.GUIDE_PATH
+        guide.write_text(
+            guide.read_text().replace(
+                "files: `src/a.py`", "files: `src/a.py`, `tests/test_a.py`", 1
+            )
+        )
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tests/test_lightweight_contract.py").write_text("")
+        fixtures.git(self.root, "add", "-A")
+        fixtures.git(self.root, "commit", "-qm", "corpus module and a test path")
+        self.base = fixtures.git(self.root, "rev-parse", "HEAD")
+        prepared = self.prepare()
+        by_role = {
+            stage["role"]: Path(stage["brief"]).read_text()
+            for stage in self.stages_of(prepared)
+        }
+        sentence = (
+            f"If you commit a fix, re-run `{subject.CORPUS_CHECK}` at your final commit "
+            "and add its `test` row measured there"
+        )
+        self.assertEqual(
+            [by_role[role].count(sentence) for role in subject.STAGE_ROLES],
+            [0, 0, 1],
+        )
+        self.assertEqual(
+            by_role["integrator"].count(
+                f"add one `test` row for `{subject.CORPUS_CHECK}` measured at the workstream's final commit"
+            ),
+            1,
+        )
+
     def test_a_delegated_card_renders_no_reviewer_and_card_tier_integrator_and_fix(
         self,
     ):
