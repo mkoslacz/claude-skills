@@ -1367,7 +1367,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 (stage["model"], stage["effort"])
                 for stage in second["agents"][0]["stages"]
             ],
-            [("claude-haiku-5-5", "low"), *([("claude-opus-5-5", "max")] * 2)],
+            [("claude-haiku-5-5", "low"), *([("claude-opus-5-5", "high")] * 2)],
         )
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
             self.prepare(run_id="foreign", invocation=CYCLE_B)
@@ -2139,7 +2139,7 @@ class DelegatedStageTests(DelegatedRunFixture):
         high = self.prepare(run_id="high-card", wave=2)
         for name, prepared, pair in (
             ("standard", standard, ("claude-sonnet-5-5", "high")),
-            ("high", high, ("claude-opus-5-5", "max")),
+            ("high", high, ("claude-opus-5-5", "high")),
         ):
             with self.subTest(card=name):
                 stages = self.stages_of(prepared)

@@ -4742,7 +4742,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         )
                         semantic = resolve("semantic review")
                         semantic_pair = (
-                            ("claude-opus-5-5", "xhigh")
+                            ("claude-opus-5-5", "high")
                             if runtime == "claude-code"
                             else ("gpt-6.1-sol", "ultra")
                         )
@@ -7492,7 +7492,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         expected_bindings = {
             "Claude family ($/MTok in/out)": (
                 ("default", "Sonnet 5.5 at `high`"),
-                ("promoted", "Opus 5.5 at `xhigh`"),
+                ("promoted", "Opus 5.5 at `high`"),
             ),
             "GPT-6 family ($/MTok in/out)": (
                 ("default", "Luna at its strongest accepted effort"),
@@ -7554,7 +7554,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             standard[header.index("Claude family ($/MTok in/out)")],
             "Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → "
-            "Opus 5.5 at `xhigh` (`promoted`)",
+            "Opus 5.5 at `high` (`promoted`)",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7679,9 +7679,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ladders,
             {
                 "Claude": (
-                    "default Sonnet 5.5 `high` → sole retry Opus 5.5 `xhigh`",
-                    "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 "
-                    "`max`",
+                    "default Sonnet 5.5 `high` → sole retry Opus 5.5 `high`",
+                    "promoted starts on Opus 5.5 `high` → sole retry high/Fable 5.1 "
+                    "`xhigh`/`high`",
                 ),
                 "Codex": (
                     "default Luna → sole retry Sol 6.1 (also economy, advancing past the identical "
@@ -8076,11 +8076,17 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("the failure as the escalation reason", reference)
         # The standard row deliberately has two ordered rungs: default and promoted.
         # Starting at the promoted rung consumes that same-tier step, so its sole
-        # retry advances to high. High still owns only a within-row alternative.
+        # retry advances to high. A repeated pair advances through its alternative.
         self.assertIn(
             "`standard/default` uses a same-tier promoted rung when the advisory "
             "declares one, otherwise `high`; `standard/promoted` advances to `high`; "
-            "and `high` uses its within-row alternative when one exists.",
+            "and `high` uses its within-row alternative when one exists. If the next "
+            "rung resolves to the pair that failed, it passes to that row's "
+            "within-row alternative when one exists.",
+            reference,
+        )
+        self.assertIn(
+            "At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 high`",
             reference,
         )
         # IMPL-2 (…-0421) / OP-02: the Codex `high` row gained the ordered promoted

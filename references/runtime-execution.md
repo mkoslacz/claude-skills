@@ -868,7 +868,8 @@ Rules:
 - **A card that fails is re-attempted one calibrated rung up, once.** `economy` advances to
   `standard/default`; `standard/default` uses a same-tier promoted rung when the advisory declares
   one, otherwise `high`; `standard/promoted` advances to `high`; and `high` uses its within-row
-  alternative when one exists. One step per card per guide execution wave, never a retry loop: a card that fails at
+  alternative when one exists. If the next rung resolves to the pair that failed, it passes to that
+  row's within-row alternative when one exists. One step per card per guide execution wave, never a retry loop: a card that fails at
   the top stays `failed` and is reported exactly as today. A verification card's ladder starts at
   its final implementation rung (the verification-card rule above). The ladder answers
   *difficulty* only — a failure caused by a plan defect (a missing dependency, a wrong path) goes
@@ -903,8 +904,8 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 
 | Tier | Claude family ($/MTok in/out) | GPT-6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5.5 at `max` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
-| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `xhigh` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
+| `high` | Opus 5.5 at `high` ($4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
+| `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `high` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
 | `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
 
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
@@ -922,7 +923,8 @@ authoritative. Load the standing calibration and GPT-6 routing note only for a d
 CLI route: `references/implementation-report-authorship.md` → `## Delegated Codex CLI calibration`.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `high` → sole
-  retry Opus 5.5 `xhigh`; promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`.
+  retry Opus 5.5 `high`; promoted starts on Opus 5.5 `high` → sole retry high/Fable 5.1
+  `xhigh`/`high`.
   Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical
   standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.
 - GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
@@ -932,7 +934,7 @@ CLI route: `references/implementation-report-authorship.md` → `## Delegated Co
 - **Within a row, the first-listed combination is the default unless an ordered promoted rung is
   shown.** Pick another alternative only for a named reason and record it with the resolved
   combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
-  rung described above. At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 max`; for Sol it
+  rung described above. At `high`, that buys `Fable 5.1 xhigh/high` over `Opus 5.5 high`; for Sol it
   buys the strongest accepted effort only when the initial call was constrained below it. A Sol
   call already at the strongest accepted effort promotes to Astra at its strongest accepted
   effort, the `high` row's own next calibrated rung. A failure at the top/Astra rung stays failed.

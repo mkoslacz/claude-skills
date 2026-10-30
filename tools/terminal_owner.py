@@ -1001,30 +1001,62 @@ def _floor_runtime(metadata: dict[str, Any]) -> str:
 def _launch_floor_pairs(
     metadata: dict[str, Any], machine: Any
 ) -> list[tuple[str, str]]:
-    """Every pair a retained owner may have launched on: its original floor and above.
+    """Every pair allowed by today's and the guide-base contract at the retained floor.
 
-    The floor is the one the package profile implied when the owner launched, never
-    today's, so reading history applies no new policy. An unreadable catalogue or
-    contract propagates under its own name; a catalogue that merely cannot offer a
-    floor pair leaves that pair out of the set.
+    The guide-base contract preserves admitted historical pairs while today's
+    contract governs new launches. An unreadable historical contract refuses by
+    name; an unreadable catalogue propagates under its own name.
     """
     profile = machine.terminal_package_context.start_profile
     minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
     runtime = _floor_runtime(metadata)
-    return judgment_pairs_at_or_above(
+    catalogue = (
+        json.loads(Path(metadata["catalogue"]).read_text())
+        if runtime == "codex"
+        else None
+    )
+    current = judgment_pairs_at_or_above(
         runtime,
         minimum,
         RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
-        catalogue=json.loads(Path(metadata["catalogue"]).read_text())
-        if runtime == "codex"
-        else None,
+        catalogue=catalogue,
     )
+    history_commit = "667c1719a47422045763759d7e077bec48920889"
+    try:
+        history = subprocess.run(
+            [
+                "git",
+                "show",
+                f"{history_commit}:references/runtime-execution.md",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as error:
+        raise ValueError(
+            f"terminal owner: cannot read retained floor contract at {history_commit}: {error}"
+        ) from error
+    if history.returncode != 0:
+        raise ValueError(
+            f"terminal owner: cannot read retained floor contract at {history_commit}"
+        )
+    try:
+        original = judgment_pairs_at_or_above(
+            runtime, minimum, history.stdout, catalogue=catalogue
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"terminal owner: invalid retained floor contract at {history_commit}: {error}"
+        ) from error
+    return list(dict.fromkeys((*current, *original)))
 
 
 def _launched_pair_allowed(
     metadata: dict[str, Any], machine: Any, pair: tuple[str, str]
 ) -> bool:
-    """Read retained owners at their original floor, without applying new policy.
+    """Read retained owners at their guide-base and current launch floors.
 
     Membership is admission's own `floor_efforts`: a Claude pair is a family minimum.
     """

@@ -8351,7 +8351,7 @@ def _operator_pair(
     """`MODEL:EFFORT=REASON`, admitted only as a combination the column lists.
 
     The advisory Claude column is the only list of launchable pairs: a directive
-    names one of them (`claude-opus-5-5:max`), or an empty effort only for an arm
+    names one of them (`claude-opus-5-5:high`), or an empty effort only for an arm
     the column marks as taking none, never a pair the table lacks. A listed model
     is its family minimum, so a newer release of it at a listed effort is that
     combination.

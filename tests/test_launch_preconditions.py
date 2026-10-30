@@ -613,8 +613,11 @@ class ClaudeFamilyReaderTests(unittest.TestCase):
             [],
         )
         self.assertEqual(
-            rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "max"),
-            ["high/default"],
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "high"),
+            ["high/default", "standard/promoted"],
+        )
+        self.assertEqual(
+            rungs(column, tier_honouring.PROFILE_WORDS, "claude-opus-6", "max"), []
         )
 
     def test_a_newer_release_never_inherits_an_effortless_arms_interface(self) -> None:
@@ -712,9 +715,9 @@ class IndependentJudgmentRouteTests(unittest.TestCase):
     def test_the_ladder_is_one_ordering_and_one_set_of_pairs_per_floor(self) -> None:
         contract = _live_contract()
         pairs = launch_preconditions.judgment_pairs_at_or_above
-        standard_promoted = ("claude-opus-5-5", "xhigh")
+        standard_promoted = ("claude-opus-5-5", "high")
         fable = _claude_combination(contract, "high", 0, 1)[0]
-        high = [("claude-opus-5-5", "max"), (fable, "xhigh"), (fable, "high")]
+        high = [("claude-opus-5-5", "high"), (fable, "xhigh"), (fable, "high")]
         self.assertEqual(
             launch_preconditions.JUDGMENT_LADDER,
             (("standard", "promoted"), ("high", "default"), ("high", "promoted")),
@@ -1555,10 +1558,10 @@ class CardlessRungTests(unittest.TestCase):
         # OP-03 (G-RUNG b): the family alias, so the harness runs the newest release;
         # `resolved` keeps the listed id that protected admission reads as a minimum.
         self.assertEqual(
-            low["arguments"], {"model": "claude-opus-5-5", "effort": "xhigh"}
+            low["arguments"], {"model": "claude-opus-5-5", "effort": "high"}
         )
         self.assertEqual(
-            low["resolved"], {"model": "claude-opus-5-5", "effort": "xhigh"}
+            low["resolved"], {"model": "claude-opus-5-5", "effort": "high"}
         )
 
     def test_model_only_judgment_uses_agent_alias_without_lowering_its_effort(
@@ -1578,7 +1581,7 @@ class CardlessRungTests(unittest.TestCase):
                 workflow = self.resolve(task_class, "model,effort", *variant)
                 self.assertEqual(
                     workflow["arguments"],
-                    {"model": "claude-opus-5-5", "effort": "xhigh"},
+                    {"model": "claude-opus-5-5", "effort": "high"},
                 )
 
     def test_unavailable_judgment_model_refuses_while_cheap_evidence_still_resolves(
@@ -2137,7 +2140,7 @@ class CardlessRungTests(unittest.TestCase):
         )
         self.assertEqual(
             wave_driver.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
-            ("claude-opus-5-5", "xhigh"),
+            ("claude-opus-5-5", "high"),
         )
 
     def test_the_shipped_entry_point_resolves_and_writes_no_file(self) -> None:

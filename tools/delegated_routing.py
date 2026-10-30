@@ -865,6 +865,8 @@ def validate_request(
         elif route_tier != "high":
             next_tier = tiers.TIER_WORDS[tiers.TIER_WORDS.index(route_tier) + 1]
             arms = column[next_tier][0][:1]
+            if arms and matches(arms[0], previous.model, previous.effort):
+                arms = column[next_tier][0][1:2]
         else:
             arms = tuple(
                 arm

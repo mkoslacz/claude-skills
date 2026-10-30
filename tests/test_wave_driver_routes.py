@@ -372,7 +372,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             sorted(row["owner"] for row in result["retained"]),
         )
 
-    def launch_verify(self, fixture, out: Path, *extra: str, effort: str = "max"):
+    def launch_verify(self, fixture, out: Path, *extra: str, effort: str = "high"):
         return drive(
             "launch-verify",
             "--root",
@@ -461,13 +461,21 @@ class WaveDriverRouteTests(unittest.TestCase):
             wave_driver_tests.LaunchVerifyTests,
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
         )
-        out = fixture.directory / "route-floor"
-        code, stdout, stderr = self.launch_verify(fixture, out, effort="high")
+        high_out = fixture.directory / "route-floor-high"
+        high_code, high_stdout, high_stderr = self.launch_verify(
+            fixture, high_out, effort="high"
+        )
+        high_result = json.loads(high_stdout)
+        self.assertTrue(high_result["steps"], high_stderr)
+        self.assertNotEqual("preflight", high_result.get("failed_step"), high_stderr)
+
+        out = fixture.directory / "route-floor-max"
+        code, stdout, stderr = self.launch_verify(fixture, out, effort="max")
         result = json.loads(stdout)
         self.assertEqual(1, code, stderr)
         self.assertEqual([], result["steps"])
         self.assertEqual("preflight", result["failed_step"])
-        self.assertIn("claude-opus-5-5/max", result["refusal"])
+        self.assertIn("claude-opus-5-5/high", result["refusal"])
         self.assertFalse(out.exists())
 
     def test_between_collection_commit_uses_integration_only_collect_route(

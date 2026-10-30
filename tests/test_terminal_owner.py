@@ -831,11 +831,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         # A catalogue enumerating no newer release keeps today's terminal pair.
         with patch("tools.claude_models.Path.home", return_value=self.records):
             self.assertEqual(
-                ("claude-opus-5-5", "max"),
+                ("claude-opus-5-5", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-5", "xhigh"),
+                ("claude-opus-5-5", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
         write_cache(
@@ -844,11 +844,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         )
         with patch("tools.claude_models.Path.home", return_value=self.records):
             self.assertEqual(
-                ("claude-opus-5-6", "max"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-6", "xhigh"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
         changed = self.records / "runtime.md"
@@ -862,11 +862,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             patch("tools.claude_models.Path.home", return_value=self.records),
         ):
             self.assertEqual(
-                ("claude-opus-5-6", "max"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, machine),
             )
             self.assertEqual(
-                ("claude-opus-5-6", "xhigh"),
+                ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, promoted),
             )
 
@@ -1102,9 +1102,12 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             (metadata, "promoted", ("gpt-6.1-sol", "ultra"), True),
             (metadata, "promoted", ("gpt-6-luna", "max"), False),
             (metadata, "promoted", ("gpt-6-astra", "high"), False),
+            (claude, "default", ("claude-opus-5-5", "high"), True),
             (claude, "default", ("claude-opus-5-5", "max"), True),
             (claude, "default", ("claude-opus-5-5", "xhigh"), False),
+            (claude, "promoted", ("claude-opus-5-5", "high"), True),
             (claude, "promoted", ("claude-opus-5-5", "xhigh"), True),
+            (claude, "promoted", ("claude-opus-5-5", "max"), True),
             (claude, "promoted", ("claude-sonnet-5-5", "xhigh"), False),
         ):
             with self.subTest(
@@ -1113,6 +1116,39 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
                 self.assertEqual(
                     expected,
                     subject._launched_pair_allowed(runtime, machine(profile), pair),
+                )
+
+    def test_an_unreadable_retained_floor_history_refuses_by_name(self) -> None:
+        from types import SimpleNamespace
+
+        metadata, machine = self.retained_floor_fixture()
+        claude = {**metadata, "execution_runtime": "claude"}
+        history_commit = "667c1719a47422045763759d7e077bec48920889"
+        cases = (
+            (
+                "git returned an error",
+                [SimpleNamespace(returncode=128, stdout="", stderr="missing")],
+                f"terminal owner: cannot read retained floor contract at {history_commit}",
+            ),
+            (
+                "git could not run",
+                [OSError("git unavailable")],
+                f"terminal owner: cannot read retained floor contract at {history_commit}: git unavailable",
+            ),
+            (
+                "contract is unreadable",
+                [SimpleNamespace(returncode=0, stdout="", stderr="")],
+                f"terminal owner: invalid retained floor contract at {history_commit}",
+            ),
+        )
+        for name, history_result, refusal in cases:
+            with (
+                self.subTest(name=name),
+                patch.object(subject.subprocess, "run", side_effect=history_result),
+                self.assertRaisesRegex(ValueError, refusal),
+            ):
+                subject._launched_pair_allowed(
+                    claude, machine("default"), ("claude-opus-5-5", "high")
                 )
 
     def test_an_unreadable_floor_source_is_named_not_read_as_a_low_owner(self):

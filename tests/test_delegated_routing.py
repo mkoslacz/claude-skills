@@ -62,7 +62,7 @@ class DelegatedRoutingTests(unittest.TestCase):
                 [
                     ("claude-haiku-5-5", "low"),
                     ("claude-sonnet-5-5", "high"),
-                    ("claude-opus-5-5", "max"),
+                    ("claude-opus-5-5", "high"),
                 ],
                 1,
             )
@@ -209,7 +209,7 @@ class DelegatedRoutingTests(unittest.TestCase):
     def test_normal_routes_keep_explicit_coordinates_and_newest_haiku(self) -> None:
         result = self.declare(self.calls)
         self.assertEqual(
-            ["low", "high", "max"], [a["requested_effort"] for a in result["agents"]]
+            ["low", "high", "high"], [a["requested_effort"] for a in result["agents"]]
         )
         self.assertEqual("claude-haiku-5-5", result["agents"][0]["requested_model"])
 
@@ -656,17 +656,19 @@ class DelegatedRoutingTests(unittest.TestCase):
         for index, next_pair in enumerate(
             [
                 ("claude-sonnet-5-5", "high"),
-                ("claude-opus-5-5", "xhigh"),
+                ("claude-opus-5-5", "high"),
                 ("claude-fable-5-1", "xhigh"),
             ]
         ):
             with self.subTest(tier=tier.TIER_WORDS[index]):
+                failed_pair = (
+                    {"model": "claude-opus-5-5", "effort": "high"}
+                    if index == 2
+                    else self.calls[index]["arguments"]
+                )
                 previous = self.root / f"failed-{index}.jsonl"
                 previous.write_text(
-                    "\n".join(
-                        json.dumps(row)
-                        for row in native_records(**self.calls[index]["arguments"])
-                    )
+                    "\n".join(json.dumps(row) for row in native_records(**failed_pair))
                 )
                 previous.with_suffix(".meta.json").write_text(
                     json.dumps({"description": f"IMPL-{index + 1}"})
@@ -694,6 +696,76 @@ class DelegatedRoutingTests(unittest.TestCase):
         call["routing_retry"] = {"reason": "no evidence"}
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RETRY_INVALID"):
             self.request(call, assigned="high", card="IMPL-3")
+
+    def test_promoted_retry_skips_the_failed_opus_pair_on_the_high_row(self) -> None:
+        from tests.test_tier_honouring import native_records
+
+        previous = self.root / "failed-promoted-opus.jsonl"
+        previous.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in native_records(model="claude-opus-5-5", effort="high")
+            )
+        )
+        previous.with_suffix(".meta.json").write_text(
+            json.dumps({"description": "IMPL-2"})
+        )
+        retry = {"record": str(previous), "reason": "targeted test failed"}
+        contract = read_runtime_contract().replace(
+            "Opus 5.5 at `xhigh` (`promoted`)",
+            "Opus 5.5 at `high` (`promoted`)",
+            1,
+        )
+        for effort in ("xhigh", "high"):
+            call = {
+                "runtime": "claude",
+                "model_evidence": model_evidence(),
+                "arguments": {"model": "claude-fable-5-1", "effort": effort},
+                "routing_retry": retry,
+            }
+            with self.subTest(model="fable", effort=effort):
+                proof = validate_request(
+                    guide=self.guide,
+                    cards=["IMPL-2"],
+                    tier="standard",
+                    profile="promoted",
+                    model=call["arguments"]["model"],
+                    effort=effort,
+                    call=call,
+                    contract=contract,
+                )
+                self.assertEqual(proof["requested_model"], "claude-fable-5-1")
+                self.assertEqual(proof["requested_effort"], effort)
+
+        opus_call = {
+            "runtime": "claude",
+            "model_evidence": model_evidence(),
+            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            "routing_retry": retry,
+        }
+        with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RUNG_MISMATCH"):
+            validate_request(
+                guide=self.guide,
+                cards=["IMPL-2"],
+                tier="standard",
+                profile="promoted",
+                model="claude-opus-5-5",
+                effort="high",
+                call=opus_call,
+                contract=contract,
+            )
+
+        with self.assertRaisesRegex(RoutingRefusal, "ROUTING_RUNG_MISMATCH"):
+            validate_request(
+                guide=self.guide,
+                cards=["IMPL-2"],
+                tier="high",
+                profile="default",
+                model="claude-opus-5-5",
+                effort="high",
+                call=opus_call,
+                contract=contract,
+            )
 
     def test_override_requires_a_readable_unique_approved_row(self) -> None:
         call = copy.deepcopy(self.calls[0])

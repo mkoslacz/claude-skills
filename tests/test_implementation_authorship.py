@@ -104,6 +104,24 @@ def signed_authorship(text, directory, head="a" * 40):
         return _signed_authorship(text, directory, head)
 
 
+def signed_authorship_with_fable(text, directory, contract):
+    resolve_route = subject.resolve_route
+
+    def stable_route(role, runtime, **kwargs):
+        result = resolve_route(role, runtime, **kwargs)
+        if role == "signer" and runtime == "claude-code":
+            pair = {"model": "claude-fable-5-1", "effort": "high"}
+            result["resolved"] = pair
+            result["arguments"] = pair.copy()
+        return result
+
+    with (
+        patch.object(subject, "resolve_route", side_effect=stable_route),
+        patch.object(subject.routes, "read_runtime_contract", return_value=contract),
+    ):
+        return signed_authorship(text, directory)
+
+
 class ImplementationAuthorshipTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -167,7 +185,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
         self.assertEqual(
             self.record["signer"]["resolution"]["arguments"],
-            {"model": "claude-opus-5-5", "effort": "xhigh"},
+            {"model": "claude-opus-5-5", "effort": "high"},
         )
 
     def test_drafter_cannot_set_an_outcome_the_signer_did_not_record(self):
@@ -196,7 +214,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         with native.open("a") as stream:
             stream.write(json.dumps({"type": "assistant", "message": "signed"}) + "\n")
         self.assertEqual(subject.errors(self.signed, recheck_native=True), [])
-        native.write_text(native.read_text().replace('"xhigh"', '"low"'))
+        native.write_text(native.read_text().replace('"high"', '"low"'))
         self.assertEqual(
             subject.errors(self.signed, recheck_native=True),
             ["REPORT_LAUNCH_MISMATCH: native launch coordinates changed"],
@@ -784,11 +802,16 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                     )
                     natives = self.root / f"natives-{with_contract}-{signed}"
                     natives.mkdir()
-                    text = (
-                        subject.embed(wrong, signed_authorship(wrong, natives))
-                        if signed
-                        else wrong
-                    )
+                    if signed:
+                        if with_contract:
+                            record = signed_authorship(wrong, natives)
+                        else:
+                            record = signed_authorship_with_fable(
+                                wrong, natives, _committed_runtime_contract()
+                            )
+                        text = subject.embed(wrong, record)
+                    else:
+                        text = wrong
                     (root / old).write_text(text)
                     self._history_commit(root, "docs", "first attempt")
                     round_close.correct_head(root=root, report=old, output=root / new)
@@ -889,7 +912,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             profile="promoted",
             resolved={"model": "claude-opus-5-5", "effort": "high"},
             arguments={"model": "claude-opus-5-5", "effort": "high"},
-            placement={"tier": "standard", "profile": "promoted"},
+            placement={"tier": "high", "profile": "default"},
         )
         record["signer"]["launch_receipt"].update(
             accepted_model="claude-opus-5-5", accepted_effort="high"
@@ -930,9 +953,13 @@ class ImplementationAuthorshipTests(unittest.TestCase):
                 )
                 natives = self.root / f"preflight-natives-{with_contract}"
                 natives.mkdir()
-                (root / old).write_text(
-                    subject.embed(wrong, signed_authorship(wrong, natives))
-                )
+                if with_contract:
+                    record = signed_authorship(wrong, natives)
+                else:
+                    record = signed_authorship_with_fable(
+                        wrong, natives, _committed_runtime_contract()
+                    )
+                (root / old).write_text(subject.embed(wrong, record))
                 self._history_commit(root, "docs", "first attempt")
                 round_close.correct_head(root=root, report=old, output=root / new)
                 successor = (root / new).read_text()
@@ -1046,7 +1073,11 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         self,
     ):
         live = _committed_runtime_contract()
-        identity = self.record["contract"]
+        signing_root = self.root / "recorded-contract-signer"
+        signing_root.mkdir()
+        with patch.object(subject.routes, "read_runtime_contract", return_value=live):
+            record = signed_authorship(REPORT, signing_root)
+        identity = record["contract"]
         self.assertEqual(
             {
                 "toolkit_commit": subprocess.run(
@@ -1067,13 +1098,13 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         self._history_repository(consumer, with_contract=False)
         path = "docs/impl-guides/consumer-report.md"
         (consumer / path).parent.mkdir(parents=True)
-        legacy = {key: value for key, value in self.record.items() if key != "contract"}
+        legacy = {key: value for key, value in record.items() if key != "contract"}
         cases = (
-            ("recorded identity", self.record, []),
+            ("recorded identity", record, []),
             (
                 "digest altered",
                 {
-                    **self.record,
+                    **record,
                     "contract": {**identity, "runtime_execution_sha256": "0" * 64},
                 },
                 [
@@ -1084,12 +1115,12 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             ),
             (
                 "malformed identity",
-                {**self.record, "contract": {"toolkit_commit": "HEAD"}},
+                {**record, "contract": {"toolkit_commit": "HEAD"}},
                 ["REPORT_CONTRACT_IDENTITY: malformed signing contract identity"],
             ),
             (
                 "unresolvable commit",
-                {**self.record, "contract": {**identity, "toolkit_commit": "0" * 40}},
+                {**record, "contract": {**identity, "toolkit_commit": "0" * 40}},
                 [
                     f"REPORT_CONTRACT_IDENTITY: toolkit commit {'0' * 40} has no "
                     "references/runtime-execution.md here"
@@ -1121,18 +1152,18 @@ class ImplementationAuthorshipTests(unittest.TestCase):
     def test_a_signer_above_the_floor_is_admitted(self):
         record = copy.deepcopy(self.record)
         resolution = copy.deepcopy(record["signer"]["resolution"])
-        resolution["resolved"] = {"model": "claude-opus-5-5", "effort": "max"}
-        resolution["arguments"] = {"model": "claude-opus-5-5", "effort": "max"}
-        native = self.root / "signer-max.jsonl"
+        resolution["resolved"] = {"model": "claude-opus-5-5", "effort": "high"}
+        resolution["arguments"] = {"model": "claude-opus-5-5", "effort": "high"}
+        native = self.root / "signer-high.jsonl"
         native.write_text(
             json.dumps(
                 {
                     "type": "system",
                     "subtype": "init",
-                    "agentId": "report-signer-max",
+                    "agentId": "report-signer-high",
                     "timestamp": datetime.now(UTC).isoformat(),
                     "model": "claude-opus-5-5",
-                    "effort": "max",
+                    "effort": "high",
                 }
             )
             + "\n"
