@@ -642,7 +642,7 @@ def completed(
     if returned is not None:
         # A relayed return binds `.out` by digest; its other bytes are no evidence.
         relayed = returned.split("CODEX-FINAL-BEGIN\n", 1)[0]
-        if len(re.findall(r"^CODEX-EXIT=.+$", relayed, re.MULTILINE)) != 1:
+        if len(re.findall(r"^CODEX-EXIT=\S+$", relayed, re.MULTILINE)) != 1:
             raise ValueError(
                 "DELEGATED_RETURN_INCOMPLETE: launcher return lacks one CODEX-EXIT"
             )
@@ -1114,7 +1114,7 @@ def render_workflow(
         "      if (typeof previous !== 'string') throw new Error('DELEGATED_RETURN_INCOMPLETE: stage has no textual result');\n"
         "      if (stage.role === 'launcher') {\n"
         "        const header = previous.split('CODEX-FINAL-BEGIN\\n')[0];\n"
-        "        const exits = [...header.matchAll(/^CODEX-EXIT=(.+)$/gm)];\n"
+        "        const exits = [...header.matchAll(/^CODEX-EXIT=(\\S+)$/gm)];\n"
         "        if (exits.length === 0 && attempt + 1 < attempts) continue;\n"
         "        if (exits.length === 0) throw new Error('DELEGATED_RETURN_INCOMPLETE: launcher reattach bound exhausted without CODEX-EXIT');\n"
         "        if (exits.length !== 1) throw new Error('DELEGATED_RETURN_INCOMPLETE: CODEX-EXIT is ambiguous');\n"

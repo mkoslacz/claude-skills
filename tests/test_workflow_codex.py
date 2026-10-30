@@ -1898,6 +1898,9 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(subject.completed(spec, relayed)["out_sha256"], digest)
         Path(spec["prefix"] + ".launcher-return.txt").write_text(relayed)
         self.assertEqual(subject.collect(spec_path)["exit"], 0)
+        # A prose line that starts with `CODEX-EXIT=` is not a header line.
+        prose = "CODEX-EXIT=0 was returned.\n\n" + waited
+        self.assertEqual(subject.completed(spec, prose)["exit"], 0)
         lines = waited.splitlines(keepends=True)
         other = ("1" if digest[0] == "0" else "0") + digest[1:]
         for name, text, refusal in (
@@ -1934,6 +1937,10 @@ class WorkflowCodexTests(DelegatedRunFixture):
             (result.returncode, result.stdout.splitlines()[0], len(seen)),
             (1, "DELEGATED_RETURN_INCOMPLETE: CODEX-OUT-SHA256 absent", 2),
         )
+        prose = "CODEX-EXIT=0 was returned.\n\n" + LAUNCHER_RETURN
+        launched = int(time.time() * 1000)
+        result, seen = self.node_run(script, prose, launched_at=launched)
+        self.assertEqual((result.returncode, len(seen)), (0, 4), result.stdout)
 
     def test_a_failed_delegated_card_retries_once_through_prepare(self):
         failed = self.directory / "agent-1-failed.jsonl"
