@@ -878,6 +878,19 @@ class CycleStateHookTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_targeted_selection_follows_a_staged_module_through_two_test_modules(
+        self,
+    ) -> None:
+        importers = dispatch.importers_in_tests(ROOT)
+        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
+        reader = "tests.test_integrator_brief_rows"
+        self.assertNotIn(reader, importers["tools.workflow_codex"])
+        staged = ("tools/workflow_codex.py",)
+        self.assertIn(
+            reader, dispatch.targeted_gate_modules(staged, modules, importers)
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_targeted_gate_runs_the_readers_its_staged_roles_select(self) -> None:
         readers = tuple(
             gate
