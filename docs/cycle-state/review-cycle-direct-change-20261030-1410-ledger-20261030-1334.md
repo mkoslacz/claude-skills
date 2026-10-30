@@ -1,0 +1,7 @@
+# Iteration ledger — review-cycle-direct-change-20261030-1410
+
+**Cycle plan:** `docs/impl-guides/review-cycle-direct-change-20261030-1410.md`
+
+| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | package | `9e3d7766abb5ef1d66c2940b1fd23d93c985ec505a6fc00d1cd505982b6ff0b2` · 61 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md#OP-01`, `docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md#OP-02`, `docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md#OP-03`, `docs/audits/pragmatic-review-report-v33.md#CR-01`, `docs/audits/pragmatic-review-report-v33.md#CR-02` | `docs/impl-guides/operator-findings-20261030-1233-inline-repair-and-opus-high-impl-guide-20261030-1315.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
