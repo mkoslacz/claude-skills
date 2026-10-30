@@ -2994,7 +2994,11 @@ def _historical_outcome_snapshots(
 
 
 def _outcome_accounting(
-    root: Path, supplied: Mapping[str, Any] | None, *, current_cycle_cost: int | None
+    root: Path,
+    supplied: Mapping[str, Any] | None,
+    *,
+    current_cycle_cost: int | None,
+    ledger: str | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
     """Retain cumulative accounting independently of transition-local pointers."""
     retained: dict[str, Any] = {
@@ -3057,7 +3061,21 @@ def _outcome_accounting(
             ):
                 raise RoundCloseError("resume/outcome: invalid accounting provenance")
             physical, text = _committed_text(root, proof["path"])
-            if hashlib.sha256(text.encode()).hexdigest() != proof["sha256"]:
+            digest_matches = (
+                hashlib.sha256(text.encode()).hexdigest() == proof["sha256"]
+            )
+            if not digest_matches and ledger is not None and physical == ledger:
+                head = git(root, "resume/head", "rev-parse", "HEAD")
+                digest_matches = any(
+                    hashlib.sha256(
+                        _committed_blob(
+                            root, commit, name, label="resume/ledger-history"
+                        )
+                    ).hexdigest()
+                    == proof["sha256"]
+                    for commit, name in _history(root, head, ledger)
+                )
+            if not digest_matches:
                 raise RoundCloseError(
                     "resume/outcome: accounting provenance digest differs"
                 )
@@ -3104,7 +3122,11 @@ class _ClosingOutcomeReplay:
     """Invocation-local evidence bookkeeping, never imported phase-machine state."""
 
     def __init__(
-        self, root: Path, outcomes: Sequence[str], accounting: Mapping[str, Any] | None
+        self,
+        root: Path,
+        outcomes: Sequence[str],
+        accounting: Mapping[str, Any] | None,
+        ledger: str | None = None,
     ):
         if len(set(map(canonical_ref, outcomes))) != len(outcomes):
             raise RoundCloseError("resume/outcome: duplicate outcome report")
@@ -3112,7 +3134,7 @@ class _ClosingOutcomeReplay:
         self.pending = list(outcomes)
         self.named = {canonical_ref(path) for path in outcomes}
         self.typed, self.evidence_paths, self.retained = _outcome_accounting(
-            root, accounting, current_cycle_cost=None
+            root, accounting, current_cycle_cost=None, ledger=ledger
         )
         self.used_owners: set[str] = set()
         self.consumed: set[str] = set()
@@ -6215,7 +6237,12 @@ def resume_machine(
         observations=observations,
         prospective=_prospective_correction,
     )
-    outcome_history = _ClosingOutcomeReplay(root, outcomes, outcome_accounting)
+    outcome_history = _ClosingOutcomeReplay(
+        root,
+        outcomes,
+        outcome_accounting,
+        ledger.resolve().relative_to(root).as_posix(),
+    )
     for segment in segments:
         for _, verify_text, _, _, _ in segment.links:
             payload, _ = report_preflight.admission_payload(verify_text)

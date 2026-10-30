@@ -841,6 +841,72 @@ class EffectBranchResumeTests(unittest.TestCase):
                 err, r"^round close blocked: .*closing outcomes/effect guide"
             )
 
+    def test_accounting_citing_the_ledger_survives_the_observation_it_admits(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        fixture.add_effect_guide()
+        fixture.add_effect_attempt()
+        fixture.add_effect_verification(observe=False)
+        proof = {
+            "path": fixture.ledger.resolve()
+            .relative_to(fixture.root.resolve())
+            .as_posix(),
+            "sha256": hashlib.sha256(fixture.ledger.read_bytes()).hexdigest(),
+            "supports": ["current_cycle_cost"],
+            "reason": "The cycle ledger records the delivery rounds.",
+        }
+        fixture.accounting["rows"][0]["provenance"].append(proof)
+        accounting = fixture.root / ".git/accounting.json"
+        accounting.write_text(json.dumps(fixture.accounting))
+        argv = [
+            "observe",
+            "--root",
+            str(fixture.root),
+            "--ledger",
+            str(fixture.ledger),
+            "--iter",
+            "5",
+            "--delivery-round",
+            "2",
+            "--phase",
+            "verification",
+            "--guide",
+            fixture.effect_guide,
+            "--round-cost",
+            "1",
+            "--progress",
+            "**ELI5:** second attempt verified; fresh effect read remains owed",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            str(
+                fixture.root / subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-4.json"
+            ),
+            "--outcome-accounting",
+            str(accounting),
+        ]
+        for outcome in fixture.root_outcomes:
+            argv += ["--outcome", outcome]
+        status, _, err = drive(*argv)
+        self.assertEqual((status, err), (0, ""))
+        fixture.commit("publish public observation of actual second attempt")
+        fixture.add_effect_outcome()
+        status, _, err = fixture.cli()
+        self.assertEqual((status, err), (0, ""))
+        proof["sha256"] = "0" * 64
+        status, out, err = fixture.cli()
+        self.assertEqual(
+            (status, out, err),
+            (
+                1,
+                "",
+                "round close blocked: resume/outcome: accounting provenance digest differs\n",
+            ),
+        )
+
     def test_emitted_ref_provenance_cannot_be_repriced_or_rehashed(self) -> None:
         fixture = self.fixture
         fixture.complete_effect_branch()
