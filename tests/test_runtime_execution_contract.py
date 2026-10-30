@@ -8057,6 +8057,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertNotIn("running off-table is an outcome", step_two)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_failed_card_escalates_one_step_and_the_report_records_it(self) -> None:
         # P. OP-04. A failure is the strongest evidence a card is harder than its tier
         # assumed, so it is a named escalation reason — bounded to one step per round,
