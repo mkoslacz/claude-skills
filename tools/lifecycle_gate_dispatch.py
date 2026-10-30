@@ -1682,13 +1682,54 @@ _GATE_SELECTORS = (
 )
 
 
+#: A repository-relative Python path inside a test's string, e.g. the
+#: `references/finding_guard.py` a test hands `spec_from_file_location`.
+_REPOSITORY_PY_PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)+[\w.-]+\.py)\b")
+#: The calls that execute a module from its file; only a test source making one
+#: reaches the paths it names, so a path merely quoted in prose selects nothing.
+_FILE_LOADERS = frozenset({"spec_from_file_location", "SourceFileLoader", "run_path"})
+
+
+def _loads_by_path(tree: ast.AST) -> bool:
+    return any(
+        isinstance(node, ast.Call)
+        and (
+            node.func.attr
+            if isinstance(node.func, ast.Attribute)
+            else getattr(node.func, "id", None)
+        )
+        in _FILE_LOADERS
+        for node in ast.walk(tree)
+    )
+
+
+def _path_strings(node: ast.AST) -> list[str]:
+    """The strings ``node`` spells a path with: a literal, or `a / "b" / "c.py"`."""
+
+    parts: list[str] = []
+    while (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Div)
+        and isinstance(node.right, ast.Constant)
+        and isinstance(node.right.value, str)
+    ):
+        parts.append(node.right.value)
+        node = node.left
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        parts.append(node.value)
+    return _REPOSITORY_PY_PATH.findall("/".join(reversed(parts)))
+
+
 def importers_in_tests(root: Path) -> dict[str, set[str]]:
-    """Each module the `tests/*.py` modules import, mapped to the ones importing it.
+    """Each module the `tests/*.py` modules reach, mapped to the ones reaching it.
 
     The reverse-import map of the retired `integration_modules`, read over the
     test package alone, because a test reaches a staged module directly or
     through the test modules it imports. Every dotted prefix counts: importing
-    `tools.x` imports `tools` as well.
+    `tools.x` imports `tools` as well. A test source that loads a module from
+    its file (`_FILE_LOADERS`) also reaches every repository `.py` path it
+    names, so `references/review-cycle-phase-contract.py` counts as
+    `references.review-cycle-phase-contract`, the key a staged path maps to.
     """
 
     importers: dict[str, set[str]] = {}
@@ -1697,19 +1738,22 @@ def importers_in_tests(root: Path) -> dict[str, set[str]]:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
             continue
+        module = f"tests.{path.stem}"
+        by_path = _loads_by_path(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module is not None:
                 names = [f"{node.module}.{alias.name}" for alias in node.names]
             else:
+                for named in _path_strings(node) if by_path else ():
+                    key = ".".join(PurePosixPath(named).with_suffix("").parts)
+                    importers.setdefault(key, set()).add(module)
                 continue
             for name in names:
                 parts = name.split(".")
                 for end in range(1, len(parts) + 1):
-                    importers.setdefault(".".join(parts[:end]), set()).add(
-                        f"tests.{path.stem}"
-                    )
+                    importers.setdefault(".".join(parts[:end]), set()).add(module)
     return importers
 
 
@@ -1721,9 +1765,10 @@ def targeted_gate_modules(
     """The test modules the targeted gate runs for ``staged_paths``.
 
     Derived from the paths, never from a written list: each staged test module,
-    each test module importing a staged Python module directly or through the
-    test modules it imports, and `PROSE_SWEEP_MODULE` once a staged path is
-    under `tests/`. A module the tree does not carry is never selected.
+    each test module reaching a staged Python module (``importers``) directly
+    or through the test modules it imports, and `PROSE_SWEEP_MODULE` once a
+    staged path is under `tests/`. A module the tree does not carry is never
+    selected.
     """
 
     reached: set[str] = set()
@@ -1765,21 +1810,33 @@ def _to_stderr(argv: Sequence[str], **options: Any) -> subprocess.CompletedProce
     return _held_run(argv, stdout=2, **options)
 
 
-def targeted_gate(root: Path, plan: GatePlan) -> int:
+def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     """Run the targeted gate of a staged plan under the host gate lock.
 
     The selected test modules run whole through `tools/concurrent_test_run.py
     --module`; then the readers the staged paths select run, their corpus sweeps
     narrowed to those paths through `STAGED_SUBJECT_ENVIRONMENT`. Returns the
-    first non-zero status, else 0; a plan that selects nothing passes and says so.
+    first non-zero status, else 0; a plan that selects nothing passes and says so,
+    except for the inline form, which refuses a staged Python path that selects no
+    test module: a gate that ran nothing over it is no gate.
     """
 
     staged = tuple(item.path for item in plan.evidence)
-    modules = targeted_gate_modules(
-        staged,
-        (f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py")),
-        importers_in_tests(root),
-    )
+    tests = [f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py")]
+    importers = importers_in_tests(root)
+    if inline:
+        unreached = [
+            path
+            for path in staged
+            if path.endswith(".py")
+            and not targeted_gate_modules((path,), tests, importers)
+        ]
+        if unreached:
+            raise DispatchRefused(
+                f"TARGETED_GATE_SELECTS_NOTHING: {', '.join(unreached)} reaches no "
+                "test module; take the full route"
+            )
+    modules = targeted_gate_modules(staged, tests, importers)
     readers = _reader_gates(plan)
     print(
         f"targeted gate: modules {', '.join(modules) or 'none'}; readers "
@@ -1871,7 +1928,7 @@ def gated_commit(
         raise DispatchRefused(f"staged gate plan refused: {'; '.join(plan.reasons)}")
     if inline_repair is not None:
         _refuse_outside_inline_repair(root, inline_repair)
-    status = targeted_gate(root, plan)
+    status = targeted_gate(root, plan, inline=inline_repair is not None)
     if status:
         raise DispatchRefused(
             f"TARGETED_GATE_FAILED: exit {status}; nothing was committed"

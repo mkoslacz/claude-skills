@@ -891,6 +891,56 @@ class CycleStateHookTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_guard_selects_the_suite_that_loads_it_by_path(self) -> None:
+        """`tests.test_finding_guard` loads the guard through `tests.support`'s file loader."""
+        importers = dispatch.importers_in_tests(ROOT)
+        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
+        self.assertNotIn(
+            "tests.test_finding_guard", importers["references.finding_guard"]
+        )
+        self.assertIn(
+            "tests.test_finding_guard",
+            dispatch.targeted_gate_modules(
+                ("references/finding_guard.py",), modules, importers
+            ),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_hyphenated_reference_selects_its_loaders_and_their_importers(
+        self,
+    ) -> None:
+        importers = dispatch.importers_in_tests(ROOT)
+        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
+        selected = dispatch.targeted_gate_modules(
+            ("references/review-cycle-phase-contract.py",), modules, importers
+        )
+        loader = "tests.test_review_cycle_phase_contract"
+        self.assertIn(loader, selected)
+        self.assertTrue(importers[loader])
+        self.assertLessEqual(importers[loader] & set(modules), set(selected))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_inline_form_refuses_a_staged_module_no_test_reaches(self) -> None:
+        root = self.inline_repository()
+        self.git(root, "rm", "-q", "tests/test_mod.py")
+        self.git(root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "drop")
+        before = self.git(root, "rev-parse", "HEAD")
+        result = self.gated_route(
+            root, "--inline-repair", INLINE_REF, changed=range(1, 2)
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(
+            "dispatcher refused: TARGETED_GATE_SELECTS_NOTHING: pkg/mod.py reaches "
+            "no test module; take the full route",
+            result.stderr.splitlines()[-1],
+        )
+        self.assertEqual("", result.stdout)
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            "pkg/mod.py", self.git(root, "diff", "--cached", "--name-only")
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_targeted_gate_runs_the_readers_its_staged_roles_select(self) -> None:
         readers = tuple(
             gate

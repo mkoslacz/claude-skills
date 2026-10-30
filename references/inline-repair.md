@@ -23,10 +23,11 @@ choices `G-129`..`G-132`, `G-136` and `G-137` of
   ```
 
   It refuses, with HEAD and the index unchanged, unless the finding is open and unplanned, its
-  `Read how` holds a backticked command and the index meets the bound. It then runs the targeted
-  gate — the staged test modules and every test module importing a staged module, the
-  prose-assertion sweep whenever a test file is staged, and the corpus sweeps of the readers the
-  staged paths select, narrowed to those paths — and commits with the trailer
+  `Read how` holds a backticked command and the index meets the bound, and it refuses a staged
+  Python file no test module reaches. It then runs the targeted gate — the staged test modules and
+  every test module importing a staged module or loading it from its file, the prose-assertion
+  sweep whenever a test file is staged, and the corpus sweeps of the readers the staged paths
+  select, narrowed to those paths — and commits with the trailer
   `Inline-repair: <exact path#ID>`. The full gate still runs at the next close, verification and
   release.
 - **The closure.** An ordinary eight-cell `landed` row. Its `Read how` is the finding's own reading
