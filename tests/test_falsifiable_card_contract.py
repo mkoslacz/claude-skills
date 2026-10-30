@@ -392,6 +392,7 @@ READ_HOW_COMMAND_HEADS = frozenset(
         "ls",
         "node",
         "npm",
+        "php",
         "python",
         "python3",
         "rg",
@@ -523,6 +524,12 @@ def proxy_reading_reasons(command: str) -> list[str]:
         reasons.append(f"`{head}` matches text rather than reading a structured value")
     if head == "git" and any(token.startswith(("-S", "-G")) for token in argv[1:]):
         reasons.append("`git log -S/-G` searches content for a string")
+    if (
+        head == "php"
+        and "-r" in argv[1:-1]
+        and re.search(r"(?i)\bpreg_\w+\s*\(", argv[argv.index("-r") + 1])
+    ):
+        reasons.append("`php -r` calls `preg_*`, a regular-expression match")
     payload = _dash_c_payload(argv)
     if payload is None:
         return sorted(dict.fromkeys(reasons))
@@ -3911,6 +3918,21 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             f"the defect does not name the row it belongs to: {defect}",
         )
         self.assertIn("re.findall", defect, f"the defect names no proxy: {defect}")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_php_one_liner_calling_preg_is_a_proxy_reading(self) -> None:
+        """A `php -r` regex reading was classified manual and passed every gate."""
+        preg = (
+            '`php -r \'echo preg_match_all("/^interface /m", '
+            'file_get_contents("src/A.php"));\'`'
+        )
+        (defect,) = proxy_reading_defects(self.table(preg))
+        self.assertIn("preg_", defect)
+        self.assertEqual(proxy_reading_defects(self.table(preg + self.DECLARED)), [])
+        tokens = (
+            "`php -r 'echo count(token_get_all(file_get_contents(\"src/A.php\")));'`"
+        )
+        self.assertEqual(proxy_reading_defects(self.table(tokens)), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_declared_row_with_an_executed_control_yields_no_defect(self) -> None:
