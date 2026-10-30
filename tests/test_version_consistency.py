@@ -631,8 +631,8 @@ class VersionConsistencyTests(unittest.TestCase):
             ),
             (
                 "restored serial dispatcher entry",
-                'str(ROOT / "tools" / "concurrent_test_run.py")',
-                '"unittest", "discover"',
+                'str(ROOT / "tools" / "concurrent_test_run.py"),\n        ),\n        "toolkit",',
+                '"unittest", "discover",\n        ),\n        "toolkit",',
             ),
         )
         for label, old, new in mutations:
