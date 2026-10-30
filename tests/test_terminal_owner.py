@@ -965,7 +965,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             # Records evidence enumerating claude-opus-5-6, then returns the
             # advisory arm as-is: the launch must not start that older owner.
             resolved(metadata, machine)
-            return "claude-opus-5-5", "max"
+            return "claude-opus-5-5", "high"
 
         self.real_step = round_close.run_step
         with (
@@ -1005,7 +1005,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.real_step = round_close.run_step
         with (
             patch.object(
-                subject, "_resolved_pair", return_value=("claude-opus-5-5", "max")
+                subject, "_resolved_pair", return_value=("claude-opus-5-5", "high")
             ),
             patch.object(round_close, "run_step", side_effect=self.fixture_gate),
         ):

@@ -904,7 +904,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             collections=(fixture.earlier,),
             required_readings=fixture.readings,
             model="opus",
-            effort="max",
+            effort="high",
             run_nonce="physical-with-context",
             out=fixture.directory / "launch-verify-physical-context",
             target=fixture.target,

@@ -398,7 +398,7 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
                     "runtime": "claude",
                     "model_evidence": model_evidence(),
                     "record": "reader.jsonl",
-                    "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+                    "arguments": {"model": "claude-opus-5-5", "effort": "high"},
                 }
             ],
             output,

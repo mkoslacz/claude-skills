@@ -399,7 +399,7 @@ class GitFixture(unittest.TestCase):
         self.records_root = self.directory / "runs"
 
     def routing_approval(
-        self, model: str = "claude-opus-5-5", effort: str = "max"
+        self, model: str = "claude-opus-5-5", effort: str = "high"
     ) -> str:
         register = self.root / "docs" / "cycle-state" / "decisions.md"
         register.parent.mkdir(parents=True, exist_ok=True)
@@ -554,7 +554,7 @@ class MixedTierWaveTests(GitFixture):
             "directive",
             "--json",
             "--operator-pair",
-            "claude-opus-5-5:max=every agent at Opus/max",
+            "claude-opus-5-5:high=every agent at Opus/high",
             "--routing-override",
             self.routing_approval(),
         )
@@ -565,7 +565,7 @@ class MixedTierWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            economy(self, prepared, "claude-opus-5-5", "max"),
+            economy(self, prepared, "claude-opus-5-5", "high"),
         )
 
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
@@ -803,11 +803,11 @@ class EconomyCardWaveTests(GitFixture):
     def test_an_operator_directive_launches_the_wave_at_its_named_pair(
         self,
     ) -> None:
-        reason = "the operator's every-agent Opus/max directive"
+        reason = "the operator's every-agent Opus/high directive"
         code, out, err = self.prepare_economy(
             "operator-pair",
             "--operator-pair",
-            f"claude-opus-5-5:max={reason}",
+            f"claude-opus-5-5:high={reason}",
             "--routing-override",
             self.routing_approval(),
         )
@@ -817,7 +817,7 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [("claude-opus-5-5", "max", f"operator pair: {reason}")] * 2,
+            [("claude-opus-5-5", "high", f"operator pair: {reason}")] * 2,
             [
                 (
                     entry["declared_model"],
@@ -829,7 +829,7 @@ class EconomyCardWaveTests(GitFixture):
         )
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, "claude-opus-5-5", "max"),
+            self.honoured(prepared, "claude-opus-5-5", "high"),
         )
         for flags, expected in (
             (
@@ -844,7 +844,7 @@ class EconomyCardWaveTests(GitFixture):
             (
                 (
                     "--operator-pair",
-                    f"claude-opus-5-5:max={reason}",
+                    f"claude-opus-5-5:high={reason}",
                     "--alternative",
                     "economy=cheaper",
                 ),
@@ -919,12 +919,18 @@ class FamilyMinimumPairTests(GitFixture):
     """
 
     def test_a_newer_release_sits_on_its_listed_minimums_rungs(self) -> None:
-        listed = subject._pair_rungs(ROOT, "claude-opus-5-5", "max")
-        self.assertEqual(listed, [(tier_honouring.TIER_WORDS.index("high"), 0)])
+        listed = subject._pair_rungs(ROOT, "claude-opus-5-5", "high")
+        self.assertEqual(
+            listed,
+            [
+                (tier_honouring.TIER_WORDS.index("high"), 0),
+                (tier_honouring.TIER_WORDS.index("standard"), 1),
+            ],
+        )
         for model in ("claude-opus-5-6", "claude-opus-6"):
             with self.subTest(model=model):
-                self.assertEqual(subject._pair_rungs(ROOT, model, "max"), listed)
-        self.assertEqual(subject._pair_rungs(ROOT, "claude-opus-5", "max"), [])
+                self.assertEqual(subject._pair_rungs(ROOT, model, "high"), listed)
+        self.assertEqual(subject._pair_rungs(ROOT, "claude-opus-5", "high"), [])
 
     def test_the_operator_pair_admits_a_newer_release_and_refuses_the_rest(
         self,
@@ -1360,13 +1366,13 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             str(self.records_root),
             "--run-id",
             "run-replaced-effort",
-            environ={"CLAUDE_CODE_EFFORT_LEVEL": "xhigh"},
+            environ={"CLAUDE_CODE_EFFORT_LEVEL": "low"},
         )
         self.assertEqual(
             (
                 2,
                 "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
-                "effort override 'xhigh' is below requested effort 'max' for "
+                "effort override 'low' is below requested effort 'high' for "
                 "claude-opus-5-5\n",
             ),
             (code, err),
@@ -1380,7 +1386,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         launch = json.loads(Path(record["launch_input"]).read_text(encoding="utf-8"))
         calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            (False, [("claude-opus-5-5", "max")]),
+            (False, [("claude-opus-5-5", "high")]),
             (
                 "session_effort_override" in launch,
                 [
@@ -1525,11 +1531,11 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-opus-5-5", "max"),
+            ("claude-opus-5-5", "high"),
             subject.resolve_launch_pair("high", "default", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-opus-5-5", "xhigh"),
+            ("claude-opus-5-5", "high"),
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
         self.assertEqual(
@@ -5023,7 +5029,7 @@ class CloseRoundTests(StubToolkitFixture):
             ("<implementation report path>", report),
             ("<report commit>", git(self.root, "rev-parse", "HEAD")),
             ("<family alias>", "opus"),
-            ("<effort>", "max"),
+            ("<effort>", "high"),
             ("<nonce>", "nonce-1"),
             ("<clean checkout at the report commit>", str(target)),
         ):
@@ -6990,7 +6996,7 @@ class LaunchVerifyTests(StubToolkitFixture):
             "--model",
             model,
             "--effort",
-            "max",
+            "high",
             "--run-nonce",
             "nonce-1",
             "--target",
@@ -7111,7 +7117,7 @@ class LaunchVerifyTests(StubToolkitFixture):
             "protected_dispatch"
         ]
         self.assertEqual("claude-opus-5-5", context["envelope"]["resolved_model"])
-        self.assertEqual("max", context["envelope"]["resolved_effort"])
+        self.assertEqual("high", context["envelope"]["resolved_effort"])
         self.assertEqual(
             f"/impl-verify {GUIDE_PATH} {self.REPORT}", context["instruction"]
         )
@@ -7122,7 +7128,7 @@ class LaunchVerifyTests(StubToolkitFixture):
             sorted(calls[0]),
         )
         self.assertEqual("opus", calls[0]["arguments"]["model"])
-        self.assertEqual("max", calls[0]["arguments"]["effort"])
+        self.assertEqual("high", calls[0]["arguments"]["effort"])
         self.assertEqual(
             json.loads((self.out / "binding.json").read_text()),
             calls[0]["dispatch_payload_binding"],
@@ -7430,7 +7436,7 @@ class LaunchVerifyTests(StubToolkitFixture):
             "--model",
             "opus",
             "--effort",
-            "max",
+            "high",
             "--run-nonce",
             "nonce-1",
             "--target",
@@ -8049,7 +8055,7 @@ class LaunchOutcomeTests(StubToolkitFixture):
         self,
         *extra: str,
         model: str = "opus",
-        effort: str = "max",
+        effort: str = "high",
         include_default_capture: bool = True,
         timeout: float | None = 7200,
         source: str | None = None,
@@ -11595,9 +11601,9 @@ class VerifyInventoryInstructionRoutingTests(GitFixture):
             inventory_envelope={},
             launch_envelope={},
             launch_calls=[],
-            arguments={"model": "opus", "effort": "max"},
+            arguments={"model": "opus", "effort": "high"},
             resolved_model="claude-opus-5-5",
-            efforts=["max"],
+            efforts=["high"],
             binding_path=self.directory / "binding.json",
             runtime="claude-code",
         )

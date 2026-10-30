@@ -408,7 +408,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
         }
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError, "do not cover the guide wave exactly"
@@ -493,7 +493,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
         }
         declared = [
             evidence.declare(
@@ -580,7 +580,7 @@ class RoundEvidenceTests(unittest.TestCase):
             "runtime": "claude",
             "model_evidence": model_evidence(),
             "record": "agent-2.jsonl",
-            "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+            "arguments": {"model": "claude-opus-5-5", "effort": "high"},
         }
         with self.assertRaisesRegex(
             evidence.RoundEvidenceError,
@@ -3946,7 +3946,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 "runtime": "claude",
                 "model_evidence": model_evidence(),
                 "record": "agent-1.jsonl",
-                "arguments": {"model": "claude-opus-5-5", "effort": "max"},
+                "arguments": {"model": "claude-opus-5-5", "effort": "high"},
             }
         ]
         with (
