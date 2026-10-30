@@ -81,6 +81,60 @@ VERSION_LABELS = {
 }
 
 
+# OP-01 (`…-1233-inline-repair-and-opus-high.md`): OP-01 is an inline repair's
+# subject; OP-02's Read how holds no backticked command and a card plans OP-03.
+INLINE_REF = "docs/audits/inline.md#OP-01"
+INLINE_SOURCE = """# Inline repair source
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| OP-01 | low | `VALUE_1` in `pkg/mod.py` is wrong |
+| OP-02 | low | `VALUE_2` in `pkg/mod.py` is wrong |
+| OP-03 | low | `VALUE_3` in `pkg/mod.py` is wrong |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/inline.md#OP-01` | `VALUE_1` | `python3 -c "from pkg import mod; print(mod.VALUE_1)"` | 1 |
+| `docs/audits/inline.md#OP-02` | the second value | the operator reads it by eye | 2 |
+| `docs/audits/inline.md#OP-03` | `VALUE_3` | `python3 -c "from pkg import mod; print(mod.VALUE_3)"` | 3 |
+
+## Handoff
+- Source: `operator request`
+- Scope: `OP-01, OP-02, OP-03`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+INLINE_GUIDE = """# Guide
+
+### IMPL-01: Third
+**Source:** `docs/audits/inline.md#OP-03`
+
+## Handoff
+- Source: `docs/audits/inline.md`
+- Scope: `docs/audits/inline.md#OP-03`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+INLINE_TEST_MODULE = """import unittest
+
+from pkg import mod
+
+
+class ModTests(unittest.TestCase):
+    def test_value_0(self) -> None:
+        self.assertEqual(mod.VALUE_0, 0)
+"""
+
+
+def inline_module(changed: range = range(0)) -> str:
+    """`pkg/mod.py`, with every `VALUE_n` in ``changed`` moved by 100."""
+    return "".join(f"VALUE_{n} = {100 + n if n in changed else n}\n" for n in range(12))
+
+
 def version_copy(name: str, version: str) -> str:
     """One copy's bytes at `version`, written by the version test's own fixture."""
     with tempfile.TemporaryDirectory() as directory:
@@ -617,6 +671,231 @@ class CycleStateHookTests(unittest.TestCase):
         agreeing = self.checked_route(root, "--check-version-copies")
         self.assertEqual(0, agreeing.returncode, agreeing.stdout + agreeing.stderr)
         self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+
+    # --- OP-01 (16.10.0 root 1): the inline form and its targeted gate -----------
+
+    def inline_repository(self) -> Path:
+        """A repository whose committed report names `pkg/mod.py`, plus its test."""
+        root = self.repository()
+        files = {
+            "docs/audits/inline.md": INLINE_SOURCE,
+            "docs/impl-guides/guide.md": INLINE_GUIDE,
+            "pkg/__init__.py": "",
+            "pkg/mod.py": inline_module(),
+            "tests/__init__.py": "",
+            "tests/test_mod.py": INLINE_TEST_MODULE,
+        }
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        self.git(root, "add", "--", *files)
+        self.git(root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "inline")
+        return root
+
+    def gated_route(
+        self, root: Path, *form: str, changed: range
+    ) -> subprocess.CompletedProcess[str]:
+        """Stage `pkg/mod.py` with ``changed`` moved, then run one gated form."""
+        (root / "pkg" / "mod.py").write_text(inline_module(changed), encoding="utf-8")
+        self.git(root, "add", "--", "pkg/mod.py")
+        message = self.scratch() / "message.txt"
+        message.write_text("fix: in place\n", encoding="utf-8")
+        return self.checked_route(
+            root, "--commit-index", *form, "--message-file", str(message)
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_inline_form_commits_an_in_bound_fix_with_exactly_one_trailer(
+        self,
+    ) -> None:
+        root = self.inline_repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        result = self.gated_route(
+            root, "--inline-repair", INLINE_REF, changed=range(1, 2)
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        head = self.git(root, "rev-parse", "HEAD")
+        self.assertNotEqual(before, head)
+        self.assertEqual(
+            {
+                "schema": "admitted-commit-v1",
+                "head": head,
+                "paths": ["pkg/mod.py"],
+                "inline_repair": INLINE_REF,
+            },
+            json.loads(result.stdout),
+        )
+        self.assertEqual(
+            INLINE_REF,
+            self.git(
+                root, "log", "-1", "--format=%(trailers:key=Inline-repair,valueonly)"
+            ),
+        )
+        self.assertEqual(
+            "pkg/mod.py", self.git(root, "show", "--name-only", "--format=", "HEAD")
+        )
+        # The selected module ran, and left no shard or bytecode in the tree.
+        self.assertIn(
+            "targeted gate: modules tests.test_mod; readers none",
+            result.stderr.splitlines(),
+        )
+        self.assertEqual("", self.git(root, "status", "--porcelain"))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_inline_form_refuses_with_head_and_index_unchanged(self) -> None:
+        cases = {
+            "the staged set exceeds the bound": (
+                INLINE_REF,
+                range(1, 9),
+                "INLINE_REPAIR_OUT_OF_BOUND: it changes pkg/mod.py by more than 3 "
+                "added or removed lines",
+            ),
+            "the ref is not open": (
+                "docs/audits/inline.md#OP-09",
+                range(1, 2),
+                "INLINE_REPAIR_NOT_OPEN: docs/audits/inline.md#OP-09 is not an open "
+                "finding no active card plans",
+            ),
+            "an active card plans it": (
+                "docs/audits/inline.md#OP-03",
+                range(3, 4),
+                "INLINE_REPAIR_NOT_OPEN: docs/audits/inline.md#OP-03 is not an open "
+                "finding no active card plans",
+            ),
+            "its Read how holds no command": (
+                "docs/audits/inline.md#OP-02",
+                range(2, 3),
+                "INLINE_REPAIR_NO_COMMAND: docs/audits/inline.md#OP-02 has no "
+                "`## Expected effects` row whose Read how holds a backticked command",
+            ),
+            "a selected module fails": (
+                INLINE_REF,
+                range(1),
+                "TARGETED_GATE_FAILED: exit 1; nothing was committed",
+            ),
+        }
+        for name, (ref, changed, refusal) in cases.items():
+            with self.subTest(case=name):
+                root = self.inline_repository()
+                before = self.git(root, "rev-parse", "HEAD")
+                result = self.gated_route(root, "--inline-repair", ref, changed=changed)
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(
+                    f"dispatcher refused: {refusal}", result.stderr.splitlines()[-1]
+                )
+                self.assertEqual("", result.stdout)
+                self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+                self.assertEqual(
+                    "pkg/mod.py", self.git(root, "diff", "--cached", "--name-only")
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_targeted_gate_form_gates_without_a_bound_or_a_trailer(self) -> None:
+        root = self.inline_repository()
+        before = self.git(root, "rev-parse", "HEAD")
+        failing = self.gated_route(root, "--targeted-gate", changed=range(9))
+        self.assertEqual(1, failing.returncode, failing.stdout + failing.stderr)
+        self.assertEqual(
+            "dispatcher refused: TARGETED_GATE_FAILED: exit 1; nothing was committed",
+            failing.stderr.splitlines()[-1],
+        )
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            "pkg/mod.py", self.git(root, "diff", "--cached", "--name-only")
+        )
+        passing = self.gated_route(root, "--targeted-gate", changed=range(1, 9))
+        self.assertEqual(0, passing.returncode, passing.stdout + passing.stderr)
+        head = self.git(root, "rev-parse", "HEAD")
+        self.assertEqual(
+            {"schema": "admitted-commit-v1", "head": head, "paths": ["pkg/mod.py"]},
+            json.loads(passing.stdout),
+        )
+        self.assertEqual(
+            "",
+            self.git(
+                root, "log", "-1", "--format=%(trailers:key=Inline-repair,valueonly)"
+            ),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_gated_form_is_refused_outside_commit_index(self) -> None:
+        root = self.inline_repository()
+        for form in (("--inline-repair", INLINE_REF), ("--targeted-gate",)):
+            with self.subTest(form=form):
+                result = self.checked_route(root, *form)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(
+                    "dispatcher refused: --inline-repair and --targeted-gate are "
+                    "forms of --commit-index",
+                    result.stderr.strip(),
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_targeted_selection_reaches_the_reader_each_measured_fix_broke(
+        self,
+    ) -> None:
+        """Check 2: each commit's touched paths as literals select its later failure.
+
+        `tests.test_integrator_brief_rows` imports no tool itself: it is reached
+        only through `tests.test_workflow_codex`, so a direct-only walk misses it.
+        """
+        importers = dispatch.importers_in_tests(ROOT)
+        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
+        cases = {
+            "006ecb19": (
+                ("tests/test_launch_outcome_routes.py", "tools/wave_driver.py"),
+                "tests.test_lightweight_contract",
+            ),
+            "60cc4913": (
+                (
+                    "tests/test_delivery_flow_e2e.py",
+                    "tests/test_launch_preconditions.py",
+                ),
+                "tests.test_lightweight_contract",
+            ),
+            "da5c1cc7": (
+                ("tests/test_workflow_codex.py", "tools/workflow_codex.py"),
+                "tests.test_integrator_brief_rows",
+            ),
+        }
+        for commit, (paths, reader) in cases.items():
+            with self.subTest(commit=commit):
+                self.assertIn(
+                    reader, dispatch.targeted_gate_modules(paths, modules, importers)
+                )
+        self.assertNotIn(
+            "tests.test_integrator_brief_rows", importers["tools.workflow_codex"]
+        )
+        # The prose sweep follows a path under `tests/`, and nothing follows prose.
+        self.assertEqual(
+            ["tests.test_lightweight_contract"],
+            dispatch.targeted_gate_modules(
+                ("tests/fixtures/data.json",), modules, importers
+            ),
+        )
+        self.assertEqual(
+            [], dispatch.targeted_gate_modules(("README.md",), modules, importers)
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_targeted_gate_runs_the_readers_its_staged_roles_select(self) -> None:
+        readers = tuple(
+            gate
+            for gate, command in dispatch.GATE_COMMANDS.items()
+            if any(
+                name == dispatch.GATE_SCOPE_ENVIRONMENT for name, _value in command.env
+            )
+        )
+        self.assertTrue(readers, "the dispatcher table declares no reader")
+        for path, role, expected in (
+            ("README.md", dispatch.StagedRole.DOCUMENTATION, readers),
+            ("pkg/mod.py", dispatch.StagedRole.EXECUTABLE, ()),
+        ):
+            with self.subTest(path=path):
+                plan = SimpleNamespace(
+                    evidence=(SimpleNamespace(path=path, role=role),)
+                )
+                self.assertEqual(expected, dispatch._reader_gates(plan))
 
 
 @test_level(E2E_LEVEL)

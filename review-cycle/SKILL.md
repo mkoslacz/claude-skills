@@ -333,7 +333,7 @@ costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path.
 Six gates, enumerated; each ends the run `blocked` with complete state and an operator question:
 
 1. **A proposed decision row (`rejected`, `discharged`, or `landed`).** Only an operator-confirmed
-   row closes a finding.
+   row closes a finding; when `references/inline-repair.md` admits a fix, its row is no proposal.
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
 3. **A scope change.** Do not adopt beyond target lineage; `full`'s checkpoint CRs are its sole exception.
 4. **Any card the guide marks as needing a decision.** Copy its exact card ref into the gate table.

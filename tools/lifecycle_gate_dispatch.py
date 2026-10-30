@@ -23,7 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
@@ -1463,7 +1463,7 @@ def _commit_gated_plan(
     )
     staged_paths_match_dispatch(root, admitted_paths)
     # Every planned gate exited 0 before this call, so the commit records them.
-    # `--commit-index` runs no gate and never reaches this line.
+    # `--commit-index` never reaches this line, its gated forms included.
     receipt = round_evidence.staged_gate_receipt(
         [gate.value for gate in after.gates],
         [
@@ -1605,25 +1605,11 @@ def refuse_disagreeing_version_copies(root: Path, staged: Sequence[str]) -> None
     )
 
 
-def admitted_commit(
-    root: Path, message_file: Path, *, declared_paths: Sequence[str]
-) -> str:
-    """Commit exactly the declared staged set with hooks disabled, or refuse.
+def _declared_index(
+    root: Path, message_file: Path, declared_paths: Sequence[str]
+) -> list[str]:
+    """The staged set when it is exactly the declared one and a message exists."""
 
-    OP-02 (`docs/audits/operator-findings-20260910-0900-flow-enforcement.md`): the
-    toolkit's own commit routes — a writer's verbatim producing commit, the
-    integrator's staged bytes, the final wave's commit step — must neither reach
-    `hooks/pre-commit`, which refuses an ordinary commit of a gated role, nor bypass
-    it unchecked. This is the one checked route: the caller declares the exact path
-    set it claims to commit, the index is read back and must equal that set, and only
-    then is the commit made through the guard's own Git, whose `core.hooksPath`
-    override is structural. `git commit --no-verify` declares nothing and records
-    nothing; the returned HEAD is what the round record binds. The route runs no
-    gate and never reaches `hooks/pre-commit`, so it also refuses a staged set
-    whose version copies disagree.
-    """
-
-    root = root.resolve()
     if not message_file.is_file():
         raise DispatchRefused(f"COMMIT_MESSAGE_MISSING: {message_file}")
     declared = sorted(set(declared_paths))
@@ -1637,8 +1623,39 @@ def admitted_commit(
             f"COMMIT_INDEX_MISMATCH: the index holds {staged!r}, not the declared "
             f"{declared!r}"
         )
+    return staged
+
+
+def admitted_commit(
+    root: Path,
+    message_file: Path,
+    *,
+    declared_paths: Sequence[str],
+    trailer: str | None = None,
+) -> str:
+    """Commit exactly the declared staged set with hooks disabled, or refuse.
+
+    OP-02 (`docs/audits/operator-findings-20260910-0900-flow-enforcement.md`): the
+    toolkit's own commit routes — a writer's verbatim producing commit, the
+    integrator's staged bytes, the final wave's commit step — must neither reach
+    `hooks/pre-commit`, which refuses an ordinary commit of a gated role, nor bypass
+    it unchecked. This is the one checked route: the caller declares the exact path
+    set it claims to commit, the index is read back and must equal that set, and only
+    then is the commit made through the guard's own Git, whose `core.hooksPath`
+    override is structural. `git commit --no-verify` declares nothing and records
+    nothing; the returned HEAD is what the round record binds. The route runs no
+    gate and never reaches `hooks/pre-commit`, so it also refuses a staged set
+    whose version copies disagree. ``trailer`` is the one the inline form of
+    `gated_commit` appends; every other caller passes none.
+    """
+
+    root = root.resolve()
+    staged = _declared_index(root, message_file, declared_paths)
     refuse_disagreeing_version_copies(root, staged)
-    result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
+    trailers = () if trailer is None else ("--trailer", trailer)
+    result = _GUARD_MODULE._git(
+        root, "commit", "-F", str(message_file.resolve()), *trailers
+    )
     if isinstance(result, str):
         raise DispatchRefused(result)
     if result.returncode:
@@ -1651,6 +1668,229 @@ def admitted_commit(
     if head.returncode:
         raise DispatchRefused(f"cannot read HEAD after commit: {head.stderr.strip()}")
     return str(head.stdout).strip()
+
+
+#: Its prose-assertion sweep (`ProseAssertionSubjectTests`) reads every test module,
+#: so the targeted gate runs it whole once any staged path is under `tests/`.
+PROSE_SWEEP_MODULE = "tests.test_lightweight_contract"
+#: A targeted test module runs whole: a selector inherited from a calling gate
+#: would narrow it onto that gate's subject instead.
+_GATE_SELECTORS = (
+    GATE_SCOPE_ENVIRONMENT,
+    STAGED_SUBJECT_ENVIRONMENT,
+    ARTIFACT_TARGET_ROOT_ENVIRONMENT,
+)
+
+
+def importers_in_tests(root: Path) -> dict[str, set[str]]:
+    """Each module the `tests/*.py` modules import, mapped to the ones importing it.
+
+    The reverse-import map of the retired `integration_modules`, read over the
+    test package alone, because a test reaches a staged module directly or
+    through the test modules it imports. Every dotted prefix counts: importing
+    `tools.x` imports `tools` as well.
+    """
+
+    importers: dict[str, set[str]] = {}
+    for path in sorted((root / "tests").glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            else:
+                continue
+            for name in names:
+                parts = name.split(".")
+                for end in range(1, len(parts) + 1):
+                    importers.setdefault(".".join(parts[:end]), set()).add(
+                        f"tests.{path.stem}"
+                    )
+    return importers
+
+
+def targeted_gate_modules(
+    staged_paths: Sequence[str],
+    test_modules: Iterable[str],
+    importers: Mapping[str, set[str]],
+) -> list[str]:
+    """The test modules the targeted gate runs for ``staged_paths``.
+
+    Derived from the paths, never from a written list: each staged test module,
+    each test module importing a staged Python module directly or through the
+    test modules it imports, and `PROSE_SWEEP_MODULE` once a staged path is
+    under `tests/`. A module the tree does not carry is never selected.
+    """
+
+    reached: set[str] = set()
+    for path in staged_paths:
+        pure = PurePosixPath(path)
+        if pure.suffix == ".py":
+            parts = pure.with_suffix("").parts
+            reached.add(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    pending = list(reached)
+    while pending:
+        for importer in importers.get(pending.pop(), ()):
+            if importer not in reached:
+                reached.add(importer)
+                pending.append(importer)
+    if any(path.startswith("tests/") for path in staged_paths):
+        reached.add(PROSE_SWEEP_MODULE)
+    return sorted(reached & set(test_modules))
+
+
+def _reader_gates(plan: GatePlan) -> tuple[Any, ...]:
+    """The `GATE_COMMANDS` readers the staged paths' own roles select."""
+
+    selected = {
+        gate
+        for item in plan.evidence
+        for gate in _GUARD_MODULE._gates_for_path_role(item.path, item.role)
+    }
+    return tuple(
+        gate
+        for gate, command in GATE_COMMANDS.items()
+        if gate in selected
+        and any(name == GATE_SCOPE_ENVIRONMENT for name, _value in command.env)
+    )
+
+
+def _to_stderr(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+    """`_held_run` with the gate's stdout on stderr, so stdout keeps the receipt alone."""
+
+    return _held_run(argv, stdout=2, **options)
+
+
+def targeted_gate(root: Path, plan: GatePlan) -> int:
+    """Run the targeted gate of a staged plan under the host gate lock.
+
+    The selected test modules run whole through `tools/concurrent_test_run.py
+    --module`; then the readers the staged paths select run, their corpus sweeps
+    narrowed to those paths through `STAGED_SUBJECT_ENVIRONMENT`. Returns the
+    first non-zero status, else 0; a plan that selects nothing passes and says so.
+    """
+
+    staged = tuple(item.path for item in plan.evidence)
+    modules = targeted_gate_modules(
+        staged,
+        (f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py")),
+        importers_in_tests(root),
+    )
+    readers = _reader_gates(plan)
+    print(
+        f"targeted gate: modules {', '.join(modules) or 'none'}; readers "
+        f"{', '.join(gate.value for gate in readers) or 'none'}",
+        file=sys.stderr,
+    )
+    if not modules and not readers:
+        return 0
+    return host_gate_lock.call(
+        f"the targeted gate in {root}",
+        lambda: _targeted_gate_status(root, staged, modules, readers),
+    )
+
+
+def _targeted_gate_status(
+    root: Path, staged: Sequence[str], modules: Sequence[str], readers: Sequence[Any]
+) -> int:
+    if modules:
+        with tempfile.TemporaryDirectory(prefix="plumbrule-targeted-gate-") as scratch:
+            environment = {
+                name: value
+                for name, value in os.environ.items()
+                if name not in _GATE_SELECTORS
+            }
+            # Shards and bytecode stay out of the target tree being committed.
+            environment["COVERAGE_FILE"] = str(Path(scratch) / ".coverage")
+            environment["PYTHONDONTWRITEBYTECODE"] = "1"
+            argv = [_PYTHON, str(ROOT / "tools" / "concurrent_test_run.py")]
+            argv += ["--root", str(root)]
+            for module in modules:
+                argv += ["--module", module]
+            status = int(_to_stderr(argv, cwd=root, env=environment).returncode)
+        if status:
+            return status
+    if not readers:
+        return 0
+    results = _run_fixed(commands_for_gate_ids(readers, root, staged), root, _to_stderr)
+    return int(results[-1].returncode) if results else 1
+
+
+def _refuse_outside_inline_repair(root: Path, ref: str) -> None:
+    """Refuse unless ``ref`` is an inline repair's subject and the index meets its bound."""
+
+    analysis = _GUARD_MODULE.analyze(root)
+    if analysis.errors:
+        raise DispatchRefused(
+            "INLINE_REPAIR_NOT_OPEN: the guard's derivation has errors: "
+            + "; ".join(analysis.errors[:3])
+        )
+    target = analysis.canonical_finding(ref)
+    if not any(
+        state == "unplanned" and finding == target
+        for state, finding, _evidence in _GUARD_MODULE.open_findings(analysis)
+    ):
+        raise DispatchRefused(
+            f"INLINE_REPAIR_NOT_OPEN: {ref} is not an open finding no active card plans"
+        )
+    _finding, effect = _GUARD_MODULE.finding_rows(root, analysis.artifacts, ref)
+    if len(effect) < 3 or not re.search(r"`[^`]+`", effect[2]):
+        raise DispatchRefused(
+            f"INLINE_REPAIR_NO_COMMAND: {ref} has no `## Expected effects` row whose "
+            "Read how holds a backticked command"
+        )
+    refusal = _GUARD_MODULE.inline_repair_refusal(root, analysis.artifacts, ref)
+    if refusal is not None:
+        raise DispatchRefused(f"INLINE_REPAIR_OUT_OF_BOUND: {refusal}")
+
+
+def gated_commit(
+    root: Path,
+    message_file: Path,
+    declared_paths: Sequence[str],
+    inline_repair: str | None,
+) -> str:
+    """Commit the declared staged set behind the targeted gate, or refuse.
+
+    ``inline_repair`` is the inline form's exact `path#ID`
+    (`references/inline-repair.md`): its finding is open and planned by no
+    active card, its `Read how` holds a backticked command and the index meets
+    the guard's bound before the gate runs, and the commit carries its trailer.
+    Without it this is the P1 form: the same gate, no bound and no trailer.
+    Every refusal leaves HEAD and the index unchanged.
+    """
+
+    root = root.resolve()
+    _declared_index(root, message_file, declared_paths)
+    plan = derive_staged_gate_plan(root)
+    if not plan.executable:
+        raise DispatchRefused(f"staged gate plan refused: {'; '.join(plan.reasons)}")
+    if inline_repair is not None:
+        _refuse_outside_inline_repair(root, inline_repair)
+    status = targeted_gate(root, plan)
+    if status:
+        raise DispatchRefused(
+            f"TARGETED_GATE_FAILED: exit {status}; nothing was committed"
+        )
+    after = derive_staged_gate_plan(root)
+    if not after.executable or [(item.path, item.blob) for item in after.evidence] != [
+        (item.path, item.blob) for item in plan.evidence
+    ]:
+        raise DispatchRefused(
+            "COMMIT_SUBJECT_CHANGED: the index moved while the targeted gate ran"
+        )
+    trailer = (
+        None
+        if inline_repair is None
+        else f"{_GUARD_MODULE.INLINE_REPAIR_TRAILER}: {inline_repair}"
+    )
+    return admitted_commit(
+        root, message_file, declared_paths=declared_paths, trailer=trailer
+    )
 
 
 def main() -> int:
@@ -1703,6 +1943,25 @@ def main() -> int:
             "writer, integrator and final-wave commits take it"
         ),
     )
+    gated = parser.add_mutually_exclusive_group()
+    gated.add_argument(
+        "--inline-repair",
+        metavar="PATH#ID",
+        help=(
+            "with --commit-index: the inline form of references/inline-repair.md; "
+            "check the open finding and its bound, run the targeted gate, and "
+            "commit with an Inline-repair trailer naming this exact ref"
+        ),
+    )
+    gated.add_argument(
+        "--targeted-gate",
+        action="store_true",
+        help=(
+            "with --commit-index: run the inline form's targeted gate before the "
+            "commit, with no bound and no trailer (integration-owner patches and "
+            "operator-confirmed landed fixes)"
+        ),
+    )
     parser.add_argument(
         "--check-version-copies",
         action="store_true",
@@ -1739,6 +1998,8 @@ def main() -> int:
             or args.execute
             or args.then_commit
             or args.commit_index
+            or args.inline_repair is not None
+            or args.targeted_gate
             or args.observer_json
             or args.allow_project_gate
             or args.message_file is not None
@@ -1758,6 +2019,14 @@ def main() -> int:
             print(f"dispatcher refused: {error}", file=sys.stderr)
             return 1
         return 0
+    gated_form = args.inline_repair is not None or args.targeted_gate
+    if gated_form and not args.commit_index:
+        print(
+            "dispatcher refused: --inline-repair and --targeted-gate are forms of "
+            "--commit-index",
+            file=sys.stderr,
+        )
+        return 1
     if args.commit_index:
         if (
             args.execute
@@ -1770,27 +2039,31 @@ def main() -> int:
             or args.internal_node_integration
         ):
             print(
-                "dispatcher refused: --commit-index takes --message-file and optional "
-                "--path only; it runs no gate and never combines with --execute",
+                "dispatcher refused: --commit-index takes --message-file, optional "
+                "--path and one optional gated form only; it never combines with "
+                "--execute",
                 file=sys.stderr,
             )
             return 1
         try:
             declared = list(args.paths) if args.paths else staged_index_paths(root)
-            head = admitted_commit(root, args.message_file, declared_paths=declared)
+            if gated_form:
+                head = gated_commit(
+                    root, args.message_file, declared, args.inline_repair
+                )
+            else:
+                head = admitted_commit(root, args.message_file, declared_paths=declared)
         except DispatchRefused as error:
             print(f"dispatcher refused: {error}", file=sys.stderr)
             return 1
-        print(
-            json.dumps(
-                {
-                    "schema": "admitted-commit-v1",
-                    "head": head,
-                    "paths": sorted(set(declared)),
-                },
-                sort_keys=True,
-            )
-        )
+        receipt = {
+            "schema": "admitted-commit-v1",
+            "head": head,
+            "paths": sorted(set(declared)),
+        }
+        if args.inline_repair is not None:
+            receipt["inline_repair"] = args.inline_repair
+        print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.then_commit and (
         not args.paths

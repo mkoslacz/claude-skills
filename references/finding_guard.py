@@ -100,6 +100,13 @@ LANDED_WORD = "landed"
 DECISION_WORDS = {"rejected", DISCHARGE_WORD, LANDED_WORD}
 DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
 LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
+# `references/inline-repair.md` owns the inline route; `inline_repair_bound` is the
+# one definition of its bound, and both `analyze` and the dispatcher read it.
+INLINE_REPAIR_TRAILER = "Inline-repair"
+INLINE_REPAIR_LINES = 3
+INLINE_REPAIR_FORMAT = (
+    f"--format=%H%n%(trailers:key={INLINE_REPAIR_TRAILER},valueonly,unfold)"
+)
 # A commit-shaped token is not a commit: `defaced` is seven hex characters. The
 # resolution below closes that with the *argument* coordinate only — a fixed argv
 # through `_git`, never a command read out of a report — which is the half of the
@@ -2986,9 +2993,10 @@ def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     rule behind it is not visible from any call site: **a refusal never
     doubles as the closure it refuses.** A decision row that `analyze` turns
     down — because it conflicts with a live card, because its `landed`
-    delivery commit does not resolve, or because its discharge preconditions
-    do not hold — must record no decision at all, or the derivation carries
-    the finding as closed on the strength of the row that was just rejected.
+    delivery commit does not resolve or exceeds its inline-repair bound, or
+    because its discharge preconditions do not hold — must record no decision
+    at all, or the derivation carries the finding as closed on the strength of
+    the row that was just rejected.
 
     It takes an iterable rather than one ref because the three refusals do not
     have the same shape: the conflict path refuses a whole set at once, while
@@ -3080,6 +3088,226 @@ def _validate_recovery_artifacts(
     return errors
 
 
+_INLINE_TEST_PATH = re.compile(
+    r"(?:\A|/)(?:tests?|__tests__)/|(?:\A|/)test_[^/]*\Z|_test\.[^/]+\Z"
+    r"|\.(?:test|spec)\.[^/]+\Z"
+)
+_INLINE_STATE_PATH = re.compile(
+    r"docs/(?:plumbrule/)?(?:audits|impl-guides|cycle-state)/"
+)
+_DEPENDENCY_MANIFEST = re.compile(
+    r"(?:\A|/)(?:pyproject\.toml|setup\.(?:py|cfg)|requirements[^/]*\.txt"
+    r"|Pipfile(?:\.lock)?|poetry\.lock|uv\.lock|package(?:-lock)?\.json"
+    r"|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|composer\.(?:json|lock)"
+    r"|Gemfile(?:\.lock)?|go\.(?:mod|sum)|Cargo\.(?:toml|lock)|pubspec\.(?:yaml|lock))\Z"
+)
+
+
+def inline_repair_bound(
+    numstat: Sequence[tuple[str, str, str]], named: str
+) -> str | None:
+    """Why one inline repair's change set exceeds its bound, or ``None``.
+
+    The bound `references/inline-repair.md` states: at most one changed file
+    within `INLINE_REPAIR_LINES` added and removed lines that the finding's own
+    rows name, plus at most one test file whose change only adds lines, and
+    never a lifecycle artifact or a dependency manifest. ``numstat`` is
+    ``(added, removed, path)`` per changed path as Git prints it, so a binary
+    path's ``-`` is no number; ``named`` is the text of the finding's own
+    `## Findings` and `## Expected effects` rows.
+    """
+    if not numstat:
+        return "it changes nothing"
+    for _added, _removed, path in numstat:
+        if _INLINE_STATE_PATH.match(path) or _DEPENDENCY_MANIFEST.search(path):
+            return f"it changes {path}, a lifecycle artifact or dependency manifest"
+    tests = [
+        row for row in numstat if row[1] == "0" and _INLINE_TEST_PATH.search(row[2])
+    ]
+    rest = [row for row in numstat if row not in tests]
+    if len(tests) > 1 or len(rest) > 1:
+        return "it changes more than one file plus one added-only test file"
+    for added, removed, path in rest:
+        if not (added.isdigit() and removed.isdigit()) or (
+            max(int(added), int(removed)) > INLINE_REPAIR_LINES
+        ):
+            return (
+                f"it changes {path} by more than {INLINE_REPAIR_LINES} added or "
+                "removed lines"
+            )
+        if not re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", named):
+            return f"it changes {path}, which the finding's own rows do not name"
+    return None
+
+
+def finding_rows(
+    root: Path, artifacts: Iterable[Artifact], finding_ref: str
+) -> tuple[list[str], list[str]]:
+    """The cells of ``finding_ref``'s own `## Findings` and `## Expected effects` rows.
+
+    Read from the active report that emits it, through the parser's own visible
+    lines; a row that report does not carry is an empty list.
+    """
+    target = _canonical_artifact_path(finding_ref)
+    path, _, finding_id = target.rpartition("#")
+    source = next(
+        (item for item in artifacts if item.active and item.ref_path == path), None
+    )
+    if source is None:
+        return [], []
+    try:
+        lines = _visible_lines((root / source.path).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return [], []
+    finding: list[str] = []
+    for line in _finding_sections(lines):
+        cells = _cells(line)
+        if cells and cells[0] == finding_id:
+            finding = cells
+            break
+    effect: list[str] = []
+    for line in _section(lines, "## Expected effects"):
+        cells = _cells(line)
+        refs = (
+            [_canonical_artifact_path(ref) for ref in _extract_refs(cells[0])]
+            if cells
+            else []
+        )
+        if refs == [target]:
+            effect = cells
+            break
+    return finding, effect
+
+
+def _inline_repair_trailers(output: str) -> dict[str, set[str]]:
+    """Each commit's `Inline-repair:` refs, from `git log -z INLINE_REPAIR_FORMAT`."""
+    carried: dict[str, set[str]] = {}
+    for record in output.split("\0"):
+        sha, _, values = record.strip("\n").partition("\n")
+        refs = {
+            _canonical_artifact_path(value.strip())
+            for value in values.split("\n")
+            if value.strip()
+        }
+        if sha and refs:
+            carried[sha] = refs
+    return carried
+
+
+def inline_repair_refusal(
+    root: Path,
+    artifacts: Iterable[Artifact],
+    finding_ref: str,
+    commit: str | None = None,
+) -> str | None:
+    """Why an inline repair of ``finding_ref`` falls outside its bound, or ``None``.
+
+    ``commit`` is a trailered `landed` delivery commit's full SHA, judged on its
+    own changes; without it the staged set is read against ``HEAD``, which is
+    what `tools/lifecycle_gate_dispatch.py --inline-repair` checks before it
+    commits. Either way, an earlier commit carrying the trailer for the same
+    finding makes this a second attempt.
+    """
+    if commit is None:
+        diff = _git(
+            root, "diff-index", "--cached", "--numstat", "-z", "--no-renames", "HEAD"
+        )
+    else:
+        diff = _git(
+            root,
+            "diff-tree",
+            "--no-commit-id",
+            "--numstat",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--root",
+            "--end-of-options",
+            commit,
+        )
+    if isinstance(diff, str):
+        return diff
+    if diff.returncode:
+        return f"its change set is unreadable: {diff.stderr.strip()}"
+    numstat: list[tuple[str, str, str]] = []
+    for record in filter(None, diff.stdout.split("\0")):
+        added, _, counted = record.partition("\t")
+        removed, _, path = counted.partition("\t")
+        numstat.append((added, removed, path))
+    target = _canonical_artifact_path(finding_ref)
+    history = _git(
+        root,
+        "log",
+        "-z",
+        "--fixed-strings",
+        "--regexp-ignore-case",
+        f"--grep={target.rpartition('/')[2]}",
+        INLINE_REPAIR_FORMAT,
+        "--end-of-options",
+        commit or "HEAD",
+    )
+    if isinstance(history, str):
+        return history
+    if history.returncode:
+        return f"its history is unreadable: {history.stderr.strip()}"
+    for sha, refs in _inline_repair_trailers(history.stdout).items():
+        if sha != commit and target in refs:
+            return (
+                f"{sha[:12]} already carries {INLINE_REPAIR_TRAILER} for it, so this "
+                "is a second attempt"
+            )
+    finding, effect = finding_rows(root, artifacts, finding_ref)
+    return inline_repair_bound(numstat, " ".join([*finding, *effect]))
+
+
+def _inline_repair_errors(
+    root: Path,
+    artifacts: Sequence[Artifact],
+    delivered: Sequence[tuple[Artifact, str, str]],
+) -> list[str]:
+    """Refuse and strip each `landed` row whose `Inline-repair:` commit exceeds its bound.
+
+    One batched trailer read covers every resolved delivery commit, so a commit
+    without the trailer — the operator arm, judged exactly as before — costs
+    the derivation no Git call of its own.
+    """
+    if not delivered:
+        return []
+    shown = _git(
+        root,
+        "log",
+        "--no-walk=unsorted",
+        "-z",
+        INLINE_REPAIR_FORMAT,
+        "--stdin",
+        stdin="".join(f"{sha}\n" for _artifact, _ref, sha in delivered),
+    )
+    if isinstance(shown, str) or shown.returncode:
+        reason = shown if isinstance(shown, str) else shown.stderr.strip()
+        for artifact, finding_ref, _sha in delivered:
+            _strip_decisions(artifact, [finding_ref])
+        return [f"{LANDED_WORD} delivery commits' trailers are unreadable: {reason}"]
+    carried = _inline_repair_trailers(shown.stdout)
+    errors: list[str] = []
+    for artifact, finding_ref, sha in delivered:
+        refs = carried.get(sha)
+        if not refs:
+            continue
+        if refs != {_canonical_artifact_path(finding_ref)}:
+            refusal: str | None = f"its trailer names {', '.join(sorted(refs))}"
+        else:
+            refusal = inline_repair_refusal(root, artifacts, finding_ref, sha)
+        if refusal is None:
+            continue
+        errors.append(
+            f"{artifact.path}: {LANDED_WORD} decision on {finding_ref} names "
+            f"{sha[:12]}, an {INLINE_REPAIR_TRAILER} commit outside its bound: "
+            f"{refusal}; take the full route"
+        )
+        _strip_decisions(artifact, [finding_ref])
+    return errors
+
+
 def analyze(root: Path) -> Analysis:
     """Derive the whole lifecycle graph from the artifacts under `root`.
 
@@ -3157,6 +3385,9 @@ def analyze(root: Path) -> Analysis:
     # Findings whose whole planning set ran and stopped short of `verified`. A
     # decision row may close one: the cards are abandoned, not live work.
     abandoned = _abandoned_findings(planned, outcomes)
+    # Every `landed` row whose delivery commit resolved, for the one batched
+    # inline-repair read after this loop.
+    delivered: list[tuple[Artifact, str, str]] = []
     for artifact in active:
         errors.extend(
             f"{artifact.path}: {error}" for error in _validate_scope(artifact)
@@ -3218,6 +3449,8 @@ def analyze(root: Path) -> Analysis:
                 unresolved_commit = True
             else:
                 unresolved_commit = resolved.returncode != 0
+                if not unresolved_commit:
+                    delivered.append((artifact, finding_ref, resolved.stdout.strip()))
             if not unresolved_commit:
                 continue
             errors.append(
@@ -3257,6 +3490,7 @@ def analyze(root: Path) -> Analysis:
                     f"{artifact.path}: Card verification must cover every card in {guide}; "
                     f"expected {sorted(expected)}, got {sorted(actual)}"
                 )
+    errors.extend(_inline_repair_errors(root, active, delivered))
     return Analysis(artifacts, errors, finding_aliases=aliases)
 
 
@@ -3427,6 +3661,11 @@ def _git(
       and `_worktree_prefix` calls).
     - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
       once per `landed` decision row, resolving the argument coordinate only.
+    - `_inline_repair_errors`: `log --no-walk=unsorted -z <trailer format>
+      --stdin`, once per `analyze` that resolved any `landed` delivery commit.
+    - `inline_repair_refusal`: `diff-tree … <commit>` for a trailered delivery
+      commit, or `diff-index --cached … HEAD` for the dispatcher's staged set,
+      then `log -z --grep=<report#ID> <trailer format> <commit or HEAD>`.
     - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
     - `_committed_verified_card_refs`: after its own `_default_base` calls,
       `ls-tree -r -z --end-of-options <HEAD> -- docs/audits docs/impl-guides`,

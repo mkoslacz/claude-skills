@@ -437,6 +437,7 @@ like a measurement.
   closes work that was done and carries its own reading, so its `Read how` and `Value at decision`
   cells are re-read here exactly like an `## Expected effects` row. That consumer is what makes
   those cells structural rather than a claim nobody checks — the same job `Value at emission` does.
+  When the row closes an inline repair (`references/inline-repair.md`), it is re-read the same way.
 - **A card the scoped verification marks `not checked`** that `## Scoped admission` does not
   admit. At closing, abstention preserves an earlier verified result in the
   exact cumulative chain; it does not by itself exclude that finding.

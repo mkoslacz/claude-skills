@@ -192,7 +192,9 @@ partial; global regression uses `partial`, `failed`, or `blocked` and emits the 
 Re-measure a card when it is not `verified` in the most recently committed verification report, or
 when any file in its declared scope changed since the commit that report names; every other card
 abstains, and its row records `not checked` — the abstention a non-re-measured card records, never a
-`partial`, and outside the downgrade rule.
+`partial`, and outside the downgrade rule. When an `Inline-repair:` commit
+(`references/inline-repair.md`) touched a card's declared scope, re-measure that card like any scope
+change; that commit is no implementation evidence.
 
 Under the gated two-argument contract, the selective per-card walk is the union of the newer
 implementation report's attempted-card set and a previously `verified` card only when at least one

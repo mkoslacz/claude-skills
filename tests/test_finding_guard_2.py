@@ -12,8 +12,10 @@ from unittest.mock import patch
 
 from tests.gate_scope import (
     E2E_LEVEL,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
     gate_scope,
     gate_scope_load_tests,
     test_level,
@@ -86,6 +88,37 @@ from tests.test_finding_guard import (
 
 
 load_tests = gate_scope_load_tests()
+
+
+# OP-01 (`…-1233-inline-repair-and-opus-high.md`): one finding naming `pkg/mod.py`,
+# with the exact ref its `landed` row and its `Inline-repair:` trailer cite.
+INLINE_SOURCE = """# Inline repair source
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| {finding} | low | `VALUE_1` in `pkg/mod.py` is wrong |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/inline.md#{finding}` | `VALUE_1` | `python3 -c "from pkg import mod; print(mod.VALUE_1)"` | 1 |
+
+## Handoff
+- Source: `operator request`
+- Scope: `{finding}`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+INLINE_TEST = "def test_value_0():\n    pass\n"
+INLINE_ADDED_TEST = INLINE_TEST + "\n\ndef test_value_1():\n    pass\n"
+INLINE_REFUSED = "an Inline-repair commit outside its bound"
+
+
+def inline_module(changed: range = range(0)) -> str:
+    """`pkg/mod.py`, with every `VALUE_n` in ``changed`` moved by 100."""
+    return "".join(f"VALUE_{n} = {100 + n if n in changed else n}\n" for n in range(12))
 
 
 @test_level(E2E_LEVEL)
@@ -3845,6 +3878,235 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    def inline_tree(self, root: Path, finding: str = "OP-01") -> str:
+        """`landed_root` plus a committed report whose `finding` names `pkg/mod.py`."""
+        self.landed_root(root)
+        self.write(root, "docs/audits/inline.md", INLINE_SOURCE.format(finding=finding))
+        self.write(root, "pkg/mod.py", inline_module())
+        self.write(root, "pkg/other.py", "OTHER = 0\n")
+        self.write(root, "tests/test_mod.py", INLINE_TEST)
+        self.write(root, "pyproject.toml", "[project]\nname = 'fixture'\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "inline source")
+        return f"docs/audits/inline.md#{finding}"
+
+    def inline_commit(self, root: Path, *trailers: str) -> str:
+        """Commit the working tree, one `Inline-repair:` trailer per ref given."""
+        self.git(root, "add", "-A")
+        named = [f"--trailer=Inline-repair: {ref}" for ref in trailers]
+        self.git(root, "commit", "-qm", "fix: in place", *named)
+        return self.git(root, "rev-parse", "HEAD").stdout.strip()
+
+    def inline_decision(self, root: Path, ref: str, commit: str) -> GUARD.Analysis:
+        """The ordinary eight-cell `landed` row closing `ref` at `commit`, analysed."""
+        self.write(
+            root,
+            "docs/audits/decisions.md",
+            ONE_LANDED.format(row=LANDED_ROW.format(commit=commit)).replace(
+                "docs/audits/review.md#CR-02", ref
+            ),
+        )
+        return GUARD.analyze(root)
+
+    def assert_inline_refused(
+        self, analysis: GUARD.Analysis, ref: str, reason: str
+    ) -> None:
+        """The row is an error naming `reason`, and records no decision."""
+        refused = [error for error in analysis.errors if INLINE_REFUSED in error]
+        self.assertEqual(len(refused), 1, analysis.errors)
+        self.assertIn(reason, refused[0])
+        self.assertIn(ref, self.open_refs(analysis))
+        decided = [
+            artifact.decisions
+            for artifact in analysis.artifacts
+            if artifact.path == "docs/audits/decisions.md"
+        ]
+        self.assertEqual(decided, [[]])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_inline_landed_row_closes_a_one_line_fix_or_one_added_test(
+        self,
+    ) -> None:
+        """Both in-bound shapes close, for an `OP-nn`, an `IV-nn` and an `EFF-nn` (A-02)."""
+        edits = {
+            "line-fix": ("pkg/mod.py", inline_module(range(1, 2))),
+            "missing-test": ("tests/test_mod.py", INLINE_ADDED_TEST),
+        }
+        for finding in ("OP-01", "IV-01", "EFF-01"):
+            for arm, (path, content) in edits.items():
+                with (
+                    self.subTest(finding=finding, arm=arm),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    ref = self.inline_tree(root, finding)
+                    self.write(root, path, content)
+                    analysis = self.inline_decision(
+                        root, ref, self.inline_commit(root, ref)
+                    )
+
+                    self.assertEqual(analysis.errors, [])
+                    self.assertNotIn(ref, self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_inline_landed_row_outside_the_bound_is_refused_and_stripped(
+        self,
+    ) -> None:
+        """Each refusal names its reason and leaves the finding open (A-02 included).
+
+        At the guide base every one of these rows closed its finding: the reader
+        resolved the delivery commit and read neither its diff nor its trailer.
+        """
+        cases = {
+            "eight lines": (
+                "pkg/mod.py",
+                inline_module(range(1, 9)),
+                "it changes pkg/mod.py by more than 3 added or removed lines",
+            ),
+            "a file the finding does not name": (
+                "pkg/other.py",
+                "OTHER = 1\n",
+                "it changes pkg/other.py, which the finding's own rows do not name",
+            ),
+            "a test that also removes a line": (
+                "tests/test_mod.py",
+                "def test_value_1():\n    pass\n",
+                "it changes tests/test_mod.py, which the finding's own rows do not name",
+            ),
+            "a lifecycle artifact": (
+                "docs/audits/review.md",
+                DECIDABLE_SOURCE.replace("| third |", "| third, edited |"),
+                "it changes docs/audits/review.md, a lifecycle artifact or "
+                "dependency manifest",
+            ),
+            "a dependency manifest": (
+                "pyproject.toml",
+                "[project]\nname = 'renamed'\n",
+                "it changes pyproject.toml, a lifecycle artifact or dependency manifest",
+            ),
+        }
+        for finding in ("OP-01", "IV-01", "EFF-01"):
+            for name, (path, content, reason) in cases.items():
+                if finding != "OP-01" and name != "eight lines":
+                    continue
+                with (
+                    self.subTest(finding=finding, case=name),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    ref = self.inline_tree(root, finding)
+                    self.write(root, path, content)
+                    analysis = self.inline_decision(
+                        root, ref, self.inline_commit(root, ref)
+                    )
+
+                    self.assert_inline_refused(analysis, ref, reason)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_second_inline_commit_or_a_trailer_naming_another_finding_is_refused(
+        self,
+    ) -> None:
+        """One inline attempt per finding, and the trailer names that finding alone."""
+        other = "docs/audits/inline.md#OP-09"
+        cases = {
+            "a second attempt": (
+                (inline_module(range(2, 3)), inline_module(range(1, 3))),
+                ("ref", "ref"),
+                "already carries Inline-repair for it, so this is a second attempt",
+            ),
+            "another finding": (
+                (inline_module(range(1, 2)),),
+                ("other",),
+                f"its trailer names {other}",
+            ),
+            "two findings": (
+                (inline_module(range(1, 2)),),
+                ("ref+other",),
+                f"its trailer names docs/audits/inline.md#OP-01, {other}",
+            ),
+        }
+        for name, (contents, trailers, reason) in cases.items():
+            with (
+                self.subTest(case=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                ref = self.inline_tree(root)
+                named = {"ref": (ref,), "other": (other,), "ref+other": (ref, other)}
+                for content, trailer in zip(contents, trailers, strict=True):
+                    self.write(root, "pkg/mod.py", content)
+                    commit = self.inline_commit(root, *named[trailer])
+                analysis = self.inline_decision(root, ref, commit)
+
+                self.assert_inline_refused(analysis, ref, reason)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_untrailered_eight_line_landed_row_still_closes(self) -> None:
+        """The operator arm: no trailer, no bound — judged exactly as at the base."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ref = self.inline_tree(root)
+            self.write(root, "pkg/mod.py", inline_module(range(1, 9)))
+            analysis = self.inline_decision(root, ref, self.inline_commit(root))
+
+            self.assertEqual(analysis.errors, [])
+            self.assertNotIn(ref, self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_inline_bound_reads_numstat_rows(self) -> None:
+        """The bound's one definition, over `(added, removed, path)` rows."""
+        named = "| OP-01 | low | `VALUE_1` in `pkg/mod.py` is wrong |"
+        cases = {
+            "a named one-line fix": ([("1", "1", "pkg/mod.py")], None),
+            "eight lines": ([("8", "8", "pkg/mod.py")], "by more than 3"),
+            "a foreign file": ([("1", "1", "pkg/other.py")], "do not name"),
+            "a name only ending the same": ([("1", "1", "mod.py")], "do not name"),
+            "one added test alone": ([("3", "0", "tests/test_mod.py")], None),
+            "a test removing a line": (
+                [("3", "1", "tests/test_mod.py")],
+                "do not name",
+            ),
+            "a fix and one added test": (
+                [("1", "1", "pkg/mod.py"), ("9", "0", "tests/test_mod.py")],
+                None,
+            ),
+            "two added tests": (
+                [("1", "0", "tests/test_a.py"), ("1", "0", "tests/test_b.py")],
+                "more than one file",
+            ),
+            "a binary path": ([("-", "-", "pkg/mod.py")], "by more than 3"),
+            "a lifecycle artifact": ([("1", "0", "docs/audits/x.md")], "lifecycle"),
+            "a manifest": ([("1", "1", "package-lock.json")], "dependency manifest"),
+            "nothing": ([], "changes nothing"),
+        }
+        for name, (rows, reason) in cases.items():
+            with self.subTest(case=name):
+                refusal = GUARD.inline_repair_bound(rows, named)
+                if reason is None:
+                    self.assertIsNone(refusal)
+                else:
+                    self.assertIn(reason, refusal or "")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_open_refuses_an_out_of_bound_inline_row_and_omits_an_in_bound_one(
+        self,
+    ) -> None:
+        """The CLI half: `open` refuses an out-of-bound row and lists no closed one."""
+        for lines, closes in ((range(1, 9), False), (range(1, 2), True)):
+            with (
+                self.subTest(lines=len(lines)),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                ref = self.inline_tree(root)
+                self.write(root, "pkg/mod.py", inline_module(lines))
+                self.inline_decision(root, ref, self.inline_commit(root, ref))
+                result = self.run_guard(root, "open")
+
+                self.assertEqual(result.returncode, 0 if closes else 1, result.stderr)
+                self.assertEqual(INLINE_REFUSED in result.stderr, not closes)
+                self.assertNotIn(ref, result.stdout)
+
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_contract_states_the_landed_closure_and_its_reading(self) -> None:
         """The rule half. Deleting any of it leaves the parser green and the
@@ -3870,6 +4132,38 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, lifecycle)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_inline_repair_rule_states_its_bound_windows_and_g64_boundary(
+        self,
+    ) -> None:
+        """OP-01's check 3, read as an instruction: the rule's text is its subject."""
+        rule, lifecycle = (
+            " ".join((ROOT / "references" / name).read_text(encoding="utf-8").split())
+            for name in ("inline-repair.md", "review-lifecycle.md")
+        )
+        for required in (
+            "One commit holding at most one changed file within 3 added and 3 removed "
+            "lines that the finding's own `## Findings` row or `## Expected effects` "
+            "row names, plus at most one test file whose change only adds lines, and "
+            "nothing else.",
+            "Never a lifecycle artifact or a dependency manifest. One inline attempt "
+            "per finding.",
+            "Never between a protected verifier's or outcome owner's start and its "
+            "report commit, between a wave's prepare and its close, or during "
+            "`close-round`.",
+            "Both sides of the G-64 cut-off, and after it only what G-64 already "
+            "admits.",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, rule)
+        self.assertIn(
+            "When a delivery commit carries `Inline-repair:`, it must also meet the "
+            "bound of `references/inline-repair.md`, or the row is refused and "
+            "stripped.",
+            lifecycle,
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_confirmed_by_states_its_own_carve_out(self) -> None:
