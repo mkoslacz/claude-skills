@@ -2650,6 +2650,18 @@ def resolve_cardless_rung(
             f"the {tier}/{profile} combination names neither an effort nor "
             f"{EFFORTLESS_ARM_MARK!r}",
         )
+    if task_class == "planning" and operator_pair is None and not alternative:
+        planning_efforts = re.findall(
+            r"^\| `high` \| [^|\n]*planning effort `([^`]+)`",
+            contract,
+            re.M,
+        )
+        if len(planning_efforts) != 1 or arm.model != "claude-opus-5-5":
+            raise _rung_refusal(
+                "RUNG_PLANNING_EFFORT",
+                "the planning effort must be uniquely named on the high-row Opus 5.5 arm",
+            )
+        arm = ClaudeArm(arm.model, (planning_efforts[0],))
     claude_models.canonical(arm.model)
     carries_effort = selectors == "model,effort"
     if arm.effort is not None and not carries_effort:

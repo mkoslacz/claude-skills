@@ -1099,6 +1099,8 @@ class CardlessRungTests(unittest.TestCase):
                     model, effort = _claude_combination(
                         contract, tier, 1 if profile == "promoted" else 0
                     )
+                    if task_class == "planning":
+                        effort = "max"
                     self.assertEqual(
                         (
                             record["tier"],
@@ -1149,6 +1151,84 @@ class CardlessRungTests(unittest.TestCase):
                             ("standard", "promoted", "final"),
                         )
                         self.assertIsNone(record.get("variant"))
+
+    def test_planning_effort_note_keeps_both_claude_variants_at_max(self) -> None:
+        contract = _live_contract()
+        for variant in ("default", "high"):
+            with self.subTest(variant=variant):
+                record = launch_preconditions.resolve_cardless_rung(
+                    contract,
+                    task_class="planning",
+                    runtime="claude-code",
+                    selectors="model,effort",
+                    variant=variant,
+                )
+                self.assertEqual(
+                    record["arguments"],
+                    {"model": "claude-opus-5-5", "effort": "max"},
+                )
+
+        semantic = launch_preconditions.resolve_cardless_rung(
+            contract,
+            task_class="semantic review",
+            runtime="claude-code",
+            selectors="model,effort",
+        )
+        self.assertEqual(
+            semantic["arguments"],
+            {"model": "claude-opus-5-5", "effort": "high"},
+        )
+
+    def test_planning_effort_note_is_required_for_a_new_claude_rung(self) -> None:
+        contract = _live_contract()
+        without_note = contract.replace("planning effort `max`; ", "", 1)
+        self.assertNotEqual(without_note, contract)
+        with self.assertRaisesRegex(ValueError, "planning effort"):
+            launch_preconditions.resolve_cardless_rung(
+                without_note,
+                task_class="planning",
+                runtime="claude-code",
+                selectors="model,effort",
+                variant="default",
+            )
+
+    def test_codex_planning_variants_match_the_guide_base(self) -> None:
+        contract = _live_contract()
+        base = subprocess.run(
+            [
+                "git",
+                "show",
+                "667c1719a47422045763759d7e077bec48920889:references/runtime-execution.md",
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = self.codex_catalogue(directory)
+            for variant in ("default", "high"):
+                with self.subTest(variant=variant):
+                    current = launch_preconditions.resolve_cardless_rung(
+                        contract,
+                        task_class="planning",
+                        runtime="codex",
+                        selectors="model,effort",
+                        variant=variant,
+                        catalogue=catalogue,
+                    )
+                    original = launch_preconditions.resolve_cardless_rung(
+                        base,
+                        task_class="planning",
+                        runtime="codex",
+                        selectors="model,effort",
+                        variant=variant,
+                        catalogue=catalogue,
+                    )
+                    self.assertEqual(
+                        (current["tier"], current["profile"], current["arguments"]),
+                        (original["tier"], original["profile"], original["arguments"]),
+                    )
 
     def test_a_codex_variant_refusal_names_the_floor_resolved_routes(self) -> None:
         # The Codex runtime floor resolves both planning variants to `high/default`.
@@ -1581,7 +1661,10 @@ class CardlessRungTests(unittest.TestCase):
                 workflow = self.resolve(task_class, "model,effort", *variant)
                 self.assertEqual(
                     workflow["arguments"],
-                    {"model": "claude-opus-5-5", "effort": "high"},
+                    {
+                        "model": "claude-opus-5-5",
+                        "effort": "max" if task_class == "planning" else "high",
+                    },
                 )
 
     def test_unavailable_judgment_model_refuses_while_cheap_evidence_still_resolves(
