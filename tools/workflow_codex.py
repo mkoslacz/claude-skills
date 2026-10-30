@@ -935,7 +935,7 @@ def stages(
                     "You run when the executor declared a `FAILED` card or `blocked` state, or the integrator's re-measurement failed. Make at most one fix pass over the failing "
                     f"rows of `{prefix}.integration.md` (a non-zero Exit or an Observed that misses the card's expectation) in delivered changes only; "
                     "never implement a card the Codex executor did not deliver and never launch another agent. "
-                    f"Re-run affected named tests/readings and attribute each fix commit with `Fixed-by: {model} {effort} (delegated fix stage)`. "
+                    f"Re-run affected named tests/readings and attribute each fix commit with `Fixed-by: {model} {effort} (delegated fix stage)` instead of the executor's `Executed-by:` line, never both. "
                     f"Update `{prefix}.integration.md` with your re-measurements using `| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`; "
                     "Measured at is a full commit ID inside base..HEAD and may be shared. "
                     + control_row

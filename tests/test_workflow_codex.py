@@ -981,6 +981,9 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         fix = next(stage for stage in agent["stages"] if stage["role"] == "fix")
         trailer = f"Fixed-by: {fix['model']} {fix['effort']} (delegated fix stage)"
+        never_both = "instead of the executor's `Executed-by:` line, never both."
+        brief = Path(fix["brief"]).read_text()
+        self.assertEqual(brief.count(f"`{trailer}` {never_both}"), 1)
         delivered = self.card_commit(spec, "IMPL-1", EXECUTED_BY)
         repaired = self.card_commit(spec, "IMPL-1-repair", trailer, cards=("IMPL-1",))
         table_path = Path(spec["prefix"] + ".integration.md")
