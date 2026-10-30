@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261030-1233-inline-repair-and-opus-high-impl-guide-20261030-1315.md | initial | 1 | 0 | planned | 1 | Agent 1 | c20-w1n | launch:28c1dae9839ea6759c877425be2962cd2352e915a2433a6679057cb034820e50 |
 | docs/impl-guides/operator-findings-20261030-1233-inline-repair-and-opus-high-impl-guide-20261030-1315.md | initial | 1 | 0 | planned | 1 | Agent 2,Agent 3,Agent 4 | c20-w1 | launch:fd51c641ee80e678c109236a16d9d80e79c6d613a3dd9f00d916bac93ea6e45b |
+| docs/impl-guides/operator-findings-20261030-1233-inline-repair-and-opus-high-impl-guide-20261030-1315.md | initial | 1 | 1 | repair | 1 | Agent 2 | c20-w1b | launch:0491c57be671bf009d8a255eaf108dddd061d684ac043f5d21994666c726fb27 |
