@@ -3853,7 +3853,8 @@ def _replay_outcome_group(
     ).items():
         if (
             canonical_ref(_unquoted(_field(text, "Source report")) or "")
-            in {ref.rpartition("#")[0] for ref in machine.terminal_target_lineage}
+            in set(machine.outcomes.root_pending)
+            | {item.source_report for item in machine.outcomes.effect_pending}
             and canonical_ref(path) not in named
         ):
             raise RoundCloseError(

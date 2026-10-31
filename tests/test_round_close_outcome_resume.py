@@ -1615,5 +1615,51 @@ class LaunchIdentityReaderTests(unittest.TestCase):
                 )
 
 
+class LandedRowClosingOutcomeTests(unittest.TestCase):
+    """A closing re-read of an inline `landed` row is evidence, not a queued root."""
+
+    def test_only_a_queued_source_must_be_named_in_the_replay(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git(root, "init", "-q")
+            reports = {"landed": "docs/v-report.md", "root": "docs/root.md"}
+            for name, source in reports.items():
+                path = root / f"docs/audits/outcome-review-{name}-20261031-0800.md"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    "**Mode:** closing\n**Closing report:** `docs/head.md`\n"
+                    f"**Source report:** `{source}`\n"
+                )
+            git(root, "add", "-A")
+            git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "r")
+            phase = subject._phase_contract().Phase
+            lineage = ("docs/v-report.md#IV-01", "docs/root.md#OP-01")
+            history = SimpleNamespace(typed={}, named=set())
+            for pending, reason in (
+                ((), "ordinary report has no admitted outcome queue"),
+                (("docs/root.md",), "committed closing report omitted"),
+            ):
+                machine = SimpleNamespace(
+                    phase=phase.VERIFY,
+                    pointers=SimpleNamespace(verification_chain_head="docs/head.md"),
+                    terminal_target_lineage=lineage,
+                    outcomes=SimpleNamespace(root_pending=pending, effect_pending=()),
+                )
+                with (
+                    self.subTest(pending=pending),
+                    self.assertRaisesRegex(subject.RoundCloseError, reason),
+                ):
+                    subject._replay_outcome_group(
+                        root=root,
+                        machine=machine,
+                        outcomes=(),
+                        current_cycle_cost=0,
+                        observation_commit=None,
+                        history=history,
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
