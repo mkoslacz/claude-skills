@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.10.0] - 2026-10-31
+
+Evidence: [operator findings](docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md) (root 1) and
+[pragmatic review v33](docs/audits/pragmatic-review-report-v33.md) (root 2), delivered by one guide in two rounds
+([guide](docs/impl-guides/operator-findings-20261030-1233-inline-repair-and-opus-high-impl-guide-20261030-1315.md)).
+The verification chain is clean (5 of 5 verified). The closing outcomes of both roots are achieved, and so are those of
+the four inline `landed` rows (v34, v35, v36, round-1 IV-01).
+
+### Added
+- Inline repair (`references/inline-repair.md`): the orchestrator commits a one-hunk IV/EFF fix or one missing test
+  itself, through `lifecycle_gate_dispatch.py --commit-index --inline-repair`. The fix must sit inside a bound the
+  guard checks, pass a targeted gate, and differ before and after its commit. An eight-cell `landed` row closes it. A
+  fresh verification re-measures the cards it touched, and the closing outcome re-reads the row. The targeted gate
+  reaches test modules that import a staged module or load it from its file. The inline form refuses a staged Python
+  file that no test reaches.
+- `--commit-index --targeted-gate` (P1): integration-owner patches and operator-confirmed `landed` fixes run the same
+  targeted gate, without the bound.
+
+### Changed
+- Opus 5.5 runs at `high` on every route outside planning: the protected verifier, the outcome owner, the report signer,
+  the `high`-tier writer, reviews, synthesis and the terminal owner. The judgment floors, `launch-verify`,
+  `launch-outcome` and `report-kit` follow. A retained owner admitted at `max` stays readable.
+- Both planning variants (`/operator-brief` and `/impl-guide` owners) resolve Opus 5.5 at `max`, and no other route
+  does.
+
+### Fixed
+- A `php -r` reading that calls `preg_*` is a proxy reading and must declare itself (v33 CR-01).
+- An outcome-accounting proof that cites the cycle ledger survives the observation that admitted it (v33 CR-02).
+- The fix-stage brief replaces the executor attribution and never carries both (v34 CR-01, inline).
+- A launcher header reads `CODEX-EXIT` as one token, so relayed prose that mentions it is not ambiguous (v35 CR-01,
+  inline).
+- `round_close.py resume` reaches `cycle_complete` after the closing passes owed over inline `landed` rows: the closing
+  replay requires naming only a queued root or effect source (v36 CR-01, inline).
+
 ## [16.9.0] - 2026-10-29
 
 Evidence: pragmatic reviews [v22](docs/audits/pragmatic-review-report-v22.md) to

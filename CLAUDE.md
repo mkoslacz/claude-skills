@@ -509,7 +509,16 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.9.0`.
+- Version: `16.10.0`.
+- **16.10.0: inline repair and a lower effort rung outside planning** (operator-approved 2026-10-30;
+  `docs/audits/operator-findings-20261030-1233-…` plus pragmatic review v33; guide `…-impl-guide-20261030-1315.md`,
+  verify clean in two rounds, every closing outcome achieved). `references/inline-repair.md` owns the rule: the
+  orchestrator commits a one-hunk IV/EFF fix or one missing test through `--commit-index --inline-repair` and closes
+  it with a `landed` row. It never marks a card `verified`, and the closing outcome re-reads every inline row. The
+  targeted gate follows file-path loaders, and the inline form refuses a staged Python file no test reaches.
+  `resume`'s closing replay requires naming only a queued root or effect source, so the closing passes over inline
+  rows no longer block `cycle_complete` (v36). Every route outside the two planning owners runs at `high` effort, the
+  planning owners at `max`; `references/runtime-execution.md` `## Advisory calibration` owns the values. G-124 and G-128 (16.9.0 closing outcomes) remain owed.
 - **16.9.0: consumer gaps, then subtraction** (pragmatic reviews v22 to v32; guides
   `docs/impl-guides/pragmatic-review-report-v22-impl-guide-20261027-1111.md`, `…-v23-impl-guide-20261028-0830.md` and
   `…-v31-impl-guide-20261028-2120.md`; every guide verify clean, the last closed by hand under G-125 to G-127). Part 1
