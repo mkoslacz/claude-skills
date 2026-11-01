@@ -981,6 +981,7 @@ def _writer_provenance(
     if (
         oldest_card_base is not None
         and newest_card_base is not None
+        and oldest_card_base != newest_card_base
         and lifecycle_apart(root, oldest_card_base, newest_card_base)
     ):
         base = newest_card_base

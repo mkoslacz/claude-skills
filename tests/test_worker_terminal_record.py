@@ -338,6 +338,40 @@ class NetZeroWriterUnionTests(unittest.TestCase):
         receipt["cards"] = ["IMPL-1"]
         return receipt
 
+    def test_one_card_base_keeps_the_gap_collection_base(self) -> None:
+        history = self.history
+        gap_receipt = history.receipt(report=True)
+        unreceipted = history.root / "src" / "q.py"
+        unreceipted.parent.mkdir(parents=True)
+        unreceipted.write_text("temporary source change\n")
+        card_base = history.commit("unreceipted source change")
+
+        writer = history.root.parent / "one-card-writer"
+        history.git("worktree", "add", "--detach", str(writer), card_base)
+        card_path = history.paths[0]
+        (writer / card_path).write_text("one card output\n")
+        history.git("add", "--", card_path, root=writer)
+        history.git("commit", "-qm", "one card", root=writer)
+        card_head = history.git("rev-parse", "HEAD", root=writer)
+        card_receipt = {
+            "actual_changed_paths": [card_path],
+            "cards": ["IMPL-1"],
+            "collector_status": "normal",
+            "expected_base": card_base,
+            "final_head": card_head,
+            "owner": "writer-one-card",
+            "schema": SCHEMA,
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+        }
+
+        history.git("cherry-pick", card_head)
+        unreceipted.unlink()
+        history.commit("unreceipted source restore")
+        admitted = history.git("rev-parse", "HEAD")
+
+        validate_writer_provenance(history.root, [gap_receipt, card_receipt], admitted)
+
     def replayed_restoration(self) -> tuple[Path, str, str, dict[str, object]]:
         history = self.history
         repair_worktree = history.root.parent / "replay-repair"
