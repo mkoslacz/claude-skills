@@ -2784,6 +2784,66 @@ class CodexWavePruneTests(unittest.TestCase):
         self.assertNotIn(str(parked), identities)
         self.assertIn(str(parked), self.worktree_paths())
 
+    def test_keep_set_preserves_current_and_named_worktrees_and_reports_parked(
+        self,
+    ) -> None:
+        root_commit = git(self.root, "rev-parse", "HEAD")
+        current = self.directory / "current"
+        git(self.root, "worktree", "add", "--detach", str(current), root_commit)
+        held = self.directory / "held"
+        git(self.root, "worktree", "add", "--detach", str(held), root_commit)
+        parked = self.directory / "parked-codex"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-b",
+            "codex/z",
+            str(parked),
+            root_commit,
+        )
+        git(self.root, "branch", "worktree-wf_x", root_commit)
+
+        unique_path = self.directory / "unique-branch"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-b",
+            "worktree-wf_y",
+            str(unique_path),
+            root_commit,
+        )
+        (unique_path / "unique.py").write_text("# unique\n", encoding="utf-8")
+        git(unique_path, "add", ".")
+        git(unique_path, "commit", "--quiet", "-m", "unique branch")
+        git(self.root, "worktree", "remove", str(unique_path))
+
+        (self.root / "b.py").write_text("# main advances\n", encoding="utf-8")
+        git(self.root, "add", "b.py")
+        git(self.root, "commit", "--quiet", "-m", "main advances")
+
+        previous = Path.cwd()
+        try:
+            os.chdir(current)
+            keep = {str(Path.cwd()): "current", str(held): "operator-held"}
+            result = subject.prune_writers(root=self.root, upstream="main", keep=keep)
+        finally:
+            os.chdir(previous)
+
+        self.assertIn(str(current), self.worktree_paths())
+        self.assertIn(str(held), self.worktree_paths())
+        self.assertIn(str(parked), self.worktree_paths())
+        self.assertIn("worktree-wf_x", result["removed"])
+        self.assertIn("worktree-wf_y", result["kept"])
+        self.assertIn(str(current), result["kept"])
+        self.assertIn(str(held), result["kept"])
+        reasons = {row["identity"]: row.get("reason") for row in result["dispositions"]}
+        self.assertEqual(reasons[str(current)], "current")
+        self.assertEqual(reasons[str(held)], "operator-held")
+        self.assertEqual(reasons[str(parked)], "parked")
+        self.assertEqual(reasons["worktree-wf_y"], "unique")
+
     def test_an_orphaned_worktree_wf_branch_is_pruned_by_the_same_rule(self) -> None:
         root_commit = git(self.root, "rev-parse", "HEAD")
 

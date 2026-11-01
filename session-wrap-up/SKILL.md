@@ -374,6 +374,22 @@ manifest the plan cannot gate through `--commit-index`.
 Never fall back to a plain `git commit`: the toolkit's hook refuses one for lifecycle paths, and in
 a repository without that hook it would publish them unchecked, which no skill can stop afterwards.
 
+### Work root sweep
+
+Never run the sweep while a wave of this repository is in flight (between `prepare` and its close)
+or while a protected owner runs. Run the list, then inspect a dry sweep, then apply it:
+
+```bash
+python3 <resolved-toolkit>/tools/evidence_retention.py list --repo <primary checkout>
+python3 <resolved-toolkit>/tools/evidence_retention.py sweep --repo <primary checkout>
+python3 <resolved-toolkit>/tools/evidence_retention.py sweep --repo <primary checkout> --apply
+```
+
+The sweep removes eligible `worktree-wf_*` branches only; `codex/spa-signer-override-20261015`
+and other branch patterns stay. It leaves untracked user files and other repositories untouched,
+and adds no state. Report removed and kept counts in the `Work root sweep:` line below. Finally
+remove the `<scratch>` directory this wrap-up provisioned.
+
 **Push only on explicit request — never unconditionally.** `references/review-lifecycle.md` says
 "Do not push, merge, tag, or stage unrelated work unless the user asked", and
 `references/baseline-allowlist.md` excludes `git push*` from every tier as "visible to others". If
@@ -391,6 +407,7 @@ Session wrap-up complete:
   Allowlist: [N new patterns / no changes]
   Version: [bumped to X.Y.Z / no bump needed / no versioning policy]
   Open review work: [N open — exact path#ID refs / none / not applicable]
+  Work root sweep: [N removed, N kept]
   Task handoff: [yes — brief description / none]
   Working tree clean
 ```

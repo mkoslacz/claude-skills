@@ -708,6 +708,243 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertEqual(planned_status, 0, planned_output)
         self.assertEqual(file_digest(legacy), before)
 
+    def test_sweep_keeps_foreign_and_cited_runs_and_removes_only_safe_items(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        other = repository(self.base / "other")
+        project_root = subject.work_root(source)
+        project_evidence = project_root / "evidence"
+        project_waves = project_root / "waves"
+        legacy_evidence = (
+            self.home / ".local" / "share" / "plumbrule" / "delivery-evidence"
+        )
+        legacy_waves = self.home / ".local" / "share" / "plumbrule" / "waves"
+        for root in (project_evidence, project_waves, legacy_evidence, legacy_waves):
+            root.mkdir(parents=True, exist_ok=True)
+
+        foreign = make_run(legacy_evidence, "foreign-run")
+        (foreign / "launch-input.json").write_text(
+            json.dumps({"root": str(other)}) + "\n", encoding="utf-8"
+        )
+        (other / "report.md").write_text(f"Evidence: {foreign}\n", encoding="utf-8")
+        git(other, "add", "report.md")
+        git(other, "commit", "--quiet", "-m", "cite foreign evidence")
+
+        foreign_worktree_run = make_run(legacy_waves, "foreign-worktree")
+        (foreign_worktree_run / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        foreign_checkout = worktree(
+            other, foreign_worktree_run / "worktrees" / "consumer"
+        )
+
+        unattributed = make_run(legacy_evidence, "unattributed-run")
+        cited = make_run(legacy_evidence, "cited-run")
+        (cited / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        (source / "citations.md").write_text(f"Evidence: {cited}\n", encoding="utf-8")
+        git(source, "add", "citations.md")
+        git(source, "commit", "--quiet", "-m", "cite own evidence")
+        linked = worktree(source, self.base / "linked-source")
+        git(linked, "switch", "-c", "wip/identity-link")
+        (linked / "linked.txt").write_text("linked\n", encoding="utf-8")
+        git(linked, "add", "linked.txt")
+        git(linked, "commit", "--quiet", "-m", "keep identity worktree")
+        (cited / "clones").mkdir()
+        clone(source, cited / "clones" / "loose")
+
+        project_run = make_run(project_evidence, "project-run")
+        user_file = source / "user-untracked.txt"
+        user_file.write_bytes(b"keep this user file\n")
+        user_bytes = user_file.read_bytes()
+        other_files_before = file_digest(other)
+        other_worktrees_before = registrations(other)
+
+        status, output = self.main(
+            "sweep",
+            "--repo",
+            source,
+            "--root",
+            project_evidence,
+            "--root",
+            project_waves,
+            "--root",
+            legacy_evidence,
+            "--root",
+            legacy_waves,
+            "--apply",
+        )
+        self.assertEqual(status, 0, output)
+        document = json.loads(output)
+        evidence_step = next(
+            step for step in document["steps"] if step["name"] == "evidence-runs"
+        )
+        removed = {
+            (Path(row["root"]) / row["path"], row["kind"])
+            for row in evidence_step["removed"]
+        }
+        self.assertEqual(
+            removed,
+            {
+                (project_run, "run"),
+                (cited / "clones" / "loose", "clone"),
+            },
+        )
+        kept = {row["run"]: row["reasons"] for row in evidence_step["kept"]}
+        self.assertEqual(
+            set(kept),
+            {"foreign-run", "foreign-worktree", "unattributed-run", "cited-run"},
+        )
+        self.assertTrue(all(kept.values()))
+        self.assertIn("foreign-run", kept["foreign-run"])
+        self.assertIn("foreign-worktree", kept["foreign-worktree"])
+        self.assertIn("unattributed", kept["unattributed-run"])
+        self.assertIn("cited", kept["cited-run"])
+        self.assertTrue(foreign.exists())
+        self.assertTrue(foreign_worktree_run.exists())
+        self.assertTrue(unattributed.exists())
+        self.assertTrue(cited.exists())
+        self.assertFalse(project_run.exists())
+        self.assertFalse((cited / "clones" / "loose").exists())
+        self.assertEqual(foreign_checkout.exists(), True)
+        self.assertEqual(user_file.read_bytes(), user_bytes)
+        self.assertEqual(file_digest(other), other_files_before)
+        self.assertEqual(registrations(other), other_worktrees_before)
+
+    def test_sweep_cli_runs_dry_with_filtered_repository_pythonpath(self) -> None:
+        source = repository(self.base / "source")
+        pythonpath = os.pathsep.join(
+            entry
+            for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+            if entry and Path(entry).resolve() != TOOL.parents[1]
+        )
+        environment = {
+            **os.environ,
+            "HOME": str(self.home),
+            "PYTHONPATH": pythonpath,
+        }
+        git(source, "branch", "worktree-wf_dry", "main")
+        result = subprocess.run(
+            [sys.executable, str(TOOL), "sweep", "--repo", str(source)],
+            cwd=source,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        document = json.loads(result.stdout)
+        self.assertFalse(document["applied"])
+        writer_step = next(
+            step for step in document["steps"] if step["name"] == "writer-residue"
+        )
+        self.assertIn(
+            "worktree-wf_dry", {row["identity"] for row in writer_step["removed"]}
+        )
+        self.assertIn(
+            "worktree-wf_dry",
+            git(
+                source, "for-each-ref", "--format=%(refname:short)", "refs/heads/"
+            ).splitlines(),
+        )
+
+    def test_sweep_keeps_registered_worktrees_when_process_table_is_unreadable(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        protected = worktree(source, self.base / "protected")
+        result = subject.sweep(
+            source,
+            (),
+            apply=True,
+            process_table_reader=lambda: None,
+        )
+        writer_step = next(
+            step for step in result["steps"] if step["name"] == "writer-residue"
+        )
+        kept = {row["identity"]: row["reason"] for row in writer_step["kept"]}
+        self.assertEqual(kept[str(protected)], "process-table-unreadable")
+        self.assertIn(str(protected), registrations(source))
+
+    def test_sweep_keeps_worktree_named_by_open_handle(self) -> None:
+        source = repository(self.base / "source")
+        protected = worktree(source, self.base / "protected")
+        result = subject.sweep(
+            source,
+            (),
+            apply=True,
+            process_table_reader=lambda: [str(protected / "tracked.txt")],
+        )
+        writer_step = next(
+            step for step in result["steps"] if step["name"] == "writer-residue"
+        )
+        kept = {row["identity"]: row["reason"] for row in writer_step["kept"]}
+        self.assertEqual(kept[str(protected)], "open-handle")
+        self.assertIn(str(protected), registrations(source))
+
+    def test_sweep_keeps_current_unique_and_codex_residue_and_deletes_integrated_branch(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        base = git(source, "rev-parse", "HEAD")
+        current = worktree(source, self.base / "current")
+        swept_root = self.base / "swept-root"
+        under_swept_root = worktree(source, swept_root / "registered")
+        codex = self.base / "codex-worktree"
+        git(source, "worktree", "add", "-b", "codex/z", str(codex), base)
+        git(source, "branch", "worktree-wf_x", base)
+        unique_path = self.base / "unique-worktree"
+        git(source, "worktree", "add", "-b", "worktree-wf_y", str(unique_path), base)
+        (unique_path / "unique.txt").write_text("unique\n", encoding="utf-8")
+        git(unique_path, "add", "unique.txt")
+        git(unique_path, "commit", "--quiet", "-m", "unique writer")
+        git(source, "worktree", "remove", str(unique_path))
+        (source / "advance.txt").write_text("main\n", encoding="utf-8")
+        git(source, "add", "advance.txt")
+        git(source, "commit", "--quiet", "-m", "advance main")
+
+        previous = Path.cwd()
+        try:
+            os.chdir(current)
+            status, output = self.main(
+                "sweep",
+                "--repo",
+                source,
+                "--root",
+                swept_root,
+                "--upstream",
+                "main",
+                "--apply",
+            )
+        finally:
+            os.chdir(previous)
+        self.assertEqual(status, 0, output)
+        writer_step = next(
+            step
+            for step in json.loads(output)["steps"]
+            if step["name"] == "writer-residue"
+        )
+        self.assertEqual(
+            [(row["identity"], row["reason"]) for row in writer_step["removed"]],
+            [("worktree-wf_x", "merged or patch-equivalent")],
+        )
+        kept = {row["identity"]: row["reason"] for row in writer_step["kept"]}
+        self.assertEqual(kept["worktree-wf_y"], "unique")
+        self.assertEqual(kept[str(current)], "current")
+        self.assertEqual(kept[str(under_swept_root)], "swept-root")
+        self.assertIn("parked", kept[str(codex)])
+        branches = git(
+            source, "for-each-ref", "--format=%(refname:short)", "refs/heads/"
+        ).splitlines()
+        self.assertNotIn("worktree-wf_x", branches)
+        self.assertIn("worktree-wf_y", branches)
+        self.assertIn("codex/z", branches)
+        self.assertIn(str(current), registrations(source))
+        self.assertIn(str(under_swept_root), registrations(source))
+
     def test_close_marks_only_matching_cycle_wave_runs_and_prunes_default_waves_root(
         self,
     ) -> None:

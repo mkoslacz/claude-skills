@@ -1528,6 +1528,7 @@ class PruneDisposition:
     identity: str
     commit: str
     disposition: str
+    reason: str | None = None
 
 
 def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
@@ -1579,7 +1580,13 @@ def _worktree_entries(root: Path) -> list[dict[str, str]]:
 PARKED_BRANCH_PREFIXES = ("wip/", "codex/", "feat/")
 
 
-def prune_writers(*, root: Path, upstream: str = "main") -> dict[str, Any]:
+def prune_writers(
+    *,
+    root: Path,
+    upstream: str = "main",
+    keep: Mapping[str, str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
     """Remove writer-worktree residue equivalent to ``upstream``, by rule.
 
     Run after the round's verification commit
@@ -1588,12 +1595,17 @@ def prune_writers(*, root: Path, upstream: str = "main") -> dict[str, Any]:
     ``upstream`` or patch-equivalent to a commit on it (``git cherry`` prints no ``+``)
     is removed; one whose commit is unique is kept and named in the result, never
     removed by rule. A dirty worktree is reported and left alone. A worktree checked
-    out on a `PARKED_BRANCH_PREFIXES` branch (a parked delivery) is never touched — not
-    removed, not reported — because that worktree is the ledger's business, not this
-    rule's.
+    out on a `PARKED_BRANCH_PREFIXES` branch (a parked delivery) is never removed.
+    ``keep`` maps protected worktree paths to their reasons; ``dry_run`` reports
+    removals without applying them. With neither option, the existing result shape
+    and parked-worktree reporting stay unchanged.
     """
 
     root = root.resolve()
+    keep_reasons = {
+        str(Path(path).expanduser().resolve()): reason
+        for path, reason in (keep or {}).items()
+    }
     dispositions: list[PruneDisposition] = []
 
     for entry in _worktree_entries(root):
@@ -1605,22 +1617,57 @@ def prune_writers(*, root: Path, upstream: str = "main") -> dict[str, Any]:
             continue
         branch = entry.get("branch", "").removeprefix("refs/heads/")
         if branch.startswith(PARKED_BRANCH_PREFIXES):
+            if keep is not None:
+                reason = keep_reasons.get(str(path.resolve()))
+                reason = f"{reason}; parked" if reason else "parked"
+                dispositions.append(
+                    PruneDisposition(
+                        "worktree", str(path), entry.get("HEAD", ""), "kept", reason
+                    )
+                )
             continue
         commit = entry.get("HEAD", "")
+        keep_reason = keep_reasons.get(str(path.resolve()))
+        if keep_reason is not None:
+            dispositions.append(
+                PruneDisposition("worktree", str(path), commit, "kept", keep_reason)
+            )
+            continue
         if _git(path, "status", "--porcelain"):
             dispositions.append(
-                PruneDisposition("worktree", str(path), commit, "dirty-skipped")
+                PruneDisposition(
+                    "worktree",
+                    str(path),
+                    commit,
+                    "dirty-skipped",
+                    "dirty" if keep is not None else None,
+                )
             )
             continue
         if _is_ancestor(root, commit, upstream) or _is_patch_equivalent(
             root, commit, upstream
         ):
-            _git(root, "worktree", "remove", str(path))
+            if not dry_run:
+                _git(root, "worktree", "remove", str(path))
             dispositions.append(
-                PruneDisposition("worktree", str(path), commit, "removed")
+                PruneDisposition(
+                    "worktree",
+                    str(path),
+                    commit,
+                    "removed",
+                    "merged or patch-equivalent" if keep is not None else None,
+                )
             )
         else:
-            dispositions.append(PruneDisposition("worktree", str(path), commit, "kept"))
+            dispositions.append(
+                PruneDisposition(
+                    "worktree",
+                    str(path),
+                    commit,
+                    "kept",
+                    "unique" if keep is not None else None,
+                )
+            )
 
     checked_out = {
         entry["branch"].removeprefix("refs/heads/")
@@ -1642,24 +1689,50 @@ def prune_writers(*, root: Path, upstream: str = "main") -> dict[str, Any]:
         if _is_ancestor(root, commit, upstream) or _is_patch_equivalent(
             root, commit, upstream
         ):
-            _git(root, "branch", "-D", name)
-            dispositions.append(PruneDisposition("branch", name, commit, "removed"))
+            if not dry_run:
+                _git(root, "branch", "-D", name)
+            dispositions.append(
+                PruneDisposition(
+                    "branch",
+                    name,
+                    commit,
+                    "removed",
+                    "merged or patch-equivalent" if keep is not None else None,
+                )
+            )
         else:
-            dispositions.append(PruneDisposition("branch", name, commit, "kept"))
+            dispositions.append(
+                PruneDisposition(
+                    "branch",
+                    name,
+                    commit,
+                    "kept",
+                    "unique" if keep is not None else None,
+                )
+            )
+
+    rows: list[dict[str, Any]] = []
+    for disposition in dispositions:
+        row = {
+            "kind": disposition.kind,
+            "identity": disposition.identity,
+            "commit": disposition.commit,
+            "disposition": disposition.disposition,
+        }
+        if disposition.reason is not None:
+            row["reason"] = disposition.reason
+        rows.append(row)
 
     return {
         "schema": "codex-wave-prune-v1",
         "upstream": upstream,
-        "dispositions": [
-            {
-                "kind": d.kind,
-                "identity": d.identity,
-                "commit": d.commit,
-                "disposition": d.disposition,
-            }
+        "dispositions": rows,
+        "kept": [
+            d.identity
             for d in dispositions
+            if d.disposition == "kept"
+            or (keep is not None and d.disposition == "dirty-skipped")
         ],
-        "kept": [d.identity for d in dispositions if d.disposition == "kept"],
         "removed": [d.identity for d in dispositions if d.disposition == "removed"],
         "dirty_skipped": [
             d.identity for d in dispositions if d.disposition == "dirty-skipped"

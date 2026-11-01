@@ -13,9 +13,12 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 CLOSED = "Evidence status: closed"
 STATE_NAME = re.compile(r"^(STATE\.md|RESUME.*\.md)$")
@@ -549,14 +552,9 @@ def _remove_unit(root: Path, item: dict[str, object]) -> None:
             shutil.rmtree(target)
 
 
-def prune(
-    roots: Sequence[Path],
-    repos: Sequence[Path] = (),
-    *,
-    apply: bool = False,
-    process_table_reader: Callable[[], list[str] | None] | None = None,
-) -> dict[str, object]:
-    document = classify(roots, repos, process_table_reader=process_table_reader)
+def _removal_plan(
+    document: Mapping[str, object],
+) -> dict[Path, list[dict[str, object]]]:
     root_values = document.get("roots")
     run_values = document.get("runs")
     if not isinstance(root_values, list) or not isinstance(run_values, list):
@@ -585,17 +583,17 @@ def prune(
             free = entry.get("prunable", [])
             if isinstance(free, list):
                 plans[root].extend(item for item in free if isinstance(item, dict))
+    return plans
 
+
+def _apply_removal_plan(
+    plans: Mapping[Path, Sequence[dict[str, object]]], apply: bool
+) -> list[dict[str, object]]:
     removed = [
         dict(item, root=str(root)) for root, items in plans.items() for item in items
     ]
-    result: dict[str, object] = {
-        "roots": [str(root) for root in root_paths],
-        "applied": apply,
-        "removed": removed,
-    }
     if not apply:
-        return result
+        return removed
     priority = {"worktree": 0, "clone": 1, "run": 2}
     for root, items in plans.items():
         if not items:
@@ -609,6 +607,28 @@ def prune(
                 for item in items
             ],
         )
+    return removed
+
+
+def prune(
+    roots: Sequence[Path],
+    repos: Sequence[Path] = (),
+    *,
+    apply: bool = False,
+    process_table_reader: Callable[[], list[str] | None] | None = None,
+) -> dict[str, object]:
+    document = classify(roots, repos, process_table_reader=process_table_reader)
+    root_values = document.get("roots")
+    if not isinstance(root_values, list):
+        raise RuntimeError("invalid classification result")
+    root_paths = [Path(root) for root in root_values if isinstance(root, str)]
+    plans = _removal_plan(document)
+    removed = _apply_removal_plan(plans, apply)
+    result: dict[str, object] = {
+        "roots": [str(root) for root in root_paths],
+        "applied": apply,
+        "removed": removed,
+    }
     return result
 
 
@@ -646,6 +666,231 @@ def _repository_identity(path: Path) -> Path:
         return common_dir(resolved)
     except RuntimeError:
         return resolved
+
+
+def _declared_repositories(run: Path) -> list[Path]:
+    declared: list[Path] = []
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, dirs, files in os.walk(run, followlinks=False, onerror=fail):
+        here = Path(directory)
+        if here != run and os.path.lexists(here / ".git"):
+            dirs[:] = []
+            continue
+        dirs[:] = [
+            name for name in dirs if not os.path.islink(os.path.join(directory, name))
+        ]
+        launch = here / "launch-input.json"
+        if "launch-input.json" not in files or launch.is_symlink():
+            continue
+        try:
+            data = json.loads(launch.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("root"), str):
+            value = data["root"].strip()
+            if value:
+                declared.append(_repository_identity(Path(value)))
+    return declared
+
+
+def _worktree_prune_step(repo: Path, apply: bool) -> dict[str, object]:
+    before = _worktree_entries(repo)
+    if before is None:
+        raise RuntimeError(f"cannot read worktrees for {repo}")
+    arguments = ["worktree", "prune"]
+    if not apply:
+        arguments.append("--dry-run")
+    result = _git(repo, *arguments)
+    if result.returncode:
+        raise RuntimeError(f"git worktree prune refused: {result.stderr.strip()}")
+    after = _worktree_entries(repo)
+    if after is None:
+        raise RuntimeError(f"cannot read worktrees after pruning {repo}")
+    before_paths = {entry["worktree"] for entry in before if "worktree" in entry}
+    after_paths = {entry["worktree"] for entry in after if "worktree" in entry}
+    if apply:
+        removed = sorted(before_paths - after_paths)
+    else:
+        output = result.stdout + result.stderr
+        removed = sorted(
+            match.group(1)
+            for match in re.finditer(
+                r"^(?:Would prune|Pruning|Removing)\s+(.+)$", output, re.MULTILINE
+            )
+        )
+    return {
+        "removed": [
+            {"path": path, "reason": "stale worktree registration"} for path in removed
+        ],
+        "kept": [
+            {
+                "path": path,
+                "reason": (
+                    "primary checkout"
+                    if Path(path).resolve() == repo
+                    else "registered worktree"
+                ),
+            }
+            for path in sorted(after_paths - set(removed))
+        ],
+        "output": (result.stdout + result.stderr).strip(),
+    }
+
+
+def sweep(
+    repo: Path,
+    roots: Sequence[Path] | None = None,
+    *,
+    upstream: str = "main",
+    apply: bool = False,
+    process_table_reader: Callable[[], list[str] | None] | None = None,
+) -> dict[str, object]:
+    """Prune safe evidence and writer residue while reporting each decision."""
+    from tools import codex_wave
+
+    repo = repo.expanduser().resolve()
+    repo_identity = _repository_identity(repo)
+    selected_roots = tuple(DEFAULT_ROOTS if roots is None else roots)
+    read_process_table = process_table_reader or open_handle_paths
+    handles = read_process_table()
+    document = classify(
+        selected_roots,
+        [repo],
+        process_table_reader=lambda: handles,
+    )
+    work_root_path = work_root(repo).resolve()
+    run_values = document.get("runs")
+    if not isinstance(run_values, list):
+        raise RuntimeError("invalid classification result")
+    for entry in run_values:
+        if not isinstance(entry, dict):
+            continue
+        root = Path(str(entry["root"])).resolve()
+        run = root / str(entry["name"])
+        raw_reasons = entry.get("reasons", [])
+        reasons = (
+            {reason for reason in raw_reasons if isinstance(reason, str)}
+            if isinstance(raw_reasons, list)
+            else set()
+        )
+        additional_reasons: set[str] = set()
+        if not root.is_relative_to(work_root_path):
+            declared = _declared_repositories(run)
+            if not declared:
+                additional_reasons.add("unattributed")
+            elif any(identity != repo_identity for identity in declared):
+                additional_reasons.add("foreign-run")
+        checkouts_in_run = entry.get("_checkouts", [])
+        if isinstance(checkouts_in_run, list):
+            for checkout in checkouts_in_run:
+                if not isinstance(checkout, dict) or checkout.get("kind") != "worktree":
+                    continue
+                source = checkout.get("source")
+                if (
+                    isinstance(source, str)
+                    and _repository_identity(Path(source)) != repo_identity
+                ):
+                    additional_reasons.add("foreign-worktree")
+        if additional_reasons:
+            reasons.update(additional_reasons)
+            entry["status"] = "keep"
+            entry["reasons"] = sorted(reasons)
+            entry["prunable"] = []
+
+    plans = _removal_plan(document)
+    run_entries: dict[tuple[Path, str], dict[str, object]] = {}
+    for entry in run_values:
+        if isinstance(entry, dict):
+            run_entries[(Path(str(entry["root"])), str(entry["name"]))] = entry
+    evidence_removed: list[dict[str, object]] = []
+    for root, items in plans.items():
+        for item in items:
+            kind = str(item["kind"])
+            path = str(item["path"])
+            run_name = path if kind == "run" else path.split("/", maxsplit=1)[0]
+            run_entry = run_entries.get((root, run_name))
+            reason = (
+                "closed, uncited run"
+                if kind == "run"
+                else "checkout in closed, uncited run"
+                if run_entry is not None and run_entry["status"] == "prunable"
+                else "uncited regenerable checkout"
+            )
+            evidence_removed.append(dict(item, root=str(root), reason=reason))
+    _apply_removal_plan(plans, apply)
+    evidence_kept = [
+        {
+            "root": str(entry["root"]),
+            "run": str(entry["name"]),
+            "reasons": list(entry.get("reasons", [])),
+        }
+        for entry in run_values
+        if isinstance(entry, dict) and entry.get("status") == "keep"
+    ]
+
+    worktrees = _worktree_entries(repo)
+    if worktrees is None:
+        raise RuntimeError(f"cannot read worktrees for {repo}")
+    current = Path.cwd().resolve()
+    keep: dict[str, str] = {}
+    for entry in worktrees:
+        raw_path = entry.get("worktree")
+        if not raw_path:
+            continue
+        path = Path(raw_path).expanduser().resolve()
+        reasons: list[str] = []
+        if path == current:
+            reasons.append("current")
+        if any(
+            path.is_relative_to(Path(root).expanduser().resolve())
+            for root in selected_roots
+        ):
+            reasons.append("swept-root")
+        if handles is None:
+            reasons.append("process-table-unreadable")
+        elif any(_under(handle, path) for handle in handles):
+            reasons.append("open-handle")
+        if reasons:
+            keep[str(path)] = "; ".join(reasons)
+
+    worktree_prune = _worktree_prune_step(repo, apply)
+    writer_result = codex_wave.prune_writers(
+        root=repo,
+        upstream=upstream,
+        keep=keep,
+        dry_run=not apply,
+    )
+    dispositions = writer_result["dispositions"]
+    writer_removed = [
+        row for row in dispositions if row.get("disposition") == "removed"
+    ]
+    writer_kept = [
+        row
+        for row in dispositions
+        if row.get("disposition") in ("kept", "dirty-skipped")
+    ]
+    return {
+        "schema": "evidence-retention-sweep-v1",
+        "repo": str(repo),
+        "roots": [str(path.expanduser().resolve()) for path in selected_roots],
+        "applied": apply,
+        "steps": [
+            {
+                "name": "evidence-runs",
+                "removed": evidence_removed,
+                "kept": evidence_kept,
+            },
+            {"name": "git-worktree-prune", **worktree_prune},
+            {
+                "name": "writer-residue",
+                "removed": writer_removed,
+                "kept": writer_kept,
+            },
+        ],
+    }
 
 
 def close(
@@ -735,6 +980,11 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument("--resume", type=Path, required=True)
     closing.add_argument("--repo", type=Path, required=True)
     closing.add_argument("--waves-root", type=Path)
+    sweeping = commands.add_parser("sweep")
+    sweeping.add_argument("--root", type=Path, action="append", default=[])
+    sweeping.add_argument("--repo", type=Path, required=True)
+    sweeping.add_argument("--upstream", default="main")
+    sweeping.add_argument("--apply", action="store_true")
     rooting = commands.add_parser("root")
     rooting.add_argument("kind", choices=WORK_KINDS)
     rooting.add_argument("owner", nargs="?")
@@ -750,6 +1000,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "close":
             result = close(args.run, args.resume, args.repo, args.waves_root)
+        elif args.command == "sweep":
+            roots = args.root or DEFAULT_ROOTS
+            result = sweep(
+                args.repo,
+                roots,
+                upstream=args.upstream,
+                apply=args.apply,
+            )
         else:
             roots = args.root or DEFAULT_ROOTS
             if args.command == "list":
