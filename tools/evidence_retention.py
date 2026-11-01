@@ -840,21 +840,21 @@ def sweep(
         raw_path = entry.get("worktree")
         if not raw_path:
             continue
-        path = Path(raw_path).expanduser().resolve()
-        reasons: list[str] = []
-        if path == current:
-            reasons.append("current")
+        checkout_path = Path(raw_path).expanduser().resolve()
+        hold_reasons: list[str] = []
+        if checkout_path == current:
+            hold_reasons.append("current")
         if any(
-            path.is_relative_to(Path(root).expanduser().resolve())
+            checkout_path.is_relative_to(Path(root).expanduser().resolve())
             for root in selected_roots
         ):
-            reasons.append("swept-root")
+            hold_reasons.append("swept-root")
         if handles is None:
-            reasons.append("process-table-unreadable")
-        elif any(_under(handle, path) for handle in handles):
-            reasons.append("open-handle")
-        if reasons:
-            keep[str(path)] = "; ".join(reasons)
+            hold_reasons.append("process-table-unreadable")
+        elif any(_under(handle, checkout_path) for handle in handles):
+            hold_reasons.append("open-handle")
+        if hold_reasons:
+            keep[str(checkout_path)] = "; ".join(hold_reasons)
 
     worktree_prune = _worktree_prune_step(repo, apply)
     writer_result = codex_wave.prune_writers(
