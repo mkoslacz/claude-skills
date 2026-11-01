@@ -97,7 +97,7 @@ it moves the ground under that session. Another session live in this tree means:
 say so and stop with the work where it is.
 
 ```bash
-# <resolved-toolkit>: resolve the toolkit from this skill's real path; <scratch>: `mktemp -d`, outside the repository
+# <resolved-toolkit>: resolve the toolkit from this skill's real path; <scratch>: `python3 <resolved-toolkit>/tools/evidence_retention.py root scratch`
 git switch -c wip/20260819-1730-handover-prompt
 git add path/one.md path/two.py          # every path enumerated; never -A, never a directory
 printf 'wip: {what is unfinished} [handover]\n' > <scratch>/message.txt

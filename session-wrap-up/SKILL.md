@@ -350,7 +350,7 @@ glob is not. **Never stage a path this session did not write** — in a shared w
 directory stage sweeps in another session's uncommitted work, and this step then publishes it.
 
 ```bash
-# <resolved-toolkit>: resolve the toolkit from this skill's real path; <scratch>: `mktemp -d`, outside the repository
+# <resolved-toolkit>: resolve the toolkit from this skill's real path; <scratch>: `python3 <resolved-toolkit>/tools/evidence_retention.py root scratch`
 git add {every exact path this session wrote or touched}  # never -A, never a directory
 printf 'chore: session wrap-up [session-wrap-up]\n' > <scratch>/message.txt
 python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root . {--path <each staged path>} \

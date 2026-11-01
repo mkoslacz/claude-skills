@@ -1373,6 +1373,24 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("Work root sweep:", summary)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_wrap_up_and_handover_scratch_lines_use_the_work_root_resolver(
+        self,
+    ) -> None:
+        lines = []
+        for name in ("handover", "session-wrap-up"):
+            text = (ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+            lines.extend(
+                line
+                for line in text.splitlines()
+                if line.startswith("# <resolved-toolkit>:") and "<scratch>:" in line
+            )
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertIn("evidence_retention.py root scratch", line)
+            self.assertNotIn("mktemp -d", line)
+            self.assertNotIn("outside the repository", line)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_open_threads_sweeps_unmerged_lifecycle_branches(self) -> None:
         # OP-02: lifecycle artifacts that exist only on unmerged branches must
         # surface in the snapshot instead of vanishing from every derivation.
