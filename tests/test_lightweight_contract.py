@@ -1374,6 +1374,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("Work root sweep:", summary)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_wrap_up_and_handover_scratch_lines_use_the_work_root_resolver(
         self,
     ) -> None:
