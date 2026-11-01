@@ -1352,6 +1352,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("/open-threads", text)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_session_wrap_up_sweeps_project_and_legacy_work_roots(self) -> None:
         text = (ROOT / "session-wrap-up" / "SKILL.md").read_text(encoding="utf-8")
         phase = text.split("## Phase 4: Allowlist & Finalize", 1)[1]
