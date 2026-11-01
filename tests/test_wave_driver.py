@@ -8153,6 +8153,35 @@ class LaunchOutcomeTests(StubToolkitFixture):
                 context["source_paths"],
             )
 
+    def test_launch_outcome_binds_a_bare_impl_guide_field(self) -> None:
+        verification = self.root / self.VERIFICATION
+        backticked = verification.read_text(encoding="utf-8")
+        bare = backticked.replace(
+            f"**Impl guide:** `{GUIDE_PATH}`", "**Impl guide:** " + GUIDE_PATH
+        )
+        self.assertNotEqual(backticked, bare)
+        verification.write_text(bare, encoding="utf-8")
+        other_guide = GUIDE_PATH.replace("-impl-guide-", "-other-impl-guide-")
+        (self.root / other_guide).write_text("# Other guide\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "bare impl guide field")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+
+        self.out = self.directory / "launch-outcome-other-guide"
+        code, result, err = self.launch_outcome(guide=other_guide)
+        self.assertEqual(
+            (
+                2,
+                {},
+                "wave driver: WAVE_DRIVER_OUTCOME: "
+                "verification must bind exactly the supplied guide\n",
+            ),
+            (code, result, err),
+        )
+
     def test_launch_outcome_refuses_collection_and_capture_before_every_step(
         self,
     ) -> None:

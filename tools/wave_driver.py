@@ -7294,9 +7294,7 @@ def launch_outcome(
     moment = report_preflight._section(
         report_preflight._visible(verification_text), "## Verification moment"
     )
-    bound_guides = re.findall(
-        r"`([^`]+)`", report_preflight._field(moment, "Impl guide") or ""
-    )
+    bound_guides = [(report_preflight._field(moment, "Impl guide") or "").strip("` ")]
     if (
         len(bound_guides) != 1
         or guard._canonical_artifact_path(bound_guides[0]) != identities[2]
