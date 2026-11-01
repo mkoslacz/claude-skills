@@ -14,7 +14,13 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
-from tests.test_skill_behaviour import mandatory_references
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tests.test_skill_behaviour import (
+    CONDITION_MARKERS,
+    invocation_files,
+    mandatory_references,
+    skill_files,
+)
 from tools.round_evidence import card_scope_paths, card_sections, git, outside_ownership
 from tools.tier_honouring import normalise_card
 from tools.worker_terminal_record import git_changed_paths
@@ -58,6 +64,7 @@ ORIGIN_GUIDE_CARD = (
 )
 REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
+DIVERGENT_LEDGER_DISPATCH = ROOT / "references" / "divergent-ledger-dispatch.md"
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
 START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
 IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
@@ -3200,8 +3207,8 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
             ),
         ),
         "Review Cycle": (
-            REVIEW_CYCLE_SKILL,
-            "### Divergent blocked ledger",
+            DIVERGENT_LEDGER_DISPATCH,
+            "## Divergent blocked ledger",
             (
                 "DeliveryPhaseMachine.rehydrate_continuation",
                 "before `/start-impl`",
@@ -3311,6 +3318,37 @@ class CycleAContinuationDocumentationTests(unittest.TestCase):
                         ),
                         f"mutating {label} changed {other_label}'s independent route",
                     )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_review_cycle_cites_the_moved_reference_conditionally_in_its_section(
+        self,
+    ) -> None:
+        skill = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        heading = "### Divergent blocked ledger"
+
+        def conditional_citations(text: str) -> list[str]:
+            surface = self._section(text, heading)
+            return [
+                line.strip()
+                for line in surface.splitlines()
+                if "references/divergent-ledger-dispatch.md" in line
+                and set(re.findall(r"\w+", line.casefold())) & CONDITION_MARKERS
+            ]
+
+        citations = conditional_citations(skill)
+        self.assertEqual(len(citations), 1)
+        citation = citations[0]
+        self.assertNotIn("divergent-ledger-dispatch.md", mandatory_references(skill))
+        self.assertFalse(
+            any(
+                path.resolve() == DIVERGENT_LEDGER_DISPATCH.resolve()
+                for skill_name in skill_files()
+                for path in invocation_files(skill_name)
+            )
+        )
+
+        without_citation = skill.replace(citation, "", 1)
+        self.assertFalse(conditional_citations(without_citation))
 
     def test_phase_reference_keeps_the_ordinary_constructor_as_the_prohibited_shortcut(
         self,

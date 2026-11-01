@@ -23,13 +23,16 @@ from tests.contract_support import (
 )
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
+    PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
+    assertion_subject,
     gate_scope,
     gate_scope_load_tests,
     narrow_to_staged_subject,
     staged_subject_paths,
 )
+from tests.test_skill_behaviour import CONDITION_MARKERS
 from tests.support import load_guard
 
 load_tests = gate_scope_load_tests()
@@ -39,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
 ENTRY_REFERENCE_PATH = ROOT / "references" / "review-cycle-change-entry.md"
 INTAKE_REFERENCE_PATH = ROOT / "references" / "operator-intake-research.md"
+DIVERGENT_LEDGER_DISPATCH_PATH = ROOT / "references" / "divergent-ledger-dispatch.md"
 # IMPL-06 (`…-1526` guide): the operator-findings paragraph and its fenced template
 # left `review-cycle/SKILL.md` for the skill that owns authoring. `review-cycle` keeps
 # dispatch, execution mode, safety, scope, and the pause boundary — the five things the
@@ -564,19 +568,33 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             entry_reference,
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_multi_source_delivery_dispatches_without_adopting_legacy_work(
         self,
     ) -> None:
         skill = normalized(read(SKILL_PATH))
+        dispatch_reference = normalized(read(DIVERGENT_LEDGER_DISPATCH_PATH))
         phase_reference = normalized(
             read(ROOT / "references" / "prototype-delivery-phase-machine.md")
+        )
+        dispatch_section = section(read(SKILL_PATH), "### Divergent blocked ledger")
+        citations = [
+            line.strip()
+            for line in dispatch_section.splitlines()
+            if "references/divergent-ledger-dispatch.md" in line
+        ]
+        self.assertEqual(len(citations), 1)
+        self.assertTrue(
+            set(re.findall(r"\w+", citations[0].casefold())) & CONDITION_MARKERS
         )
         self.assertIn(
             "**MUST** dispatch to `references/prototype-delivery-phase-machine.md`",
             skill,
         )
-        self.assertIn("a combined projection closes through original refs", skill)
-        self.assertIn("it is never an effect source", skill)
+        self.assertIn(
+            "a combined projection closes through original refs", dispatch_reference
+        )
+        self.assertIn("it is never an effect source", dispatch_reference)
         self.assertIn("Legacy refs remain visible", phase_reference)
         self.assertIn("never become target cards", phase_reference)
         self.assertIn("ends the current run as blocked", phase_reference)
