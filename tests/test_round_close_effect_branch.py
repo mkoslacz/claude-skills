@@ -931,6 +931,21 @@ class EffectBranchResumeTests(unittest.TestCase):
             "round close blocked: resume/outcome: accounting provenance digest differs\n",
         )
 
+    def test_closing_outcome_without_accounting_names_option_and_schema(self) -> None:
+        fixture = self.fixture
+        fixture.complete_effect_branch()
+        status, out, err = fixture.cli(accounting=False)
+        self.assertEqual(
+            (status, out, err),
+            (
+                1,
+                "",
+                "round close blocked: resume/outcome: omitted EFF or missing entering-ref accounting; "
+                "pass --outcome-accounting <file> holding an "
+                "outcome-entering-ref-accounting-v1 row for every entering ref\n",
+            ),
+        )
+
     def test_cross_branch_outcome_owner_reuse_refuses(self) -> None:
         fixture = self.fixture
         fixture.complete_effect_branch()

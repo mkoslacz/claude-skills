@@ -4086,7 +4086,9 @@ def _replay_outcome_group(
                 raise RoundCloseError("resume/outcome: omitted EFF mapping")
         if carried != outstanding or not set(emitted) <= typed.keys():
             raise RoundCloseError(
-                "resume/outcome: omitted EFF or missing entering-ref accounting"
+                "resume/outcome: omitted EFF or missing entering-ref accounting; "
+                "pass --outcome-accounting <file> holding an "
+                "outcome-entering-ref-accounting-v1 row for every entering ref"
             )
         if any(typed[ref].current_cycle_cost != current_cycle_cost for ref in emitted):
             raise RoundCloseError(
