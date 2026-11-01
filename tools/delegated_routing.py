@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -458,6 +459,120 @@ def _act_session(cell: str, host: str) -> tuple[str, str]:
     return family, session
 
 
+def _claude_session_descends(descendant: str, ancestor: str) -> bool:
+    """Prove a Claude continuation chain from native transcript boundaries."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        projects = list((config / "projects").iterdir())
+
+        def locate(session: str) -> Path | None:
+            paths = [
+                project / f"{session}.jsonl"
+                for project in projects
+                if (project / f"{session}.jsonl").is_file()
+            ]
+            return paths[0] if len(paths) == 1 else None
+
+        descendant_path = locate(descendant)
+        ancestor_path = locate(ancestor)
+    except OSError:
+        return False
+    if (
+        descendant_path is None
+        or ancestor_path is None
+        or descendant_path.parent != ancestor_path.parent
+    ):
+        return False
+
+    transcripts: dict[Path, list[dict[str, Any]] | None] = {}
+
+    def read(path: Path) -> list[dict[str, Any]] | None:
+        if path not in transcripts:
+            try:
+                rows = [
+                    json.loads(line)
+                    for line in path.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                if not rows or any(not isinstance(row, dict) for row in rows):
+                    raise ValueError("transcript rows must be objects")
+                if any(
+                    "uuid" in row
+                    and (not isinstance(row["uuid"], str) or not row["uuid"])
+                    for row in rows
+                ):
+                    raise ValueError("transcript row UUID is invalid")
+                transcripts[path] = rows
+            except (OSError, UnicodeError, ValueError, TypeError):
+                transcripts[path] = None
+        return transcripts[path]
+
+    if read(ancestor_path) is None:
+        return False
+    project = descendant_path.parent
+    current = descendant_path
+    visited: set[Path] = set()
+    while current != ancestor_path:
+        if current in visited:
+            return False
+        visited.add(current)
+        rows = read(current)
+        if rows is None:
+            return False
+        boundary_index = next(
+            (index for index, row in enumerate(rows) if row.get("uuid")), None
+        )
+        if boundary_index is None:
+            return False
+        boundary = rows[boundary_index]
+        boundary_uuid = boundary["uuid"]
+        if (
+            boundary.get("type") != "system"
+            or boundary.get("subtype") != "compact_boundary"
+        ):
+            return False
+        summary = next(
+            (
+                (index, row)
+                for index, row in enumerate(rows)
+                if row.get("isCompactSummary") is True
+            ),
+            None,
+        )
+        if (
+            summary is None
+            or summary[0] <= boundary_index
+            or summary[1].get("parentUuid") != boundary_uuid
+        ):
+            return False
+        try:
+            candidates = list(project.glob("*.jsonl"))
+        except OSError:
+            return False
+        parents = []
+        for candidate in candidates:
+            candidate_rows = read(candidate)
+            if candidate_rows is None:
+                return False
+            first_uuid = next(
+                (index for index, row in enumerate(candidate_rows) if row.get("uuid")),
+                None,
+            )
+            matches = [
+                index
+                for index, row in enumerate(candidate_rows)
+                if row.get("uuid") == boundary_uuid
+            ]
+            if len(matches) > 1:
+                return False
+            if matches and matches[0] != first_uuid:
+                parents.append(candidate)
+        if len(parents) != 1:
+            return False
+        current = parents[0]
+    return True
+
+
 def executor_choice_proof(
     *,
     guide: Path,
@@ -517,7 +632,14 @@ def executor_choice_proof(
             )
     else:
         launched = launch_session(record) if record is not None else None
-    if launched is not None and launched != act:
+    if (
+        launched is not None
+        and launched != act
+        and not (
+            launched[0] == act[0] == "claude"
+            and _claude_session_descends(launched[1], act[1])
+        )
+    ):
         raise RoutingRefusal(
             f"EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to session "
             f"{':'.join(launched)}, not the act's {row['Cycle invocation']}; a new "

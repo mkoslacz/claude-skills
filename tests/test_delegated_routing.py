@@ -299,6 +299,250 @@ class DelegatedRoutingTests(unittest.TestCase):
             record.with_name(f"{record.stem}.launcher.jsonl").write_text(payload)
         return record
 
+    def test_a_continued_session_keeps_its_invocation_act(self) -> None:
+        from tools.delegated_routing import _claude_session_descends
+
+        config = self.root / "claude-config"
+        project = config / "projects" / "fixture-project"
+        project.mkdir(parents=True)
+
+        act_session = "act-session"
+        continuation = "continued-session"
+        second_continuation = "second-continuation"
+        unrelated = "unrelated-session"
+        no_summary = "no-summary-session"
+        missing = "missing-session"
+        missing_act = "missing-act-session"
+        child_of_missing_act = "child-of-missing-act"
+        first_boundary = "act-boundary"
+        second_boundary = "continuation-boundary"
+
+        def row(uuid: str, **fields: object) -> dict[str, object]:
+            return {"uuid": uuid, **fields}
+
+        def boundary(uuid: str) -> dict[str, object]:
+            return row(uuid, type="system", subtype="compact_boundary")
+
+        def summary(uuid: str, parent: str) -> dict[str, object]:
+            return row(uuid, isCompactSummary=True, parentUuid=parent)
+
+        def write_transcript(session: str, rows: list[dict[str, object]]) -> None:
+            payload = "\n".join(
+                json.dumps({**row, "sessionId": session}) for row in rows
+            )
+            (project / f"{session}.jsonl").write_text(payload)
+
+        def write_raw(session: str, payload: str) -> None:
+            (project / f"{session}.jsonl").write_text(payload)
+
+        write_transcript(
+            act_session,
+            [
+                row("act-first", type="user"),
+                boundary(first_boundary),
+                summary("act-summary", first_boundary),
+                row("act-following", type="assistant"),
+            ],
+        )
+        write_transcript(
+            continuation,
+            [
+                boundary(first_boundary),
+                summary("continuation-summary", first_boundary),
+                row("continuation-new", type="assistant"),
+                boundary(second_boundary),
+                row("continuation-following", type="assistant"),
+            ],
+        )
+        write_transcript(
+            second_continuation,
+            [
+                boundary(second_boundary),
+                summary("second-summary", second_boundary),
+                row("second-following", type="assistant"),
+            ],
+        )
+        write_transcript(
+            unrelated,
+            [
+                boundary("unrelated-boundary"),
+                summary("unrelated-summary", "unrelated-boundary"),
+                row("unrelated-following", type="assistant"),
+            ],
+        )
+        write_transcript(
+            no_summary,
+            [
+                boundary("no-summary-boundary"),
+                {"type": "assistant", "text": f"continued-in {act_session}"},
+            ],
+        )
+        write_transcript(
+            child_of_missing_act,
+            [
+                boundary("missing-act-boundary"),
+                summary("missing-act-summary", "missing-act-boundary"),
+            ],
+        )
+
+        with patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": str(config)}):
+            invocation = f"claude-code:{act_session}"
+            self.assertTrue(_claude_session_descends(continuation, act_session))
+            self.assertTrue(_claude_session_descends(second_continuation, act_session))
+            self.assertFalse(_claude_session_descends(act_session, continuation))
+            self.assertFalse(_claude_session_descends(unrelated, act_session))
+
+            call = self.executor_act(invocation)
+            record = self.launch_record("continued", continuation)
+            proof = executor_choice_proof(
+                guide=self.guide, tier="standard", call=call, record=record
+            )
+            self.assertEqual(proof["cycle_invocation"], invocation)
+
+            two_hop_record = self.launch_record("two-hop", second_continuation)
+            proof = executor_choice_proof(
+                guide=self.guide,
+                tier="standard",
+                call=call,
+                record=two_hop_record,
+            )
+            self.assertEqual(proof["cycle_invocation"], invocation)
+
+            def assert_mismatch(session: str, invocation: str, name: str) -> None:
+                record = self.launch_record(name, session)
+                with self.assertRaises(RoutingRefusal) as raised:
+                    executor_choice_proof(
+                        guide=self.guide,
+                        tier="standard",
+                        call=self.executor_act(invocation),
+                        record=record,
+                    )
+                self.assertEqual(
+                    str(raised.exception),
+                    "EXECUTOR_INVOCATION_MISMATCH: the launch record belongs to "
+                    f"session claude:{session}, not the act's {invocation}; a new "
+                    "cycle invocation needs a new operator act",
+                )
+
+            assert_mismatch(act_session, f"claude-code:{continuation}", "reversed")
+            assert_mismatch(unrelated, invocation, "unrelated")
+            assert_mismatch(missing, invocation, "missing-transcript")
+            assert_mismatch(no_summary, invocation, "no-summary")
+            assert_mismatch(
+                child_of_missing_act,
+                f"claude-code:{missing_act}",
+                "missing-act-transcript",
+            )
+
+            write_transcript(
+                "ambiguous-parent",
+                [
+                    row("ambiguous-first", type="user"),
+                    row(first_boundary, type="assistant"),
+                ],
+            )
+            self.assertFalse(_claude_session_descends(continuation, act_session))
+            assert_mismatch(continuation, invocation, "ambiguous-parent")
+
+            write_transcript(
+                "duplicate-boundary-parent",
+                [
+                    row("duplicate-parent-first", type="user"),
+                    row(first_boundary, type="assistant"),
+                    row(first_boundary, type="assistant"),
+                ],
+            )
+            assert_mismatch(continuation, invocation, "duplicate-boundary")
+            (project / "duplicate-boundary-parent.jsonl").unlink()
+
+            write_transcript("no-uuid", [{"type": "assistant"}])
+            assert_mismatch("no-uuid", invocation, "no-uuid")
+            write_transcript(
+                "wrong-summary",
+                [
+                    boundary("wrong-summary-boundary"),
+                    summary("wrong-summary-row", "other"),
+                ],
+            )
+            assert_mismatch("wrong-summary", invocation, "wrong-summary")
+            write_transcript(
+                "early-summary",
+                [
+                    {"isCompactSummary": True, "parentUuid": "early-boundary"},
+                    boundary("early-boundary"),
+                ],
+            )
+            assert_mismatch("early-summary", invocation, "early-summary")
+
+            other_project = config / "projects" / "other-project"
+            other_project.mkdir()
+            other_child = "other-project-child"
+            (other_project / f"{other_child}.jsonl").write_text(
+                json.dumps(boundary("other-project-boundary"))
+                + "\n"
+                + json.dumps(summary("other-project-summary", "other-project-boundary"))
+            )
+            assert_mismatch(other_child, invocation, "different-project")
+
+            with patch.object(Path, "glob", side_effect=OSError("unreadable")):
+                assert_mismatch(continuation, invocation, "unreadable-project-list")
+
+            cycle_a = "cycle-a"
+            cycle_b = "cycle-b"
+            cycle_a_boundary = "cycle-a-boundary"
+            cycle_b_boundary = "cycle-b-boundary"
+            write_transcript(
+                cycle_a,
+                [
+                    boundary(cycle_a_boundary),
+                    summary("cycle-a-summary", cycle_a_boundary),
+                    row(cycle_b_boundary, type="assistant"),
+                ],
+            )
+            write_transcript(
+                cycle_b,
+                [
+                    boundary(cycle_b_boundary),
+                    summary("cycle-b-summary", cycle_b_boundary),
+                    row(cycle_a_boundary, type="assistant"),
+                ],
+            )
+            self.assertFalse(_claude_session_descends(cycle_a, act_session))
+            assert_mismatch(cycle_a, invocation, "cycle")
+
+            (project / "unreadable.jsonl").mkdir()
+            assert_mismatch(continuation, invocation, "unreadable-transcript")
+
+            with patch.dict(
+                "os.environ", {"CLAUDE_CONFIG_DIR": str(self.root / "missing-config")}
+            ):
+                self.assertFalse(_claude_session_descends(continuation, act_session))
+
+            broken_act = "broken-act"
+            broken_child = "broken-child"
+            write_raw(broken_act, "invalid JSON")
+            write_transcript(
+                broken_child,
+                [
+                    boundary("broken-act-boundary"),
+                    summary("broken-child-summary", "broken-act-boundary"),
+                ],
+            )
+            assert_mismatch(broken_child, f"claude-code:{broken_act}", "broken-act")
+            write_raw("broken-rows", "[]")
+            assert_mismatch("broken-rows", invocation, "non-object-row")
+            write_raw("broken-uuid", json.dumps({"uuid": 7}))
+            assert_mismatch("broken-uuid", invocation, "invalid-uuid")
+            write_raw("broken-current", "invalid JSON")
+            assert_mismatch("broken-current", invocation, "unreadable-current")
+
+            duplicate_project = config / "projects" / "duplicate-project"
+            duplicate_project.mkdir()
+            (duplicate_project / f"{act_session}.jsonl").write_text(
+                json.dumps(row("duplicate-act-first", type="user"))
+            )
+            assert_mismatch(continuation, invocation, "ambiguous-session-path")
+
     def test_executor_act_cannot_export_judgment_or_expand_its_scope(self) -> None:
         register = self.register
         call = self.executor_act()
