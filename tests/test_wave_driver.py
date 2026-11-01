@@ -8280,6 +8280,176 @@ class LaunchOutcomeTests(StubToolkitFixture):
                 self.directory / "code-gap-outcome",
             )
 
+    def test_launch_outcome_derives_a_gap_over_inline_repair_commits(self) -> None:
+        from tools import round_evidence
+
+        findings = ("CR-02", "CR-03", "CR-04", "CR-05")
+        source = self.root / self.SOURCE
+        source.write_text(
+            "# Inline repair source\n\n"
+            "## Findings\n"
+            "| ID | Severity | Problem |\n|---|---|---|\n"
+            + "".join(
+                f"| {finding} | low | `VALUE` in `pkg/mod.py` is wrong |\n"
+                for finding in findings
+            )
+            + "\n## Expected effects\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            + "".join(
+                f'| `{self.SOURCE}#{finding}` | `VALUE` | `python3 -c "print(1)"` | 1 |\n'
+                for finding in findings
+            )
+            + "\n## Handoff\n"
+            "- Source: `operator request`\n"
+            f"- Scope: `{', '.join(findings)}`\n"
+            "- State: `reviewed`\n"
+            "- Evidence: `uncommitted`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        module = self.root / "pkg" / "mod.py"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text("VALUE = 1\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "inline repair fixture")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+
+        def commit_lifecycle(path: str, body: str, message: str) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", message)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def commit_code(
+            path: str, body: str, message: str, trailers: tuple[str, ...] = ()
+        ) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            arguments = ["commit", "--quiet", "--message", message]
+            for ref in trailers:
+                arguments.extend(("--trailer", f"Inline-repair: {ref}"))
+            git(self.root, *arguments)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def collection(base: str, owner: str, label: str) -> Path:
+            snapshot = round_evidence.capture(self.root, base, integration_owner=owner)
+            value = round_evidence.generate_round(
+                self.root,
+                guide_text,
+                1,
+                [snapshot],
+                snapshot["observed_head"],
+                integration_only=True,
+            )
+            path = self.directory / f"{label}-collect.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return path
+
+        def refuses_gap(
+            label: str,
+            path: str,
+            body: str,
+            expected_path: str,
+            trailers: tuple[str, ...] = (),
+        ) -> None:
+            base = git(self.root, "rev-parse", "HEAD")
+            first_head = commit_lifecycle(
+                f"docs/impl-guides/{label}-first.md", f"{label} first\n", label
+            )
+            first = collection(base, f"orchestrator:{label}-first", label + "-first")
+            commit_code(path, body, label, trailers)
+            second_base = commit_lifecycle(
+                f"docs/cycle-state/{label}-between.md", f"{label} between\n", label
+            )
+            second_head = commit_lifecycle(
+                f"docs/impl-guides/{label}-second.md", f"{label} second\n", label
+            )
+            second = collection(
+                second_base, f"orchestrator:{label}-second", label + "-second"
+            )
+            with self.assertRaisesRegex(
+                subject.WaveDriverError,
+                re.escape(f"non-lifecycle paths: {expected_path}"),
+            ):
+                subject._outcome_collections_with_gaps(
+                    self.root,
+                    (second, first),
+                    second_head,
+                    GUIDE_PATH,
+                    1,
+                    self.directory / f"{label}-outcome",
+                )
+            self.assertNotEqual(first_head, second_head)
+
+        inline_ref = f"{self.SOURCE}#CR-02"
+        first_base = self.head
+        first_head = commit_lifecycle(
+            "docs/impl-guides/inline-first.md", "first collection\n", "first"
+        )
+        first = collection(
+            first_base, "orchestrator:integration-inline-first", "inline-first"
+        )
+        commit_code(
+            "pkg/mod.py", "VALUE = 2\n", "in-bound inline repair", (inline_ref,)
+        )
+        second_base = commit_lifecycle(
+            "docs/cycle-state/inline-between.md", "inter-wave lifecycle\n", "inline gap"
+        )
+        second_head = commit_lifecycle(
+            "docs/impl-guides/inline-second.md", "second collection\n", "second"
+        )
+        second = collection(
+            second_base, "orchestrator:integration-inline-second", "inline-second"
+        )
+        out = self.directory / "inline-outcome"
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (second, first), second_head, GUIDE_PATH, 1, out
+        )
+        gap_path = (out / "collection-outcome-gap-1.json").resolve()
+        self.assertEqual([first, gap_path, second], ordered)
+        gap = json.loads(gap_path.read_text(encoding="utf-8"))
+        gap_owner = f"orchestrator:outcome-gap-1-{second_base[:12]}"
+        self.assertEqual(gap_owner, gap["writers"][0]["owner"])
+        merged = round_evidence.merge_collections(
+            [json.loads(path.read_text(encoding="utf-8")) for path in ordered]
+        )
+        self.assertIn(gap_owner, [writer["owner"] for writer in merged["writers"]])
+        self.assertNotEqual(first_head, second_head)
+
+        refuses_gap(
+            "untrailered",
+            "src/unowned.py",
+            "VALUE = 1\n",
+            "src/unowned.py",
+        )
+        refuses_gap(
+            "out-of-bound",
+            "pkg/mod.py",
+            "VALUE = 4\nEXTRA = 1\nEXTRA = 2\nEXTRA = 3\n",
+            "pkg/mod.py",
+            (f"{self.SOURCE}#CR-03",),
+        )
+        refuses_gap(
+            "multiple-refs",
+            "pkg/mod.py",
+            "VALUE = 5\n",
+            "pkg/mod.py",
+            (f"{self.SOURCE}#CR-04", f"{self.SOURCE}#CR-05"),
+        )
+        refuses_gap(
+            "second-attempt",
+            "pkg/mod.py",
+            "VALUE = 6\n",
+            "pkg/mod.py",
+            (inline_ref,),
+        )
+
     def test_launch_outcome_refuses_a_stale_model_cache_before_its_first_step(
         self,
     ) -> None:

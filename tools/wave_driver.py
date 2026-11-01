@@ -7135,10 +7135,62 @@ def _outcome_collections_with_gaps(
             path for path in changed if path and not lifecycle_record(path)
         ]
         if non_lifecycle:
-            raise WaveDriverError(
-                "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
-                + ", ".join(sorted(non_lifecycle))
-            )
+            from tools import report_preflight
+
+            commits = _git(
+                root,
+                "rev-list",
+                "--first-parent",
+                "--reverse",
+                f"{start}..{end}",
+            ).splitlines()
+            non_lifecycle_commits = []
+            for commit in commits:
+                paths = _git(
+                    root,
+                    "diff",
+                    "--name-only",
+                    "--no-renames",
+                    "-z",
+                    f"{commit}^1",
+                    commit,
+                ).split("\0")
+                if any(path and not lifecycle_record(path) for path in paths):
+                    non_lifecycle_commits.append(commit)
+
+            guard = report_preflight._guard()
+            artifacts = guard.analyze(root).artifacts
+            admitted = bool(non_lifecycle_commits)
+            if admitted:
+                trailer_output = _git(
+                    root,
+                    "log",
+                    "--no-walk=unsorted",
+                    "-z",
+                    guard.INLINE_REPAIR_FORMAT,
+                    *non_lifecycle_commits,
+                )
+                trailers = guard._inline_repair_trailers(trailer_output)
+                for commit in non_lifecycle_commits:
+                    refs = trailers.get(commit, set())
+                    if len(refs) != 1:
+                        admitted = False
+                        break
+                    finding_ref = next(iter(refs))
+                    if (
+                        guard.inline_repair_refusal(
+                            root, artifacts, finding_ref, commit=commit
+                        )
+                        is not None
+                    ):
+                        admitted = False
+                        break
+
+            if not admitted:
+                raise WaveDriverError(
+                    "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
+                    + ", ".join(sorted(non_lifecycle))
+                )
         gap_path = output / f"collection-outcome-gap-{index}.json"
         owner = f"orchestrator:outcome-gap-{index}-{end[:12]}"
         try:
