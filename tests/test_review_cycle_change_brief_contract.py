@@ -599,6 +599,35 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("never become target cards", phase_reference)
         self.assertIn("ends the current run as blocked", phase_reference)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_each_terminator_report_ends_with_one_wrap_up_question(self) -> None:
+        text = read(SKILL_PATH)
+        heading = "### The four terminators, each ending in a report"
+        terminators = section(text, heading)
+        questions = [
+            line.strip()
+            for line in terminators.splitlines()
+            if "/session-wrap-up" in line and "?" in line
+        ]
+
+        self.assertEqual(len(questions), 1)
+        question = questions[0]
+        self.assertIn("yes/no", question)
+        self.assertIn("Run `/session-wrap-up`?", question)
+        self.assertIn("yes runs it", question)
+        self.assertIn("no does nothing", question)
+        self.assertIn("BLOCKED walkthrough first", question)
+        self.assertIn("no new state or auto-run", question)
+        self.assertLessEqual(len(question.encode("utf-8")), 150)
+
+        moved = text.replace(question, "", 1)
+        gate_heading = "## Operator gates — the loop stops and asks; it never decides"
+        moved = moved.replace(gate_heading, f"{gate_heading}\n\n{question}", 1)
+        moved_terminators = section(moved, heading)
+        self.assertFalse(
+            any("/session-wrap-up" in line for line in moved_terminators.splitlines())
+        )
+
     def test_cycle_plan_emits_the_complete_start_and_verify_interface_matrix(
         self,
     ) -> None:

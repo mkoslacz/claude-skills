@@ -313,6 +313,7 @@ target-lineage and drained-queue rules.
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
 
 No terminator ends silently.
+End each terminator report with "Run `/session-wrap-up`? (yes/no)"; yes runs it, no does nothing; BLOCKED walkthrough first; no new state or auto-run.
 **`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and
 each of the three ends the driven turn by **producing the `guide-me` walkthrough in the reply**: the
 exact question, why it cannot be answered without the operator, one row per option with what it
