@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md | initial | 1 | 0 | planned | 1 | Agent 1 | c21-w1n | launch:edbccee287f23b407d4471b5ee06bb5e673294627b54e62b73057daaf6113dd8 |
+| docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md | initial | 1 | 0 | planned | 1 | Agent 2,Agent 3,Agent 4,Agent 5 | c21-w1 | launch:6ee8ee8650adfc7bdef12b5f5d9457e8937554bf16528d9a05c89204dacbc585 |
