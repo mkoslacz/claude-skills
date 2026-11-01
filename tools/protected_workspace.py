@@ -23,6 +23,8 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tools import evidence_retention
+
 scratch = importlib.import_module("references.scratch_workspace")
 DEFAULT_CAPACITY_LIMITS = scratch.CapacityLimits(
     max_live_owners=1,
@@ -30,6 +32,7 @@ DEFAULT_CAPACITY_LIMITS = scratch.CapacityLimits(
     min_free_bytes=100_000_000,
 )
 
+TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 TOOL_NAME = "plumbrule_workspace"
 DYNAMIC_TOOLS: list[dict[str, Any]] = [
     {
@@ -136,17 +139,45 @@ class ProtectedWorkspaceError(ValueError):
     """A verifier requested authority outside its closed workspace contract."""
 
 
+def _excluded_work_root(repo: Path) -> Path | None:
+    """*repo*'s work root while its ``info/exclude`` carries the resolver's line."""
+    try:
+        common = evidence_retention.common_dir(repo)
+    except RuntimeError:
+        return None
+    if not evidence_retention.excludes_work_root(common):
+        return None
+    return common.parent / evidence_retention.WORK_ROOT
+
+
 def assert_external_paths(root: Path, paths: Mapping[str, Path]) -> None:
-    """Host output paths must not modify source, shared Git or toolkit files."""
+    """Host output paths must not modify source, shared Git or toolkit files.
+
+    A work root inside a protected checkout is carved out of it, but only for
+    that checkout: a path the work root holds that also lies under another
+    protected parent (a linked worktree inside it, the shared Git directory)
+    stays refused.
+    """
     identity = scratch.resolve_repository(root)
-    protected = (
-        identity.source_root,
-        identity.common_dir,
-        Path(__file__).resolve().parents[1],
-    )
+    protected = (identity.source_root, identity.common_dir, TOOLKIT_ROOT)
+    work_roots = [
+        work
+        for work in (
+            _excluded_work_root(identity.source_root),
+            _excluded_work_root(TOOLKIT_ROOT),
+        )
+        if work is not None
+    ]
     for name, path in paths.items():
         resolved = path.resolve()
-        if any(resolved.is_relative_to(parent) for parent in protected):
+        if any(
+            resolved.is_relative_to(parent)
+            and not any(
+                resolved.is_relative_to(work) and work.is_relative_to(parent)
+                for work in work_roots
+            )
+            for parent in protected
+        ):
             raise ProtectedWorkspaceError(
                 f"PROTECTED_OUTPUT_PATH: {name} must be outside source, shared Git and toolkit"
             )
@@ -183,15 +214,15 @@ class ProtectedWorkspace:
         if evidence_dir is not None:
             assert_external_paths(self.root, {"evidence": evidence_dir})
         if evidence_dir is None:
-            assert_external_paths(
-                self.root, {"evidence parent": Path(tempfile.gettempdir())}
+            parent = evidence_retention.provision_kind(self.root, "scratch")
+            assert_external_paths(self.root, {"evidence parent": parent})
+            evidence_dir = Path(
+                tempfile.mkdtemp(prefix="protected-verifier-", dir=parent)
             )
-            evidence_dir = Path(tempfile.mkdtemp(prefix="protected-verifier-"))
         else:
             evidence_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
         self.evidence_dir = evidence_dir.resolve(strict=True)
-        if self.evidence_dir.is_relative_to(self.root):
-            raise ProtectedWorkspaceError("protected evidence must be outside source")
+        assert_external_paths(self.root, {"evidence": self.evidence_dir})
         self._directory_identity = self.evidence_dir.stat()
         if not isinstance(capacity_limits, scratch.CapacityLimits):
             raise ProtectedWorkspaceError("invalid protected workspace capacity limits")

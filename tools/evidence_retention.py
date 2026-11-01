@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -22,6 +23,9 @@ PATH_TAIL = r"[^\s`'\"|()<>\[\]{}]*"
 SHARE = Path.home() / ".local" / "share" / "plumbrule"
 DEFAULT_ROOTS = (SHARE / "delivery-evidence", SHARE / "waves")
 DEFAULT_WAVES_ROOT = SHARE / "waves"
+WORK_ROOT = Path(".plumbrule") / "tmp.noindex"
+WORK_KINDS = ("worktrees", "clones", "scratch", "evidence", "waves")
+EXCLUDE_LINE = "/.plumbrule/tmp.noindex/"
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -37,6 +41,66 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(f"git {' '.join(args)} in {cwd}: {error}") from error
+
+
+def common_dir(repo: Path) -> Path:
+    result = _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if result.returncode:
+        raise RuntimeError(f"not a Git repository {repo}: {result.stderr.strip()}")
+    return Path(result.stdout.strip()).resolve()
+
+
+def work_root(repo: Path) -> Path:
+    """The project work root: ``.plumbrule/tmp.noindex`` in the primary checkout."""
+    return common_dir(repo).parent / WORK_ROOT
+
+
+def work_path(repo: Path, kind: str, owner: str | None = None) -> Path:
+    """The path one work-root directory has; writes nothing."""
+    if kind not in WORK_KINDS:
+        raise RuntimeError(f"unknown work-root kind {kind!r}")
+    if owner is not None and (
+        owner in ("", ".", "..")
+        or os.sep in owner
+        or (os.altsep is not None and os.altsep in owner)
+    ):
+        raise RuntimeError(f"work-root owner must be one path component: {owner!r}")
+    path = work_root(repo) / kind
+    return path if owner is None else path / owner
+
+
+def excludes_work_root(common: Path) -> bool:
+    """Whether *common*'s ``info/exclude`` carries the work-root line."""
+    try:
+        lines = (common / "info" / "exclude").read_text().splitlines()
+    except OSError:
+        return False
+    return EXCLUDE_LINE in lines
+
+
+def provision_kind(repo: Path, kind: str) -> Path:
+    """Create one kind's directory after excluding the work root once."""
+    path = work_path(repo, kind)
+    common = common_dir(repo)
+    if not excludes_work_root(common):
+        exclude = common / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        content = exclude.read_bytes() if exclude.is_file() else b""
+        prefix = b"" if not content or content.endswith(b"\n") else b"\n"
+        exclude.write_bytes(content + prefix + EXCLUDE_LINE.encode() + b"\n")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def provision(repo: Path, kind: str, owner: str | None = None) -> Path:
+    """Create one owner's directory, or a fresh unique one when owner is omitted."""
+    work_path(repo, kind, owner)
+    parent = provision_kind(repo, kind)
+    if owner is None:
+        return Path(tempfile.mkdtemp(dir=parent))
+    path = parent / owner
+    path.mkdir(exist_ok=True)
+    return path
 
 
 def regular_bytes(path: Path) -> int:
@@ -641,12 +705,19 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument("--resume", type=Path, required=True)
     closing.add_argument("--repo", type=Path, required=True)
     closing.add_argument("--waves-root", type=Path, default=DEFAULT_WAVES_ROOT)
+    rooting = commands.add_parser("root")
+    rooting.add_argument("kind", choices=WORK_KINDS)
+    rooting.add_argument("owner", nargs="?")
+    rooting.add_argument("--repo", type=Path, default=Path("."))
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "root":
+            print(provision(args.repo, args.kind, args.owner))
+            return 0
         if args.command == "close":
             result = close(args.run, args.resume, args.repo, args.waves_root)
         else:

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -751,3 +752,118 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertNotIn(str(first_worktree), registrations(source))
         for run in (other_cycle, foreign, legacy):
             self.assertEqual(file_digest(run), untouched[run])
+
+
+class WorkRootResolverTests(unittest.TestCase):
+    """v38 CR-02: one resolver places scratch under the primary checkout."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="work-root-test-")
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name).resolve()
+        self.primary = repository(self.base / "primary")
+        self.linked = worktree(self.primary, self.base / "linked")
+        self.work = self.primary / ".plumbrule" / "tmp.noindex"
+        self.exclude = self.primary / ".git" / "info" / "exclude"
+
+    def test_linked_worktree_resolves_the_primary_work_root(self) -> None:
+        expected = self.work / "scratch" / "x"
+        self.assertEqual(subject.work_path(self.primary, "scratch", "x"), expected)
+        self.assertEqual(subject.work_path(self.linked, "scratch", "x"), expected)
+        self.assertEqual(subject.provision(self.linked, "scratch", "x"), expected)
+        self.assertTrue(expected.is_dir())
+
+    def test_pure_path_function_creates_nothing(self) -> None:
+        before = file_digest(self.primary / ".git")
+        subject.work_path(self.primary, "evidence", "run")
+        self.assertFalse((self.primary / ".plumbrule").exists())
+        self.assertEqual(file_digest(self.primary / ".git"), before)
+
+    def test_exclude_line_is_appended_once_and_an_existing_line_is_untouched(
+        self,
+    ) -> None:
+        subject.provision(self.primary, "scratch", "one")
+        subject.provision(self.linked, "clones", "two")
+        lines = self.exclude.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines.count(subject.EXCLUDE_LINE), 1)
+        self.assertEqual(
+            git(self.primary, "status", "--porcelain", "--untracked-files=all"), ""
+        )
+
+        carried = b"# kept\n/.plumbrule/tmp.noindex/\n# no final newline"
+        self.exclude.write_bytes(carried)
+        subject.provision(self.primary, "waves", "three")
+        self.assertEqual(self.exclude.read_bytes(), carried)
+
+    def test_missing_info_directory_is_created_and_a_partial_line_is_completed(
+        self,
+    ) -> None:
+        shutil.rmtree(self.exclude.parent)
+        subject.provision(self.primary, "worktrees", "a")
+        self.assertEqual(self.exclude.read_bytes(), b"/.plumbrule/tmp.noindex/\n")
+        self.exclude.write_bytes(b"*.log")
+        subject.provision(self.primary, "worktrees", "a")
+        self.assertEqual(
+            self.exclude.read_bytes(), b"*.log\n/.plumbrule/tmp.noindex/\n"
+        )
+
+    def test_owner_must_be_one_path_component_and_kind_must_be_known(self) -> None:
+        for owner in ("", ".", "..", "a/b", "/abs"):
+            with self.subTest(owner=owner):
+                with self.assertRaisesRegex(RuntimeError, "one path component"):
+                    subject.work_path(self.primary, "scratch", owner)
+                with self.assertRaisesRegex(RuntimeError, "one path component"):
+                    subject.provision(self.primary, "scratch", owner)
+        with self.assertRaisesRegex(RuntimeError, "unknown work-root kind"):
+            subject.provision(self.primary, "cache", "x")
+        self.assertFalse((self.primary / ".plumbrule").exists())
+
+    def test_owner_less_provisions_are_fresh_and_distinct(self) -> None:
+        first = subject.provision(self.primary, "scratch")
+        second = subject.provision(self.linked, "scratch")
+        self.assertNotEqual(first, second)
+        for path in (first, second):
+            self.assertTrue(path.is_dir())
+            self.assertEqual(path.parent, self.work / "scratch")
+
+    def test_root_cli_prints_the_provisioned_path_as_a_real_subprocess(
+        self,
+    ) -> None:
+        environment = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                entry
+                for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+                if entry and Path(entry).resolve() != TOOL.parents[1]
+            ),
+        }
+        result = subprocess.run(
+            [sys.executable, str(TOOL), "root", "scratch", "cli-owner"],
+            cwd=self.linked,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"{self.work / 'scratch' / 'cli-owner'}\n")
+        self.assertTrue((self.work / "scratch" / "cli-owner").is_dir())
+        refused = subprocess.run(
+            [
+                sys.executable,
+                str(TOOL),
+                "root",
+                "scratch",
+                "..",
+                "--repo",
+                str(self.primary),
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(refused.stdout, "")

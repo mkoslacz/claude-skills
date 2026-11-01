@@ -45,6 +45,7 @@ from unittest.mock import patch
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import claude_models, round_close, round_evidence, tier_honouring
+from tools import evidence_retention
 from tools import wave_driver as subject
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10258,6 +10259,99 @@ class IgnoredWorktreeBytesTests(GitFixture):
         nested = self.root / "vendor" / "nested-worktree"
         git(self.root, "worktree", "add", "--quiet", "--detach", str(nested), self.base)
         self.assertEqual(10, subject._ignored_bytes(self.root))
+
+    def test_bytes_under_the_work_root_are_not_counted(self) -> None:
+        self.add_ignored_vendor(size=10)
+        scratch = evidence_retention.provision(self.root, "scratch", "evidence")
+        (scratch / "large.bin").write_bytes(bytes(50_000))
+        clone = evidence_retention.provision(self.root, "clones", "loose")
+        (clone / "file.bin").write_bytes(bytes(70_000))
+        self.assertEqual(10, subject._ignored_bytes(self.root))
+
+
+class WorkRootTests(GitFixture):
+    """v38 CR-02: every self-chosen persistent default lands under the project."""
+
+    def created_defaults(self, checkout: Path) -> list[Path]:
+        from tools import codex_wave
+        from tools.protected_workspace import ProtectedWorkspace
+
+        created = [
+            subject._records_root(
+                subject._parser().parse_args(
+                    [command, *arguments, "--root", str(checkout)]
+                )
+            )
+            for command, arguments in (
+                ("prepare", [GUIDE_PATH, "1", self.base]),
+                ("close", ["1", "run-1"]),
+            )
+        ]
+        with (
+            patch.object(
+                codex_wave, "execute_wave", return_value={"agents": []}
+            ) as execute,
+            redirect_stdout(io.StringIO()),
+        ):
+            code = codex_wave.main(
+                [
+                    "--guide",
+                    GUIDE_PATH,
+                    "--wave",
+                    "1",
+                    "--base",
+                    self.base,
+                    "--root",
+                    str(checkout),
+                    "--prompt-file",
+                    str(checkout / "src" / "a.py"),
+                ]
+            )
+        self.assertEqual(code, 0)
+        created.extend((execute.call_args.kwargs["records"].parent,))
+        created.append(ProtectedWorkspace(checkout, self.base).evidence_dir)
+        return created
+
+    def test_persistent_checkouts_land_under_the_project_work_root(self) -> None:
+        primary = self.root.resolve()
+        work = primary / ".plumbrule" / "tmp.noindex"
+        linked = self.directory.resolve() / "linked"
+        git(self.root, "worktree", "add", "--quiet", "--detach", str(linked), self.base)
+        exclude = primary / ".git" / "info" / "exclude"
+
+        def directories() -> set[Path]:
+            return {
+                Path(directory)
+                for directory, _dirs, _files in os.walk(self.directory.resolve())
+            }
+
+        for checkout in (primary, linked):
+            with self.subTest(checkout=checkout.name):
+                before = directories()
+                created = self.created_defaults(checkout)
+                self.assertEqual(created[:2], [work / "waves", work / "waves"])
+                self.assertEqual(created[2].parent, work / "waves")
+                self.assertEqual(created[3].parent, work / "scratch")
+                new = directories() - before
+                self.assertTrue(new)
+                self.assertEqual(
+                    [
+                        path
+                        for path in new
+                        if not path.is_relative_to(work) and path != work.parent
+                    ],
+                    [],
+                )
+                self.assertEqual(
+                    exclude.read_text(encoding="utf-8")
+                    .splitlines()
+                    .count("/.plumbrule/tmp.noindex/"),
+                    1,
+                )
+                self.assertEqual(
+                    git(checkout, "status", "--porcelain", "--untracked-files=all"),
+                    "",
+                )
 
 
 class DelegatedAndSiblingCloseTests(StubToolkitFixture):

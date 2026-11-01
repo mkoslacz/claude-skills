@@ -52,6 +52,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, inner_redispatch, tier_honouring as tier
+from tools import evidence_retention
 from tools import worker_terminal_record
 from tools import writer_checks
 from tools.launch_preconditions import (
@@ -269,11 +270,15 @@ def _ignored_bytes(root: Path) -> int:
             "WAVE_DRIVER_GIT: git ls-files ignored paths refused: "
             + listing.stderr.decode("utf-8", "replace").strip()
         )
-    nested_worktrees = [
+    skipped_roots = [
         Path(entry["worktree"]).resolve()
         for entry in _worktree_entries(root)
         if entry.get("worktree") and Path(entry["worktree"]).resolve() != root.resolve()
     ]
+    try:
+        skipped_roots.append(evidence_retention.work_root(root))
+    except RuntimeError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_GIT: {error}") from error
     total = 0
     for raw_path in listing.stdout.split(b"\0"):
         if not raw_path or raw_path.endswith(b"/"):
@@ -284,7 +289,7 @@ def _ignored_bytes(root: Path) -> int:
         resolved = path.resolve()
         if any(
             resolved == worktree or worktree in resolved.parents
-            for worktree in nested_worktrees
+            for worktree in skipped_roots
         ):
             continue
         try:
@@ -8045,8 +8050,17 @@ def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
 
 
-def _default_records_root() -> Path:
-    return Path.home() / ".local" / "share" / "plumbrule" / "waves"
+def _records_root(args: argparse.Namespace) -> Path:
+    """The explicit ``--records-root``, else the ``waves`` work root of ``--root``."""
+
+    if args.records_root is not None:
+        return Path(args.records_root)
+    try:
+        return evidence_retention.provision_kind(
+            getattr(args, "root", Path.cwd()).resolve(), "waves"
+        )
+    except (OSError, RuntimeError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_RECORDS_ROOT: {error}") from error
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -8062,7 +8076,7 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--measurement-repairs")
     render.add_argument("--attempt-context", type=Path)
     render.add_argument("--root", type=Path, default=Path.cwd())
-    render.add_argument("--records-root", type=Path, default=_default_records_root())
+    render.add_argument("--records-root", type=Path)
     render.add_argument("--run-id")
     render.add_argument(
         "--execution-budget",
@@ -8228,7 +8242,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--outcome-accounting", type=Path)
     outcome.add_argument("--capture", action="append", type=Path, default=[])
-    outcome.add_argument("--records-root", type=Path, default=_default_records_root())
+    outcome.add_argument("--records-root", type=Path)
     outcome.add_argument("--collection", action="append", type=Path, default=[])
     outcome.add_argument("--model", required=True)
     outcome.add_argument("--effort", required=True)
@@ -8241,7 +8255,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--codex-catalogue", type=Path)
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
-    retention.add_argument("--records-root", type=Path, default=_default_records_root())
+    retention.add_argument("--records-root", type=Path)
     retention.add_argument("--workflow-dir", action="append", type=Path, required=True)
     return parser
 
@@ -8250,7 +8264,7 @@ def _add_close_options(closing: argparse.ArgumentParser) -> None:
     closing.add_argument("wave", type=int)
     closing.add_argument("run_id")
     closing.add_argument("--root", type=Path, default=Path.cwd())
-    closing.add_argument("--records-root", type=Path, default=_default_records_root())
+    closing.add_argument("--records-root", type=Path)
     closing.add_argument("--toolkit", type=Path, default=TOOLKIT_ROOT)
     closing.add_argument("--writer", action="append", dest="writers", default=[])
     closing.add_argument("--message-file", type=Path)
@@ -8397,6 +8411,8 @@ def main(
 
     args = _parser().parse_args(argv)
     try:
+        if hasattr(args, "records_root"):
+            args.records_root = _records_root(args)
         if args.command == "prepare":
             from tools.delegated_routing import read_routing_retries
 

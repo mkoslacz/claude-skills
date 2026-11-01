@@ -4620,3 +4620,85 @@ class DecisionsPromptTests(unittest.TestCase):
                 wave=1,
                 base=fixture.base,
             )
+
+
+class SessionWorkRootTests(unittest.TestCase):
+    """v38 CR-02: an omitted ``--records``/``--worktrees`` session is project-local."""
+
+    def test_default_session_is_a_fresh_directory_under_the_waves_work_root(
+        self,
+    ) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root, guide, base = repository_fixture(Path(scratch.name).resolve())
+        waves = root / ".plumbrule" / "tmp.noindex" / "waves"
+        sessions = []
+        for _ in range(2):
+            with (
+                patch.object(
+                    subject, "execute_wave", return_value={"agents": []}
+                ) as execute,
+                redirect_stdout(io.StringIO()),
+            ):
+                code = subject.main(
+                    [
+                        "--guide",
+                        str(guide),
+                        "--wave",
+                        "1",
+                        "--base",
+                        base,
+                        "--root",
+                        str(root),
+                        "--prompt-file",
+                        str(root / "a.py"),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            records = execute.call_args.kwargs["records"]
+            session = records.parent
+            self.assertEqual(session.parent, waves)
+            self.assertTrue(session.name.startswith("codex-wave-1-"))
+            self.assertEqual(
+                (records, execute.call_args.kwargs["worktrees"]),
+                (session / "records", session / "worktrees"),
+            )
+            sessions.append(session)
+        self.assertNotEqual(sessions[0], sessions[1])
+        self.assertEqual(
+            git(root, "status", "--porcelain", "--untracked-files=all"), ""
+        )
+
+    def test_explicit_records_and_worktrees_keep_their_location(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        directory = Path(scratch.name).resolve()
+        root, guide, base = repository_fixture(directory)
+        with (
+            patch.object(
+                subject, "execute_wave", return_value={"agents": []}
+            ) as execute,
+            redirect_stdout(io.StringIO()),
+        ):
+            code = subject.main(
+                [
+                    "--guide",
+                    str(guide),
+                    "--wave",
+                    "1",
+                    "--base",
+                    base,
+                    "--root",
+                    str(root),
+                    "--records",
+                    str(directory / "records"),
+                    "--worktrees",
+                    str(directory / "worktrees"),
+                    "--prompt-file",
+                    str(root / "a.py"),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(execute.call_args.kwargs["records"], directory / "records")
+        self.assertEqual(execute.call_args.kwargs["worktrees"], directory / "worktrees")
+        self.assertFalse((root / ".plumbrule").exists())

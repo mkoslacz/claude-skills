@@ -35,6 +35,7 @@ if __package__ in {None, ""}:
 
 from tools import (
     context_packet,
+    evidence_retention,
     lifecycle_gate_dispatch,
     round_evidence,
     wave_driver,
@@ -2064,7 +2065,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"codex wave blocked: {error}", file=sys.stderr)
         return 1
     if args.records is None or args.worktrees is None:
-        session = Path(tempfile.mkdtemp(prefix=f"codex-wave-{args.wave}-"))
+        try:
+            waves = evidence_retention.provision_kind(args.root, "waves")
+            session = Path(
+                tempfile.mkdtemp(prefix=f"codex-wave-{args.wave}-", dir=waves)
+            )
+        except (OSError, RuntimeError) as error:
+            print(f"codex wave blocked: {error}", file=sys.stderr)
+            return 1
         records = args.records if args.records is not None else session / "records"
         worktrees = (
             args.worktrees if args.worktrees is not None else session / "worktrees"

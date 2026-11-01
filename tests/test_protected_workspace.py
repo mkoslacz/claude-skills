@@ -14,6 +14,7 @@ from unittest import mock
 
 from references import scratch_workspace as scratch
 from tests.gate_scope import E2E_LEVEL, test_level
+from tools import evidence_retention, protected_workspace
 from tools.protected_workspace import (
     DEFAULT_CAPACITY_LIMITS,
     DYNAMIC_TOOLS,
@@ -476,6 +477,63 @@ class ProtectedWorkspaceTests(unittest.TestCase):
                 assert_external_paths(linked, {"log": self.root / ".git/refused-log"})
         finally:
             self.git("worktree", "remove", str(linked))
+
+    def test_work_root_paths_are_external_only_while_the_exclude_line_holds(
+        self,
+    ) -> None:
+        work = self.root / ".plumbrule" / "tmp.noindex"
+        evidence = {"evidence": work / "scratch" / "x"}
+        with self.assertRaisesRegex(ProtectedWorkspaceError, "PROTECTED_OUTPUT_PATH"):
+            assert_external_paths(self.root, evidence)
+        evidence_retention.provision_kind(self.root, "scratch")
+        assert_external_paths(self.root, evidence)
+        for name, path in (
+            ("source", self.root / "elsewhere"),
+            ("shared Git", self.root / ".git" / "refused"),
+            ("spelled", work / ".." / ".." / ".git" / "refused"),
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(
+                    ProtectedWorkspaceError, "PROTECTED_OUTPUT_PATH"
+                ),
+            ):
+                assert_external_paths(self.root, {name: path})
+
+    def test_toolkit_work_root_is_external_but_a_checkout_inside_it_is_not(
+        self,
+    ) -> None:
+        toolkit = self.base / "toolkit"
+        toolkit.mkdir()
+        subprocess.run(["git", "-C", str(toolkit), "init", "-q"], check=True)
+        work = toolkit / ".plumbrule" / "tmp.noindex"
+        evidence = {"evidence": work / "evidence" / "x"}
+        with mock.patch.object(protected_workspace, "TOOLKIT_ROOT", toolkit):
+            with self.assertRaisesRegex(ProtectedWorkspaceError, "toolkit"):
+                assert_external_paths(self.root, evidence)
+            evidence_retention.provision_kind(toolkit, "evidence")
+            assert_external_paths(self.root, evidence)
+            with self.assertRaisesRegex(ProtectedWorkspaceError, "toolkit"):
+                assert_external_paths(self.root, {"native": toolkit / "record.json"})
+        # A toolkit checkout inside the source's own work root is not carved out
+        # by that work root: the source's carve-out never reaches the toolkit.
+        nested = evidence_retention.provision_kind(self.root, "worktrees") / "toolkit"
+        self.git("worktree", "add", "--detach", str(nested), self.head)
+        try:
+            with (
+                mock.patch.object(protected_workspace, "TOOLKIT_ROOT", nested),
+                self.assertRaisesRegex(ProtectedWorkspaceError, "toolkit"),
+            ):
+                assert_external_paths(self.root, {"native": nested / "record.json"})
+        finally:
+            self.git("worktree", "remove", "--force", str(nested))
+
+    def test_default_evidence_lands_under_the_source_work_root(self) -> None:
+        workspace = ProtectedWorkspace(self.root, self.head)
+        work = self.root / ".plumbrule" / "tmp.noindex" / "scratch"
+        self.assertEqual(workspace.evidence_dir.parent, work)
+        self.assertTrue(workspace.evidence_dir.name.startswith("protected-verifier-"))
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
 
     @unittest.skipUnless(sys.platform == "darwin", "native boundary is macOS-only")
     def test_readiness_rejects_a_runtime_that_does_not_enforce_denials(self) -> None:
