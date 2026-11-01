@@ -519,6 +519,16 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `resume`'s closing replay requires naming only a queued root or effect source, so the closing passes over inline
   rows no longer block `cycle_complete` (v36). Every route outside the two planning owners runs at `high` effort, the
   planning owners at `max`; `references/runtime-execution.md` `## Advisory calibration` owns the values. G-124 and G-128 (16.9.0 closing outcomes) remain owed.
+- **Queued for 16.11.0** (`docs/audits/pragmatic-review-report-v37.md` and `…-v38.md`, unplanned):
+  - an executor act survives a context continuation (the act binds a native session ID that continuation changes);
+  - `launch-outcome` admits inline-repair gaps;
+  - one project work root, `<primary checkout>/.plumbrule/tmp.noindex/`, excluded through `.git/info/exclude`, for
+    every persistent worktree, clone, scratch directory and new evidence run (the legacy `~/.local/share/plumbrule`
+    roots are only read and pruned, never moved);
+  - a yes/no `/session-wrap-up` question at each cycle end, and a wrap-up sweep through `evidence_retention.py`.
+
+  The operator allows raising the `SKILL.md` payload limit, since `review-cycle` sits 8 B under it. The tests-review v3
+  report and the layered-gate experiment were dropped and their branches deleted (2026-11-01).
 - **16.9.0: consumer gaps, then subtraction** (pragmatic reviews v22 to v32; guides
   `docs/impl-guides/pragmatic-review-report-v22-impl-guide-20261027-1111.md`, `…-v23-impl-guide-20261028-0830.md` and
   `…-v31-impl-guide-20261028-2120.md`; every guide verify clean, the last closed by hand under G-125 to G-127). Part 1
