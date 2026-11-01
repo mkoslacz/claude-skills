@@ -211,14 +211,20 @@ class EvidenceRetentionTests(unittest.TestCase):
     def test_list_subprocess_runs_outside_repository_with_repository_pythonpath_filtered(
         self,
     ) -> None:
-        run = make_run(self.root, "run")
+        share = self.home / ".local" / "share" / "plumbrule"
+        evidence = share / "delivery-evidence"
+        waves = share / "waves"
+        run = make_run(evidence, "run")
         (run / "result.txt").write_text("result\n", encoding="utf-8")
         outside_repo = self.base / "outside-repository"
         outside_repo.mkdir()
-        result = self.invoke("list", "--root", self.root, cwd=outside_repo)
+        result = self.invoke("list", cwd=outside_repo, home=self.home)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             [entry["name"] for entry in json.loads(result.stdout)["runs"]], ["run"]
+        )
+        self.assertEqual(
+            json.loads(result.stdout)["roots"], [str(evidence), str(waves)]
         )
 
     def test_active_state_reason_keeps_run(self) -> None:
@@ -617,17 +623,32 @@ class EvidenceRetentionTests(unittest.TestCase):
         share = home / ".local" / "share" / "plumbrule"
         evidence = share / "delivery-evidence"
         waves = share / "waves"
+        source = repository(self.base / "source")
+        project = subject.work_root(source)
+        project_evidence = project / "evidence"
+        project_waves = project / "waves"
+        project_evidence.mkdir(parents=True)
+        project_waves.mkdir()
         evidence.mkdir(parents=True)
         waves.mkdir()
+        make_run(project_evidence, "project-evidence", state="none")
+        make_run(project_waves, "project-wave", state="none")
         make_run(evidence, "evidence-run", state="none")
         make_run(waves, "wave-run", state="none")
-        with patch.object(subject, "DEFAULT_ROOTS", (evidence, waves)):
+        roots = (project_evidence, project_waves, evidence, waves)
+        with patch.object(subject, "DEFAULT_ROOTS", roots):
             status, output = self.main("list")
         self.assertEqual(status, 0)
         document = json.loads(output)
         found = {(entry["name"], entry["root"]) for entry in document["runs"]}
         self.assertEqual(
-            found, {("evidence-run", str(evidence)), ("wave-run", str(waves))}
+            found,
+            {
+                ("project-evidence", str(project_evidence)),
+                ("project-wave", str(project_waves)),
+                ("evidence-run", str(evidence)),
+                ("wave-run", str(waves)),
+            },
         )
         explicit = self.base / "explicit"
         explicit.mkdir()
@@ -653,22 +674,62 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(output)["runs"], [])
 
+    def test_default_list_reads_root_evidence_and_dry_prune_preserves_legacy_run(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        result = self.invoke("root", "evidence", "cycle", cwd=source, home=self.home)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cycle = Path(result.stdout.strip())
+        (cycle / "STATE.md").write_text(
+            f"# Cycle\n{subject.CLOSED}\n", encoding="utf-8"
+        )
+        legacy_evidence = (
+            self.home / ".local" / "share" / "plumbrule" / "delivery-evidence"
+        )
+        legacy = make_run(legacy_evidence, "legacy-run")
+        before = file_digest(legacy)
+
+        legacy_share = self.home / ".local" / "share" / "plumbrule"
+        with patch.object(subject, "SHARE", legacy_share):
+            roots = subject._default_roots(source)
+        previous = Path.cwd()
+        try:
+            os.chdir(source)
+            with patch.object(subject, "DEFAULT_ROOTS", roots):
+                listed_status, listed_output = self.main("list", "--repo", source)
+                planned_status, planned_output = self.main("prune", "--repo", source)
+        finally:
+            os.chdir(previous)
+        self.assertEqual(listed_status, 0, listed_output)
+        runs = {(row["root"], row["name"]) for row in json.loads(listed_output)["runs"]}
+        self.assertIn((str(cycle.parent), "cycle"), runs)
+        self.assertIn((str(legacy_evidence), "legacy-run"), runs)
+        self.assertEqual(planned_status, 0, planned_output)
+        self.assertEqual(file_digest(legacy), before)
+
     def test_close_marks_only_matching_cycle_wave_runs_and_prunes_default_waves_root(
         self,
     ) -> None:
         home = self.home
         share = home / ".local" / "share" / "plumbrule"
         evidence = share / "delivery-evidence"
-        waves = share / "waves"
+        legacy_waves = share / "waves"
         evidence.mkdir(parents=True)
-        waves.mkdir()
         source = repository(self.base / "source")
         other = repository(self.base / "other")
+        project_evidence = subject.work_path(source, "evidence")
+        project_waves = subject.work_path(source, "waves")
+        project_evidence.mkdir(parents=True)
+        project_waves.mkdir()
+        legacy_waves.mkdir()
         cycle = make_run(evidence, "cycle", state="none")
         (cycle / "RESUME-16.7.0.md").write_text("# Resume\n", encoding="utf-8")
 
-        def wave_run(name: str, repo: Path | None, guide: str | None) -> Path:
-            run = waves / name
+        def wave_run(
+            root: Path, name: str, repo: Path | None, guide: str | None
+        ) -> Path:
+            run = root / name
             run.mkdir()
             (run / "records").mkdir()
             (run / "records" / "collect.json").write_text("{}\n", encoding="utf-8")
@@ -679,12 +740,18 @@ class EvidenceRetentionTests(unittest.TestCase):
                 )
             return run
 
-        first = wave_run("wave1-cycle", source, "docs/impl-guides/g1.md")
+        first = wave_run(legacy_waves, "wave1-cycle", source, "docs/impl-guides/g1.md")
         first_worktree = worktree(source, first / "worktrees" / "A")
-        second = wave_run("wave2-cycle", source, "docs/impl-guides/g2.md")
-        other_cycle = wave_run("wave1-other-cycle", source, "docs/impl-guides/other.md")
-        foreign = wave_run("wave1-foreign", other, "docs/impl-guides/g1.md")
-        legacy = wave_run("legacy-no-input", None, None)
+        second = wave_run(
+            project_waves, "wave2-cycle", source, "docs/impl-guides/g2.md"
+        )
+        other_cycle = wave_run(
+            project_waves, "wave1-other-cycle", source, "docs/impl-guides/other.md"
+        )
+        foreign = wave_run(
+            legacy_waves, "wave1-foreign", other, "docs/impl-guides/g1.md"
+        )
+        legacy = wave_run(legacy_waves, "legacy-no-input", None, None)
         untouched = {run: file_digest(run) for run in (other_cycle, foreign, legacy)}
         resume = self.base / "complete.json"
         resume.write_text(
@@ -701,14 +768,11 @@ class EvidenceRetentionTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        with (
-            patch.object(subject, "DEFAULT_ROOTS", (evidence, waves)),
-            patch.object(subject, "DEFAULT_WAVES_ROOT", waves),
-        ):
+        with patch.object(subject, "SHARE", share):
             close_status, close_output = self.main(
                 "close", cycle, "--resume", resume, "--repo", source
             )
-            self.assertEqual(close_status, 0, close_output)
+        self.assertEqual(close_status, 0, close_output)
         marked_files = {
             cycle: [cycle / "RESUME-16.7.0.md"],
             first: [first / "STATE.md"],
@@ -724,8 +788,11 @@ class EvidenceRetentionTests(unittest.TestCase):
                     1,
                 )
         self.assertEqual({run: file_digest(run) for run in untouched}, untouched)
-        before_apply = {path.name for path in waves.iterdir()}
-        with patch.object(subject, "DEFAULT_ROOTS", (evidence, waves)):
+        before_apply = {
+            path for root in (project_waves, legacy_waves) for path in root.iterdir()
+        }
+        all_roots = (project_evidence, project_waves, evidence, legacy_waves)
+        with patch.object(subject, "DEFAULT_ROOTS", all_roots):
             apply_status, apply_output = self.main("prune", "--repo", source, "--apply")
             self.assertEqual(apply_status, 0, apply_output)
         self.assertFalse(first.exists())
@@ -735,11 +802,16 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertTrue(legacy.exists())
         wave_records = [
             path
-            for path in waves.iterdir()
-            if path.name not in before_apply and path.name.startswith("removal-")
+            for root in (project_waves, legacy_waves)
+            for path in root.iterdir()
+            if path not in before_apply and path.name.startswith("removal-")
         ]
-        self.assertEqual(len(wave_records), 1)
-        removed = json.loads(wave_records[0].read_text(encoding="utf-8"))["removed"]
+        self.assertEqual(len(wave_records), 2)
+        removed = [
+            item
+            for record in wave_records
+            for item in json.loads(record.read_text(encoding="utf-8"))["removed"]
+        ]
         keys = {(item["path"], item["kind"]) for item in removed}
         self.assertEqual(
             keys,
@@ -762,9 +834,73 @@ class WorkRootResolverTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name).resolve()
         self.primary = repository(self.base / "primary")
+        package = self.primary / "tools"
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        shutil.copy2(TOOL, package / "evidence_retention.py")
+        git(self.primary, "add", "tools")
+        git(self.primary, "commit", "--quiet", "-m", "add retention CLI")
         self.linked = worktree(self.primary, self.base / "linked")
+        self.home = self.base / "home"
+        self.home.mkdir()
         self.work = self.primary / ".plumbrule" / "tmp.noindex"
         self.exclude = self.primary / ".git" / "info" / "exclude"
+
+    def read_default_roots(
+        self, cwd: Path, pythonpath: Path | None = None
+    ) -> list[str]:
+        environment = {
+            **os.environ,
+            "HOME": str(self.home),
+            "PYTHONPATH": str(pythonpath) if pythonpath is not None else "",
+        }
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import json; from tools import evidence_retention as e; print(json.dumps([str(p) for p in e.DEFAULT_ROOTS]))",
+            ],
+            cwd=cwd,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_default_roots_follow_fixture_and_linked_checkout_without_writing(
+        self,
+    ) -> None:
+        legacy = [
+            str(self.home / ".local" / "share" / "plumbrule" / "delivery-evidence"),
+            str(self.home / ".local" / "share" / "plumbrule" / "waves"),
+        ]
+        expected = [
+            str(self.work / "evidence"),
+            str(self.work / "waves"),
+            *legacy,
+        ]
+        exclude_before = self.exclude.read_bytes()
+        self.assertEqual(self.read_default_roots(self.primary), expected)
+        self.assertEqual(self.read_default_roots(self.linked), expected)
+        outside = self.base / "outside"
+        outside.mkdir()
+        self.assertEqual(self.read_default_roots(outside, self.primary), legacy)
+        self.assertFalse(self.work.exists())
+        self.assertEqual(self.exclude.read_bytes(), exclude_before)
+
+    def test_project_waves_root_matches_wave_driver_records_default(self) -> None:
+        from tools import wave_driver
+
+        args = wave_driver._parser().parse_args(
+            ["prepare", "guide.md", "1", "base", "--root", str(self.primary)]
+        )
+        self.assertIsNone(args.records_root)
+        self.assertEqual(
+            subject.work_path(self.primary, "waves"), wave_driver._records_root(args)
+        )
 
     def test_linked_worktree_resolves_the_primary_work_root(self) -> None:
         expected = self.work / "scratch" / "x"

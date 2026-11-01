@@ -21,8 +21,6 @@ CLOSED = "Evidence status: closed"
 STATE_NAME = re.compile(r"^(STATE\.md|RESUME.*\.md)$")
 PATH_TAIL = r"[^\s`'\"|()<>\[\]{}]*"
 SHARE = Path.home() / ".local" / "share" / "plumbrule"
-DEFAULT_ROOTS = (SHARE / "delivery-evidence", SHARE / "waves")
-DEFAULT_WAVES_ROOT = SHARE / "waves"
 WORK_ROOT = Path(".plumbrule") / "tmp.noindex"
 WORK_KINDS = ("worktrees", "clones", "scratch", "evidence", "waves")
 EXCLUDE_LINE = "/.plumbrule/tmp.noindex/"
@@ -67,6 +65,22 @@ def work_path(repo: Path, kind: str, owner: str | None = None) -> Path:
         raise RuntimeError(f"work-root owner must be one path component: {owner!r}")
     path = work_root(repo) / kind
     return path if owner is None else path / owner
+
+
+def _legacy_roots() -> tuple[Path, Path]:
+    return SHARE / "delivery-evidence", SHARE / "waves"
+
+
+def _default_roots(repo: Path | None = None) -> tuple[Path, ...]:
+    legacy = _legacy_roots()
+    try:
+        project_root = work_root(repo or Path.cwd())
+    except RuntimeError:
+        return legacy
+    return project_root / "evidence", project_root / "waves", *legacy
+
+
+DEFAULT_ROOTS = _default_roots()
 
 
 def excludes_work_root(common: Path) -> bool:
@@ -626,6 +640,14 @@ def _resolved_guide(repo: Path, value: object) -> Path | None:
     return (path if path.is_absolute() else repo / path).resolve()
 
 
+def _repository_identity(path: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    try:
+        return common_dir(resolved)
+    except RuntimeError:
+        return resolved
+
+
 def close(
     run: Path,
     resume: Path,
@@ -646,7 +668,14 @@ def close(
         raise RuntimeError(f"no run directory {run}")
     run = run.resolve()
     repo = repo.expanduser().resolve()
-    waves_root = (waves_root or DEFAULT_WAVES_ROOT).expanduser().resolve()
+    waves_roots = (
+        (waves_root.expanduser().resolve(),)
+        if waves_root is not None
+        else (
+            work_path(repo, "waves").resolve(),
+            (SHARE / "waves").expanduser().resolve(),
+        )
+    )
     if not run.is_dir():
         raise RuntimeError(f"no run directory {run}")
     guides = {
@@ -664,7 +693,9 @@ def close(
 
     _mark_closed(run)
     closed_runs = [str(run)]
-    if waves_root.is_dir():
+    for waves_root in dict.fromkeys(waves_roots):
+        if not waves_root.is_dir():
+            continue
         for candidate in sorted(waves_root.iterdir()):
             if not candidate.is_dir() or candidate.is_symlink():
                 continue
@@ -680,10 +711,9 @@ def close(
             declared_root = data.get("root")
             if not isinstance(declared_root, str):
                 continue
-            try:
-                same_repo = Path(declared_root).expanduser().resolve() == repo
-            except OSError:
-                same_repo = False
+            same_repo = _repository_identity(
+                Path(declared_root)
+            ) == _repository_identity(repo)
             guide = _resolved_guide(repo, data.get("guide"))
             if same_repo and guide in guides:
                 _mark_closed(candidate)
@@ -704,7 +734,7 @@ def _parser() -> argparse.ArgumentParser:
     closing.add_argument("run", type=Path)
     closing.add_argument("--resume", type=Path, required=True)
     closing.add_argument("--repo", type=Path, required=True)
-    closing.add_argument("--waves-root", type=Path, default=DEFAULT_WAVES_ROOT)
+    closing.add_argument("--waves-root", type=Path)
     rooting = commands.add_parser("root")
     rooting.add_argument("kind", choices=WORK_KINDS)
     rooting.add_argument("owner", nargs="?")
