@@ -15,6 +15,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import cast
 from urllib.parse import unquote, urlparse
 
 if __package__ in {None, ""}:
@@ -422,6 +423,56 @@ def _has_citation(paths: set[str], relative: str) -> bool:
     return any(path == relative or path.startswith(relative + "/") for path in paths)
 
 
+def _keep_borrowed(entries: list[dict[str, object]]) -> None:
+    checkouts: dict[Path, tuple[dict[str, object], dict[str, object]]] = {}
+
+    def add_borrowed_reason(entry: dict[str, object]) -> None:
+        reasons = cast(list[str], entry["reasons"])
+        entry["reasons"] = sorted(set(reasons) | {"borrowed-checkout"})
+
+    for entry in entries:
+        root = Path(str(entry["root"]))
+        rows = cast(list[dict[str, object]], entry["_checkouts"])
+        for row in rows:
+            checkouts[(root / str(row["path"])).resolve()] = (entry, row)
+
+    while True:
+        sources: set[Path] = set()
+        for entry in entries:
+            if entry.get("status") == "prunable":
+                continue
+            free = cast(list[dict[str, object]], entry["prunable"])
+            free_paths = {str(row["path"]) for row in free}
+            rows = cast(list[dict[str, object]], entry["_checkouts"])
+            for row in rows:
+                if row.get("path") not in free_paths and isinstance(
+                    row.get("source"), str
+                ):
+                    sources.add(Path(str(row["source"])).resolve())
+
+        changed = False
+        for source in sources:
+            target = checkouts.get(source)
+            if target is None:
+                continue
+            entry, row = target
+            if entry.get("status") == "prunable":
+                entry["status"] = "keep"
+                add_borrowed_reason(entry)
+                entry["prunable"] = []
+                changed = True
+                continue
+
+            free = cast(list[dict[str, object]], entry["prunable"])
+            kept = [item for item in free if item.get("path") != row["path"]]
+            if len(kept) != len(free):
+                entry["prunable"] = kept
+                add_borrowed_reason(entry)
+                changed = True
+        if not changed:
+            return
+
+
 def classify(
     roots: Sequence[Path],
     repos: Sequence[Path] = (),
@@ -523,6 +574,7 @@ def classify(
                 "_checkouts": checkout_rows,
             }
         )
+    _keep_borrowed(entries)
     return {
         "root": str(resolved_roots[0]) if resolved_roots else None,
         "roots": [str(root) for root in resolved_roots],
@@ -808,6 +860,8 @@ def sweep(
             entry["status"] = "keep"
             entry["reasons"] = sorted(reasons)
             entry["prunable"] = []
+
+    _keep_borrowed(run_values)
 
     plans = _removal_plan(document)
     for root, items in plans.items():

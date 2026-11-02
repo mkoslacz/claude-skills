@@ -718,6 +718,124 @@ class EvidenceRetentionTests(unittest.TestCase):
             {item["path"] for item in entry["prunable"]},
         )
 
+    def test_a_clone_another_kept_clone_borrows_from_is_never_free(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "borrowed")
+        target = clone(source, run / "target")
+        dirty = clone(target, run / "dirty")
+        (dirty / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+        free = clone(source, run / "free")
+
+        entry = self.entry(self.classified(), "borrowed")
+
+        self.assertEqual(entry["status"], "keep")
+        self.assertEqual(
+            entry["reasons"], ["borrowed-checkout", "unregenerable-checkout"]
+        )
+        self.assertEqual(
+            [item["path"] for item in entry["prunable"]],
+            [str(free.relative_to(self.root))],
+        )
+        self.assertNotIn(
+            str(target.relative_to(self.root)),
+            {item["path"] for item in entry["prunable"]},
+        )
+        self.assertTrue(target.exists())
+
+    def test_a_run_whose_borrowers_all_go_stays_prunable_whole(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "all-go")
+        target = clone(source, run / "target")
+        clone(target, run / "borrower")
+
+        entry = self.entry(self.classified(), "all-go")
+
+        self.assertEqual(entry["status"], "prunable")
+        self.assertEqual(entry["reasons"], [])
+
+    def test_borrowed_source_protection_propagates_through_checkout_chains(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        run_a = make_run(self.root, "a")
+        run_b = make_run(self.root, "b")
+        run_c = make_run(self.root, "c")
+        checkout_a = clone(source, run_a / "checkout")
+        checkout_b = clone(checkout_a, run_b / "checkout")
+        checkout_c = clone(checkout_b, run_c / "checkout")
+        (checkout_c / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+
+        document = self.classified()
+
+        for name in ("a", "b"):
+            with self.subTest(run=name):
+                entry = self.entry(document, name)
+                self.assertEqual(entry["status"], "keep")
+                self.assertEqual(entry["reasons"], ["borrowed-checkout"])
+
+    def test_a_surviving_worktree_keeps_the_checkout_it_uses_as_source(self) -> None:
+        source = repository(self.base / "source")
+        target_run = make_run(self.root, "target")
+        target = clone(source, target_run / "clone")
+        borrower_run = make_run(self.root, "borrower", state="active")
+        worktree(target, borrower_run / "worktree")
+
+        entry = self.entry(self.classified(), "target")
+
+        self.assertEqual(entry["status"], "keep")
+        self.assertEqual(entry["reasons"], ["borrowed-checkout"])
+
+    def test_borrowed_source_is_kept_by_classify_list_and_prune(self) -> None:
+        source = repository(self.base / "source")
+        target_run = make_run(self.root, "target-run")
+        target = clone(source, target_run / "target")
+        borrower_run = make_run(self.root, "borrower-run")
+        dirty = clone(target, borrower_run / "dirty")
+        (dirty / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+
+        classified = self.entry(self.classified(), "target-run")
+        list_status, listed = self.main("list", "--root", self.root, "--repo", source)
+        pruned = subject.prune(
+            [self.root], [source], apply=True, process_table_reader=list
+        )
+        listed_target = self.entry(json.loads(listed), "target-run")
+
+        self.assertEqual(classified["reasons"], ["borrowed-checkout"])
+        self.assertEqual(list_status, 0)
+        self.assertEqual(listed_target["reasons"], ["borrowed-checkout"])
+        self.assertEqual(pruned["removed"], [])
+        self.assertTrue(target.exists())
+
+    def test_sweep_preserves_source_for_borrower_kept_only_by_sweep(self) -> None:
+        source = repository(self.base / "source")
+        attributed = make_run(self.root, "attributed")
+        (attributed / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        target = clone(source, attributed / "target")
+        borrower_run = make_run(self.root, "borrower")
+        borrower = clone(target, borrower_run / "rehearsal")
+
+        dry = subject.sweep(source, [self.root], process_table_reader=list)
+        applied = subject.sweep(
+            source, [self.root], apply=True, process_table_reader=list
+        )
+
+        for result in (dry, applied):
+            evidence = next(
+                step for step in result["steps"] if step["name"] == "evidence-runs"
+            )
+            removed = {(row["path"], row["kind"]) for row in evidence["removed"]}
+            kept = {row["run"]: row["reasons"] for row in evidence["kept"]}
+            self.assertNotIn(("attributed", "run"), removed)
+            self.assertNotIn(("attributed/target", "clone"), removed)
+            self.assertEqual(kept["attributed"], ["borrowed-checkout"])
+            self.assertEqual(kept["borrower"], ["unattributed"])
+        self.assertTrue(target.exists())
+        self.assertEqual(
+            git(borrower, "rev-parse", "HEAD"), git(target, "rev-parse", "HEAD")
+        )
+
     def test_prune_dry_run_exits_zero_without_changing_files_or_registrations(
         self,
     ) -> None:
