@@ -523,7 +523,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   read 69.85 s, 52 min 29 s before). An executor act survives a context continuation; `launch-outcome` derives
   inline-repair gaps and reads a bare `Impl guide` field; `resume` replays a pre-verification observation by commit
   order and admits an observation on a replaced head's guide until the ledger names the replan guide (v41).
-  G-124 and G-128 (16.9.0 closing outcomes) remain owed.
+  G-124 and G-128 (16.9.0 closing outcomes) remain owed. Two delivery defects measured during 16.11.0 are not yet
+  reviewed: `close-round/handover.md` hands `launch-verify` only the last wave's collection, so pass every wave's
+  collection without `--cards` (otherwise it refuses `missing card receipts`); and `launch-outcome` reads `--guide`
+  at each collection's base, so it refuses an IV guide that round-1 collections predate.
 - **16.10.0: inline repair and a lower effort rung outside planning** (operator-approved 2026-10-30;
   `docs/audits/operator-findings-20261030-1233-…` plus pragmatic review v33; guide `…-impl-guide-20261030-1315.md`,
   verify clean in two rounds, every closing outcome achieved). `references/inline-repair.md` owns the rule: the
