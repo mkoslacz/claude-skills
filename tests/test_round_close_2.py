@@ -1100,6 +1100,51 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 str(self.helper.ledger),
             )
 
+    def test_the_replaced_head_s_guide_observes_until_the_ledger_names_the_replan(
+        self,
+    ) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        refs = tuple(sorted(subject.open_refs(self.root)))
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        previous = Path(scratch.name) / "previous.json"
+        previous.write_text(json.dumps({"refs": refs}))
+
+        def observe_fifth() -> dict[str, Any]:
+            with patch.object(subject, "validate_record_bytes", return_value=[]):
+                return subject.observe(
+                    root=self.root,
+                    ledger=self.helper.ledger,
+                    iteration=5,
+                    delivery_round=5,
+                    phase="verify dirty",
+                    guide=paths["g0"],
+                    target_subset=refs,
+                    round_cost="fixture",
+                    progress="fixture",
+                    gate="none",
+                    terminator="none",
+                    previous=previous,
+                )
+
+        admitted = observe_fifth()
+        self.assertEqual((5, 5), (admitted["iteration"], admitted["delivery_round"]))
+        self.helper.ledger.write_text(
+            self.helper.ledger.read_text()
+            + "\n## Internal dispatch cost\n\n"
+            + "| Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |\n"
+            + "|---|---|---|---|---|---|---|---|---|\n"
+            + f"| {paths['g1']} | {paths['v5']} | 1 | 0 | planned | 1 | Agent 1 | fixture | fixture |\n"
+        )
+        self.helper.commit()
+        with self.assertRaises(subject.RoundCloseError) as refused:
+            observe_fifth()
+        self.assertEqual(
+            f"resume: {paths['v5']} already starts the replan guide {paths['g1']}; "
+            "resume from that guide",
+            str(refused.exception),
+        )
+
     def test_holistic_original_ref_survives_repair_carry_and_public_replan(
         self,
     ) -> None:

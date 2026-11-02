@@ -5725,7 +5725,9 @@ def _refuse_replan_forks(
             )
 
 
-def _refuse_successor_guide(root: Path, head: str) -> None:
+def _refuse_successor_guide(
+    root: Path, head: str, *, ledger_text: str | None = None
+) -> None:
     """A head that already starts a committed replan guide is resumed from that guide."""
     head_id = canonical_ref(head)
     for candidate in _tracked(
@@ -5742,6 +5744,8 @@ def _refuse_successor_guide(root: Path, head: str) -> None:
             for ref in BACKTICKED.findall(_field(visible, "Source") or "")
         ]
         if sources == [head_id]:
+            if ledger_text is not None and candidate not in ledger_text:
+                continue
             raise RoundCloseError(
                 f"resume: {head} already starts the replan guide {candidate}; "
                 "resume from that guide"
@@ -6171,7 +6175,14 @@ def resume_machine(
     recovered_terminals: list[dict[str, str]] = []
     _refuse_verification_successor(root, verification)
     if segments[-1].links:
-        _refuse_successor_guide(root, segments[-1].links[-1][0])
+        if _prospective_observation is None:
+            _refuse_successor_guide(root, segments[-1].links[-1][0])
+        else:
+            _refuse_successor_guide(
+                root,
+                segments[-1].links[-1][0],
+                ledger_text=ledger.read_text(encoding="utf-8"),
+            )
     first = segments[0]
     artifact, _ = guard._artifact_from_text(first.physical, first.text)
     if artifact.errors:
