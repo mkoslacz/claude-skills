@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.11.1] - 2026-11-02
+
+Evidence: [pragmatic review v42](docs/audits/pragmatic-review-report-v42.md), two delivery defects measured during
+16.11.0, closed `landed` by G-154 ([decision register](docs/audits/operator-decisions-20261102-2056-v42-landed-patch.md)). The 16.9.0 closing outcomes
+G-124 and G-128 left owed are closed by operator decision G-152
+([register](docs/audits/operator-decisions-20261102-1723-g124-g128-closing-outcomes-closed.md)), not claimed achieved.
+
+### Fixed
+- The final `close-round` handover of a later wave's first attempt, closed without `--collection`, no longer claims its
+  collections reach `--integration-base` or hands that wave's `--cards`. Run as handed, its `launch-verify` refused
+  `missing card receipts` for every earlier wave's card. It now names the earlier waves whose close-round `collect.json`
+  to add as `--collection` and leaves `--cards` out, since `launch-verify` reads the attempted cards from the report. A
+  repair attempt keeps its `--cards` and its handover sentence. Nothing is derived from the records root.
+- `launch-outcome`'s missing-collection refusal and `resume`'s next action ask for the close-round `collect.json` of
+  `--guide`'s own waves, not every wave of the cycle: an IV replan's predecessor rounds belong to another guide and are
+  refused.
+
 ## [16.11.0] - 2026-11-02
 
 Evidence: [pragmatic review v38](docs/audits/pragmatic-review-report-v38.md) (root 1),

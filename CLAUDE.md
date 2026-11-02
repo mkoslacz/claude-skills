@@ -510,7 +510,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.11.0`.
+- Version: `16.11.1`.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).
@@ -523,11 +523,12 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   read 69.85 s, 52 min 29 s before). An executor act survives a context continuation; `launch-outcome` derives
   inline-repair gaps and reads a bare `Impl guide` field; `resume` replays a pre-verification observation by commit
   order and admits an observation on a replaced head's guide until the ledger names the replan guide (v41).
-  The closing outcomes G-124 and G-128 left owed are closed by operator decision G-152. Two delivery defects measured
-  during 16.11.0 are reviewed in `docs/audits/pragmatic-review-report-v42.md` and not yet delivered. Until they are,
-  pass `close-round --final` every earlier wave's `collect.json` with `--collection`, or hand `launch-verify` every
-  wave's collection without `--cards`; otherwise it refuses `missing card receipts` (CR-01). Pass `launch-outcome` only
-  `--guide`'s own waves' collections, since an IV replan's predecessor rounds are refused (CR-02).
+  The closing outcomes G-124 and G-128 left owed are closed by operator decision G-152. 16.11.1
+  (`docs/audits/pragmatic-review-report-v42.md`, closed `landed` by G-154): the final `close-round` handover of a later
+  wave's first attempt closed without `--collection` names the earlier waves whose `collect.json` to add and hands no
+  `--cards`, so pass `close-round --final` the earlier collections with `--collection`, or add them to the handed
+  `launch-verify` (CR-01); `launch-outcome` and `resume` ask only for `--guide`'s own waves' collections, since an IV
+  replan's predecessor rounds are refused (CR-02).
 - **16.10.0: inline repair and a lower effort rung outside planning** (operator-approved 2026-10-30;
   `docs/audits/operator-findings-20261030-1233-…` plus pragmatic review v33; guide `…-impl-guide-20261030-1315.md`,
   verify clean in two rounds, every closing outcome achieved). `references/inline-repair.md` owns the rule: the
