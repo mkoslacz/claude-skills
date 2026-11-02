@@ -341,7 +341,6 @@ def _checkout_info(checkout: Path) -> dict[str, object]:
         "kind": None,
         "source": None,
         "head": None,
-        "bytes": regular_bytes(checkout),
         "regenerable": False,
     }
     if marker.is_symlink():
@@ -428,6 +427,7 @@ def classify(
     repos: Sequence[Path] = (),
     *,
     process_table_reader: Callable[[], list[str] | None] | None = None,
+    sizes: bool = True,
 ) -> dict[str, object]:
     resolved_roots = list(dict.fromkeys(path.expanduser().resolve() for path in roots))
     resolved_repos = list(dict.fromkeys(path.expanduser().resolve() for path in repos))
@@ -486,7 +486,7 @@ def classify(
             row = {
                 "path": relative,
                 "kind": info["kind"],
-                "bytes": info["bytes"],
+                "bytes": regular_bytes(checkout) if sizes else None,
                 "head": info["head"],
                 "source": info["source"],
                 "regenerable": info["regenerable"],
@@ -507,7 +507,7 @@ def classify(
             {
                 "name": run.name,
                 "root": str(root),
-                "bytes": regular_bytes(run),
+                "bytes": regular_bytes(run) if sizes else None,
                 "status": status,
                 "reasons": sorted(reasons),
                 "prunable": [
@@ -768,6 +768,7 @@ def sweep(
         selected_roots,
         [repo],
         process_table_reader=lambda: handles,
+        sizes=False,
     )
     work_root_path = work_root(repo).resolve()
     run_values = document.get("runs")
@@ -809,6 +810,15 @@ def sweep(
             entry["prunable"] = []
 
     plans = _removal_plan(document)
+    for root, items in plans.items():
+        for item in items:
+            target = root / str(item["path"])
+            try:
+                item["bytes"] = regular_bytes(target)
+            except OSError as error:
+                raise RuntimeError(
+                    f"cannot measure bytes for removal {target}: {error}"
+                ) from error
     run_entries: dict[tuple[Path, str], dict[str, object]] = {}
     for entry in run_values:
         if isinstance(entry, dict):

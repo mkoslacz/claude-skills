@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import patch
@@ -207,6 +207,70 @@ class EvidenceRetentionTests(unittest.TestCase):
         (self.outside / "large.bin").write_bytes(b"x" * 1000)
         (run / "link").symlink_to(self.outside / "large.bin")
         self.assertEqual(subject.regular_bytes(run), 10)
+
+    def test_classify_can_skip_byte_measurement_without_changing_decisions(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "cited")
+        (source / "citations.md").write_text(f"Evidence: {run}/\n", encoding="utf-8")
+        git(source, "add", "citations.md")
+        git(source, "commit", "--quiet", "-m", "cite run")
+        clone(source, run / "clone")
+        with patch.object(
+            subject, "regular_bytes", wraps=subject.regular_bytes
+        ) as walk:
+            without_sizes = subject.classify(
+                [self.root], [source], process_table_reader=list, sizes=False
+            )
+            self.assertEqual(walk.call_count, 0)
+            with_sizes = subject.classify(
+                [self.root], [source], process_table_reader=list
+            )
+
+        without_entry = self.entry(without_sizes, "cited")
+        with_entry = self.entry(with_sizes, "cited")
+        self.assertEqual(walk.call_count, 2)
+        self.assertIsNone(without_entry["bytes"])
+        self.assertIsInstance(with_entry["bytes"], int)
+        self.assertEqual(without_entry["status"], with_entry["status"])
+        self.assertEqual(without_entry["reasons"], with_entry["reasons"])
+        without_checkout = without_entry["_checkouts"][0]
+        with_checkout = with_entry["_checkouts"][0]
+        self.assertIsNone(without_checkout["bytes"])
+        self.assertIsInstance(with_checkout["bytes"], int)
+        self.assertEqual(
+            [
+                {key: value for key, value in row.items() if key != "bytes"}
+                for row in without_entry["prunable"]
+            ],
+            [
+                {key: value for key, value in row.items() if key != "bytes"}
+                for row in with_entry["prunable"]
+            ],
+        )
+
+    def test_list_and_prune_keep_integer_bytes_for_runs_and_checkouts(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "cited")
+        (source / "citations.md").write_text(f"Evidence: {run}/\n", encoding="utf-8")
+        git(source, "add", "citations.md")
+        git(source, "commit", "--quiet", "-m", "cite run")
+        clone(source, run / "clone")
+
+        list_status, listed = self.main("list", "--root", self.root, "--repo", source)
+        prune_status, planned = self.main(
+            "prune", "--root", self.root, "--repo", source
+        )
+
+        list_entry = self.entry(json.loads(listed), "cited")
+        removed = json.loads(planned)["removed"]
+        self.assertEqual((list_status, prune_status), (0, 0))
+        self.assertIsInstance(list_entry["bytes"], int)
+        self.assertEqual(len(list_entry["prunable"]), 1)
+        self.assertIsInstance(list_entry["prunable"][0]["bytes"], int)
+        self.assertEqual(len(removed), 1)
+        self.assertIsInstance(removed[0]["bytes"], int)
 
     def test_list_names_only_direct_child_directories(self) -> None:
         names = {make_run(self.root, name).name for name in ("one", "two", "three")}
@@ -1041,6 +1105,139 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertEqual(user_file.read_bytes(), user_bytes)
         self.assertEqual(file_digest(other), other_files_before)
         self.assertEqual(registrations(other), other_worktrees_before)
+
+    def test_sweep_measures_bytes_only_for_what_it_removes(self) -> None:
+        source = repository(self.base / "source")
+        kept = make_run(self.root, "kept", state="active")
+        (kept / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        clone(source, kept / "clone")
+        gone = make_run(self.root, "gone")
+        (gone / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        (gone / "payload.txt").write_bytes(b"removed bytes")
+        original_bytes = subject.regular_bytes
+        walked: list[tuple[Path, int]] = []
+
+        def counted_bytes(path: Path) -> int:
+            size = original_bytes(path)
+            walked.append((path, size))
+            return size
+
+        with patch.object(subject, "regular_bytes", side_effect=counted_bytes):
+            result = subject.sweep(source, [self.root], process_table_reader=list)
+
+        evidence = next(
+            step for step in result["steps"] if step["name"] == "evidence-runs"
+        )
+        self.assertEqual(walked, [(gone, walked[0][1])])
+        self.assertEqual(
+            [(row["path"], row["bytes"]) for row in evidence["removed"]],
+            [("gone", walked[0][1])],
+        )
+
+    def test_sweep_walks_each_removal_once_and_never_walks_kept_checkouts(self) -> None:
+        source = repository(self.base / "source")
+        plain = make_run(self.root, "a-plain")
+        (plain / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        cited = make_run(self.root, "b-cited")
+        (cited / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        (source / "citations.md").write_text(f"Evidence: {cited}/\n", encoding="utf-8")
+        git(source, "add", "citations.md")
+        git(source, "commit", "--quiet", "-m", "cite run")
+        free_clone = clone(source, cited / "clone")
+        kept = make_run(self.root, "c-kept", state="active")
+        for name in ("one", "two"):
+            clone(source, kept / name)
+        original_bytes = subject.regular_bytes
+        walked: list[tuple[Path, int]] = []
+
+        def counted_bytes(path: Path) -> int:
+            size = original_bytes(path)
+            walked.append((path, size))
+            return size
+
+        with patch.object(subject, "regular_bytes", side_effect=counted_bytes):
+            result = subject.sweep(source, [self.root], process_table_reader=list)
+
+        evidence = next(
+            step for step in result["steps"] if step["name"] == "evidence-runs"
+        )
+        self.assertEqual(
+            walked,
+            [
+                (plain, walked[0][1]),
+                (free_clone, walked[1][1]),
+            ],
+        )
+        self.assertEqual(
+            [row["path"] for row in evidence["removed"]],
+            ["a-plain", "b-cited/clone"],
+        )
+
+    def test_sweep_apply_records_bytes_before_removing_the_path(self) -> None:
+        source = repository(self.base / "source")
+        gone = make_run(self.root, "gone")
+        (gone / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        (gone / "payload.txt").write_bytes(b"before removal")
+        expected = subject.regular_bytes(gone)
+
+        result = subject.sweep(
+            source, [self.root], apply=True, process_table_reader=list
+        )
+
+        evidence = next(
+            step for step in result["steps"] if step["name"] == "evidence-runs"
+        )
+        self.assertFalse(gone.exists())
+        self.assertEqual(len(evidence["removed"]), 1)
+        self.assertEqual(evidence["removed"][0]["bytes"], expected)
+        self.assertIsInstance(evidence["removed"][0]["bytes"], int)
+
+    def test_sweep_aborts_before_removal_if_a_planned_path_disappears(self) -> None:
+        source = repository(self.base / "source")
+        first = make_run(self.root, "a-first")
+        second = make_run(self.root, "z-disappears")
+        for run in (first, second):
+            (run / "launch-input.json").write_text(
+                json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+            )
+        original_plan = subject._removal_plan
+
+        def remove_after_planning(
+            document: dict[str, object],
+        ) -> dict[Path, list[dict[str, object]]]:
+            plans = original_plan(document)
+            shutil.rmtree(second)
+            return plans
+
+        stderr = io.StringIO()
+        with (
+            patch.object(subject, "_removal_plan", side_effect=remove_after_planning),
+            patch.object(subject, "_apply_removal_plan") as apply_plan,
+            redirect_stderr(stderr),
+        ):
+            status, _ = self.main(
+                "sweep", "--repo", source, "--root", self.root, "--apply"
+            )
+
+        self.assertEqual(status, 1)
+        self.assertTrue(
+            stderr.getvalue().startswith(
+                "EVIDENCE_RETENTION: cannot measure bytes for removal "
+            )
+        )
+        self.assertTrue(first.exists())
+        self.assertFalse(second.exists())
+        apply_plan.assert_not_called()
 
     def test_sweep_cli_runs_dry_with_filtered_repository_pythonpath(self) -> None:
         source = repository(self.base / "source")
