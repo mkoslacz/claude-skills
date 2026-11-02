@@ -390,6 +390,10 @@ def _checkout_info(checkout: Path) -> dict[str, object]:
             return info
         commits = [commit]
     else:
+        source_refs = _git(source, "for-each-ref", "--format=%(objectname)")
+        if source_refs.returncode:
+            return info
+        source_tips = set(source_refs.stdout.splitlines())
         refs = _git(checkout, "for-each-ref", "--format=%(objectname) %(refname)")
         if refs.returncode:
             return info
@@ -398,6 +402,7 @@ def _checkout_info(checkout: Path) -> dict[str, object]:
             fields = line.split()
             if len(fields) == 2 and not fields[1].startswith("refs/remotes/"):
                 commits.append(fields[0])
+        commits = list(dict.fromkeys(oid for oid in commits if oid not in source_tips))
 
     for object_id in commits:
         contains = _git(

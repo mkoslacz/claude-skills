@@ -175,6 +175,31 @@ class EvidenceRetentionTests(unittest.TestCase):
             item for item in entries if isinstance(item, dict) and item["name"] == name
         )
 
+    def three_commit_repository(self) -> tuple[Path, list[str]]:
+        source = repository(self.base / "source")
+        commits = [git(source, "rev-parse", "HEAD")]
+        for name in ("second", "third"):
+            (source / f"{name}.txt").write_text(name, encoding="utf-8")
+            git(source, "add", f"{name}.txt")
+            git(source, "commit", "--quiet", "-m", name)
+            commits.append(git(source, "rev-parse", "HEAD"))
+        return source, commits
+
+    def checkout_info_with_contains(
+        self, checkout: Path
+    ) -> tuple[dict[str, object], list[tuple[Path, tuple[str, ...]]]]:
+        original_git = subject._git
+        contains: list[tuple[Path, tuple[str, ...]]] = []
+
+        def counted_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+            if "--contains" in args:
+                contains.append((cwd, args))
+            return original_git(cwd, *args)
+
+        with patch.object(subject, "_git", side_effect=counted_git):
+            info = subject._checkout_info(checkout)
+        return info, contains
+
     def test_logical_byte_walk_does_not_follow_symlinks(self) -> None:
         run = self.root / "run"
         run.mkdir()
@@ -469,6 +494,129 @@ class EvidenceRetentionTests(unittest.TestCase):
         git(checkout, "commit", "--quiet", "-m", "standalone")
         entry = self.entry(self.classified(), "no-source")
         self.assertIn("unregenerable-checkout", entry["reasons"])
+
+    def test_a_clone_tag_the_source_holds_costs_no_containment_query(self) -> None:
+        source = repository(self.base / "source")
+        for index in range(20):
+            git(source, "tag", f"release-{index}")
+        run = make_run(self.root, "tagged-clone")
+        clone(source, run / "clone")
+        original_git = subject._git
+        calls: list[tuple[Path, tuple[str, ...]]] = []
+        source_tip_reads: list[tuple[str, ...]] = []
+
+        def counted_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+            if "--contains" in args:
+                calls.append((cwd, args))
+            if cwd == source and args == (
+                "for-each-ref",
+                "--format=%(objectname)",
+            ):
+                source_tip_reads.append(args)
+            return original_git(cwd, *args)
+
+        with patch.object(subject, "_git", side_effect=counted_git):
+            document = self.classified(source)
+
+        entry = self.entry(document, "tagged-clone")
+        self.assertEqual(calls, [])
+        self.assertEqual(len(source_tip_reads), 1)
+        self.assertEqual(entry["status"], "prunable")
+        self.assertEqual(entry["reasons"], [])
+
+    def test_clone_distinct_non_tip_head_and_branch_cost_two_contains_queries(
+        self,
+    ) -> None:
+        source, commits = self.three_commit_repository()
+        checkout = clone(source, self.root / "clone")
+        git(checkout, "checkout", "--quiet", "--detach", commits[0])
+        git(checkout, "branch", "other", commits[1])
+
+        info, contains = self.checkout_info_with_contains(checkout)
+
+        self.assertEqual(len(contains), 2)
+        self.assertTrue(info["regenerable"])
+
+    def test_clone_same_non_tip_head_and_branch_cost_one_contains_query(self) -> None:
+        source, commits = self.three_commit_repository()
+        checkout = clone(source, self.root / "clone")
+        git(checkout, "checkout", "--quiet", "--detach", commits[0])
+        git(checkout, "branch", "other", commits[0])
+
+        info, contains = self.checkout_info_with_contains(checkout)
+
+        self.assertEqual(len(contains), 1)
+        self.assertTrue(info["regenerable"])
+
+    def test_annotated_tag_copied_from_source_costs_no_contains_query(self) -> None:
+        source = repository(self.base / "source")
+        git(source, "tag", "-a", "release", "-m", "release")
+        checkout = clone(source, self.root / "clone")
+
+        info, contains = self.checkout_info_with_contains(checkout)
+
+        self.assertEqual(contains, [])
+        self.assertTrue(info["regenerable"])
+
+    def test_a_local_tag_on_a_local_commit_is_unregenerable_though_head_is_a_tip(
+        self,
+    ) -> None:
+        source, commits = self.three_commit_repository()
+        run = make_run(self.root, "local-tag")
+        checkout = clone(source, run / "clone")
+        git(checkout, "switch", "--quiet", "-c", "local-only")
+        (checkout / "local.txt").write_text("local\n", encoding="utf-8")
+        git(checkout, "add", "local.txt")
+        git(checkout, "commit", "--quiet", "-m", "local-only")
+        git(checkout, "tag", "local-only-tag")
+        git(checkout, "checkout", "--quiet", "--detach", commits[2])
+
+        info, contains = self.checkout_info_with_contains(checkout)
+
+        self.assertEqual(git(checkout, "rev-parse", "HEAD"), commits[2])
+        self.assertEqual(len(contains), 1)
+        self.assertFalse(info["regenerable"])
+
+    def test_failed_source_tip_read_keeps_clone_unregenerable(self) -> None:
+        source = repository(self.base / "source")
+        checkout = clone(source, self.root / "clone")
+        original_git = subject._git
+        contains: list[tuple[Path, tuple[str, ...]]] = []
+
+        def failing_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+            if "--contains" in args:
+                contains.append((cwd, args))
+            if cwd == source and args == (
+                "for-each-ref",
+                "--format=%(objectname)",
+            ):
+                return subprocess.CompletedProcess(["git", *args], 1, "", "failed")
+            return original_git(cwd, *args)
+
+        with patch.object(subject, "_git", side_effect=failing_git):
+            info = subject._checkout_info(checkout)
+
+        self.assertFalse(info["regenerable"])
+        self.assertEqual(contains, [])
+
+    def test_clone_remote_tracking_refs_are_not_containment_queries(self) -> None:
+        source, commits = self.three_commit_repository()
+        checkout = clone(source, self.root / "clone")
+        git(checkout, "update-ref", "refs/remotes/origin/older", commits[0])
+
+        info, contains = self.checkout_info_with_contains(checkout)
+
+        self.assertEqual(contains, [])
+        self.assertTrue(info["regenerable"])
+
+    def test_worktree_head_still_costs_one_containment_query(self) -> None:
+        source = repository(self.base / "source")
+        checkout = worktree(source, self.root / "worktree")
+
+        info, contains = self.checkout_info_with_contains(checkout)
+
+        self.assertEqual(len(contains), 1)
+        self.assertTrue(info["regenerable"])
 
     def test_closed_marker_requires_exact_line_in_every_state_file(self) -> None:
         run = make_run(self.root, "mixed")
