@@ -384,6 +384,10 @@ class DelegatedRoutingTests(unittest.TestCase):
                 summary("missing-act-summary", "missing-act-boundary"),
             ],
         )
+        (project / "raw-separators.jsonl").write_bytes(
+            b'{"uuid":"raw-separators","type":"assistant",'
+            b'"text":"before\xe2\x80\xa8middle\xe2\x80\xa9after"}\n'
+        )
 
         with patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": str(config)}):
             invocation = f"claude-code:{act_session}"

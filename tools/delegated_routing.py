@@ -491,7 +491,7 @@ def _claude_session_descends(descendant: str, ancestor: str) -> bool:
             try:
                 rows = [
                     json.loads(line)
-                    for line in path.read_text(encoding="utf-8").splitlines()
+                    for line in path.read_text(encoding="utf-8").split("\n")
                     if line.strip()
                 ]
                 if not rows or any(not isinstance(row, dict) for row in rows):
