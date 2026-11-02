@@ -160,15 +160,17 @@ def open_handle_paths() -> list[str] | None:
     return paths
 
 
-def _under(path: str, parent: Path) -> bool:
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        return False
-    try:
-        candidate.absolute().relative_to(parent.absolute())
-        return True
-    except ValueError:
-        return False
+def _held(paths: list[str] | None) -> set[tuple[str, ...]] | None:
+    if paths is None:
+        return None
+    held: set[tuple[str, ...]] = set()
+    for path in paths:
+        candidate = Path(path).expanduser()
+        if not candidate.is_absolute():
+            continue
+        parts = candidate.absolute().parts
+        held.update(parts[:index] for index in range(1, len(parts) + 1))
+    return held
 
 
 def _root_forms(root: Path) -> list[str]:
@@ -433,7 +435,7 @@ def classify(
     ]
     states = {run: closed_state(run) for _, run in runs}
     read_process_table = process_table_reader or open_handle_paths
-    handles = read_process_table()
+    held = _held(read_process_table())
     citations: dict[Path, set[str]] = {root: set() for root in resolved_roots}
     for root in resolved_roots:
         forms = _root_forms(root)
@@ -461,7 +463,7 @@ def classify(
             reasons.add("not-closed")
         elif state is False:
             reasons.add("active-state")
-        if handles is None or any(_under(path, run) for path in handles):
+        if held is None or run.absolute().parts in held:
             reasons.add("open-handle")
         run_citations = {
             path
@@ -756,6 +758,7 @@ def sweep(
     selected_roots = tuple(DEFAULT_ROOTS if roots is None else roots)
     read_process_table = process_table_reader or open_handle_paths
     handles = read_process_table()
+    held = _held(handles)
     document = classify(
         selected_roots,
         [repo],
@@ -849,9 +852,9 @@ def sweep(
             for root in selected_roots
         ):
             hold_reasons.append("swept-root")
-        if handles is None:
+        if held is None:
             hold_reasons.append("process-table-unreadable")
-        elif any(_under(handle, checkout_path) for handle in handles):
+        elif checkout_path.parts in held:
             hold_reasons.append("open-handle")
         if hold_reasons:
             keep[str(checkout_path)] = "; ".join(hold_reasons)

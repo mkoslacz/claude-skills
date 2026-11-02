@@ -102,6 +102,16 @@ def registrations(repo: Path) -> str:
     return git(repo, "worktree", "list", "--porcelain")
 
 
+class CountingPaths(list[str]):
+    def __init__(self, paths: Sequence[str]) -> None:
+        super().__init__(paths)
+        self.iterations = 0
+
+    def __iter__(self):
+        self.iterations += 1
+        return super().__iter__()
+
+
 class EvidenceRetentionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="evidence-retention-test-")
@@ -254,6 +264,77 @@ class EvidenceRetentionTests(unittest.TestCase):
         active = self.entry(document, "active")
         self.assertEqual(closed["reasons"], ["open-handle"])
         self.assertEqual(active["reasons"], ["active-state", "open-handle"])
+
+    def test_the_process_table_is_read_once_not_once_per_run(self) -> None:
+        for index in range(5):
+            make_run(self.root, f"run-{index}")
+        paths = CountingPaths(
+            [str(self.outside / f"process-{index}") for index in range(100)]
+        )
+
+        subject.classify([self.root], process_table_reader=lambda: paths)
+
+        self.assertEqual(paths.iterations, 1)
+
+    def test_process_table_paths_match_lexically_by_components(self) -> None:
+        run = make_run(self.root, "run")
+        held_path = str(run / "x")
+        for handle in (
+            held_path,
+            str(run),
+            str(run / "missing-file"),
+        ):
+            with self.subTest(handle=handle):
+                entry = self.entry(self.classified(process_paths=(handle,)), "run")
+                self.assertEqual(entry["reasons"], ["open-handle"])
+
+        for handle in (str(self.root / "run-other" / "x"), "run/x"):
+            with self.subTest(handle=handle):
+                entry = self.entry(self.classified(process_paths=(handle,)), "run")
+                self.assertEqual(entry["reasons"], [])
+
+        once = self.entry(self.classified(process_paths=(held_path,)), "run")
+        twice = self.entry(self.classified(process_paths=(held_path, held_path)), "run")
+        self.assertEqual(twice["reasons"], once["reasons"])
+        empty = self.entry(self.classified(process_paths=()), "run")
+        self.assertEqual(empty["reasons"], [])
+
+    def test_process_table_paths_keep_lexical_symlink_semantics(self) -> None:
+        run = make_run(self.root, "run")
+        target = make_run(self.root, "target")
+        (run / "link").symlink_to(target, target_is_directory=True)
+
+        document = self.classified(process_paths=(str(run / "link" / "x"),))
+
+        self.assertEqual(self.entry(document, "run")["reasons"], ["open-handle"])
+        self.assertEqual(self.entry(document, "target")["reasons"], [])
+
+    def test_sweep_reads_a_counting_process_table_at_most_twice(self) -> None:
+        iterations = []
+        for count in (1, 4):
+            root = self.base / f"sweep-{count}"
+            root.mkdir()
+            source = repository(self.base / f"source-{count}")
+            for index in range(count):
+                run = make_run(root, f"run-{index}")
+                (run / "launch-input.json").write_text(
+                    json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+                )
+                worktree(source, run / "worktrees" / "A")
+            paths = CountingPaths(
+                [str(self.outside / f"sweep-process-{index}") for index in range(100)]
+            )
+
+            subject.sweep(
+                source,
+                [root],
+                process_table_reader=lambda paths=paths: paths,
+            )
+
+            with self.subTest(runs=count):
+                self.assertLessEqual(paths.iterations, 2)
+            iterations.append(paths.iterations)
+        self.assertEqual(iterations[0], iterations[1])
 
     def test_lsof_reader_parses_process_paths_and_fails_closed_on_bad_tables(
         self,
