@@ -15,3 +15,4 @@
 | docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md | initial | 1 | 0 | planned | 1 | Agent 1 | c21-w1n | launch:edbccee287f23b407d4471b5ee06bb5e673294627b54e62b73057daaf6113dd8 |
 | docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md | initial | 1 | 0 | planned | 1 | Agent 2,Agent 3,Agent 4,Agent 5 | c21-w1 | launch:6ee8ee8650adfc7bdef12b5f5d9457e8937554bf16528d9a05c89204dacbc585 |
 | docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md | initial | 1 | 0 | planned | 2 | Agent 6,Agent 7 | c21-w2 | launch:e4ae2c358ca42aafbc3696fdb3537ff6b73ed070c2aab3db6e702db96316b79c |
+| docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md | docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950-verify-report-20261101-2325.md | 1 | 0 | planned | 1 | Agent 3 | c21-a2-w1 | launch:4f915f655230521cfe8f901f086bfc9683cc97edfa9a8203b1f79103aa41fc0a |
