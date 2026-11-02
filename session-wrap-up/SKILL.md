@@ -377,10 +377,9 @@ a repository without that hook it would publish them unchecked, which no skill c
 ### Work root sweep
 
 Never run the sweep while a wave of this repository is in flight (between `prepare` and its close)
-or while a protected owner runs. Run the list, then inspect a dry sweep, then apply it:
+or while a protected owner runs. Run and inspect a dry sweep, then apply it:
 
 ```bash
-python3 <resolved-toolkit>/tools/evidence_retention.py list --repo <primary checkout>
 python3 <resolved-toolkit>/tools/evidence_retention.py sweep --repo <primary checkout>
 python3 <resolved-toolkit>/tools/evidence_retention.py sweep --repo <primary checkout> --apply
 ```

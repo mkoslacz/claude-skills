@@ -1357,12 +1357,11 @@ class LightweightContractTests(unittest.TestCase):
         text = (ROOT / "session-wrap-up" / "SKILL.md").read_text(encoding="utf-8")
         phase = text.split("## Phase 4: Allowlist & Finalize", 1)[1]
         sweep = phase.split("### Work root sweep", 1)[1].split("\n### ", 1)[0]
-        listing = sweep.index("evidence_retention.py list")
         dry_sweep = sweep.index("evidence_retention.py sweep --repo <primary checkout>")
         apply_sweep = sweep.index(
             "evidence_retention.py sweep --repo <primary checkout> --apply"
         )
-        self.assertLess(listing, dry_sweep)
+        self.assertNotIn("evidence_retention.py list", sweep)
         self.assertLess(dry_sweep, apply_sweep)
         self.assertIn("between `prepare` and its close", sweep)
         self.assertIn("while a protected owner runs", sweep)
