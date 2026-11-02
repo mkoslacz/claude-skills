@@ -523,10 +523,11 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   read 69.85 s, 52 min 29 s before). An executor act survives a context continuation; `launch-outcome` derives
   inline-repair gaps and reads a bare `Impl guide` field; `resume` replays a pre-verification observation by commit
   order and admits an observation on a replaced head's guide until the ledger names the replan guide (v41).
-  G-124 and G-128 (16.9.0 closing outcomes) remain owed. Two delivery defects measured during 16.11.0 are not yet
-  reviewed: `close-round/handover.md` hands `launch-verify` only the last wave's collection, so pass every wave's
-  collection without `--cards` (otherwise it refuses `missing card receipts`); and `launch-outcome` reads `--guide`
-  at each collection's base, so it refuses an IV guide that round-1 collections predate.
+  The closing outcomes G-124 and G-128 left owed are closed by operator decision G-152. Two delivery defects measured
+  during 16.11.0 are reviewed in `docs/audits/pragmatic-review-report-v42.md` and not yet delivered. Until they are,
+  pass `close-round --final` every earlier wave's `collect.json` with `--collection`, or hand `launch-verify` every
+  wave's collection without `--cards`; otherwise it refuses `missing card receipts` (CR-01). Pass `launch-outcome` only
+  `--guide`'s own waves' collections, since an IV replan's predecessor rounds are refused (CR-02).
 - **16.10.0: inline repair and a lower effort rung outside planning** (operator-approved 2026-10-30;
   `docs/audits/operator-findings-20261030-1233-…` plus pragmatic review v33; guide `…-impl-guide-20261030-1315.md`,
   verify clean in two rounds, every closing outcome achieved). `references/inline-repair.md` owns the rule: the
@@ -547,7 +548,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   at its final commit. The executor-FAILED refusal, `--remeasured-failure`, the per-card table-shape refusals and the
   pre-integration capture are deleted, and a partial admission no longer stops `--final`. Wave machinery is frozen
   after 16.9.0 unless a consumer reports a real failure (Q-05). The closing outcomes of part 2 (eight roots) and
-  part 3 (v31, v32) are owed and not claimed achieved (G-124, G-128). `inner_redispatch.protected_hunt` reads its
+  part 3 (v31, v32) were not run (G-124, G-128) and are closed by operator decision G-152, not claimed achieved. `inner_redispatch.protected_hunt` reads its
   source tuple through `committed_artifact_path`, so a `docs/plumbrule/` closing outcome launches (Litoralul).
 - **Effort calibration** (operator-approved 2026-10-14;
   `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
