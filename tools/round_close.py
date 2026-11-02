@@ -4536,6 +4536,34 @@ def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
     )
 
 
+def _observation_inside_round(
+    root: Path,
+    head: str,
+    *,
+    ledger: str,
+    iteration: int,
+    phase: str,
+    verification: str | None,
+) -> bool:
+    """Use a committed row's first write to place it against its verification."""
+    if verification is None:
+        return phase == "implement"
+    try:
+        row_commit = _row_commit(root, head, ledger=ledger, iteration=iteration)
+    except RoundCloseError as error:
+        if str(error) != (
+            f"resume: O({iteration}) has no committed first write in {ledger}"
+        ):
+            raise
+        return phase == "implement"
+    if phase == "implement":
+        return True
+    verification_commit = _adding_commit(root, head, verification)
+    return row_commit != verification_commit and _is_ancestor(
+        root, row_commit, verification_commit
+    )
+
+
 def _require_committed_lifecycle_corpus(root: Path, *, boundary: str) -> None:
     """The guard's input corpus must retain exactly its committed lifecycle bytes."""
     guard = report_preflight._guard()
@@ -6388,6 +6416,33 @@ def resume_machine(
     # Per card, the verification that last measured it `verified` and its commit.
     last_verified: dict[str, tuple[str, str | None]] = {}
     history_head = git(root, "resume/head", "rev-parse", "HEAD")
+    verification_by_round = {
+        number: report
+        for segment in segments
+        for report, _, _, _, number in segment.links
+    }
+    inside_round: set[int] = set()
+    for observation in observations[1:]:
+        if observation["phase"] == "implement":
+            continue
+        iteration = int(observation["iteration"])
+        if _prospective_observation is not None and iteration == int(
+            _prospective_observation[0]
+        ):
+            continue
+        verification_report = verification_by_round.get(observation["delivery_round"])
+        if verification_report is None:
+            continue
+        original_iteration = int(observation.get("original_iteration", iteration))
+        if _observation_inside_round(
+            root,
+            history_head,
+            ledger=ledger_path,
+            iteration=original_iteration,
+            phase=observation["phase"],
+            verification=verification_report,
+        ):
+            inside_round.add(iteration)
     # The one predicate that attributes a ref to this cycle, for the replayed
     # observations and for the final reconcile alike.
     member = cycle_membership(
@@ -6415,7 +6470,10 @@ def resume_machine(
         nonlocal observation_commit
         for observation in observations[1:]:
             observation_round = observation["delivery_round"]
-            if observation["phase"] == "implement":
+            if (
+                observation["phase"] == "implement"
+                or observation["iteration"] in inside_round
+            ):
                 # Taken inside its round (an inner re-dispatch amendment needs
                 # one), so it replays before that round's verification.
                 observation_round -= 1

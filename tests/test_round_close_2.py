@@ -1560,6 +1560,45 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual((4, 5), (result["spent_rounds"], result["next_attempt"]))
 
 
+class ObservationRoundOrderTests(base.GitFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ledger = "docs/cycle-state/ledger.md"
+        self.verification = "docs/impl-guides/verification.md"
+        (self.root / self.ledger).parent.mkdir(parents=True)
+        (self.root / self.verification).parent.mkdir(parents=True)
+        ledger = self.root / self.ledger
+        ledger.write_text("| 1 | first row\n")
+        self.commit("first observation")
+        ledger.write_text("| 1 | first row\n| 2 | same-commit row\n")
+        (self.root / self.verification).write_text("verification\n")
+        self.commit("same-commit observation and verification")
+        ledger.write_text(ledger.read_text() + "| 3 | later row\n")
+        self.later = self.commit("later observation")
+        ledger.write_text(ledger.read_text() + "| 4 | uncommitted row\n")
+
+    def inside_round(
+        self, iteration: int, phase: str, verification: str | None
+    ) -> bool:
+        return subject._observation_inside_round(
+            self.root,
+            self.later,
+            ledger=self.ledger,
+            iteration=iteration,
+            phase=phase,
+            verification=verification,
+        )
+
+    def test_observation_first_write_orders_it_against_verification(self) -> None:
+        self.assertTrue(self.inside_round(1, "verify", self.verification))
+        self.assertFalse(self.inside_round(2, "verify", self.verification))
+        self.assertFalse(self.inside_round(3, "verify", self.verification))
+        self.assertTrue(self.inside_round(4, "implement", self.verification))
+        self.assertFalse(self.inside_round(4, "verify", self.verification))
+        self.assertTrue(self.inside_round(4, "implement", None))
+        self.assertFalse(self.inside_round(4, "verify", None))
+
+
 class InitialContinuationTests(base.GitFixture):
     """Real Git grant/reservation history keeps one unverified delivery attempt."""
 

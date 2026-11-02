@@ -2420,7 +2420,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
         )
 
-    def test_mid_round_observation(self) -> None:
+    def _mid_round_observation(self, phase: str) -> None:
         # An inner re-dispatch amendment needs an `implement` observation inside
         # round 1; resume replays it before that round's verification, whose IV
         # it could not have carried.
@@ -2441,7 +2441,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             "--delivery-round",
             "1",
             "--phase",
-            "implement",
+            phase,
             "--round-cost",
             "1",
             *tail,
@@ -2530,6 +2530,12 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             ("verify dirty", [f"{GUIDE}#IMPL-1"]),
             (resumed["phase"], resumed["dirty"]),
         )
+
+    def test_mid_round_observation(self) -> None:
+        self._mid_round_observation("implement")
+
+    def test_mid_round_observation_under_another_phase_label(self) -> None:
+        self._mid_round_observation("verify")
 
     def test_sibling_runs_close(self) -> None:
         self._rewrite_plan(both_in_wave_one=True)
