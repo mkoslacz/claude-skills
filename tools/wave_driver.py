@@ -5784,6 +5784,22 @@ def close_round(
         if operator_acts.is_file():
             collection_paths.append(operator_acts)
         collection_paths.append(run_dir / "collect.json")
+        # A first attempt closed without `--collection` carries no earlier wave's receipts;
+        # its `--cards` would narrow them further, and launch-verify reads the report's.
+        earlier = (
+            []
+            if inputs.collections or declared.get("verification")
+            else sorted(
+                {
+                    int(number)
+                    for number in re.findall(
+                        r"(?m)^### Guide execution wave (\d+)\b",
+                        plan_section((root / guide).read_text(encoding="utf-8")),
+                    )
+                    if int(number) < wave
+                }
+            )
+        )
         handed_parts = [
             *(
                 part
@@ -5791,7 +5807,7 @@ def close_round(
                 for part in ("--collection", str(path))
             ),
             *collect_flags(
-                cards,
+                () if earlier else cards,
                 inputs.closed_by,
                 inputs.integration_paths,
                 inputs.integration_repairs,
@@ -5820,7 +5836,13 @@ def close_round(
         )
         next_note = (
             "Write the implementation report from this record, commit it, then launch the verifier. "
-            "The cumulative collections already reach --integration-base."
+            + (
+                f"This command carries no collect.json of earlier wave {', '.join(map(str, earlier))}: "
+                "add each one's close-round collect.json as --collection ahead of this wave's, "
+                "or launch-verify refuses missing card receipts."
+                if earlier
+                else "The cumulative collections already reach --integration-base."
+            )
         )
     else:
         following = wave + 1
@@ -7248,8 +7270,8 @@ def launch_outcome(
         return refused_before_steps("--collection cannot be combined with --capture")
     if not inputs.captures and not inputs.collections:
         return refused_before_steps(
-            "--collection is required: pass each wave's close-round collect.json "
-            "and the launch-verify collect-final.json"
+            "--collection is required: pass each close-round collect.json of --guide's own waves "
+            "(an IV replan's predecessor rounds are not its waves) and the launch-verify collect-final.json"
         )
     if inputs.outcome_accounting is not None and inputs.ledger is None:
         raise refuse("--outcome-accounting requires --ledger")

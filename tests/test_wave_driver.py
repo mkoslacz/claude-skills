@@ -4641,7 +4641,13 @@ class CloseRoundTests(StubToolkitFixture):
         "test_real_single_wave_collection_is_admitted_from_the_handover_base": (
             "IMPL-1",
         ),
+        "test_a_final_handover_names_the_earlier_waves_it_does_not_carry": (
+            "IMPL-1",
+            "IMPL-2",
+        ),
     }
+
+    SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
@@ -4673,6 +4679,23 @@ class CloseRoundTests(StubToolkitFixture):
             )
         if self._testMethodName == "test_close_round_readings_accept_three_leads":
             reading = ""
+        if self._testMethodName == self.SECOND_WAVE_TEST:
+            # The closed cards become wave 2, so wave 1 is an earlier wave of the plan.
+            text = (
+                text.replace("**Wave:** 2", "**Wave:** 0")
+                .replace("**Wave:** 1", "**Wave:** 2")
+                .replace("**Wave:** 0", "**Wave:** 1")
+                .replace(
+                    "### Guide execution wave 2 (after wave 1)",
+                    "### Guide execution wave 0",
+                )
+                .replace(
+                    "### Guide execution wave 1 (parallel)",
+                    "### Guide execution wave 2 (after wave 1)",
+                )
+                .replace("### Guide execution wave 0", "### Guide execution wave 1")
+            )
+            kwargs["wave"] = 2
         if (
             self._testMethodName
             == "test_close_round_final_runs_shell_readings_from_the_final_clone"
@@ -4830,12 +4853,12 @@ class CloseRoundTests(StubToolkitFixture):
                 )
 
     def close_round(
-        self, *extra: str, skip_context_install: bool = True
+        self, *extra: str, skip_context_install: bool = True, wave: str = "1"
     ) -> tuple[int, dict[str, Any], str]:
         skips = ("commit",) + ("context",) if skip_context_install else ("commit",)
         code, out, err = drive(
             "close-round",
-            "1",
+            wave,
             "run-1",
             "--root",
             str(self.root),
@@ -6361,6 +6384,50 @@ class CloseRoundTests(StubToolkitFixture):
                 ]
                 if part == "--capture"
             ],
+        )
+
+    def test_a_final_handover_names_the_earlier_waves_it_does_not_carry(
+        self,
+    ) -> None:
+        """v42 CR-01: a later wave's first attempt names wave 1 and hands no `--cards`."""
+
+        def handed() -> tuple[bool, str]:
+            code, result, err = self.close_round("--final", wave="2")
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            words = shlex.split(result["next_command"])
+            parsed, _unknown = subject._parser().parse_known_args(words[2:])
+            self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+            return "--cards" in words, self.handover()[1]
+
+        self.assertEqual(
+            (
+                False,
+                "Write the implementation report from this record, commit it, then launch the "
+                "verifier. This command carries no collect.json of earlier wave 1: add each one's "
+                "close-round collect.json as --collection ahead of this wave's, or launch-verify "
+                "refuses missing card receipts. Start it in a fresh orchestrator session from this file.",
+            ),
+            handed(),
+        )
+        # A repair attempt carries its own receipts in one collection and keeps its `--cards`.
+        launch_input = self.run_dir / "launch-input.json"
+        launch_input.write_text(
+            json.dumps(
+                {
+                    **json.loads(launch_input.read_text(encoding="utf-8")),
+                    "verification": f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md",
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.log.unlink(missing_ok=True)
+        repaired, note = handed()
+        self.assertEqual(
+            (True, True),
+            (repaired, "already reach --integration-base" in note),
         )
 
     def test_a_close_round_over_a_wave_without_a_writer_commit_ends_blocked(
