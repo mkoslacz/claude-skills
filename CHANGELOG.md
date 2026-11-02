@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.11.0] - 2026-11-02
+
+Evidence: [pragmatic review v38](docs/audits/pragmatic-review-report-v38.md) (root 1),
+[pragmatic review v37](docs/audits/pragmatic-review-report-v37.md) (root 2) and the
+[learning ingest](docs/audits/operator-findings-20261101-0941-learning-ingest.md) (root 3), delivered by one guide in
+two rounds ([guide](docs/impl-guides/pragmatic-review-report-v38-impl-guide-20261101-0950.md)); then
+[pragmatic review v40](docs/audits/pragmatic-review-report-v40.md) and [v41](docs/audits/pragmatic-review-report-v41.md),
+delivered by a second guide in one round ([guide](docs/impl-guides/pragmatic-review-report-v40-impl-guide-20261102-0915.md)).
+Both verification chains are clean (11 of 11 and 7 of 7 verified). Every closing outcome is achieved, including the
+inline `landed` row of v39.
+
+### Added
+- One project work root, `<primary checkout>/.plumbrule/tmp.noindex/`, excluded through the repository's own
+  `info/exclude`: `evidence_retention.py root <kind> [<owner>]` resolves it, and every persistent worktree, clone,
+  scratch directory, records root and new evidence run lands there by default. The protected-output boundary admits it,
+  and the install budget skips it. The legacy `~/.local/share/plumbrule` roots are only read and pruned, never moved.
+- `evidence_retention.py sweep`: one conservative sweep of the work root and the legacy roots (retention `prune`,
+  `git worktree prune`, integrated `worktree-wf_*` branches and clean worktrees of closed runs). It keeps foreign runs,
+  unattributed runs, other repositories' worktrees, this session's checkout, held, dirty and borrowed-from checkouts,
+  and names every kept item with its reason. `/session-wrap-up` runs it dry, then applied.
+- Every cycle's terminator report ends with one yes/no `/session-wrap-up` question.
+
+### Changed
+- The sweep classifies in seconds, not tens of minutes: the process table is parsed once into held directories, a
+  clone's source-tip refs and repeated objects cost no containment query, and `sweep` measures bytes only for what it
+  removes. A real dry sweep took 69.85 s (52 min 29 s before). A wrap-up classifies twice, without a separate `list`.
+- The conditional divergent-ledger and combined-projection paragraphs moved from `review-cycle/SKILL.md` to
+  `references/divergent-ledger-dispatch.md` (47,397 B, 603 B under the target).
+
+### Fixed
+- An executor act survives a context continuation: a launch record from a session continued from the act's session
+  (proved through the transcript's `isCompactSummary` link, read as JSONL split on newlines only) keeps the act.
+- `launch-outcome` derives a gap made of `Inline-repair:` commits the guard admits.
+- A single card base keeps the integration gap's base in writer provenance.
+- The closing-outcome resume refusal names `--outcome-accounting` and its schema.
+- `launch-outcome` binds a bare or code-span `Impl guide` field (v39 CR-01, inline).
+- `resume` replays a pre-verification observation by commit order, whatever its Phase label, and an observation on a
+  replaced head's guide is admitted until the ledger names the replan guide (v41; the Litoralul Flutter consumer's
+  blocked replan).
+- No sweep or prune removes a checkout that a surviving checkout borrows its objects from.
+
 ## [16.10.0] - 2026-10-31
 
 Evidence: [operator findings](docs/audits/operator-findings-20261030-1233-inline-repair-and-opus-high.md) (root 1) and

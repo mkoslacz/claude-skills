@@ -219,7 +219,8 @@ scratch inventory and execution, and require complete TAP summaries with every u
 - Installed skills resolve through symlinks to this checkout. Edit the toolkit in an isolated
   worktree and integrate after its required local gate passes; active runs retain their pinned version.
 - For large reviews or guide execution, follow the skill's explicit parallelization plan.
-- Keep generated caches outside the repository when practical.
+- Keep linter and type-checker caches outside the repository when practical; persistent checkouts, clones, scratch
+  directories and evidence runs live under the ignored project work root `.plumbrule/tmp.noindex/`.
 - `references/gate-depth.md` owns the `fast`, `wave` and `full` test-depth contract. The concurrent
   runner defaults to `full`; a shallower depth requires its recall admission, and an undeclared
   module belongs to `full`. Guide-recorded target-repository commands are inert data unless the
@@ -509,7 +510,20 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.10.0`.
+- Version: `16.11.0`.
+- **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
+  pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
+  (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).
+  Every persistent worktree, clone, scratch directory, records root and new evidence run lands under
+  `<primary checkout>/.plumbrule/tmp.noindex/`, resolved by `evidence_retention.py root` and excluded through the
+  repository's `info/exclude`; the legacy `~/.local/share/plumbrule` roots are only read and pruned. Every cycle's
+  terminator report ends with one yes/no `/session-wrap-up` question, and `/session-wrap-up` runs
+  `evidence_retention.py sweep` dry, then applied; it keeps foreign, unattributed, held, dirty and borrowed-from
+  checkouts, never touches another repository or branch pattern, and classifies in about a minute (a real dry sweep
+  read 69.85 s, 52 min 29 s before). An executor act survives a context continuation; `launch-outcome` derives
+  inline-repair gaps and reads a bare `Impl guide` field; `resume` replays a pre-verification observation by commit
+  order and admits an observation on a replaced head's guide until the ledger names the replan guide (v41).
+  G-124 and G-128 (16.9.0 closing outcomes) remain owed.
 - **16.10.0: inline repair and a lower effort rung outside planning** (operator-approved 2026-10-30;
   `docs/audits/operator-findings-20261030-1233-…` plus pragmatic review v33; guide `…-impl-guide-20261030-1315.md`,
   verify clean in two rounds, every closing outcome achieved). `references/inline-repair.md` owns the rule: the
@@ -518,17 +532,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   targeted gate follows file-path loaders, and the inline form refuses a staged Python file no test reaches.
   `resume`'s closing replay requires naming only a queued root or effect source, so the closing passes over inline
   rows no longer block `cycle_complete` (v36). Every route outside the two planning owners runs at `high` effort, the
-  planning owners at `max`; `references/runtime-execution.md` `## Advisory calibration` owns the values. G-124 and G-128 (16.9.0 closing outcomes) remain owed.
-- **Queued for 16.11.0** (`docs/audits/pragmatic-review-report-v37.md` and `…-v38.md`, unplanned):
-  - an executor act survives a context continuation (the act binds a native session ID that continuation changes);
-  - `launch-outcome` admits inline-repair gaps;
-  - one project work root, `<primary checkout>/.plumbrule/tmp.noindex/`, excluded through `.git/info/exclude`, for
-    every persistent worktree, clone, scratch directory and new evidence run (the legacy `~/.local/share/plumbrule`
-    roots are only read and pruned, never moved);
-  - a yes/no `/session-wrap-up` question at each cycle end, and a wrap-up sweep through `evidence_retention.py`.
-
-  The operator allows raising the `SKILL.md` payload limit, since `review-cycle` sits 8 B under it. The tests-review v3
-  report and the layered-gate experiment were dropped and their branches deleted (2026-11-01).
+  planning owners at `max`; `references/runtime-execution.md` `## Advisory calibration` owns the values.
 - **16.9.0: consumer gaps, then subtraction** (pragmatic reviews v22 to v32; guides
   `docs/impl-guides/pragmatic-review-report-v22-impl-guide-20261027-1111.md`, `…-v23-impl-guide-20261028-0830.md` and
   `…-v31-impl-guide-20261028-2120.md`; every guide verify clean, the last closed by hand under G-125 to G-127). Part 1
