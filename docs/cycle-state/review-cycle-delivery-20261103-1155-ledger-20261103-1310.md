@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261103-1143-unadmitted-writer-recovery-impl-guide-20261103-1155.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3,Agent 4,Agent 5,Agent 6 | c23-w1 | launch:9a6a4c2f4cd50690cec77c6a104c1b631ace48b636df3b5ce5b322892c6a47dd |
+| docs/impl-guides/operator-findings-20261103-1143-unadmitted-writer-recovery-impl-guide-20261103-1155.md | initial | 1 | 1 | repair | 1 | Agent 1 | c23-w1b | launch:e9688969ab189936224369a1944911469671c43eaecb6e2d1eb0ab06c13162e4 |
