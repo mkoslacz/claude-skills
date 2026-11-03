@@ -1929,6 +1929,161 @@ class RoundEvidenceTests(unittest.TestCase):
             collected["unadmitted_writer"], [json.loads(out)["unadmitted_writer"]]
         )
 
+    def test_collect_accepts_interleaved_unadmitted_writer_runs(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="interleaved-unadmitted-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name) / "repo"
+        root.mkdir()
+        evidence.git(root, "init", "-q")
+        evidence.git(root, "config", "user.email", "fixture@example.invalid")
+        evidence.git(root, "config", "user.name", "fixture")
+
+        def commit(message: str) -> str:
+            evidence.git(root, "add", "-A")
+            evidence.git(root, "commit", "-qm", message)
+            return evidence.git(root, "rev-parse", "HEAD").decode().strip()
+
+        def write(path: str, value: str) -> None:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(value, encoding="utf-8")
+
+        guide_path = "docs/impl-guides/guide.md"
+        guide_file = root / guide_path
+        guide_text = (
+            "# Guide\n\n**Start profile:** default\n\n"
+            "### IMPL-1: first card\n\n#### Scope\n- Files: `src/a/`\n\n"
+            "### IMPL-2: second card\n\n#### Scope\n- Files: `src/b/`\n\n"
+            "## Execution plan\n\n### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: fixture** — IMPL-1 — files: `src/a/` — "
+            "complexity: M — reasoning: standard\n"
+            "- **Agent 2 — Workstream B: fixture** — IMPL-2 — files: `src/b/` — "
+            "complexity: M — reasoning: standard\n"
+        )
+        write(guide_path, guide_text)
+        round_base = commit("add guide")
+        captures: list[Path] = []
+
+        def integration_capture(base: str, owner: str, name: str) -> str:
+            snapshot = evidence.capture(root, base, integration_owner=owner)
+            capture_path = Path(temporary.name) / f"{name}.json"
+            capture_path.write_text(evidence.canonical_json(snapshot), encoding="utf-8")
+            captures.append(capture_path)
+            return snapshot["observed_head"]
+
+        write("src/a/unrelated-1.py", "one\n")
+        commit("unrelated change one")
+        write("src/a/unrelated-2.py", "two\n")
+        unrelated_prefix = commit("unrelated change two")
+        integration_capture(round_base, "orchestrator:integration-prefix", "prefix")
+
+        write("src/a/card.py", "card a\n")
+        card_a_commit = commit("card A [IMPL-1]")
+        register_a_path = "docs/audits/operator-decisions-a.md"
+        register_a = root / register_a_path
+        register_a.parent.mkdir(parents=True, exist_ok=True)
+        register_a.write_text(
+            "# Operator decisions\n\n"
+            "| Decision | Guide | Cards | Commits | Reason | Operator | Status | Adopted paths |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| D-A | `{guide_path}` | IMPL-1 | `{card_a_commit}` | fixture | "
+            "operator | approved | |\n",
+            encoding="utf-8",
+        )
+        register_a_commit = commit("approve act A")
+        status, capture_a, err = self.cli(
+            "capture",
+            "--root",
+            str(root),
+            "--expected-base",
+            round_base,
+            "--agent",
+            "Agent 1",
+            "--runtime",
+            "codex",
+            "--unadmitted",
+            f"{register_a_path}#D-A",
+        )
+        self.assertEqual((0, ""), (status, err))
+        snapshot_a = json.loads(capture_a)
+        self.assertEqual(snapshot_a["expected_base"], unrelated_prefix)
+        capture_a_path = Path(temporary.name) / "card-a.json"
+        capture_a_path.write_text(capture_a, encoding="utf-8")
+        captures.append(capture_a_path)
+        integration_capture(
+            card_a_commit,
+            "orchestrator:integration-act-a-register",
+            "act-a-register",
+        )
+
+        write("src/b/unrelated.py", "middle\n")
+        unrelated_middle = commit("unrelated change between acts")
+        integration_capture(
+            register_a_commit,
+            "orchestrator:integration-middle",
+            "middle",
+        )
+
+        write("src/b/card.py", "card b first\n")
+        card_b_first_commit = commit("card B first commit [IMPL-2]")
+        write("src/b/card.py", "card b final\n")
+        card_b_commit = commit("card B second commit [IMPL-2]")
+        register_b_path = "docs/audits/operator-decisions-b.md"
+        (root / register_b_path).parent.mkdir(parents=True, exist_ok=True)
+        (root / register_b_path).write_text(
+            "# Operator decisions\n\n"
+            "| Decision | Guide | Cards | Commits | Reason | Operator | Status | Adopted paths |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| D-B | `{guide_path}` | IMPL-2 | `{card_b_first_commit}`, "
+            f"`{card_b_commit}` | fixture | "
+            "operator | approved | |\n",
+            encoding="utf-8",
+        )
+        final_head = commit("approve act B")
+        status, capture_b, err = self.cli(
+            "capture",
+            "--root",
+            str(root),
+            "--expected-base",
+            round_base,
+            "--agent",
+            "Agent 2",
+            "--runtime",
+            "codex",
+            "--unadmitted",
+            f"{register_b_path}#D-B",
+        )
+        self.assertEqual((0, ""), (status, err))
+        snapshot_b = json.loads(capture_b)
+        self.assertEqual(snapshot_b["expected_base"], unrelated_middle)
+        capture_b_path = Path(temporary.name) / "card-b.json"
+        capture_b_path.write_text(capture_b, encoding="utf-8")
+        captures.append(capture_b_path)
+        integration_capture(
+            card_b_commit,
+            "orchestrator:integration-act-b-register",
+            "act-b-register",
+        )
+
+        arguments = [
+            "collect",
+            "--root",
+            str(root),
+            "--guide",
+            str(guide_file),
+            "--wave",
+            "1",
+        ]
+        for capture_path in captures:
+            arguments.extend(("--capture", str(capture_path)))
+        arguments.extend(("--admitted-head", final_head))
+        status, collected_text, err = self.cli(*arguments)
+        self.assertEqual((0, ""), (status, err))
+        collected = json.loads(collected_text)
+        receipts = {row["owner"]: row for row in collected["receipts"]}
+        self.assertEqual(receipts["unadmitted-writer:D-A:Agent-1"]["cards"], ["IMPL-1"])
+        self.assertEqual(receipts["unadmitted-writer:D-B:Agent-2"]["cards"], ["IMPL-2"])
+
     def test_an_unadmitted_recovery_refuses_outside_its_decision_range_scope_and_role(
         self,
     ) -> None:
@@ -2052,11 +2207,28 @@ class RoundEvidenceTests(unittest.TestCase):
         wrong_round_base = self._unadmitted_fixture(
             name="wrong-round-base", bridge_before_writer=True
         )
-        with self.subTest(case="first parent differs from the round base"):
-            assert_refusal(
-                wrong_round_base,
-                "UNADMITTED_WRITER_RANGE",
-                args_with_base(wrong_round_base, wrong_round_base["bridge_commit"]),
+        with self.subTest(case="writer run follows an unrelated commit"):
+            status, out, err = self.cli(
+                *self._unadmitted_capture_args(wrong_round_base)
+            )
+            self.assertEqual((0, ""), (status, err))
+            snapshot = json.loads(out)
+            before = evidence.tree(
+                wrong_round_base["root"], wrong_round_base["bridge_commit"]
+            )
+            after = evidence.tree(
+                wrong_round_base["root"], wrong_round_base["writer_commit"]
+            )
+            self.assertEqual(
+                snapshot["expected_base"], wrong_round_base["bridge_commit"]
+            )
+            self.assertEqual(
+                snapshot["produced_entries"],
+                {
+                    path: after.get(path)
+                    for path in before.keys() | after.keys()
+                    if before.get(path) != after.get(path)
+                },
             )
 
         nonconsecutive = self._unadmitted_fixture(name="nonconsecutive")

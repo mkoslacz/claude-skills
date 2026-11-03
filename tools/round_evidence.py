@@ -4334,9 +4334,9 @@ def _capture_unadmitted(
             parent = parents[1]
             if first_parent is None:
                 first_parent = parent
-                if expected_base != parent:
+                if not round_close._is_ancestor(root, round_base, parent):
                     raise ValueError(
-                        "--expected-base differs from the first parent of the act's first commit"
+                        f"first parent {parent} is before round base {round_base}"
                     )
             elif parent != previous:
                 raise ValueError(
@@ -4446,7 +4446,7 @@ def _capture_unadmitted(
     except (OSError, ValueError, KeyError) as error:
         raise RoundEvidenceError(f"UNADMITTED_WRITER_SCOPE: {error}") from error
 
-    before, after = tree(root, expected_base), tree(root, commits[-1])
+    before, after = tree(root, first_parent), tree(root, commits[-1])
     entries = {
         path: after.get(path)
         for path in before.keys() | after.keys()
@@ -4482,7 +4482,7 @@ def _capture_unadmitted(
         "agent": agent,
         "owner": f"unadmitted-writer:{owner_suffix}",
         "terminal_state": "complete",
-        "expected_base": expected_base,
+        "expected_base": first_parent,
         "observed_head": commits[-1],
         "committed": True,
         "produced_entries": entries,
