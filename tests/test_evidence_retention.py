@@ -1035,6 +1035,45 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(file_digest(missing_run), before)
 
+    def test_close_without_a_complete_cycle_names_the_operator_close_line(self) -> None:
+        source = repository(self.base / "source")
+        run = self.root / "blocked"
+        run.mkdir()
+        resume_state = run / "RESUME-16.11.0.md"
+        resume_state.write_text("# Resume\n", encoding="utf-8")
+        record = self.base / "incomplete.json"
+        record.write_text(
+            json.dumps({"schema": "round-close-resume-v1", "cycle_complete": False}),
+            encoding="utf-8",
+        )
+        refusal = (
+            "resume record does not report cycle_complete true; a cycle that ended "
+            "BLOCKED, by an operator decision or before 16.7.0 is closed by the "
+            'operator appending the line "Evidence status: closed" to each of the '
+            "run's state files (STATE.md and every RESUME*.md; a run with none takes "
+            "a STATE.md holding the line) (operator-findings-20261023-2127 C-01)"
+        )
+
+        before = file_digest(run)
+        with self.assertRaises(RuntimeError) as raised:
+            subject.close(run, record, source)
+        self.assertEqual(str(raised.exception), refusal)
+        self.assertEqual(file_digest(run), before)
+        self.assertFalse((run / "STATE.md").exists())
+
+        result = self.invoke("close", run, "--resume", record, "--repo", source)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, f"EVIDENCE_RETENTION: {refusal}\n")
+        self.assertEqual(file_digest(run), before)
+        self.assertFalse((run / "STATE.md").exists())
+
+        with resume_state.open("a", encoding="utf-8") as state:
+            state.write(f"{subject.CLOSED}\n")
+        (run / "STATE.md").write_text(f"# Run\n{subject.CLOSED}\n", encoding="utf-8")
+        self.assertTrue(subject.closed_state(run))
+
     def test_default_roots_list_both_homes_and_explicit_root_replaces_them(
         self,
     ) -> None:

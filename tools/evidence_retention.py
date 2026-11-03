@@ -982,7 +982,13 @@ def close(
     if not isinstance(record, dict) or record.get("schema") != "round-close-resume-v1":
         raise RuntimeError("resume record is not round-close-resume-v1")
     if record.get("cycle_complete") is not True:
-        raise RuntimeError("resume record does not report cycle_complete true")
+        raise RuntimeError(
+            "resume record does not report cycle_complete true; a cycle that ended "
+            "BLOCKED, by an operator decision or before 16.7.0 is closed by the "
+            'operator appending the line "Evidence status: closed" to each of the '
+            "run's state files (STATE.md and every RESUME*.md; a run with none takes "
+            "a STATE.md holding the line) (operator-findings-20261023-2127 C-01)"
+        )
 
     run = run.expanduser()
     if run.is_symlink():
