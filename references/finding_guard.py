@@ -2691,6 +2691,9 @@ def effective_attempted_cards(artifact: Artifact, *, committed: bool) -> frozens
     - `tools/report_preflight.py::wave_gate_status_errors` — history when
       `root` places `artifact_path` active at HEAD, otherwise strict new: a
       `not attempted` wave is legal only beside a selective attempted set.
+    - `tools/report_preflight.py::unadmitted_writer_errors` — history when
+      `root` places `artifact_path` active at HEAD, otherwise strict new: the
+      `unadmitted-writer` deviation is owed only for an attempted card.
     - `tools/round_close.py::resume_machine` — committed history: resume reads
       committed blobs only, and re-measured cards are derived against this set.
     - `tools/wave_driver.py::launch_verify` — committed history: the protected
