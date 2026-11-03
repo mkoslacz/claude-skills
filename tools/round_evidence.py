@@ -5191,6 +5191,12 @@ def _writer_precedes(
 
 
 _COLLECTION_COVERAGE_SUCCESS_MAXSIZE = 256
+MISSING_CARD_RECEIPT_ROUTES = (
+    "; capture each writer with round_evidence.py capture, declare a host-killed "
+    "writer with capture --lost, or repair the card; only as a last resort, after "
+    "a committed operator decision row naming the cards and commits, recover "
+    "committed bytes with capture --unadmitted <decision path#row>"
+)
 _collection_coverage_successes: OrderedDict[
     tuple[str, str, str, tuple[str, ...]], None
 ] = OrderedDict()
@@ -5284,7 +5290,11 @@ def collection_card_coverage(
             previous.append(receipt)
     missing = required - covered.keys()
     if missing:
-        raise RoundEvidenceError("missing card receipts: " + ", ".join(sorted(missing)))
+        raise RoundEvidenceError(
+            "missing card receipts: "
+            + ", ".join(sorted(missing))
+            + MISSING_CARD_RECEIPT_ROUTES
+        )
     if cache_key is not None:
         _collection_coverage_successes[cache_key] = None
         _collection_coverage_successes.move_to_end(cache_key)

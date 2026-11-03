@@ -672,7 +672,14 @@ class VerifierReadinessTests(unittest.TestCase):
         )
         self.ready["required_readings"] = []
         self.assertEqual(
-            ["before-verifier writer provenance: missing card receipts: IMPL-2"],
+            [
+                "before-verifier writer provenance: missing card receipts: IMPL-2; "
+                "capture each writer with round_evidence.py capture, declare a "
+                "host-killed writer with capture --lost, or repair the card; only "
+                "as a last resort, after a committed operator decision row naming "
+                "the cards and commits, recover committed bytes with "
+                "capture --unadmitted <decision path#row>"
+            ],
             self.errors(),
         )
 

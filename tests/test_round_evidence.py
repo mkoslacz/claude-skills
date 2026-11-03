@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 from references import finding_guard
 from tools import round_evidence as evidence
+from tools import report_preflight
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import tier_honouring as tier
 from tools.launch_preconditions import resolve_codex_pair
@@ -2225,6 +2226,69 @@ class RoundEvidenceTests(unittest.TestCase):
                 evidence.admitted_state(
                     valid["root"], [], "codex", capture, "exec", "verdict", "codex"
                 )
+
+    def test_missing_card_receipts_names_the_ordinary_routes_before_the_recovery(
+        self,
+    ) -> None:
+        collected = {
+            "manifest": {
+                "workers": [
+                    {
+                        "owner": "orchestrator:integration",
+                        "cards": [],
+                        "owned_paths": [],
+                        "role": "integration",
+                    }
+                ]
+            },
+            "receipts": [
+                {
+                    "owner": "orchestrator:integration",
+                    "cards": [],
+                    "actual_changed_paths": [],
+                }
+            ],
+        }
+        with self.assertRaises(evidence.RoundEvidenceError) as caught:
+            evidence.collection_card_coverage(collected, ["IMPL-1"])
+        tail = evidence.MISSING_CARD_RECEIPT_ROUTES
+        expected = "missing card receipts: IMPL-1" + tail
+        self.assertEqual(str(caught.exception), expected)
+
+        report = (
+            "# Implementation report\n\n"
+            "**Source:** `docs/impl-guides/guide.md`, `none`\n\n"
+            "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | fixture |\n"
+        )
+        readiness = {
+            "admitted_head": evidence.git(self.root, "rev-parse", "HEAD")
+            .decode()
+            .strip(),
+            "collection": {"receipts": []},
+            "required_readings": [],
+        }
+        with (
+            patch(
+                "tools.report_preflight.implementation_readiness_errors",
+                return_value=[],
+            ),
+            patch.object(
+                evidence,
+                "collection_reaches",
+                side_effect=evidence.RoundEvidenceError(expected),
+            ),
+        ):
+            errors = report_preflight.verifier_readiness_errors(
+                report,
+                root=self.root,
+                artifact_path="docs/impl-guides/fixture-impl-report.md",
+                readiness=readiness,
+            )
+        self.assertEqual(
+            errors,
+            ["before-verifier writer provenance: " + expected],
+        )
 
     def test_a_killed_codex_writer_is_captured_as_a_declared_loss(self) -> None:
         # Killed by ENOSPC (Litoralul #10): its rollout opened and never ended.
