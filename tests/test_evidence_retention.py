@@ -1152,12 +1152,10 @@ class EvidenceRetentionTests(unittest.TestCase):
         before = file_digest(legacy)
 
         legacy_share = self.home / ".local" / "share" / "plumbrule"
-        with patch.object(subject, "SHARE", legacy_share):
-            roots = subject._default_roots(source)
         previous = Path.cwd()
         try:
             os.chdir(source)
-            with patch.object(subject, "DEFAULT_ROOTS", roots):
+            with patch.object(subject, "SHARE", legacy_share):
                 listed_status, listed_output = self.main("list", "--repo", source)
                 planned_status, planned_output = self.main("prune", "--repo", source)
         finally:
@@ -1739,8 +1737,7 @@ class EvidenceRetentionTests(unittest.TestCase):
         before_apply = {
             path for root in (project_waves, legacy_waves) for path in root.iterdir()
         }
-        all_roots = (project_evidence, project_waves, evidence, legacy_waves)
-        with patch.object(subject, "DEFAULT_ROOTS", all_roots):
+        with patch.object(subject, "SHARE", share):
             apply_status, apply_output = self.main("prune", "--repo", source, "--apply")
             self.assertEqual(apply_status, 0, apply_output)
         self.assertFalse(first.exists())
