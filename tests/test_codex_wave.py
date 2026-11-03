@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_launch_preconditions import (
     FIXTURE_GUIDE as ADMISSION_GUIDE,
     launch_fixture,
@@ -2725,6 +2726,33 @@ class CodexWavePruneTests(unittest.TestCase):
 
     def worktree_paths(self) -> set[str | None]:
         return {entry.get("worktree") for entry in subject._worktree_entries(self.root)}
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_a_missing_upstream_ref_names_the_upstream_option(self) -> None:
+        git(self.root, "branch", "-m", "integration")
+        root_commit = git(self.root, "rev-parse", "HEAD")
+        writer = self.directory / "writer"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-b",
+            "worktree-wf_writer",
+            str(writer),
+            root_commit,
+        )
+
+        with self.assertRaises(subject.CodexWaveError) as ancestor_error:
+            subject._is_ancestor(self.root, root_commit, "main")
+
+        worktrees_before_prune = self.worktree_paths()
+        with self.assertRaises(subject.CodexWaveError) as prune_error:
+            subject.prune_writers(root=self.root, upstream="main")
+
+        for error in (ancestor_error.exception, prune_error.exception):
+            self.assertTrue(str(error).startswith("CODEX_WAVE_PRUNE_ANCESTOR:"))
+            self.assertIn("pass --upstream", str(error))
+        self.assertEqual(self.worktree_paths(), worktrees_before_prune)
 
     def test_an_equivalent_worktree_is_removed_and_a_unique_one_is_kept(self) -> None:
         root_commit = git(self.root, "rev-parse", "HEAD")

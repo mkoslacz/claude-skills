@@ -1543,7 +1543,8 @@ def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
     )
     if result.returncode not in (0, 1):
         raise CodexWaveError(
-            f"CODEX_WAVE_PRUNE_ANCESTOR: git merge-base refused: {result.stderr.strip()}"
+            "CODEX_WAVE_PRUNE_ANCESTOR: git merge-base refused: "
+            f"{result.stderr.strip()}; pass --upstream <the branch this repository's work merges into>"
         )
     return result.returncode == 0
 
