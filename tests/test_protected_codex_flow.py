@@ -23,6 +23,24 @@ from tools.protected_runtime_record import validate_record_bytes
 from tools.protected_workspace import ProtectedWorkspace
 
 
+TWO_CARD_GUIDE = """**Start profile:** default
+
+### IMPL-1: standard card
+
+**Reasoning tier:** standard
+
+### IMPL-2: high card
+
+**Reasoning tier:** high
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: standard card** — IMPL-1 — files: `src/standard.py` — complexity: S — reasoning: standard
+- **Agent 2 — Workstream B: high card** — IMPL-2 — files: `src/high.py` — complexity: S — reasoning: high
+"""
+
+
 class ProtectedDispatchFlowTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -193,14 +211,8 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         self.assertEqual(observed["free_bytes"], readiness["free_bytes"])
 
     def assert_missing_verify_fields_refused(self, fields):
-        guide = (
-            "### IMPL-1: standard card\n"
-            "**Reasoning tier:** standard\n\n"
-            "### IMPL-2: high card\n"
-            "**Reasoning tier:** high\n"
-        )
         self.configure_verify_request(fields)
-        (code, _, stderr), _, _ = self.launch_with_guide(guide)
+        (code, _, stderr), _, _ = self.launch_with_guide(TWO_CARD_GUIDE)
         self.assertEqual(1, code)
         self.assertIn("PROTECTED_REASONING_TIER_REQUIRED", stderr)
         self.assertIn("reasoning_tier='standard'", stderr)
@@ -263,16 +275,10 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
     def test_impl_verify_refuses_mismatched_judgment_fields_before_thread_creation(
         self,
     ):
-        guide = (
-            "### IMPL-1: standard card\n"
-            "**Reasoning tier:** standard\n\n"
-            "### IMPL-2: high card\n"
-            "**Reasoning tier:** high\n"
-        )
         self.configure_verify_request(
             {"reasoning_tier": "high", "required_reasoning_tier": "high"}
         )
-        (code, _, stderr), _, _ = self.launch_with_guide(guide)
+        (code, _, stderr), _, _ = self.launch_with_guide(TWO_CARD_GUIDE)
         self.assertEqual(1, code)
         self.assertIn("PROTECTED_REASONING_TIER_MISMATCH", stderr)
         self.assertIn("reasoning_tier='standard'", stderr)
@@ -310,12 +316,7 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         self.assertFalse((self.binary.parent / "fresh-messages.jsonl").exists())
 
     def test_impl_verify_derives_tier_from_attempted_subset_of_mixed_guide(self):
-        guide = (
-            "### IMPL-1: standard card\n"
-            "**Reasoning tier:** standard\n\n"
-            "### IMPL-2: high card\n"
-            "**Reasoning tier:** high\n"
-        )
+        guide = TWO_CARD_GUIDE
         self.configure_verify_request(
             {"reasoning_tier": "standard", "required_reasoning_tier": "standard"}
         )

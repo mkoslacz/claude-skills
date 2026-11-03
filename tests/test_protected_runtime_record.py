@@ -850,7 +850,17 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
 
         fable = _claude_combination(_live_contract(), "high", 0, 1)[0]
         for judged in ("standard", "high"):
-            guide = f"### IMPL-2: Fixture\n**Reasoning tier:** {judged}\n"
+            guide = f"""**Start profile:** default
+
+### IMPL-2: Fixture
+
+**Reasoning tier:** {judged}
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: fixture** — IMPL-2 — files: `tools/wave_driver.py` — complexity: S — reasoning: {judged}
+"""
             fields = wave_driver.judgment_tier_fields(guide, ["IMPL-2"])
             context = self.judged_context(
                 task_class="independent verification",

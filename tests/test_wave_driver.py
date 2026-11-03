@@ -7246,9 +7246,10 @@ class LaunchVerifyTests(StubToolkitFixture):
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
         guide.write_text(
-            text.replace(
-                "**Reasoning tier:** standard", "**Reasoning tier:** economy"
-            ).replace("**Reasoning tier:** high", "**Reasoning tier:** economy"),
+            text.replace("**Reasoning tier:** standard", "**Reasoning tier:** economy")
+            .replace("**Reasoning tier:** high", "**Reasoning tier:** economy")
+            .replace("reasoning: standard", "reasoning: economy")
+            .replace("reasoning: high", "reasoning: economy"),
             encoding="utf-8",
         )
         git(self.root, "add", "--", GUIDE_PATH)
@@ -7267,10 +7268,10 @@ class LaunchVerifyTests(StubToolkitFixture):
     def test_launch_verify_refuses_a_missing_attempted_card_tier(self) -> None:
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
-        first = text.index("### IMPL-1:")
-        second = text.index("### IMPL-2:")
-        block = text[first:second].replace("**Reasoning tier:** standard\n", "", 1)
-        guide.write_text(text[:first] + block + text[second:], encoding="utf-8")
+        guide.write_text(
+            text.replace("reasoning: standard", "reasoning: unlisted", 1),
+            encoding="utf-8",
+        )
         git(self.root, "add", "--", GUIDE_PATH)
         git(self.root, "commit", "--quiet", "--message", "remove attempted tier")
         self.head = git(self.root, "rev-parse", "HEAD")
@@ -7284,16 +7285,78 @@ class LaunchVerifyTests(StubToolkitFixture):
         )
 
     def test_judgment_tier_fields_refuse_unknown_cards_and_invalid_tiers(self) -> None:
-        guide = (
-            "### IMPL-1: valid\n\n**Reasoning tier:** standard\n\n"
-            "### IMPL-2: invalid\n\n**Reasoning tier:** unlisted\n"
-        )
+        guide = """**Start profile:** default
+
+### IMPL-1: unassigned card
+
+**Reasoning tier:** standard
+
+### IMPL-2: card with an unlisted agent tier
+
+**Reasoning tier:** standard
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: unlisted tier** — IMPL-2 — files: `src/a.py` — complexity: S — reasoning: unlisted
+"""
         with self.assertRaisesRegex(subject.WaveDriverError, "unknown card IMPL-9"):
             subject.judgment_tier_fields(guide, ("IMPL-9",))
-        with self.assertRaisesRegex(
-            subject.WaveDriverError, "IMPL-2 has invalid reasoning tier"
-        ):
-            subject.judgment_tier_fields(guide, ("IMPL-2",))
+        for card in ("IMPL-2", "IMPL-1"):
+            with (
+                self.subTest(card=card),
+                self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    f"{card} needs exactly one reasoning tier",
+                ),
+            ):
+                subject.judgment_tier_fields(guide, (card,))
+        guide_without_plan = guide.split("\n## Execution plan\n", 1)[0]
+        for card in ("IMPL-2", "IMPL-1"):
+            with (
+                self.subTest(card=card, plan="missing"),
+                self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    "WAVE_DRIVER_PLAN: guide carries no execution plan",
+                ),
+            ):
+                subject.judgment_tier_fields(guide_without_plan, (card,))
+
+    def test_judgment_tier_fields_read_the_execution_plan_agent_tier(self) -> None:
+        guide = """**Start profile:** default
+
+### IMPL-1: card with trailing rationale
+
+**Reasoning tier:** high — triage names the architectural change
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: tier fixture** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: high
+"""
+        self.assertEqual(
+            {"reasoning_tier": "high", "required_reasoning_tier": "high"},
+            subject.judgment_tier_fields(guide, ("IMPL-1",)),
+        )
+
+    def test_judgment_tier_fields_read_the_anchored_plan_for_plain_and_code_span_tiers(
+        self,
+    ) -> None:
+        self.assertEqual(
+            "standard",
+            subject.judgment_tier_fields(GUIDE, ("IMPL-1",))["reasoning_tier"],
+        )
+        code_span_card_tier = GUIDE.replace(
+            "**Reasoning tier:** standard",
+            "**Reasoning tier:** `standard`",
+            1,
+        )
+        self.assertEqual(
+            "standard",
+            subject.judgment_tier_fields(code_span_card_tier, ("IMPL-1",))[
+                "reasoning_tier"
+            ],
+        )
 
     def test_launch_verify_stops_at_the_first_failing_step_and_names_it(self) -> None:
         os.environ["WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS"] = "1"

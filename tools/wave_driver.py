@@ -4651,7 +4651,7 @@ def _publish_text_artifact(path: Path, text: str) -> None:
 
 
 def judgment_tier_fields(guide_text: str, cards: Sequence[str]) -> dict[str, str]:
-    """Resolve the strongest guide tier among the cards a report actually attempted."""
+    """Resolve the strongest agent-line tier among cards a report attempted."""
 
     from tools.round_evidence import card_sections
 
@@ -4659,21 +4659,18 @@ def judgment_tier_fields(guide_text: str, cards: Sequence[str]) -> dict[str, str
     selected = [tier.normalise_card(card) for card in cards]
     if not selected:
         raise WaveDriverError("WAVE_DRIVER_JUDGMENT: no attempted cards")
+    for card in selected:
+        if card not in sections:
+            raise WaveDriverError(f"WAVE_DRIVER_JUDGMENT: unknown card {card}")
+    agents = tier.read_plan(plan_reading_text(guide_text))
     tiers: list[str] = []
     for card in selected:
-        body = sections.get(card)
-        if body is None:
-            raise WaveDriverError(f"WAVE_DRIVER_JUDGMENT: unknown card {card}")
-        matches = re.findall(r"(?m)^\*\*Reasoning tier:\*\*\s*(\S+)\s*$", body)
-        if len(matches) != 1:
+        matches = [agent for agent in agents if card in agent.cards]
+        if len(matches) != 1 or matches[0].assigned_tier is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_JUDGMENT: {card} needs exactly one reasoning tier"
             )
-        value = matches[0]
-        if value not in tier.TIER_WORDS:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_JUDGMENT: {card} has invalid reasoning tier {value!r}"
-            )
+        value = matches[0].assigned_tier
         tiers.append("standard" if value == "economy" else value)
     strongest = max(tiers, key=tier.TIER_WORDS.index)
     return {"reasoning_tier": strongest, "required_reasoning_tier": strongest}
