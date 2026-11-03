@@ -2,7 +2,7 @@
 # Read-only health check for a portable brain-memory installation.
 set -euo pipefail
 
-SETUP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SETUP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 [ -r "$SETUP_DIR/lib.sh" ] || {
   echo "Błąd: brak $SETUP_DIR/lib.sh. Katalog brain-memory/setup musi pozostać kompletny." >&2
   exit 1

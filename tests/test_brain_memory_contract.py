@@ -596,6 +596,57 @@ session_contract_cutover: 2026-01-01-0000
                     self.assertIn(expected, broken.stdout)
                     self.assertEqual(broken_payload["status"], "invalid")
 
+    def test_doctor_through_an_installed_skill_symlink_reads_the_toolkit_repository(
+        self,
+    ) -> None:
+        commit = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        name = "2026-09-10-1200-codex-installed.md"
+        reference = f"change:repo:claude-skills@{commit}:brain-memory/setup/doctor.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            vault = self.make_vault(root, {name: self.note(provenance=[reference])})
+            skills = root / "skills"
+            skills.mkdir()
+            (skills / "brain-memory").symlink_to(ROOT / "brain-memory")
+            config_dir = root / "home" / ".config" / "brain-memory"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": str(vault),
+                        "installed_agents": [],
+                        "mcp_configured": False,
+                        "brain_memory_session_quality_python": ISOLATED_YAML_PYTHON,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(skills / "brain-memory" / "setup" / "doctor.sh"),
+                    "--target-home",
+                    str(root / "home"),
+                    "--session-quality",
+                    "--note",
+                    name,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        failures = [
+            line for line in result.stdout.splitlines() if line.startswith("FAIL")
+        ]
+        self.assertEqual(failures, [], result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_object_existence_is_not_verified_delivery_without_a_verify_path(
         self,
     ) -> None:
