@@ -244,11 +244,17 @@ if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["capture"]:
     base = argv[argv.index("--expected-base") + 1]
     def out(*arguments):
         return subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True).stdout
+    status = out("status", "--porcelain=v1", "-z", "--untracked-files=all")
     changed = out("diff", "--name-only", base).split()
+    changed.extend(
+        row[3:]
+        for row in status.split("\\0")
+        if row.startswith("?? ")
+    )
     head = out("rev-parse", "HEAD").strip()
     captured = {
         "agent": argv[argv.index("--agent") + 1] if "--agent" in argv else None,
-        "committed": head != base,
+        "committed": not bool(status),
         "observed_head": head,
         "produced_entries": {path: "100644 blob " + "a" * 40 for path in changed},
     }
@@ -11363,9 +11369,99 @@ class DelegatedAndSiblingCloseTests(StubToolkitFixture):
         )
         self.assertEqual(
             "WAVE_DRIVER_COMMIT: Agent 2 produced uncommitted paths; "
-            "close-round never commits delegated bytes",
+            "close-round never commits delegated bytes: in "
+            f"{dirty}, commit them through the writer, remove them, or ignore them "
+            "in the target repository (capture never counts an ignored path)",
             refused["steps"][-1]["detail"],
         )
+
+    def test_an_uncommitted_delegated_path_names_its_workspace_and_the_ignore_route(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        launch["agents"] = [
+            next(row for row in launch["agents"] if row["name"] == "Agent 2")
+        ]
+        launch["cards"] = ["IMPL-2"]
+        agent = self.delegate_agent(launch, "Agent 2")
+        worktree = Path(agent["worktree"])
+        committed = self.commit_in_worktree(
+            worktree, "src/b.py", "delegated\n", "delegated"
+        )
+        agent.pop("worktree")
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        calls = [call for call in calls if call["agent"] == "Agent 2"]
+        calls[0].update(
+            workflow_executor=agent["workflow_executor"],
+            worktree=str(worktree),
+            record=agent["record"],
+        )
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        self.save_launch("run-1", launch)
+        agent_receipt = self.delegated_receipts({"Agent 2": [committed]})
+        dirty_file = worktree / "src" / "untracked.txt"
+        dirty_file.write_text("untracked\n", encoding="utf-8")
+        self.assertEqual(
+            "?? src/untracked.txt",
+            git(worktree, "status", "--porcelain=v1", "--untracked-files=all"),
+        )
+
+        inputs = subject.CloseInputs(
+            final=True,
+            skip_declarations=(
+                "retain=fixture has no Workflow",
+                "commit=fixture has no final message file",
+            ),
+        )
+
+        def close_round() -> dict[str, Any]:
+            return subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=inputs,
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        with (
+            self.admissions({"run-1": agent_receipt}),
+            patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()),
+        ):
+            refused = close_round()
+            self.assertEqual(
+                ("failed", "capture-agent-2"),
+                (refused["status"], refused["failed_step"]),
+                refused,
+            )
+            self.assertEqual(
+                "WAVE_DRIVER_COMMIT: Agent 2 produced uncommitted paths; "
+                f"close-round never commits delegated bytes: in {worktree}, "
+                "commit them through the writer, remove them, or ignore them in the "
+                "target repository (capture never counts an ignored path)",
+                refused["steps"][-1]["detail"],
+            )
+
+            exclude = Path(git(worktree, "rev-parse", "--git-path", "info/exclude"))
+            prior_excludes = (
+                exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+            )
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(
+                prior_excludes + "/src/untracked.txt\n", encoding="utf-8"
+            )
+            self.log.unlink(missing_ok=True)
+
+            passed = close_round()
+
+        self.assertEqual("ok", passed["status"], passed)
+        capture_status = next(
+            step["status"]
+            for step in passed["steps"]
+            if step["step"] == "capture-agent-2"
+        )
+        self.assertEqual("ok", capture_status)
 
     def test_reclaimed_delegated_worktree_without_capture_fails_by_step_name(
         self,

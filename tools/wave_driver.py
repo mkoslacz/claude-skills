@@ -5700,9 +5700,13 @@ def close_round(
                     return
             captures.append(artifact)
             if payload.get("produced_entries") and not payload.get("committed"):
+                workspace = payload.get("workspace") or str(worktree)
                 log.reject(
                     step,
-                    f"WAVE_DRIVER_COMMIT: {agent['name']} produced uncommitted paths; close-round never commits delegated bytes",
+                    f"WAVE_DRIVER_COMMIT: {agent['name']} produced uncommitted paths; "
+                    f"close-round never commits delegated bytes: in {workspace}, commit them "
+                    "through the writer, remove them, or ignore them in the target repository "
+                    "(capture never counts an ignored path)",
                 )
 
     step_names = close_round_plan(
