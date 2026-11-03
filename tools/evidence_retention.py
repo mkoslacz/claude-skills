@@ -84,6 +84,10 @@ def _default_roots(repo: Path | None = None) -> tuple[Path, ...]:
     return project_root / "evidence", project_root / "waves", *legacy
 
 
+def _roots_for_repositories(repos: Sequence[Path]) -> tuple[Path, ...]:
+    return tuple(dict.fromkeys(root for repo in repos for root in _default_roots(repo)))
+
+
 DEFAULT_ROOTS = _default_roots()
 
 
@@ -812,7 +816,7 @@ def sweep(
 
     repo = repo.expanduser().resolve()
     repo_identity = _repository_identity(repo)
-    selected_roots = tuple(DEFAULT_ROOTS if roots is None else roots)
+    selected_roots = tuple(_roots_for_repositories((repo,)) if roots is None else roots)
     read_process_table = process_table_reader or open_handle_paths
     handles = read_process_table()
     held = _held(handles)
@@ -1073,7 +1077,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "close":
             result = close(args.run, args.resume, args.repo, args.waves_root)
         elif args.command == "sweep":
-            roots = args.root or DEFAULT_ROOTS
+            roots = args.root or _roots_for_repositories((args.repo,))
             result = sweep(
                 args.repo,
                 roots,
@@ -1081,7 +1085,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 apply=args.apply,
             )
         else:
-            roots = args.root or DEFAULT_ROOTS
+            if args.root:
+                roots = args.root
+            elif args.repo:
+                roots = _roots_for_repositories(args.repo)
+            else:
+                roots = DEFAULT_ROOTS
             if args.command == "list":
                 result = classify(roots, args.repo)
                 entries = result.get("runs")

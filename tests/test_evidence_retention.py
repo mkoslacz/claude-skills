@@ -146,6 +146,14 @@ class EvidenceRetentionTests(unittest.TestCase):
             timeout=120,
         )
 
+    def stub_lsof(self) -> Path:
+        binary_directory = self.base / "bin"
+        binary_directory.mkdir()
+        lsof = binary_directory / "lsof"
+        lsof.write_text("#!/bin/sh\nprintf 'p1\\n'\n", encoding="utf-8")
+        lsof.chmod(0o755)
+        return binary_directory
+
     def main(self, *args: str | Path) -> tuple[int, str]:
         output = io.StringIO()
         with (
@@ -1064,8 +1072,11 @@ class EvidenceRetentionTests(unittest.TestCase):
         explicit = self.base / "explicit"
         explicit.mkdir()
         make_run(explicit, "only-run", state="none")
-        replaced_status, replaced_output = self.main("list", "--root", explicit)
+        replaced_status, replaced_output = self.main(
+            "list", "--root", explicit, "--repo", source
+        )
         self.assertEqual(replaced_status, 0)
+        self.assertEqual(json.loads(replaced_output)["roots"], [str(explicit)])
         self.assertEqual(
             [
                 (entry["name"], entry["root"])
@@ -1118,6 +1129,90 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertIn((str(legacy_evidence), "legacy-run"), runs)
         self.assertEqual(planned_status, 0, planned_output)
         self.assertEqual(file_digest(legacy), before)
+
+    def test_list_repo_roots_are_ordered_and_deduplicate_shared_work_root(self) -> None:
+        source = repository(self.base / "source")
+        linked = worktree(source, self.base / "linked")
+        with patch.object(subject, "classify", return_value={"runs": []}) as classify:
+            status, _ = self.main("list", "--repo", source, "--repo", linked)
+
+        project_root = subject.work_root(source)
+        expected = (
+            project_root / "evidence",
+            project_root / "waves",
+            subject.SHARE / "delivery-evidence",
+            subject.SHARE / "waves",
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(classify.call_args.args, (expected, [source, linked]))
+
+    def test_list_repo_roots_follow_repo_not_cwd_and_deduplicate_shared_work_root(
+        self,
+    ) -> None:
+        source = repository(self.base / "source")
+        linked = worktree(source, self.base / "linked")
+        binary_directory = self.stub_lsof()
+
+        with patch.dict(
+            os.environ,
+            {"PATH": f"{binary_directory}{os.pathsep}{os.environ['PATH']}"},
+        ):
+            result = self.invoke(
+                "list",
+                "--repo",
+                source,
+                "--repo",
+                linked,
+                cwd=self.outside,
+                home=self.home,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        project_root = subject.work_root(source)
+        legacy_share = self.home / ".local" / "share" / "plumbrule"
+        self.assertEqual(
+            json.loads(result.stdout)["roots"],
+            [
+                str(project_root / "evidence"),
+                str(project_root / "waves"),
+                str(legacy_share / "delivery-evidence"),
+                str(legacy_share / "waves"),
+            ],
+        )
+
+    def test_sweep_main_uses_repo_roots_when_cwd_is_outside_repo(self) -> None:
+        source = repository(self.base / "source")
+        previous = Path.cwd()
+        try:
+            os.chdir(self.outside)
+            with patch.object(subject, "sweep", return_value={"roots": []}) as sweep:
+                status, _ = self.main("sweep", "--repo", source)
+        finally:
+            os.chdir(previous)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(sweep.call_args.args[1], subject._default_roots(source))
+
+        explicit = self.base / "explicit"
+        explicit.mkdir()
+        with patch.object(subject, "sweep", return_value={"roots": []}) as sweep:
+            explicit_status, _ = self.main(
+                "sweep", "--repo", source, "--root", explicit
+            )
+        self.assertEqual(explicit_status, 0)
+        self.assertEqual(sweep.call_args.args[1], [explicit])
+
+    def test_sweep_function_defaults_to_repo_roots(self) -> None:
+        source = repository(self.base / "source")
+        legacy_share = self.home / ".local" / "share" / "plumbrule"
+        with patch.object(subject, "SHARE", legacy_share):
+            result = subject.sweep(source, process_table_reader=list)
+            expected = subject._default_roots(source)
+
+        self.assertEqual(
+            result["roots"],
+            [str(path.expanduser().resolve()) for path in expected],
+        )
 
     def test_sweep_keeps_foreign_and_cited_runs_and_removes_only_safe_items(
         self,
@@ -1394,6 +1489,39 @@ class EvidenceRetentionTests(unittest.TestCase):
                 source, "for-each-ref", "--format=%(refname:short)", "refs/heads/"
             ).splitlines(),
         )
+
+    def test_sweep_without_root_reads_the_roots_of_its_repo_not_the_cwd(self) -> None:
+        source = repository(self.base / "source")
+        binary_directory = self.stub_lsof()
+        pythonpath = os.pathsep.join(
+            entry
+            for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+            if entry and Path(entry).resolve() != TOOL.parents[1]
+        )
+        environment = {
+            **os.environ,
+            "HOME": str(self.home),
+            "PYTHONPATH": pythonpath,
+            "PATH": f"{binary_directory}{os.pathsep}{os.environ['PATH']}",
+        }
+        result = subprocess.run(
+            [sys.executable, str(TOOL), "sweep", "--repo", str(source)],
+            cwd=self.outside,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        document = json.loads(result.stdout)
+        project_root = subject.work_root(source)
+        self.assertEqual(
+            document["roots"][:2],
+            [str(project_root / "evidence"), str(project_root / "waves")],
+        )
+        self.assertFalse(document["applied"])
 
     def test_sweep_keeps_registered_worktrees_when_process_table_is_unreadable(
         self,
