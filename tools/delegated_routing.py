@@ -648,9 +648,12 @@ def executor_choice_proof(
     if registered_runtime(row["Execution runtime"]).name != runtime.name:
         raise RoutingRefusal("EXECUTOR_CHOICE_SCOPE: execution runtime differs")
     scope = row["Delegation scope"]
-    if scope not in {"economy+standard", "all"} or (
-        scope == "economy+standard" and tier not in {"economy", "standard"}
-    ):
+    if scope not in {"economy+standard", "all"}:
+        raise RoutingRefusal(
+            "EXECUTOR_CHOICE_SCOPE: Delegation scope cell must be exactly "
+            f"economy+standard or all; read '{scope}'"
+        )
+    if scope == "economy+standard" and tier not in {"economy", "standard"}:
         raise RoutingRefusal(
             "EXECUTOR_CHOICE_SCOPE: card tier is outside delegation scope"
         )

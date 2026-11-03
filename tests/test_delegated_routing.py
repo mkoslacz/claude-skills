@@ -590,6 +590,67 @@ class DelegatedRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(RoutingRefusal, "ROUTING_OVERRIDE_INVALID"):
             executor_choice_proof(guide=self.guide, tier="standard", call=call)
 
+    def test_a_scope_cell_with_prose_names_the_cell_it_read(self) -> None:
+        cell = (
+            "economy+standard — IMPL-05 … IMPL-21 of the first guide "
+            "(all `standard`); supersedes EXEC-07 for those cards"
+        )
+
+        def call_with_scope(scope: str) -> dict:
+            call = self.executor_act()
+            self.register.write_text(
+                self.register.read_text().replace(
+                    "| codex | economy+standard |", f"| codex | {scope} |"
+                )
+            )
+            return call
+
+        call = call_with_scope(cell)
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(guide=self.guide, tier="standard", call=call)
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_CHOICE_SCOPE: Delegation scope cell must be exactly "
+            f"economy+standard or all; read '{cell}'",
+        )
+
+        call = call_with_scope("economy+standard")
+        proof = executor_choice_proof(guide=self.guide, tier="standard", call=call)
+        self.assertEqual(proof["delegation_scope"], "economy+standard")
+
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(guide=self.guide, tier="high", call=call)
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_CHOICE_SCOPE: card tier is outside delegation scope",
+        )
+
+        for tier_name in ("economy", "standard", "high"):
+            with self.subTest(scope="all", tier=tier_name):
+                call = call_with_scope("all")
+                proof = executor_choice_proof(
+                    guide=self.guide, tier=tier_name, call=call
+                )
+                self.assertEqual(proof["delegation_scope"], "all")
+
+        case_mismatch = "Economy+Standard"
+        call = call_with_scope(case_mismatch)
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(guide=self.guide, tier="standard", call=call)
+        self.assertEqual(
+            str(raised.exception),
+            "EXECUTOR_CHOICE_SCOPE: Delegation scope cell must be exactly "
+            f"economy+standard or all; read '{case_mismatch}'",
+        )
+
+        call = call_with_scope(cell)
+        call["runtime"] = "claude"
+        with self.assertRaises(RoutingRefusal) as raised:
+            executor_choice_proof(guide=self.guide, tier="standard", call=call)
+        self.assertEqual(
+            str(raised.exception), "EXECUTOR_CHOICE_SCOPE: execution runtime differs"
+        )
+
     def test_a_reused_invocation_id_needs_a_new_act(self) -> None:
         call = self.executor_act()
         own = self.launch_record("own-session", SESSION)
