@@ -510,7 +510,18 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.11.1`.
+- Version: `16.12.0`.
+- **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
+  (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
+  pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
+  guide `…-v48-impl-guide-20261103-1910.md` (one round), both verify clean; v47 repaired inline, `landed` by G-158;
+  released before the closing outcomes, which stay owed under G-161). `round_evidence.py capture --unadmitted
+  <decision path#row>` captures a card whose bytes are committed and gated but whose writer left no record, only
+  behind a committed operator decision row naming the cards and commits (optional `Adopted paths`, G-157); the round
+  base must reach the first parent of the act's first commit (G-159). The report carries an `unadmitted-writer`
+  deviation, a recovery spends no round, and the recovered card closes by the ordinary verdict. `missing card receipts`
+  names the ordinary routes first. `launch-verify` reads a card's judged tier from the execution plan's agent line
+  (`judgment_tier_fields` through `tier.read_plan`), never from the card's `**Reasoning tier:**` line (v48).
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

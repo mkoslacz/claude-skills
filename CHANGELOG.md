@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.0] - 2026-11-03
+
+Evidence: two deliveries, both verify clean. The first delivered five roots in one guide: the
+[unadmitted-writer recovery source](docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md) (OP-01..OP-05)
+and pragmatic reviews [v43](docs/audits/pragmatic-review-report-v43.md), [v44](docs/audits/pragmatic-review-report-v44.md),
+[v45](docs/audits/pragmatic-review-report-v45.md) and [v46](docs/audits/pragmatic-review-report-v46.md)
+([guide](docs/impl-guides/operator-findings-20261103-1143-unadmitted-writer-recovery-impl-guide-20261103-1155.md), 13 cards,
+two rounds). The second delivered [pragmatic review v48](docs/audits/pragmatic-review-report-v48.md)
+([guide](docs/impl-guides/pragmatic-review-report-v48-impl-guide-20261103-1910.md), one card). [Pragmatic review v47](docs/audits/pragmatic-review-report-v47.md)
+was repaired inline and closed `landed` by G-158. Released on the operator's instruction before the closing outcomes,
+which stay owed (G-161).
+
+### Added
+- `round_evidence.py capture --unadmitted <decision path#row>` recovers a card whose bytes are committed and gated but
+  whose writer left no record. It needs a committed operator decision row that names the cards and commits, and its
+  optional `Adopted paths` cell lists `path=reason` entries beyond the cards' Scope (G-157). The route refuses by name
+  outside its act, range, scope and role, before it writes anything. The round base must be an ancestor of, or equal
+  to, the first parent of the act's first commit, so interleaved writer runs are captured (G-159). The implementation
+  report states an `unadmitted-writer` deviation for each recovered card, and its staged gate refuses a report that
+  does not. `progress`, `resume` and the terminal print the deviation. A recovery spends no delivery round, and a
+  recovered card closes by the ordinary verdict.
+
+### Changed
+- `missing card receipts` names the ordinary routes first (capture the writer, `capture --lost`, repair the card) and
+  the recovery last, as a last resort that needs an operator decision row.
+- `wave_driver.py` `judgment_tier_fields` reads each attempted card's tier from the execution plan's agent line, through
+  the reader `prepare` uses, not from the card's `**Reasoning tier:**` line. A consumer guide whose card lines carried a
+  rationale passes `launch-verify` again (v48).
+
+### Fixed
+- An executor act's Delegation scope cell that is not exactly `economy` or `economy+standard` is refused by naming the
+  cell (v43 CR-01).
+- The missing `execution_budget` refusal names the section that holds its request (v43 CR-02).
+- `progress` prints the toolkit's version, never the target repository's (v43 CR-03).
+- `evidence_retention.py sweep --repo X`, `list` and `prune --repo X` read X's work-root roots, not the working
+  directory's (v44 CR-01). A prune against an upstream ref that does not exist names `--upstream` (v44 CR-02).
+- A delegated workspace left with uncommitted paths is refused with its three routes named (v45 CR-01). `claude_models.py
+  refresh` no longer asks for another `refresh` when `claude` exited 0 without a fresh catalogue (v45 CR-02).
+- `evidence_retention.py close` without a complete cycle names the operator's hand-written close line (v46 CR-01).
+- `brain-memory/setup/doctor.sh` resolves its own directory physically (`pwd -P`), so a session-quality check run through
+  an installed skill symlink reads the toolkit repository (v47 CR-01).
+
 ## [16.11.1] - 2026-11-02
 
 Evidence: [pragmatic review v42](docs/audits/pragmatic-review-report-v42.md), two delivery defects measured during
