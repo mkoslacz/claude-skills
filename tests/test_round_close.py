@@ -4989,6 +4989,23 @@ class RoundCloseProgressTests(GitFixture):
         ]
         return found
 
+    def test_progress_prints_the_toolkit_version_not_the_target_version(self) -> None:
+        expected = (
+            (subject.TOOLKIT_ROOT / "version.txt").read_text(encoding="utf-8").strip()
+        )
+        target_version = self.root / "version.txt"
+        for value in ("14.0.0", None):
+            with self.subTest(target_version=value):
+                if value is None:
+                    target_version.unlink(missing_ok=True)
+                else:
+                    target_version.write_text(value + "\n", encoding="utf-8")
+                rendered = subject.render_progress(self.root, self.GUIDE)
+                self.assertEqual(
+                    f"**Toolkit version:** {expected}",
+                    self.line(rendered, "**Toolkit version:**"),
+                )
+
     def test_progress_resume_and_terminal_print_the_unadmitted_writer_deviation(
         self,
     ) -> None:

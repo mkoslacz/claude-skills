@@ -8100,12 +8100,10 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     chain_root_stem = Path(chain_root).stem
     goal_doc = _unquoted(_field(text, "Goal doc"))
     parent_cycle = _unquoted(_field(text, "Parent cycle"))
-    version_file = root / "version.txt"
-    version = (
-        version_file.read_text(encoding="utf-8").strip()
-        if version_file.is_file()
-        else "unavailable"
-    )
+    try:
+        version = (TOOLKIT_ROOT / "version.txt").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        version = "unavailable"
     head = git(root, "progress/head", "rev-parse", "HEAD")
     branch = git(root, "progress/branch", "rev-parse", "--abbrev-ref", "HEAD")
     dirty = (
