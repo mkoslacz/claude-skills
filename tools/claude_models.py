@@ -514,7 +514,10 @@ def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
     try:
         return capture()
     except ModelRefusal as error:
-        raise ModelRefusal(f"CLAUDE_MODEL_REFRESH_CAPTURE_FAILED: {error}") from error
+        raise ModelRefusal(
+            "CLAUDE_MODEL_REFRESH_CAPTURE_FAILED: claude exited 0 but no fresh catalogue "
+            "appeared under ~/.claude/cache/model-catalog; this is not a timeout, retry later"
+        ) from error
 
 
 def main(argv: list[str] | None = None) -> int:

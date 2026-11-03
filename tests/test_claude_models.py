@@ -409,6 +409,88 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self.assertEqual(1, run.call_count)
         self.assertEqual(2, capture.call_count)
 
+    def test_a_refresh_without_a_fresh_catalogue_does_not_ask_for_another_refresh(
+        self,
+    ) -> None:
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        capture_error = subject.ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
+            "`python3 tools/claude_models.py refresh` or "
+            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`"
+        )
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed) as run,
+            patch.object(subject, "capture", side_effect=capture_error) as capture,
+            self.assertRaises(subject.ModelRefusal) as error,
+        ):
+            subject.refresh(timeout=1)
+        self.assertEqual(
+            "CLAUDE_MODEL_REFRESH_CAPTURE_FAILED: claude exited 0 but no fresh catalogue "
+            "appeared under ~/.claude/cache/model-catalog; this is not a timeout, retry later",
+            str(error.exception),
+        )
+        self.assertIs(error.exception.__cause__, capture_error)
+        self.assertEqual(1, run.call_count)
+        self.assertEqual(2, capture.call_count)
+
+    def test_refresh_cli_reports_the_fixed_post_capture_refusal(self) -> None:
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        capture_error = subject.ModelRefusal(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
+            "`python3 tools/claude_models.py refresh`"
+        )
+        stderr = io.StringIO()
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed) as run,
+            patch.object(subject, "capture", side_effect=capture_error),
+            redirect_stderr(stderr),
+        ):
+            result = subject.main(["refresh"])
+        message = (
+            "CLAUDE_MODEL_REFRESH_CAPTURE_FAILED: claude exited 0 but no fresh catalogue "
+            "appeared under ~/.claude/cache/model-catalog; this is not a timeout, retry later"
+        )
+        self.assertEqual(1, result)
+        self.assertEqual(f"{message}\n", stderr.getvalue())
+        self.assertEqual(45.0, run.call_args.kwargs["timeout"])
+
+    def test_refresh_timeout_retains_timeout_refusal(self) -> None:
+        capture_error = subject.ModelRefusal("no starting catalogue")
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(
+                subject.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(["claude"], timeout=1),
+            ),
+            patch.object(subject, "capture", side_effect=capture_error),
+            self.assertRaises(subject.ModelRefusal) as error,
+        ):
+            subject.refresh(timeout=1)
+        self.assertEqual(
+            "CLAUDE_MODEL_REFRESH_TIMEOUT: headless Claude exceeded 1s",
+            str(error.exception),
+        )
+
+    def test_refresh_nonzero_exit_retains_failure_refusal(self) -> None:
+        completed = subprocess.CompletedProcess(
+            ["claude"], 2, stdout="", stderr="catalogue fetch failed\n"
+        )
+        capture_error = subject.ModelRefusal("no starting catalogue")
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed),
+            patch.object(subject, "capture", side_effect=capture_error),
+            self.assertRaises(subject.ModelRefusal) as error,
+        ):
+            subject.refresh(timeout=1)
+        self.assertEqual(
+            "CLAUDE_MODEL_REFRESH_FAILED: claude exited 2: catalogue fetch failed",
+            str(error.exception),
+        )
+
     def test_recorded_probe_lines_are_derived_from_native_transcripts(self) -> None:
         path = self.root / "agent-native.jsonl"
         timestamp = "2026-10-09T10:00:00.125Z"
