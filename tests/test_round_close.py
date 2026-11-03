@@ -3235,6 +3235,80 @@ Independent walk found the remaining product gap recorded below.
                 ledger=self.ledger,
             )
 
+    def test_an_unadmitted_recovery_spends_no_delivery_round_and_closes_verified(
+        self,
+    ) -> None:
+        recovered = _unadmitted_resume_history(self, recovered=True)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            _machine, recovered_result = subject.resume_machine(
+                root=recovered["root"],
+                guide=recovered["guide"],
+                verification=recovered["verification"],
+                ledger=recovered["ledger"],
+            )
+        card_ref = f"{recovered['guide']}#IMPL-1"
+        self.assertEqual(
+            (1, 1, 2),
+            (
+                recovered_result["spent_rounds"],
+                recovered_result["completed_current_rounds"],
+                recovered_result["next_attempt"],
+            ),
+        )
+        self.assertIn(card_ref, recovered_result["verified"])
+        self.assertNotIn(card_ref, recovered_result["dirty"])
+        self.assertEqual(
+            ["IMPL-1"],
+            [row["card"] for row in recovered_result["unadmitted_writer"]],
+        )
+
+        ordinary = _unadmitted_resume_history(self, recovered=False)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            _machine, ordinary_result = subject.resume_machine(
+                root=ordinary["root"],
+                guide=ordinary["guide"],
+                verification=ordinary["verification"],
+                ledger=ordinary["ledger"],
+            )
+        self.assertEqual(
+            tuple(
+                recovered_result[key]
+                for key in (
+                    "spent_rounds",
+                    "completed_current_rounds",
+                    "verified",
+                    "next_attempt",
+                )
+            ),
+            tuple(
+                ordinary_result[key]
+                for key in (
+                    "spent_rounds",
+                    "completed_current_rounds",
+                    "verified",
+                    "next_attempt",
+                )
+            ),
+        )
+        self.assertEqual([], ordinary_result["unadmitted_writer"])
+
+        partial = _unadmitted_resume_history(self, recovered=True, outcome="partial")
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            _machine, partial_result = subject.resume_machine(
+                root=partial["root"],
+                guide=partial["guide"],
+                verification=partial["verification"],
+                ledger=partial["ledger"],
+            )
+        partial_ref = f"{partial['guide']}#IMPL-1"
+        self.assertEqual(1, partial_result["spent_rounds"])
+        self.assertEqual([partial_ref], partial_result["dirty"])
+        self.assertEqual([partial_ref], partial_result["repair_selection"])
+        self.assertEqual(
+            f"/start-impl {partial['guide']} IMPL-1 {partial['verification']}",
+            partial_result["repair_invocation"],
+        )
+
     def test_holistic_iv_resume_keeps_dirty_selection_and_spent_rounds(self) -> None:
         report = self.root / self.verification
         report.write_text(
