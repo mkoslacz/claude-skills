@@ -2942,6 +2942,173 @@ class SplitRegisterTests(unittest.TestCase):
         self.assertEqual(before, self.register.read_text())
 
 
+def _unadmitted_resume_history(
+    case: unittest.TestCase, *, recovered: bool, outcome: str = "verified"
+) -> dict[str, Any]:
+    """Build one fresh Goal attempt, optionally backed by an unadmitted act."""
+    fixture = RoundCloseReplayTests()
+    fixture.setUp()
+    case.addCleanup(fixture.doCleanups)
+    root, guide, ledger = fixture.directory, fixture.GUIDE, fixture.ledger
+    source = fixture.SOURCE
+    original = f"{source}#OP-01"
+    implementation = "docs/impl-guides/first-guide-impl-report-20260101-1000.md"
+    verification = "docs/impl-guides/first-guide-verify-report-20260101-1100.md"
+
+    (root / guide).write_text(
+        (root / guide).read_text(encoding="utf-8")
+        + "\n## Handoff\n- Source: `docs/audits/source.md`\n"
+        "- Scope: `docs/audits/source.md#OP-01`\n- State: `planned`\n"
+        "- Evidence: `fixture`\n- Next: `/start-impl`\n",
+        encoding="utf-8",
+    )
+    (root / source).write_text(
+        (root / source).read_text(encoding="utf-8")
+        + "\n## Handoff\n- Source: `operator`\n- Scope: `OP-01`\n"
+        "- State: `open`\n- Evidence: `fixture`\n- Next: `/impl-guide`\n",
+        encoding="utf-8",
+    )
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "--message", "fixture handoff")
+
+    product = root / "src" / "path.py"
+    product.parent.mkdir(parents=True, exist_ok=True)
+    product.write_text("VALUE = 'recovered'\n", encoding="utf-8")
+    git(root, "add", "--", "src/path.py")
+    git(root, "commit", "--quiet", "--message", "card bytes [IMPL-1]")
+    product_commit = git(root, "rev-parse", "HEAD")
+    decision = "docs/audits/operator-decisions-fixture.md#UW-01"
+    if recovered:
+        register = root / decision.partition("#")[0]
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text(
+            "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| UW-01 | {guide} | IMPL-1 | {product_commit} | missing return | "
+            "Mateusz | approved |\n",
+            encoding="utf-8",
+        )
+        git(root, "add", "--", register.relative_to(root).as_posix())
+        git(root, "commit", "--quiet", "--message", "approved recovery act")
+
+    guide_text = (root / guide).read_text(encoding="utf-8")
+    package = "\n".join(
+        line
+        for line in guide_text.splitlines()
+        if line.startswith("**") and not line.startswith("**Source:")
+    )
+    deviation = (
+        "unadmitted-writer: IMPL-1 — launch not admitted; decision `"
+        + decision
+        + f"`; commits `{product_commit}`; native record none; tier unknown; "
+        "model unknown; effort unknown; cost unknown"
+    )
+    impl_text = f"""# Implementation report
+**Delivery round:** 1 of 50
+**Source:** `{guide}`, `none`
+{package}
+- **Result commit:** `{product_commit}`
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#IMPL-1` | implemented | recovered bytes |
+
+## Deviations from plan
+{"- " + deviation if recovered else "none"}
+
+## Handoff
+- Source: `{guide}`
+- Scope: `{guide}#IMPL-1`
+- State: `implemented`
+- Evidence: `recovered card bytes`
+- Next: `/impl-verify`
+"""
+    (root / implementation).write_text(impl_text, encoding="utf-8")
+    verification_open: list[str] = []
+    finding_rows = ""
+    if outcome == "partial":
+        iv = f"{verification}#IV-01"
+        verification_open = [iv]
+        finding_rows = (
+            "\n## Findings\n| ID | Card | Severity | Problem |\n"
+            "|---|---|---|---|\n| IV-01 | IMPL-1 | medium | measurement remains open |\n"
+        )
+    verify_outcome = outcome
+    verification_text = f"""# Verification
+**Delivery round:** 1 of 50
+**Source:** `{guide}`, `{implementation}`, `none`
+{package}
+**Previous verification-chain head:** `none`
+## Global checks
+| Check | Outcome | Evidence |
+|---|---|---|
+| full regression | PASS | `python3 -m unittest` exit 0; tests 1/1 |
+| quality gates | PASS | `./check.sh` exit 0; stages 1/1 |
+| holistic audit | PASS | See `## Holistic audit`; completed independent walk |
+
+## Holistic audit
+Independent walk found the remaining product gap recorded below.
+
+## Protected independent admission
+
+```json
+{{"fixture": "independence validation is isolated in these chain tests"}}
+```
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#IMPL-1` | {verify_outcome} | independent observed behavior |
+{finding_rows}
+## Handoff
+- Source: `{guide}`
+- Scope: `{guide}#IMPL-1`{", IV-01" if outcome == "partial" else ""}
+- State: `{verify_outcome}`
+- Evidence: `independent fixture verification`
+- Next: `none`
+"""
+    (root / verification).write_text(verification_text, encoding="utf-8")
+
+    opened = [original, *verification_open] if verification_open else []
+    digest = subject.open_set_digest(opened)
+    left = original if not verification_open else "none"
+    entered = (
+        ", ".join(f"`{ref}`" for ref in verification_open)
+        if verification_open
+        else "none"
+    )
+    target_subset = ", ".join(f"`{ref}`" for ref in opened) if opened else "none"
+    progress = "verified" if outcome == "verified" else "partial"
+    first = (
+        f"| 0 | 0 | intake | `{subject.open_set_digest([original])}` · 1 | "
+        f"none | none | `{original}` | `{guide}` | 0 | baseline | none fired | none |"
+    )
+    last = (
+        f"| 1 | 1 | verify-complete | `{digest}` · {len(opened)} | `{left}` | "
+        f"{entered} | {target_subset} | `{guide}` | 1 | {progress} | none | none |"
+    )
+    (root / ledger.relative_to(root)).write_text(
+        "**Cycle plan:** `none — standalone goal`\n\n"
+        + LEDGER.replace(
+            "\n## A prose section",
+            "\n" + first + "\n" + last + "\n\n## A prose section",
+        ),
+        encoding="utf-8",
+    )
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "--message", "fresh round verification")
+    return {
+        "fixture": fixture,
+        "root": root,
+        "guide": guide,
+        "implementation": implementation,
+        "verification": verification,
+        "ledger": ledger,
+        "deviation": deviation,
+    }
+
+
 class RoundCloseResumeTests(unittest.TestCase):
     """A reduced round-12 history: historical cost + corrected report + fresh verdict."""
 
@@ -4747,6 +4914,73 @@ class RoundCloseProgressTests(GitFixture):
             line for line in rendered["display"].splitlines() if line.startswith(label)
         ]
         return found
+
+    def test_progress_resume_and_terminal_print_the_unadmitted_writer_deviation(
+        self,
+    ) -> None:
+        from tools import terminal_owner
+
+        recovered = _unadmitted_resume_history(self, recovered=True)
+        rendered = subject.render_progress(recovered["root"], recovered["guide"])
+        self.assertIn(
+            "**Unadmitted writer:** " + recovered["deviation"],
+            rendered["display"],
+        )
+        self.assertEqual(
+            [
+                {
+                    "card": "IMPL-1",
+                    "report": recovered["implementation"],
+                    "deviation": recovered["deviation"],
+                }
+            ],
+            rendered["unadmitted_writer"],
+        )
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            _machine, summary = subject.resume_machine(
+                root=recovered["root"],
+                guide=recovered["guide"],
+                verification=recovered["verification"],
+                ledger=recovered["ledger"],
+            )
+        self.assertEqual(
+            [
+                {
+                    "card": "IMPL-1",
+                    "report": recovered["implementation"],
+                    "deviation": recovered["deviation"],
+                }
+            ],
+            summary["unadmitted_writer"],
+        )
+        self.assertIn(
+            "## Unadmitted writer\n\n- " + recovered["deviation"],
+            terminal_owner._unadmitted_writer_section(summary),
+        )
+        report_text = (recovered["root"] / recovered["implementation"]).read_text(
+            encoding="utf-8"
+        )
+        errors = report_preflight.implementation_readiness_errors(
+            report_text.replace("- " + recovered["deviation"] + "\n", ""),
+            root=recovered["root"],
+            artifact_path=recovered["implementation"],
+        )
+        self.assertTrue(
+            any(recovered["deviation"] in error for error in errors), errors
+        )
+
+        ordinary = _unadmitted_resume_history(self, recovered=False)
+        ordinary_progress = subject.render_progress(ordinary["root"], ordinary["guide"])
+        self.assertNotIn("**Unadmitted writer:**", ordinary_progress["display"])
+        self.assertEqual([], ordinary_progress["unadmitted_writer"])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            _machine, ordinary_summary = subject.resume_machine(
+                root=ordinary["root"],
+                guide=ordinary["guide"],
+                verification=ordinary["verification"],
+                ledger=ordinary["ledger"],
+            )
+        self.assertEqual([], ordinary_summary["unadmitted_writer"])
 
     def test_a_guide_with_no_report_renders_derived_zeros_and_named_unavailables(
         self,

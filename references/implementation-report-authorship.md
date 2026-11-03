@@ -215,6 +215,11 @@ is clean at the expected base. It creates a blocked capture with no paths; colle
 that bounded shutdown to a terminal receipt. Optional `--record` bytes are retained by digest and
 are never interpreted as a writer return.
 
+`round_evidence.py capture --unadmitted <path#Decision>` is a last resort under a committed,
+approved operator act naming the guide, cards and commits. The implementation report carries one
+deviation line per recovered card in the exact shape under `## New Patterns This Guide Introduces`,
+with tier, model, effort and cost recorded as `unknown`.
+
 ## Delegated Codex CLI calibration
 
 This continues `references/runtime-execution.md` → `### Delegated Codex CLI calibration`; the

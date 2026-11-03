@@ -2050,6 +2050,16 @@ def _owner_cost_receipt(
     ).rstrip("\n")
 
 
+def _unadmitted_writer_section(summary: Mapping[str, Any]) -> str:
+    """Render the deviations resume derived for committed implementation reports."""
+    records = summary.get("unadmitted_writer", [])
+    if not records:
+        return ""
+    return "\n\n## Unadmitted writer\n\n" + "\n".join(
+        f"- {record['deviation']}" for record in records
+    )
+
+
 def collect(context: Path) -> dict[str, Any]:
     """Receive only the native owner's output, commit it, then mint and hand off."""
     from tools.terminal_recovery import require_completed, validate_replacement
@@ -2314,6 +2324,7 @@ def collect(context: Path) -> dict[str, Any]:
             if "operator_gate_evidence" in summary
             else ""
         )
+        + _unadmitted_writer_section(summary)
         + (
             "\n\n## Cumulative outcome accounting\n\n```json\n"
             + round_close.canonical_json(summary["outcome_accounting"])

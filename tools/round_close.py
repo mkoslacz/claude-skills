@@ -6953,9 +6953,17 @@ def resume_machine(
         and not stopped
     )
     effect_refs = effect_pending_refs(machine)
+    unadmitted_writer = _unadmitted_writer_deviation_records(
+        [
+            (implementation, impl_text)
+            for segment in segments
+            for _, _, implementation, impl_text, _ in segment.links
+        ]
+    )
     return machine, {
         "schema": "round-close-resume-v1",
         **outcome_summary,
+        "unadmitted_writer": unadmitted_writer,
         "global_gate_resumptions": recovered_terminals,
         "recovery_feedback_is_semantic_verification": False,
         "outcome_pending": list(machine.outcomes.root_pending),
@@ -7605,6 +7613,30 @@ class _ProgressChain:
     head: str | None
     head_unavailable: str | None
     rank: Mapping[str, tuple[int, str]]
+
+
+def _unadmitted_writer_deviation_records(
+    reports: Sequence[tuple[str, str]],
+) -> list[dict[str, str]]:
+    """Collect exact unadmitted-writer lines from committed report sections."""
+    from tools import round_evidence
+
+    records: list[dict[str, str]] = []
+    for path, text in reports:
+        section = report_preflight._section(
+            report_preflight._visible(text), "## Deviations from plan"
+        )
+        records.extend(
+            {
+                "card": deviation["card"],
+                "report": path,
+                "deviation": deviation["line"],
+            }
+            for deviation in round_evidence.unadmitted_writer_deviations(
+                "\n".join(section)
+            )
+        )
+    return records
 
 
 PACKAGE_IDENTITY = ("Goal doc", "First guide", "Parent cycle")
@@ -8379,6 +8411,9 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         for report in verify_reports
         if _field(texts[report], "Reasoning tier applied")
     ]
+    unadmitted_writer = _unadmitted_writer_deviation_records(
+        [(report, texts[report]) for report in impl_reports]
+    )
     measured_outcomes: dict[str, str] = {}
     for report in verify_reports:
         artifact, _ = report_preflight._guard()._artifact_from_text(
@@ -8433,6 +8468,15 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         ),
         "**Other-agent stats:** "
         + ("; ".join(other_stats) if other_stats else "none recorded"),
+        *(
+            [
+                "",
+                "**Unadmitted writer:** "
+                + "; ".join(item["deviation"] for item in unadmitted_writer),
+            ]
+            if unadmitted_writer
+            else []
+        ),
         "",
         PROGRESS_TABLE_HEADER,
         *(_row(row.cells(), step="progress/row") for row in rows),
@@ -8457,6 +8501,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         "schema": "round-close-progress-v1",
         "guide": guide,
         "read_at": head,
+        "unadmitted_writer": unadmitted_writer,
         "eli5": eli5,
         "outcomes": tallies,
         "attempted": len(attempted),

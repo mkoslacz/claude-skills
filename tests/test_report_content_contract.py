@@ -47,7 +47,7 @@ from tests.contract_support import (
 )
 from tests.support import load_guard
 from tests.test_runtime_execution_contract import artifact_target_root
-from tools import review_evidence, round_evidence
+from tools import report_preflight, review_evidence, round_evidence
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -10479,6 +10479,130 @@ class ClaimResolutionBindingTests(unittest.TestCase):
                     f"{record}: a deviation attributes a literal to the guide that "
                     "the guide does not carry",
                 )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_binds_unadmitted_writer_deviations(self) -> None:
+        post, pre = self.reports()
+        for record, text in [*post, *pre]:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    report_preflight.unadmitted_writer_errors(
+                        text, root=ROOT, artifact_path=record
+                    ),
+                    [],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_unadmitted_writer_reader_refuses_a_missing_deviation_line(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="unadmitted-report-reader-") as raw:
+            root = Path(raw)
+
+            def git(*args: str) -> str:
+                completed = subprocess.run(
+                    ["git", "-C", str(root), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return completed.stdout.strip()
+
+            git("init", "--quiet", "--initial-branch=main")
+            git("config", "user.email", "reader@example.invalid")
+            git("config", "user.name", "Reader")
+            guide = "docs/impl-guides/fixture-impl-guide.md"
+            guide_path = root / guide
+            guide_path.parent.mkdir(parents=True)
+            guide_path.write_text(
+                "# Guide\n\n### IMPL-1: Fixture\n\n#### Scope\n- Files: `src/a.py`\n",
+                encoding="utf-8",
+            )
+            git("add", "--all")
+            git("commit", "--quiet", "--message", "guide")
+            (root / "src").mkdir()
+            (root / "src/a.py").write_text("fixture\n", encoding="utf-8")
+            git("add", "--all")
+            git("commit", "--quiet", "--message", "card bytes")
+            product = git("rev-parse", "HEAD")
+            decision = "docs/audits/operator-decisions-fixture.md#UW-01"
+            register = root / "docs/audits/operator-decisions-fixture.md"
+            register.parent.mkdir(parents=True)
+            register.write_text(
+                "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
+                "|---|---|---|---|---|---|---|\n"
+                f"| UW-01 | {guide} | IMPL-1 | {product} | lost writer return | "
+                "Mateusz | approved |\n",
+                encoding="utf-8",
+            )
+            git("add", "--all")
+            git("commit", "--quiet", "--message", "approved act")
+            report_path = "docs/impl-guides/fixture-implementation-report.md"
+            digest = "b" * 64
+            deviation = (
+                "unadmitted-writer: IMPL-1 — launch not admitted; decision "
+                f"`{decision}`; commits `{product}`; native record `{digest}`; "
+                "tier unknown; model unknown; effort unknown; cost unknown"
+            )
+
+            def report(line: str = "") -> str:
+                return (
+                    "# Implementation report\n\n"
+                    f"**Source:** `{guide}`, `none`\n"
+                    f"- **Result commit:** `{product}`\n\n"
+                    "## Card results\n\n| Card | Outcome | Evidence |\n"
+                    "|---|---|---|\n"
+                    f"| `{guide}#IMPL-1` | implemented | fixture |\n\n"
+                    "## Deviations from plan\n\n" + (f"- {line}\n" if line else "")
+                )
+
+            missing = report()
+            attempt_base = report_preflight.attempt_base_commit(missing, root)
+            self.assertNotEqual(attempt_base, product)
+            self.assertTrue(
+                report_preflight._commit_is_ancestor(root, attempt_base, product),
+                (attempt_base, product),
+            )
+            guard = report_preflight._guard()
+            artifact, _shape = guard._artifact_from_text(report_path, missing)
+            self.assertEqual(
+                {"IMPL-1"},
+                {
+                    guard._canonical_artifact_path(ref).rsplit("#", 1)[-1]
+                    for ref in guard.effective_attempted_cards(
+                        artifact, committed=False
+                    )
+                },
+            )
+            self.assertEqual(
+                [decision],
+                [
+                    act["decision"]
+                    for act in round_evidence.unadmitted_writer_acts(root, guide=guide)
+                ],
+            )
+            self.assertEqual(
+                [
+                    "unadmitted writer: add exactly one deviation line: "
+                    + deviation.replace(f"`{digest}`", "none")
+                ],
+                report_preflight.unadmitted_writer_errors(
+                    missing, root=root, artifact_path=report_path
+                ),
+            )
+            self.assertEqual(
+                [],
+                report_preflight.unadmitted_writer_errors(
+                    report(deviation), root=root, artifact_path=report_path
+                ),
+            )
+            register.unlink()
+            git("add", "--all")
+            git("commit", "--quiet", "--message", "remove act")
+            self.assertEqual(
+                ["unadmitted writer: remove unsupported deviation line: " + deviation],
+                report_preflight.unadmitted_writer_errors(
+                    report(deviation), root=root, artifact_path=report_path
+                ),
+            )
 
 
 class CardResultReadingBindingTests(unittest.TestCase):

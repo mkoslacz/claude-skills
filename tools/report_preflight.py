@@ -1129,6 +1129,9 @@ def implementation_readiness_errors(
     from tools import round_close
 
     errors = chain_head_errors(text, root=root, artifact_path=artifact_path)
+    errors.extend(
+        unadmitted_writer_errors(text, root=root, artifact_path=artifact_path)
+    )
     guide_text: str | None = None
     try:
         _guide_path, guide_text = round_close._committed_text(root, sources[0])
@@ -1190,6 +1193,106 @@ def implementation_readiness_errors(
         except (round_close.RoundCloseError, OSError, ValueError) as error:
             errors.append(f"resume reader adjudications: {error}")
     return list(dict.fromkeys(errors))
+
+
+def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
+    """Bind attempted-card deviations to committed unadmitted-writer acts."""
+    from tools import round_evidence
+
+    root = root.resolve()
+    sources = standalone_sources(text)
+    try:
+        source_tuple = _tuple(sources[0]) if len(sources) == 1 else []
+    except DraftError:
+        return []
+    if len(source_tuple) != 2:
+        return []
+    acts = round_evidence.unadmitted_writer_acts(root, guide=source_tuple[0])
+    if not acts:
+        section = _section(_visible(text), "## Deviations from plan")
+        return [
+            "unadmitted writer: remove unsupported deviation line: " + deviation["line"]
+            for deviation in round_evidence.unadmitted_writer_deviations(
+                "\n".join(section)
+            )
+        ]
+
+    try:
+        attempt_base = attempt_base_commit(text, root)
+    except DraftError as error:
+        return [f"unadmitted writer: cannot establish attempt base: {error}"]
+    result_value = _field(_visible(text), "Result commit")
+    result_commit = result_value.strip().strip("`") if result_value else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", result_commit):
+        return [
+            "unadmitted writer: a report with a matching committed act needs a full "
+            "Result commit SHA to bind its deviations"
+        ]
+
+    in_attempt: list[dict[str, Any]] = []
+    for act in acts:
+        commits = act["commits"]
+        if all(
+            commit != attempt_base
+            and _commit_is_ancestor(root, attempt_base, commit)
+            and _commit_is_ancestor(root, commit, result_commit)
+            for commit in commits
+        ):
+            in_attempt.append(act)
+    guard = _guard()
+    artifact, _ = guard._artifact_from_text(artifact_path, text)
+    attempted = {
+        _card_key(guard._canonical_artifact_path(ref)).rsplit("#", 1)[-1]
+        for ref in guard.effective_attempted_cards(
+            artifact, committed=guard._committed_history(root, artifact_path) is True
+        )
+    }
+    visible = _visible(text)
+    section = _section(visible, "## Deviations from plan")
+    deviations = round_evidence.unadmitted_writer_deviations("\n".join(section))
+    expected: dict[tuple[str, str, tuple[str, ...]], str] = {}
+    for act in in_attempt:
+        for card in act["cards"]:
+            if card in attempted:
+                key = (card, act["decision"], tuple(act["commits"]))
+                line = (
+                    f"unadmitted-writer: {card} — launch not admitted; decision "
+                    f"`{act['decision']}`; commits "
+                    + ", ".join(f"`{commit}`" for commit in act["commits"])
+                    + "; native record none; tier unknown; model unknown; effort "
+                    "unknown; cost unknown"
+                )
+                expected[key] = line
+
+    errors: list[str] = []
+    seen: dict[tuple[str, str, tuple[str, ...]], int] = {}
+    seen_lines: dict[tuple[str, str, tuple[str, ...]], list[str]] = {}
+    for deviation in deviations:
+        line = deviation["line"]
+        key = (
+            deviation["card"],
+            deviation["decision"],
+            tuple(deviation["commits"]),
+        )
+        seen[key] = seen.get(key, 0) + 1
+        seen_lines.setdefault(key, []).append(line)
+        if key not in expected:
+            errors.append(
+                f"unadmitted writer: remove unsupported deviation line: {line}"
+            )
+        elif deviation["card"] not in attempted:
+            errors.append(
+                f"unadmitted writer: remove deviation for unattempted card: {line}"
+            )
+    for key, line in expected.items():
+        if seen.get(key, 0) == 0:
+            errors.append(f"unadmitted writer: add exactly one deviation line: {line}")
+        elif seen[key] > 1:
+            errors.append(
+                "unadmitted writer: remove duplicate deviation line: "
+                + seen_lines[key][-1]
+            )
+    return errors
 
 
 def draft_errors(
