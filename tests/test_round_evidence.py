@@ -2423,16 +2423,32 @@ class RoundEvidenceTests(unittest.TestCase):
         }
         with self.assertRaises(evidence.RoundEvidenceError) as caught:
             evidence.collection_card_coverage(collected, ["IMPL-1"])
-        tail = evidence.MISSING_CARD_RECEIPT_ROUTES
-        expected = "missing card receipts: IMPL-1" + tail
-        self.assertEqual(str(caught.exception), expected)
+        expected_tail = (
+            "; capture each writer with round_evidence.py capture, declare a host-killed "
+            "writer with capture --lost, or repair the card; only as a last resort, after "
+            "a committed operator decision row naming the cards and commits, recover "
+            "committed bytes with capture --unadmitted <decision path#row>"
+        )
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("missing card receipts: IMPL-1"))
+        self.assertEqual(
+            "missing card receipts: IMPL-1" + expected_tail,
+            message,
+        )
+        recovery_index = message.index("--unadmitted")
+        for ordinary_route in ("capture", "--lost", "repair"):
+            with self.subTest(route=ordinary_route):
+                self.assertLess(message.index(ordinary_route), recovery_index)
+        self.assertLess(message.index("last resort"), recovery_index)
+        self.assertLess(message.index("operator decision"), recovery_index)
 
         report = (
             "# Implementation report\n\n"
             "**Source:** `docs/impl-guides/guide.md`, `none`\n\n"
             "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
-            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | fixture |\n"
+            "| `docs/impl-guides/guide.md#IMPL-2` | implemented | fixture |\n"
         )
+        readiness_error = "missing card receipts: IMPL-2" + expected_tail
         readiness = {
             "admitted_head": evidence.git(self.root, "rev-parse", "HEAD")
             .decode()
@@ -2448,7 +2464,7 @@ class RoundEvidenceTests(unittest.TestCase):
             patch.object(
                 evidence,
                 "collection_reaches",
-                side_effect=evidence.RoundEvidenceError(expected),
+                side_effect=evidence.RoundEvidenceError(readiness_error),
             ),
         ):
             errors = report_preflight.verifier_readiness_errors(
@@ -2459,7 +2475,7 @@ class RoundEvidenceTests(unittest.TestCase):
             )
         self.assertEqual(
             errors,
-            ["before-verifier writer provenance: " + expected],
+            ["before-verifier writer provenance: " + readiness_error],
         )
 
     def test_a_killed_codex_writer_is_captured_as_a_declared_loss(self) -> None:
