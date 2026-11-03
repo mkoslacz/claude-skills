@@ -86,6 +86,11 @@ COLUMNS = (
 HEADER = "| " + " | ".join(COLUMNS) + " |"
 KINDS = frozenset({"planned", "hunt", "repair", "integration"})
 REQUEST_FIELDS = frozenset({"record", "feedback", "kind", "cycle", "dispatch"})
+EXECUTION_BUDGET_ERROR_SUFFIX = (
+    "; see references/execution-cost-controls.md ### Internal redispatch bound "
+    "for the request (the ledger round_close.py ledger-init created; feedback "
+    "initial on a wave's first attempt)"
+)
 #: `Parent cycle` values (casefolded) that mean a standalone Goal: no cycle ledger.
 STANDALONE_PARENTS = frozenset({"none", "none — standalone goal"})
 #: Where `cycle_ledgers` looks: the committed tree, the index, the working files.
@@ -1020,6 +1025,7 @@ def admit(
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
+            + EXECUTION_BUDGET_ERROR_SUFFIX
         )
     record = _relative(root, request["record"])
     feedback = request["feedback"]
@@ -1470,6 +1476,7 @@ def reserved_at(
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
+            + EXECUTION_BUDGET_ERROR_SUFFIX
         )
     record = _relative(root, request["record"])
     if _git(root, "rev-parse", "HEAD").strip() != base:

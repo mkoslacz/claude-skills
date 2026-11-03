@@ -221,6 +221,30 @@ class RedispatchFixture(unittest.TestCase):
 
 
 class InnerRedispatchTests(RedispatchFixture):
+    def test_a_missing_execution_budget_names_its_contract(self) -> None:
+        for where, check in (
+            ("admit", lambda: self.admit(None)),
+            (
+                "reserved_at",
+                lambda: budget.reserved_at(
+                    self.root,
+                    self.git("rev-parse", "HEAD"),
+                    None,
+                    guide=str(self.guide),
+                    wave=1,
+                    agents=("Agent 1",),
+                ),
+            ),
+        ):
+            with (
+                self.subTest(where=where),
+                self.assertRaisesRegex(
+                    budget.InnerRedispatchError,
+                    r"references/execution-cost-controls\.md ### Internal redispatch bound",
+                ),
+            ):
+                check()
+
     def recovery_request(self) -> dict[str, object]:
         directory = self.root / "docs/impl-guides"
         directory.mkdir(parents=True)

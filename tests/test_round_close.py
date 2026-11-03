@@ -6813,7 +6813,10 @@ class LedgerInitTests(GitFixture):
                 2,
                 "",
                 "wave driver: INNER_REDISPATCH: launch needs exact execution_budget "
-                "{record, feedback, kind, cycle, dispatch}\n",
+                "{record, feedback, kind, cycle, dispatch}; see "
+                "references/execution-cost-controls.md ### Internal redispatch bound "
+                "for the request (the ledger round_close.py ledger-init created; "
+                "feedback initial on a wave's first attempt)\n",
             ),
             self.prepare("no-budget", dispatch=None),
         )
