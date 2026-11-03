@@ -19,6 +19,7 @@ from typing import Any
 from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import (
     context_packet,
     claude_models,
@@ -2253,6 +2254,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         self.assertEqual({"IMPL-1"}, cards_by_agent.get("Agent 1"), collection)
         self.assertIsNone(cards_by_agent.get("Agent 2"), collection)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_an_unadmitted_writer_recovery_reaches_an_admitted_verifier_launch(
         self,
     ) -> None:

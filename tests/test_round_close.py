@@ -5006,6 +5006,7 @@ class RoundCloseProgressTests(GitFixture):
                     self.line(rendered, "**Toolkit version:**"),
                 )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_progress_resume_and_terminal_print_the_unadmitted_writer_deviation(
         self,
     ) -> None:
