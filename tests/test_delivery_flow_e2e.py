@@ -16,6 +16,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tools import (
@@ -1438,6 +1439,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         outcome: str = "implemented",
         wave_status: str | None = None,
         card_outcomes: dict[str, str] | None = None,
+        deviations: str | None = None,
     ) -> str:
         from tests.report_authorship_fixture import signed_authorship
 
@@ -1450,6 +1452,8 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             or "wave 1: blocked — the fixture closes before its final integration gate; wave 2: blocked — no second wave was attempted",
             card_outcomes=card_outcomes,
         )
+        if deviations is not None:
+            facts["sections"]["Deviations from plan"] = deviations
         initial = self._render_implementation_draft(report, facts)
         facts["authorship"] = signed_authorship(
             initial, self.directory, git(self.root, "rev-parse", "HEAD")
@@ -1697,6 +1701,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         cards: tuple[str, ...] = (),
         wave: int = 2,
         step: str = "launch-verify",
+        refusal: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
@@ -1732,7 +1737,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             args.extend(["--collection", str(collection)])
         for card in cards:
             args.extend(["--cards", card])
-        return self.step(path, step, "wave_driver.py", *args)
+        return self.step(path, step, "wave_driver.py", *args, refusal=refusal)
 
     def _report_publish(
         self,
@@ -2247,6 +2252,250 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         }
         self.assertEqual({"IMPL-1"}, cards_by_agent.get("Agent 1"), collection)
         self.assertIsNone(cards_by_agent.get("Agent 2"), collection)
+
+    def test_an_unadmitted_writer_recovery_reaches_an_admitted_verifier_launch(
+        self,
+    ) -> None:
+        previous_guide = GUIDE
+        guide = "docs/impl-guides/fixture-e2e-unadmitted-writer-guide-20261024-0000.md"
+        guide_patch = patch("tests.test_delivery_flow_e2e.GUIDE", guide)
+        guide_patch.start()
+        self.addCleanup(guide_patch.stop)
+        for path in (guide, GOAL, PLAN):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            contents = (
+                (self.root / previous_guide).read_text(encoding="utf-8")
+                if path == guide
+                else target.read_text(encoding="utf-8")
+            )
+            target.write_text(contents.replace(previous_guide, guide), encoding="utf-8")
+        git(self.root, "add", "--", guide, GOAL, PLAN)
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "fixture recovery guide with current round base",
+        )
+        with patch.object(
+            self, "writer_commits", wraps=self.writer_commits
+        ) as writer_stub:
+            card_base = git(self.root, "rev-parse", "HEAD")
+            product = self.root / "src" / "a.py"
+            product.parent.mkdir(parents=True, exist_ok=True)
+            product.write_text("VALUE = 'recovered'\n", encoding="utf-8")
+            git(self.root, "add", "--", "src/a.py")
+            git(self.root, "commit", "--quiet", "--message", "card bytes IMPL-1")
+            card_commit = git(self.root, "rev-parse", "HEAD")
+            self.assertEqual(card_base, git(self.root, "rev-parse", f"{card_commit}^"))
+
+            decision = "docs/audits/operator-decisions-fixture-e2e.md#UW-01"
+            register = self.root / decision.partition("#")[0]
+            register.parent.mkdir(parents=True, exist_ok=True)
+            register.write_text(
+                "# Operator decisions\n\n"
+                "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
+                "|---|---|---|---|---|---|---|\n"
+                f"| UW-01 | {GUIDE} | IMPL-1 | {card_commit} | writer return absent | "
+                "Mateusz | approved |\n",
+                encoding="utf-8",
+            )
+            git(self.root, "add", "--", register.relative_to(self.root).as_posix())
+            git(self.root, "commit", "--quiet", "--message", "approved recovery act")
+            act_commit = git(self.root, "rev-parse", "HEAD")
+
+            negative_capture = self.auxiliary_step(
+                "unadmitted_negative",
+                "capture",
+                "round_evidence.py",
+                "capture",
+                "--root",
+                str(self.root),
+                "--expected-base",
+                card_base,
+                "--integration-owner",
+                "orchestrator:integration-negative",
+            )
+            negative_capture_path = self.directory / "unadmitted-negative-capture.json"
+            negative_capture_path.write_text(
+                json.dumps(negative_capture), encoding="utf-8"
+            )
+            negative_collection = self.auxiliary_step(
+                "unadmitted_negative",
+                "collect",
+                "round_evidence.py",
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                GUIDE,
+                "--wave",
+                "1",
+                "--capture",
+                str(negative_capture_path),
+                "--admitted-head",
+                act_commit,
+                "--cards",
+                "IMPL-1",
+                "--integration-only",
+                "--integration-path",
+                "src/a.py",
+                "--integration-repair",
+                "src/a.py=negative control carries the card commit under integration ownership",
+            )
+            negative_collection_path = (
+                self.directory / "unadmitted-negative-collection.json"
+            )
+            negative_collection_path.write_text(
+                json.dumps(negative_collection), encoding="utf-8"
+            )
+
+            recovered = self.auxiliary_step(
+                "unadmitted_recovery",
+                "capture",
+                "round_evidence.py",
+                "capture",
+                "--root",
+                str(self.root),
+                "--expected-base",
+                card_base,
+                "--agent",
+                "Agent 1",
+                "--runtime",
+                "codex",
+                "--unadmitted",
+                decision,
+            )
+            self.assertEqual(
+                (decision, [card_commit], "none"),
+                (
+                    recovered["unadmitted_writer"]["decision"],
+                    recovered["unadmitted_writer"]["commits"],
+                    recovered["unadmitted_writer"]["native_record"],
+                ),
+            )
+            recovery_capture_path = self.directory / "unadmitted-recovery-capture.json"
+            recovery_capture_path.write_text(json.dumps(recovered), encoding="utf-8")
+            act_capture = self.auxiliary_step(
+                "unadmitted_recovery",
+                "capture-act-integration",
+                "round_evidence.py",
+                "capture",
+                "--root",
+                str(self.root),
+                "--expected-base",
+                card_commit,
+                "--integration-owner",
+                "orchestrator:integration-unadmitted-act",
+            )
+            act_capture_path = self.directory / "unadmitted-act-integration.json"
+            act_capture_path.write_text(json.dumps(act_capture), encoding="utf-8")
+            collected = self.auxiliary_step(
+                "unadmitted_recovery",
+                "collect",
+                "round_evidence.py",
+                "collect",
+                "--root",
+                str(self.root),
+                "--guide",
+                GUIDE,
+                "--wave",
+                "1",
+                "--capture",
+                str(recovery_capture_path),
+                "--capture",
+                str(act_capture_path),
+                "--admitted-head",
+                act_commit,
+                "--cards",
+                "IMPL-1",
+            )
+            run_id = "unadmitted-recovery"
+            run_dir = self.records / run_id
+            run_dir.mkdir(parents=True)
+            (run_dir / "launch-input.json").write_text(
+                json.dumps({"wave": 1}), encoding="utf-8"
+            )
+            (run_dir / "collect.json").write_text(
+                json.dumps(collected), encoding="utf-8"
+            )
+            receipt = next(
+                row
+                for row in collected["receipts"]
+                if row["owner"] == recovered["owner"]
+            )
+            self.assertEqual(["IMPL-1"], receipt["cards"])
+            self.assertEqual(
+                [recovered["unadmitted_writer"]], collected["unadmitted_writer"]
+            )
+
+            deviation = (
+                "unadmitted-writer: IMPL-1 — launch not admitted; decision `"
+                + decision
+                + f"`; commits `{card_commit}`; native record none; tier unknown; "
+                "model unknown; effort unknown; cost unknown"
+            )
+            report = self._manual_implementation_report(
+                cards=("IMPL-1",), deviations=f"- {deviation}"
+            )
+            report_collection = self._include_report_commit(
+                "unadmitted_recovery", run_id, "IMPL-1"
+            )
+
+            self.assertFalse((run_dir / "Agent 1.jsonl").exists())
+            self.assertFalse(
+                any(path.suffix == ".jsonl" for path in run_dir.rglob("*"))
+            )
+            worktree_lines = git(
+                self.root, "worktree", "list", "--porcelain"
+            ).splitlines()
+            self.assertEqual(
+                1, sum(line.startswith("worktree ") for line in worktree_lines)
+            )
+            writer_stub.assert_not_called()
+
+            negative = self.launch_verify(
+                "unadmitted_recovery_negative",
+                report,
+                collections=(negative_collection_path, report_collection),
+                cards=("IMPL-1",),
+                wave=1,
+                refusal=(1, ""),
+            )
+            self.assertIn(
+                "missing card receipts: IMPL-1",
+                json.dumps(negative),
+                json.dumps(negative),
+            )
+            verified = self.launch_verify(
+                "unadmitted_recovery_positive",
+                report,
+                collections=(run_dir / "collect.json", report_collection),
+                cards=("IMPL-1",),
+                wave=1,
+            )
+            self.assertEqual(
+                ("ok", "launch-verify"),
+                (verified["status"], verified["command"]),
+            )
+            unchanged = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(self.root),
+                    "diff",
+                    "--quiet",
+                    card_commit,
+                    "HEAD",
+                    "--",
+                    "src",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, unchanged.returncode)
 
     def test_skipped_card(self) -> None:
         self._rewrite_plan(both_in_wave_one=True)

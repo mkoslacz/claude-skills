@@ -1641,6 +1641,231 @@ def card_scope_paths(body: str) -> list[str]:
     return paths
 
 
+UNADMITTED_WRITER_DEVIATION_LINE = re.compile(
+    r"^unadmitted-writer: (?P<card>IMPL-\d+) — launch not admitted; decision `"
+    r"(?P<decision>docs/(?:plumbrule/)?audits/operator-decisions-[A-Za-z0-9_.-]+\.md#[A-Za-z0-9_.-]+)`; "
+    r"commits `(?P<commits>[0-9a-f]{40}(?:`, `[0-9a-f]{40})*)`; "
+    r"native record (?:(?P<native_record_none>none)|`(?P<native_record>[0-9a-f]{64})`); "
+    r"tier unknown; model unknown; effort unknown; cost unknown$"
+)
+_UNADMITTED_DECISION_REGISTER = re.compile(
+    r"docs/(?:plumbrule/)?audits/operator-decisions-[^/]+\.md\Z"
+)
+
+
+def unadmitted_writer_deviations(report_text: str) -> list[dict[str, Any]]:
+    """Read only complete deviation lines, not prose that happens to mention them."""
+    deviations = []
+    for raw_line in report_text.splitlines():
+        line = raw_line.strip()
+        line = re.sub(r"^(?:[-*+]\s+|\d+\.\s+)", "", line)
+        match = UNADMITTED_WRITER_DEVIATION_LINE.fullmatch(line)
+        if match is None:
+            continue
+        row = match.groupdict()
+        deviations.append(
+            {
+                "card": row["card"],
+                "decision": row["decision"],
+                "commits": re.findall(r"[0-9a-f]{40}", row["commits"]),
+                "native_record": row["native_record"] or "none",
+                "line": line,
+            }
+        )
+    return deviations
+
+
+def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
+    """Read one approved act from the exact committed operator register."""
+    from tools import delegated_routing
+
+    path_text, separator, identifier = reference.partition("#")
+    if (
+        not separator
+        or not identifier
+        or not _UNADMITTED_DECISION_REGISTER.fullmatch(path_text)
+    ):
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_ACT: expected docs/audits/operator-decisions-*.md#Decision"
+        )
+    try:
+        register_source = root / path_text
+        register = register_source.resolve()
+        if not register.is_relative_to(root.resolve()) or register_source.is_symlink():
+            raise ValueError("decision register escapes the capture root")
+        head = git(root, "rev-parse", "HEAD").decode().strip()
+        committed = git(root, "show", f"{head}:{path_text}")
+        if not register.is_file() or register.read_bytes() != committed:
+            raise ValueError("decision register working bytes differ from HEAD")
+        row = delegated_routing._decision_row(
+            root, reference, {"Guide", "Cards", "Commits"}
+        )
+        if row["Decision"] != identifier:
+            raise ValueError("decision row identity differs")
+        guide_path, guide_text = _committed_guide(root, row["Guide"])
+    except (OSError, KeyError, ValueError) as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_ACT: {error}") from error
+
+    card_values = [value.strip().strip("`") for value in row["Cards"].split(",")]
+    if not card_values or any(
+        not re.fullmatch(r"IMPL-\d+", value) for value in card_values
+    ):
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_ACT: Cards must name exact IMPL ids"
+        )
+    cards = [tier.normalise_card(value) for value in card_values]
+    if len(cards) != len(set(cards)):
+        raise RoundEvidenceError("UNADMITTED_WRITER_ACT: Cards contains a duplicate id")
+    commits = [value.strip().strip("`") for value in row["Commits"].split(",")]
+    if not commits or any(not FULL_SHA.fullmatch(value) for value in commits):
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_ACT: Commits must contain full lowercase commit SHAs"
+        )
+    if len(commits) != len(set(commits)):
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_ACT: Commits contains a duplicate SHA"
+        )
+    for commit in commits:
+        try:
+            if git(root, "cat-file", "-t", commit).decode().strip() != "commit":
+                raise ValueError(f"{commit} does not resolve to a commit")
+        except (OSError, ValueError, RoundEvidenceError) as error:
+            raise RoundEvidenceError(
+                f"UNADMITTED_WRITER_ACT: Commits SHA {commit} is unresolvable: {error}"
+            ) from error
+
+    adopted_paths: list[dict[str, str]] = []
+    adopted_cell = row.get("Adopted paths", "").strip()
+    if adopted_cell:
+        seen: set[str] = set()
+        for entry in adopted_cell.split("; "):
+            path, separator, reason = entry.partition("=")
+            path = path.strip().strip("`")
+            reason = reason.strip()
+            parsed = PurePosixPath(path)
+            if (
+                not separator
+                or not path
+                or not reason
+                or parsed.is_absolute()
+                or any(part in {"", ".", ".."} for part in parsed.parts)
+                or "|" in path
+                or "`" in reason
+            ):
+                raise RoundEvidenceError(
+                    "UNADMITTED_WRITER_ACT: Adopted paths must be path=reason entries"
+                )
+            if path in seen:
+                raise RoundEvidenceError(
+                    f"UNADMITTED_WRITER_ACT: Adopted paths repeats {path!r}"
+                )
+            seen.add(path)
+            adopted_paths.append({"path": path, "reason": reason})
+    return {
+        "decision": reference,
+        "register": path_text,
+        "guide": row["Guide"],
+        "guide_path": guide_path,
+        "guide_text": guide_text,
+        "cards": cards,
+        "commits": commits,
+        "adopted_paths": adopted_paths,
+    }
+
+
+def _committed_guide(root: Path, value: str) -> tuple[str, str]:
+    from tools import round_close
+
+    path, text = round_close._committed_text(root, value)
+    if not re.search(r"^#{3,4} IMPL-\d+\b", text, re.MULTILINE):
+        raise ValueError(f"Guide cell names no committed implementation guide: {value}")
+    return path, text
+
+
+@lru_cache(maxsize=256)
+def _unadmitted_register_blob(root_path: str, head: str, path: str) -> bytes:
+    return git(Path(root_path), "show", f"{head}:{path}")
+
+
+@lru_cache(maxsize=256)
+def _unadmitted_register_rows(blob: bytes) -> tuple[dict[str, str], ...]:
+    tokens = MarkdownIt("commonmark").enable("table").parse(blob.decode("utf-8"))
+    headers: list[str] = []
+    cells: list[str] = []
+    in_header = False
+    rows: list[dict[str, str]] = []
+    for token in tokens:
+        if token.type == "table_open":
+            headers = []
+        elif token.type == "thead_open":
+            in_header = True
+        elif token.type == "thead_close":
+            in_header = False
+        elif token.type == "tr_open":
+            cells = []
+        elif token.type == "inline":
+            cells.append(token.content.strip().strip("`"))
+        elif token.type == "tr_close" and not in_header:
+            if len(headers) == len(cells) and {
+                "Decision",
+                "Guide",
+                "Cards",
+                "Commits",
+            } <= set(headers):
+                rows.append(dict(zip(headers, cells, strict=True)))
+        elif token.type == "tr_close":
+            headers = cells
+    return tuple(rows)
+
+
+def unadmitted_writer_acts(
+    root: Path, *, guide: str | None = None
+) -> list[dict[str, Any]]:
+    """Read approved committed acts, optionally limited to one named guide."""
+    from tools import round_close
+
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    paths = (
+        git(
+            root,
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            head,
+            "--",
+            "docs/audits",
+            "docs/plumbrule/audits",
+        )
+        .decode("utf-8")
+        .split("\0")
+    )
+    acts: list[dict[str, Any]] = []
+    for path in paths:
+        if not path or _UNADMITTED_DECISION_REGISTER.fullmatch(path) is None:
+            continue
+        register = root / path
+        try:
+            committed = _unadmitted_register_blob(str(root.resolve()), head, path)
+            if register.is_symlink() or register.read_bytes() != committed:
+                continue
+            rows = _unadmitted_register_rows(committed)
+        except (OSError, UnicodeError, RoundEvidenceError):
+            continue
+        for row in rows:
+            identifier = row.get("Decision", "")
+            if not identifier or (
+                guide is not None
+                and round_close.canonical_ref(row.get("Guide", ""))
+                != round_close.canonical_ref(guide)
+            ):
+                continue
+            try:
+                acts.append(_unadmitted_writer_act(root, f"{path}#{identifier}"))
+            except RoundEvidenceError:
+                continue
+    return acts
+
+
 def ownership_diagnosis(
     guide: str,
     wave: int,
@@ -4017,6 +4242,258 @@ def start_native(
         raise
 
 
+def _protected_unadmitted_path(path: str) -> bool:
+    name = PurePosixPath(path).name
+    return bool(
+        re.fullmatch(r".*-verify-report-.*\.md", name)
+        or re.fullmatch(r"outcome-review-.*\.md", name)
+        or ("terminal" in name.casefold() and "ledger" in name.casefold())
+    )
+
+
+def _capture_unadmitted(
+    root: Path,
+    expected_base: str,
+    *,
+    agent: str | None,
+    runtime: str | None,
+    record: Path | None,
+    integration_owner: str | None,
+    lost: str | None,
+    decision: str,
+) -> dict[str, Any]:
+    from tools import round_close
+
+    if integration_owner or lost is not None:
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_ROLE: --unadmitted cannot combine with --lost or --integration-owner"
+        )
+    if not agent or runtime not in RUNTIME_REGISTRY:
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_ROLE: a writer agent and runtime are required"
+        )
+    try:
+        admit_capability(runtime, "implementation")
+    except (ValueError, ProtectedAdmissionError) as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_ROLE: {error}") from error
+
+    root = root.resolve()
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    try:
+        act = _unadmitted_writer_act(root, decision)
+    except RoundEvidenceError:
+        raise
+    except (OSError, ValueError, KeyError) as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_ACT: {error}") from error
+    if git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"):
+        raise RoundEvidenceError("UNADMITTED_WRITER_RANGE: capture root must be clean")
+
+    try:
+        planned = {item.name: item for item in tier.read_plan(act["guide_text"])}
+    except ValueError as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_ROLE: {error}") from error
+    plan_agent = planned.get(agent)
+    if plan_agent is None:
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_ROLE: {agent!r} is not a writer agent in {act['guide']}"
+        )
+    if sorted(act["cards"]) != sorted(plan_agent.cards):
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_CARDS: act Cards differ from the named agent's guide plan"
+        )
+
+    try:
+        chain = round_close._progress_chain(root, act["guide_path"], act["guide_text"])
+        if chain.head_unavailable:
+            raise ValueError(chain.head_unavailable)
+        round_base_source = (
+            chain.verify_reports[-1] if chain.verify_reports else act["guide_path"]
+        )
+        round_base = round_close._adding_commit(root, "HEAD", round_base_source)
+    except (OSError, ValueError, KeyError) as error:
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_RANGE: cannot derive the round base: {error}"
+        ) from error
+
+    commits = act["commits"]
+    try:
+        if not FULL_SHA.fullmatch(expected_base):
+            raise ValueError("--expected-base must be a full lowercase commit SHA")
+        if expected_base != round_base:
+            raise ValueError("--expected-base differs from the derived round base")
+        if not round_close._is_ancestor(root, round_base, head):
+            raise ValueError("the derived round base is not an ancestor of HEAD")
+        previous: str | None = None
+        first_parent: str | None = None
+        for commit in commits:
+            parents = (
+                git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()
+            )
+            if len(parents) != 2:
+                raise ValueError(f"commit {commit} is a merge or has no first parent")
+            parent = parents[1]
+            if first_parent is None:
+                first_parent = parent
+                if expected_base != parent:
+                    raise ValueError(
+                        "--expected-base differs from the first parent of the act's first commit"
+                    )
+            elif parent != previous:
+                raise ValueError(
+                    f"commit {commit} is not the next first-parent commit after {previous}"
+                )
+            if commit == round_base or not round_close._is_ancestor(
+                root, round_base, commit
+            ):
+                raise ValueError(
+                    f"commit {commit} is not strictly above round base {round_base}"
+                )
+            if not round_close._is_ancestor(root, commit, head):
+                raise ValueError(
+                    f"commit {commit} is not an ancestor of capture HEAD {head}"
+                )
+            previous = commit
+        if first_parent is None:
+            raise ValueError("the act names no commits")
+    except (OSError, ValueError, KeyError, RoundEvidenceError) as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_RANGE: {error}") from error
+
+    try:
+        report_chain = chain
+        guide_identity = round_close.canonical_ref(act["guide_path"])
+        for report in report_chain.impl_reports:
+            report_text = report_chain.texts[report]
+            report_guides = {
+                round_close.canonical_ref(value.partition("#")[0])
+                for value in round_close._report_guide_links(report_text)
+            }
+            if guide_identity in report_guides and any(
+                deviation["card"] in act["cards"]
+                for deviation in unadmitted_writer_deviations(report_text)
+            ):
+                raise RoundEvidenceError(
+                    "UNADMITTED_WRITER_REPEAT: this guide already has an unadmitted-writer deviation for an act card"
+                )
+    except RoundEvidenceError:
+        raise
+    except (OSError, ValueError, KeyError) as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_REPEAT: {error}") from error
+
+    sections = card_sections(act["guide_text"])
+    if any(card not in sections for card in act["cards"]):
+        raise RoundEvidenceError(
+            "UNADMITTED_WRITER_CARDS: act names a card absent from its guide"
+        )
+    scope = sorted(
+        {path for card in act["cards"] for path in card_scope_paths(sections[card])}
+    )
+    adopted = {item["path"]: item["reason"] for item in act["adopted_paths"]}
+    changed_paths: set[str] = set()
+    try:
+        for commit in commits:
+            commit_paths = (
+                git(
+                    root,
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--name-only",
+                    "-r",
+                    "--no-renames",
+                    f"{commit}^1",
+                    commit,
+                )
+                .decode()
+                .splitlines()
+            )
+            for path in commit_paths:
+                changed_paths.add(path)
+                if _protected_unadmitted_path(path):
+                    raise RoundEvidenceError(
+                        f"UNADMITTED_WRITER_ROLE: commit {commit} changes protected evidence path {path}"
+                    )
+                if outside_ownership(scope, [path]) and path not in adopted:
+                    raise RoundEvidenceError(
+                        f"UNADMITTED_WRITER_SCOPE: commit {commit} changes {path} outside the named cards' Scope and Adopted paths"
+                    )
+        unused = sorted(set(adopted) - changed_paths)
+        if unused:
+            raise RoundEvidenceError(
+                "UNADMITTED_WRITER_ACT: Adopted paths are not changed by the named commits: "
+                + ", ".join(unused)
+            )
+        in_scope = sorted(
+            set(adopted)
+            & (
+                set(scope)
+                | {p for p in changed_paths if not outside_ownership(scope, [p])}
+            )
+        )
+        if in_scope:
+            raise RoundEvidenceError(
+                "UNADMITTED_WRITER_ACT: Adopted paths must name only changed paths outside Scope: "
+                + ", ".join(in_scope)
+            )
+        if any(_protected_unadmitted_path(path) for path in adopted):
+            protected = sorted(
+                path for path in adopted if _protected_unadmitted_path(path)
+            )
+            raise RoundEvidenceError(
+                "UNADMITTED_WRITER_ROLE: protected evidence paths cannot be adopted: "
+                + ", ".join(protected)
+            )
+    except RoundEvidenceError:
+        raise
+    except (OSError, ValueError, KeyError) as error:
+        raise RoundEvidenceError(f"UNADMITTED_WRITER_SCOPE: {error}") from error
+
+    before, after = tree(root, expected_base), tree(root, commits[-1])
+    entries = {
+        path: after.get(path)
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+    }
+    adopted_used = [
+        {"path": item["path"], "reason": item["reason"]}
+        for item in act["adopted_paths"]
+        if item["path"] in changed_paths and outside_ownership(scope, [item["path"]])
+    ]
+    native_path, native_digest = "none", "none"
+    if record is not None:
+        try:
+            native_path = str(record.resolve())
+            native_digest = hashlib.sha256(record.read_bytes()).hexdigest()
+        except OSError as error:
+            raise RoundEvidenceError(
+                f"UNADMITTED_WRITER_ACT: --record: {error}"
+            ) from error
+    owner_suffix = re.sub(
+        r"[^A-Za-z0-9_.:@/-]+", "-", f"{decision.partition('#')[2]}:{agent}"
+    )
+    block = {
+        "decision": decision,
+        "guide": act["guide"],
+        "cards": sorted(act["cards"]),
+        "commits": commits,
+        "native_record": native_path,
+        "native_record_sha256": native_digest,
+        "adopted_paths": adopted_used,
+    }
+    return {
+        "agent": agent,
+        "owner": f"unadmitted-writer:{owner_suffix}",
+        "terminal_state": "complete",
+        "expected_base": expected_base,
+        "observed_head": commits[-1],
+        "committed": True,
+        "produced_entries": entries,
+        "workspace": str(root.resolve()),
+        "workspace_closeout": "retained-clean",
+        "worktree_list": git(root, "worktree", "list", "--porcelain").decode(),
+        "captured_at": datetime.now(UTC).isoformat(),
+        "unadmitted_writer": block,
+    }
+
+
 def capture(
     root: Path,
     base: str,
@@ -4026,6 +4503,7 @@ def capture(
     record: Path | None = None,
     integration_owner: str | None = None,
     lost: str | None = None,
+    unadmitted: str | None = None,
 ) -> dict[str, Any]:
     """Snapshot one writer's exact output at the current checkout state.
 
@@ -4038,6 +4516,17 @@ def capture(
     which ``collect`` receipts as a bounded shutdown. An optional *record* is
     retained by digest, never read: a cut native record proves no terminal event.
     """
+    if unadmitted is not None:
+        return _capture_unadmitted(
+            root,
+            base,
+            agent=agent,
+            runtime=runtime,
+            record=record,
+            integration_owner=integration_owner,
+            lost=lost,
+            decision=unadmitted,
+        )
     before = tree(root, base)
     native_ownership: list[str] | None = None
     head = git(root, "rev-parse", "HEAD").decode().strip()
@@ -4358,12 +4847,26 @@ def generate_round(
     if len(owners) != len(set(owners)):
         raise RoundEvidenceError("duplicate terminal writer")
     manifests, records, receipts = [], [], []
+    unadmitted_blocks: list[Mapping[str, Any]] = []
     adoptions: list[dict[str, str]] = []
     for snapshot in snapshots:
         owner, name = snapshot["owner"], snapshot.get("agent")
         entries = snapshot["produced_entries"]
         paths = sorted(entries)
         cards = list(agents[name].cards) if name else []
+        unadmitted = snapshot.get("unadmitted_writer")
+        if unadmitted is not None:
+            expected_cards = sorted(tier.normalise_card(card) for card in cards)
+            actual_cards = sorted(
+                tier.normalise_card(card)
+                for card in unadmitted.get("cards", [])
+                if isinstance(card, str)
+            )
+            if actual_cards != expected_cards:
+                raise RoundEvidenceError(
+                    "UNADMITTED_WRITER_CARDS: capture block Cards differ from the agent's collected scope"
+                )
+            unadmitted_blocks.append(unadmitted)
         if name:
             cards = cards + [
                 closed_card
@@ -4567,6 +5070,8 @@ def generate_round(
     # exact four-key result of a `collect` run carrying no declaration.
     if adoptions:
         result["integration_adoption"] = adoptions
+    if unadmitted_blocks:
+        result["unadmitted_writer"] = unadmitted_blocks
     if declared_paths:
         result["integration_declaration"] = sorted(set(declared_paths))
         result["integration_repair"] = [
@@ -5059,6 +5564,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     snapshot.add_argument("--record", type=Path)
     snapshot.add_argument("--integration-owner")
     snapshot.add_argument(
+        "--unadmitted",
+        metavar="DECISION",
+        help=(
+            "recover a committed writer interval under an approved "
+            "operator-decisions-*.md path#Decision act"
+        ),
+    )
+    snapshot.add_argument(
         "--lost",
         metavar="REASON",
         help=(
@@ -5359,6 +5872,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 record=args.record,
                 integration_owner=args.integration_owner,
                 lost=args.lost,
+                unadmitted=args.unadmitted,
             )
         elif args.command == "gap":
             result = {
@@ -5564,6 +6078,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as error:
         print(f"round evidence blocked: {error}", file=sys.stderr)
         return 1
+    if args.command == "capture" and "unadmitted_writer" in result:
+        print(canonical_json(result), end="")
+        for adopted in result["unadmitted_writer"]["adopted_paths"]:
+            path, reason = adopted["path"], adopted["reason"]
+            print(
+                "collect flags: "
+                + shlex.join(
+                    [
+                        "--integration-path",
+                        path,
+                        "--integration-repair",
+                        f"{path}={reason}",
+                    ]
+                ),
+                file=sys.stderr,
+            )
+        return 0
     print(canonical_json(result), end="")
     return 0
 

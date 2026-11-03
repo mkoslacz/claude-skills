@@ -1661,6 +1661,273 @@ class RoundEvidenceTests(unittest.TestCase):
             status = evidence.main(list(arguments))
         return status, out.getvalue(), err.getvalue()
 
+    def _unadmitted_fixture(
+        self,
+        *,
+        name: str = "valid",
+        changed_paths: Sequence[str] = ("src/a.py",),
+        cards: str = "IMPL-1",
+        adopted_paths: str = "",
+        bridge_before_writer: bool = False,
+        status: str = "approved",
+        register_path: str = "docs/audits/operator-decisions-fixture.md",
+        act_guide: str = "docs/impl-guides/guide.md",
+        commits_cell: str | None = None,
+        duplicate_rows: int = 1,
+        commit_register: bool = True,
+        include_register: bool = True,
+    ) -> dict[str, Any]:
+        temporary = tempfile.TemporaryDirectory(prefix=f"unadmitted-{name}-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+
+        def git(*arguments: str) -> str:
+            return evidence.git(root, *arguments).decode().strip()
+
+        def commit(message: str) -> str:
+            git("add", "-A")
+            git("commit", "-qm", message)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "user.name", "fixture")
+        (root / "base").write_text("base\n", encoding="utf-8")
+        commit("base")
+        guide_path = "docs/impl-guides/guide.md"
+        guide_text = (
+            "# Guide\n\n**Start profile:** default\n\n"
+            "### IMPL-1: one\n\n#### Scope\n"
+            "- Files: `src/a.py`\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: fixture** — IMPL-1 — files: `src/a.py` — complexity: M — reasoning: standard\n\n"
+            "### Guide execution wave 2 (sequential) — Integration\n"
+        )
+        guide_file = root / guide_path
+        guide_file.parent.mkdir(parents=True, exist_ok=True)
+        guide_file.write_text(guide_text, encoding="utf-8")
+        round_base = commit("guide")
+        bridge_commit = None
+        if bridge_before_writer:
+            (root / "between-round-and-writer").write_text(
+                "intervening commit\n", encoding="utf-8"
+            )
+            bridge_commit = commit("intervening commit")
+        for index, path in enumerate(changed_paths):
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"writer output {index}\n", encoding="utf-8")
+        writer_commit = commit("card bytes [IMPL-1]")
+        register = root / register_path
+        if include_register:
+            register.parent.mkdir(parents=True, exist_ok=True)
+            commit_cell = commits_cell if commits_cell is not None else writer_commit
+            row = (
+                f"| D-1 | `{act_guide}` | {cards} | `{commit_cell}` | "
+                f"fixture reason | operator | {status} | {adopted_paths} |"
+            )
+            rows = "\n".join(row for _ in range(duplicate_rows))
+            register.write_text(
+                "# Operator decisions\n\n"
+                "| Decision | Guide | Cards | Commits | Reason | Operator | Status | Adopted paths |\n"
+                "|---|---|---|---|---|---|---|---|\n"
+                f"{rows}\n",
+                encoding="utf-8",
+            )
+            if commit_register:
+                commit("decision act")
+        return {
+            "root": root,
+            "guide": guide_file,
+            "guide_path": guide_path,
+            "guide_text": guide_text,
+            "round_base": round_base,
+            "bridge_commit": bridge_commit,
+            "writer_commit": writer_commit,
+            "head": git("rev-parse", "HEAD"),
+            "register": register,
+            "decision": f"{register_path}#D-1",
+        }
+
+    @staticmethod
+    def _unadmitted_capture_args(fixture: Mapping[str, Any]) -> tuple[str, ...]:
+        return (
+            "capture",
+            "--root",
+            str(fixture["root"]),
+            "--expected-base",
+            str(fixture["round_base"]),
+            "--agent",
+            "Agent 1",
+            "--runtime",
+            "codex",
+            "--unadmitted",
+            str(fixture["decision"]),
+        )
+
+    def test_unadmitted_writer_deviation_parser_reads_only_complete_lines(self) -> None:
+        commit = "a" * 40
+        digest = "b" * 64
+        line = (
+            "unadmitted-writer: IMPL-1 — launch not admitted; decision "
+            "`docs/audits/operator-decisions-fixture.md#D-1`; commits "
+            f"`{commit}`; native record none; tier unknown; model unknown; "
+            "effort unknown; cost unknown"
+        )
+        digest_line = (
+            "unadmitted-writer: IMPL-2 — launch not admitted; decision "
+            "`docs/plumbrule/audits/operator-decisions-fixture.md#D-2`; commits "
+            f"`{commit}`, `{commit}`; native record `{digest}`; tier unknown; "
+            "model unknown; effort unknown; cost unknown"
+        )
+        self.assertEqual(
+            [
+                {
+                    "card": "IMPL-1",
+                    "decision": "docs/audits/operator-decisions-fixture.md#D-1",
+                    "commits": [commit],
+                    "native_record": "none",
+                    "line": line,
+                },
+                {
+                    "card": "IMPL-1",
+                    "decision": "docs/audits/operator-decisions-fixture.md#D-1",
+                    "commits": [commit],
+                    "native_record": "none",
+                    "line": line,
+                },
+                {
+                    "card": "IMPL-2",
+                    "decision": "docs/plumbrule/audits/operator-decisions-fixture.md#D-2",
+                    "commits": [commit, commit],
+                    "native_record": digest,
+                    "line": digest_line,
+                },
+            ],
+            evidence.unadmitted_writer_deviations(
+                line
+                + "\n- "
+                + line
+                + "\n"
+                + digest_line
+                + "\nA sentence mentions unadmitted-writer in passing.\n"
+            ),
+        )
+
+    def test_unadmitted_capture_reads_committed_trees_without_writing_objects(
+        self,
+    ) -> None:
+        for with_record in (False, True):
+            fixture = self._unadmitted_fixture(name=f"fields-{with_record}")
+            root = fixture["root"]
+            record = None
+            arguments = self._unadmitted_capture_args(fixture)
+            if with_record:
+                record = Path(self.directory.name) / f"native-{with_record}.txt"
+                record.write_text("not JSON\n", encoding="utf-8")
+                arguments += ("--record", str(record))
+            before_status = evidence.git(root, "status", "--porcelain").decode()
+            before_objects = evidence.git(root, "count-objects", "-v").decode()
+            status, out, err = self.cli(*arguments)
+            after_status = evidence.git(root, "status", "--porcelain").decode()
+            after_objects = evidence.git(root, "count-objects", "-v").decode()
+            self.assertEqual((0, ""), (status, err))
+            snapshot = json.loads(out)
+            block = snapshot["unadmitted_writer"]
+            base_tree = evidence.tree(root, fixture["round_base"])
+            writer_tree = evidence.tree(root, fixture["writer_commit"])
+            self.assertEqual(
+                (
+                    snapshot["agent"],
+                    snapshot["owner"],
+                    snapshot["terminal_state"],
+                    snapshot["expected_base"],
+                    snapshot["observed_head"],
+                    snapshot["committed"],
+                    snapshot["produced_entries"],
+                ),
+                (
+                    "Agent 1",
+                    "unadmitted-writer:D-1:Agent-1",
+                    "complete",
+                    fixture["round_base"],
+                    fixture["writer_commit"],
+                    True,
+                    {
+                        path: writer_tree.get(path)
+                        for path in base_tree.keys() | writer_tree.keys()
+                        if base_tree.get(path) != writer_tree.get(path)
+                    },
+                ),
+            )
+            self.assertEqual(
+                (
+                    block["decision"],
+                    block["commits"],
+                    block["native_record"],
+                    block["native_record_sha256"],
+                ),
+                (
+                    fixture["decision"],
+                    [fixture["writer_commit"]],
+                    str(record.resolve()) if record is not None else "none",
+                    hashlib.sha256(record.read_bytes()).hexdigest()
+                    if record is not None
+                    else "none",
+                ),
+            )
+            self.assertEqual(
+                (before_status, before_objects), (after_status, after_objects)
+            )
+            capture_file = Path(self.directory.name) / f"capture-{with_record}.json"
+            capture_file.write_text(out, encoding="utf-8")
+            with self.assertRaises(ProtectedAdmissionError):
+                evidence.admitted_state(
+                    root, [], "codex", capture_file, "exec", "verdict", "codex"
+                )
+
+    def test_collect_counts_an_unadmitted_capture_as_its_agents_receipt(self) -> None:
+        fixture = self._unadmitted_fixture(name="collect")
+        status, out, err = self.cli(*self._unadmitted_capture_args(fixture))
+        self.assertEqual((0, ""), (status, err))
+        capture = Path(self.directory.name) / "unadmitted-collect.json"
+        capture.write_text(out, encoding="utf-8")
+        integration = evidence.capture(
+            fixture["root"],
+            fixture["writer_commit"],
+            integration_owner="orchestrator:integration",
+        )
+        integration_path = Path(self.directory.name) / "integration-collect.json"
+        integration_path.write_text(
+            evidence.canonical_json(integration), encoding="utf-8"
+        )
+        status, collected_text, err = self.cli(
+            "collect",
+            "--root",
+            str(fixture["root"]),
+            "--guide",
+            str(fixture["guide"]),
+            "--wave",
+            "1",
+            "--capture",
+            str(capture),
+            "--capture",
+            str(integration_path),
+            "--admitted-head",
+            fixture["head"],
+        )
+        self.assertEqual((0, ""), (status, err))
+        collected = json.loads(collected_text)
+        writer = next(
+            row
+            for row in collected["receipts"]
+            if row["owner"] == "unadmitted-writer:D-1:Agent-1"
+        )
+        self.assertEqual(writer["cards"], ["IMPL-1"])
+        self.assertEqual(
+            collected["unadmitted_writer"], [json.loads(out)["unadmitted_writer"]]
+        )
+
     def test_a_killed_codex_writer_is_captured_as_a_declared_loss(self) -> None:
         # Killed by ENOSPC (Litoralul #10): its rollout opened and never ended.
         rollout = self.native("codex:H", terminal=False)
