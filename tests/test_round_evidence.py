@@ -1928,6 +1928,304 @@ class RoundEvidenceTests(unittest.TestCase):
             collected["unadmitted_writer"], [json.loads(out)["unadmitted_writer"]]
         )
 
+    def test_an_unadmitted_recovery_refuses_outside_its_decision_range_scope_and_role(
+        self,
+    ) -> None:
+        def commit(root: Path, message: str) -> str:
+            evidence.git(root, "add", "-A")
+            evidence.git(root, "commit", "-qm", message)
+            return evidence.git(root, "rev-parse", "HEAD").decode().strip()
+
+        def args_with_base(fixture: Mapping[str, Any], base: str) -> list[str]:
+            arguments = list(self._unadmitted_capture_args(fixture))
+            arguments[arguments.index("--expected-base") + 1] = base
+            return arguments
+
+        def assert_refusal(
+            fixture: Mapping[str, Any], tag: str, arguments: Sequence[str] | None = None
+        ) -> None:
+            root = fixture["root"]
+            before_status = evidence.git(root, "status", "--porcelain").decode()
+            before_objects = evidence.git(root, "count-objects", "-v").decode()
+            status, out, err = self.cli(
+                *(arguments or self._unadmitted_capture_args(fixture))
+            )
+            after_status = evidence.git(root, "status", "--porcelain").decode()
+            after_objects = evidence.git(root, "count-objects", "-v").decode()
+            self.assertEqual((1, ""), (status, out))
+            self.assertTrue(err.startswith(f"round evidence blocked: {tag}: "), err)
+            self.assertEqual(
+                (before_status, before_objects), (after_status, after_objects)
+            )
+
+        invalid_acts = (
+            ("missing committed act", {"include_register": False}),
+            ("non decision register", {"register_path": "docs/audits/decisions.md"}),
+            ("missing row", {"duplicate_rows": 0}),
+            ("duplicate row", {"duplicate_rows": 2}),
+            ("unapproved", {"status": "pending"}),
+            ("malformed commit", {"commits_cell": "not-a-sha"}),
+            ("unresolvable commit", {"commits_cell": "b" * 40}),
+            ("missing committed guide", {"act_guide": "docs/impl-guides/missing.md"}),
+            ("untracked register", {"commit_register": False}),
+        )
+        for name, options in invalid_acts:
+            with self.subTest(case=name):
+                fixture = self._unadmitted_fixture(name=name, **options)
+                assert_refusal(fixture, "UNADMITTED_WRITER_ACT")
+
+        edited = self._unadmitted_fixture(name="edited-register")
+        edited["register"].write_text(
+            edited["register"]
+            .read_text(encoding="utf-8")
+            .replace("approved", "approved edited"),
+            encoding="utf-8",
+        )
+        with self.subTest(case="edited register"):
+            assert_refusal(edited, "UNADMITTED_WRITER_ACT")
+
+        staged = self._unadmitted_fixture(name="staged-register")
+        staged["register"].write_text(
+            staged["register"]
+            .read_text(encoding="utf-8")
+            .replace("approved", "pending"),
+            encoding="utf-8",
+        )
+        evidence.git(
+            staged["root"],
+            "add",
+            "--",
+            staged["register"].relative_to(staged["root"]).as_posix(),
+        )
+        with self.subTest(case="staged register"):
+            assert_refusal(staged, "UNADMITTED_WRITER_ACT")
+
+        cards = self._unadmitted_fixture(name="different-cards", cards="IMPL-2")
+        with self.subTest(case="cards differ"):
+            assert_refusal(cards, "UNADMITTED_WRITER_CARDS")
+
+        nonancestor = self._unadmitted_fixture(name="nonancestor")
+        root = nonancestor["root"]
+        main_branch = evidence.git(root, "branch", "--show-current").decode().strip()
+        evidence.git(root, "checkout", "-qb", "side", nonancestor["round_base"])
+        (root / "src/a.py").parent.mkdir(parents=True, exist_ok=True)
+        (root / "src/a.py").write_text("side writer\n", encoding="utf-8")
+        side_commit = commit(root, "side writer")
+        evidence.git(root, "checkout", "-q", main_branch)
+        text = nonancestor["register"].read_text(encoding="utf-8")
+        nonancestor["register"].write_text(
+            text.replace(nonancestor["writer_commit"], side_commit), encoding="utf-8"
+        )
+        commit(root, "point act at the other branch")
+        with self.subTest(case="commit is not an ancestor"):
+            assert_refusal(nonancestor, "UNADMITTED_WRITER_RANGE")
+
+        not_above = self._unadmitted_fixture(name="not-above-base")
+        not_above["register"].write_text(
+            not_above["register"]
+            .read_text(encoding="utf-8")
+            .replace(not_above["writer_commit"], not_above["round_base"]),
+            encoding="utf-8",
+        )
+        commit(not_above["root"], "act names the guide base")
+        parent = (
+            evidence.git(not_above["root"], "rev-parse", f"{not_above['round_base']}^")
+            .decode()
+            .strip()
+        )
+        with self.subTest(case="commit is not above the round base"):
+            assert_refusal(
+                not_above,
+                "UNADMITTED_WRITER_RANGE",
+                args_with_base(not_above, parent),
+            )
+
+        wrong_base = self._unadmitted_fixture(name="wrong-expected-base")
+        with self.subTest(case="expected base differs from the interval base"):
+            assert_refusal(
+                wrong_base,
+                "UNADMITTED_WRITER_RANGE",
+                args_with_base(wrong_base, wrong_base["writer_commit"]),
+            )
+
+        wrong_round_base = self._unadmitted_fixture(
+            name="wrong-round-base", bridge_before_writer=True
+        )
+        with self.subTest(case="first parent differs from the round base"):
+            assert_refusal(
+                wrong_round_base,
+                "UNADMITTED_WRITER_RANGE",
+                args_with_base(wrong_round_base, wrong_round_base["bridge_commit"]),
+            )
+
+        nonconsecutive = self._unadmitted_fixture(name="nonconsecutive")
+        root = nonconsecutive["root"]
+        (root / "src/a.py").write_text("intermediate\n", encoding="utf-8")
+        commit(root, "intermediate writer commit")
+        (root / "src/a.py").write_text("last\n", encoding="utf-8")
+        last = commit(root, "last writer commit")
+        contents = nonconsecutive["register"].read_text(encoding="utf-8")
+        nonconsecutive["register"].write_text(
+            contents.replace(
+                nonconsecutive["writer_commit"],
+                f"{nonconsecutive['writer_commit']}, {last}",
+            ),
+            encoding="utf-8",
+        )
+        commit(root, "act names a nonconsecutive run")
+        with self.subTest(case="commits are not consecutive"):
+            assert_refusal(nonconsecutive, "UNADMITTED_WRITER_RANGE")
+
+        merge_fixture = self._unadmitted_fixture(name="merge-commit")
+        root = merge_fixture["root"]
+        main_branch = evidence.git(root, "branch", "--show-current").decode().strip()
+        evidence.git(root, "checkout", "-qb", "side", merge_fixture["writer_commit"])
+        with (root / "src/a.py").open("a", encoding="utf-8") as stream:
+            stream.write("side addition\n")
+        commit(root, "side change")
+        evidence.git(root, "checkout", "-q", main_branch)
+        evidence.git(root, "merge", "--no-ff", "side", "-m", "merge writer run")
+        merge_commit = evidence.git(root, "rev-parse", "HEAD").decode().strip()
+        contents = merge_fixture["register"].read_text(encoding="utf-8")
+        merge_fixture["register"].write_text(
+            contents.replace(merge_fixture["writer_commit"], merge_commit),
+            encoding="utf-8",
+        )
+        commit(root, "act names merge run")
+        with self.subTest(case="merge commit"):
+            assert_refusal(
+                merge_fixture,
+                "UNADMITTED_WRITER_RANGE",
+                args_with_base(merge_fixture, merge_fixture["head"]),
+            )
+
+        outside = self._unadmitted_fixture(
+            name="outside-scope", changed_paths=("src/a.py", "src/extra.py")
+        )
+        with self.subTest(case="unadopted path outside scope"):
+            assert_refusal(outside, "UNADMITTED_WRITER_SCOPE")
+
+        adopted = self._unadmitted_fixture(
+            name="adopted-path",
+            changed_paths=("src/a.py", "src/extra.py"),
+            adopted_paths="`src/extra.py=unit test requested by the card`",
+        )
+        with self.subTest(case="adopted path"):
+            status, out, err = self.cli(*self._unadmitted_capture_args(adopted))
+            self.assertEqual(0, status, err)
+            block = json.loads(out)["unadmitted_writer"]
+            self.assertEqual(
+                block["adopted_paths"],
+                [{"path": "src/extra.py", "reason": "unit test requested by the card"}],
+            )
+            self.assertEqual(
+                err,
+                "collect flags: "
+                + shlex.join(
+                    [
+                        "--integration-path",
+                        "src/extra.py",
+                        "--integration-repair",
+                        "src/extra.py=unit test requested by the card",
+                    ]
+                )
+                + "\n",
+            )
+
+        def report_text(fixture: Mapping[str, Any]) -> str:
+            commit_id = fixture["writer_commit"]
+            line = (
+                "unadmitted-writer: IMPL-1 — launch not admitted; decision `"
+                + fixture["decision"]
+                + f"`; commits `{commit_id}`; native record none; tier unknown; "
+                "model unknown; effort unknown; cost unknown"
+            )
+            return (
+                "# Implementation report\n\n"
+                f"**Source:** `{fixture['guide_path']}`, `none`\n\n"
+                "## Card results\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+                f"| `{fixture['guide_path']}#IMPL-1` | implemented | fixture |\n\n"
+                "## Deviations from plan\n\n- " + line + "\n"
+            )
+
+        repeated = self._unadmitted_fixture(name="repeat")
+        report = (
+            repeated["root"] / "docs/impl-guides/guide-impl-report-20261103-1200.md"
+        )
+        report.write_text(report_text(repeated), encoding="utf-8")
+        commit(repeated["root"], "report the recovered writer")
+        with self.subTest(case="repeat in this guide"):
+            assert_refusal(repeated, "UNADMITTED_WRITER_REPEAT")
+
+        other_guide = self._unadmitted_fixture(name="other-guide")
+        root = other_guide["root"]
+        other_path = root / "docs/impl-guides/other.md"
+        other_path.write_text(
+            "# Other guide\n\n### IMPL-1: same card id\n", encoding="utf-8"
+        )
+        commit(root, "second guide")
+        other_report = root / "docs/impl-guides/other-impl-report-20261103-1200.md"
+        other_report.write_text(
+            report_text(other_guide).replace(
+                other_guide["guide_path"], "docs/impl-guides/other.md"
+            ),
+            encoding="utf-8",
+        )
+        commit(root, "other guide report")
+        with self.subTest(case="other guide report does not repeat"):
+            status, out, err = self.cli(*self._unadmitted_capture_args(other_guide))
+            self.assertEqual(0, status, err)
+            self.assertEqual(json.loads(out)["owner"], "unadmitted-writer:D-1:Agent-1")
+
+        for name, path in (
+            (
+                "verification report",
+                "docs/impl-guides/foreign-verify-report-20261103-1200.md",
+            ),
+            ("outcome report", "docs/audits/outcome-review-20261103-1200.md"),
+            (
+                "terminal ledger",
+                "docs/cycle-state/fixture-terminal-ledger-20261103-1200.md",
+            ),
+        ):
+            with self.subTest(case=f"protected {name}"):
+                fixture = self._unadmitted_fixture(
+                    name=f"protected-{name.replace(' ', '-')}", changed_paths=(path,)
+                )
+                assert_refusal(fixture, "UNADMITTED_WRITER_ROLE")
+
+        for name, extra in (
+            ("lost combination", ("--lost", "host stopped")),
+            (
+                "integration combination",
+                ("--integration-owner", "orchestrator:integration"),
+            ),
+        ):
+            with self.subTest(case=name):
+                fixture = self._unadmitted_fixture(name=name.replace(" ", "-"))
+                assert_refusal(
+                    fixture,
+                    "UNADMITTED_WRITER_ROLE",
+                    list(self._unadmitted_capture_args(fixture)) + list(extra),
+                )
+
+        unknown_agent = self._unadmitted_fixture(name="protected-agent")
+        unknown_args = list(self._unadmitted_capture_args(unknown_agent))
+        unknown_args[unknown_args.index("--agent") + 1] = "Verifier"
+        with self.subTest(case="agent is not a writer"):
+            assert_refusal(unknown_agent, "UNADMITTED_WRITER_ROLE", unknown_args)
+
+        valid = self._unadmitted_fixture(name="positive-control")
+        with self.subTest(case="positive control"):
+            status, out, err = self.cli(*self._unadmitted_capture_args(valid))
+            self.assertEqual((0, ""), (status, err))
+            capture = Path(self.directory.name) / "positive-control-capture.json"
+            capture.write_text(out, encoding="utf-8")
+            with self.assertRaises(ProtectedAdmissionError):
+                evidence.admitted_state(
+                    valid["root"], [], "codex", capture, "exec", "verdict", "codex"
+                )
+
     def test_a_killed_codex_writer_is_captured_as_a_declared_loss(self) -> None:
         # Killed by ENOSPC (Litoralul #10): its rollout opened and never ended.
         rollout = self.native("codex:H", terminal=False)
