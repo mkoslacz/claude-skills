@@ -9090,6 +9090,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "`python3 <resolved-toolkit>/tools/workflow_codex.py toolchain-rules --program "
             "<name|path> …` writes `${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` "
             "with one whole-program allow rule per declared program (G-173).",
+            "Omitting all three of `--executor-choice`, `--cycle-invocation` and "
+            "`--orchestrator-runtime` prepares a deliberate native writer, even for a card "
+            "in an `economy+standard` act's scope (G-174): the act binds the delegated "
+            "dispatches, which cite it, and its scope never restricts native children of "
+            "the current runtime.",
             "`<run>/worktrees/<workstream>`",
             "`cd <worktree> && `",
             "`git rev-parse --show-toplevel`",

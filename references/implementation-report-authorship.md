@@ -109,6 +109,9 @@ order the two efforts.
 When an executor choice selects a delegated pipeline, `WAVE_DRIVER_MIXED_WAVE` refuses a run that
 also contains native Claude writers; prepare the native and delegated cards in separate `--cards`
 runs.
+Omitting all three of `--executor-choice`, `--cycle-invocation` and `--orchestrator-runtime` prepares
+a deliberate native writer, even for a card in an `economy+standard` act's scope (G-174): the act binds
+the delegated dispatches, which cite it, and its scope never restricts native children of the current runtime.
 
 On a native Claude launch, `wave_driver.py prepare` provisions one clean detached Git worktree per
 writer at the exact launch base as `<run>/worktrees/<workstream>`. The native writer call names that
