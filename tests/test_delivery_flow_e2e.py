@@ -23,6 +23,7 @@ from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import (
     context_packet,
     claude_models,
+    evidence_retention,
     gate_depth,
     implementation_authorship,
     report_preflight,
@@ -30,6 +31,13 @@ from tools import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def fixture_parent() -> Path:
+    """Keep long-running fixtures out of checkout status and format sweeps."""
+    return evidence_retention.provision_kind(ROOT, "scratch")
+
+
 SOURCE = "docs/audits/fixture-e2e-findings.md"
 GUIDE = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000.md"
 GOAL = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-goal.md"
@@ -310,6 +318,21 @@ def _package_facts(root: Path) -> dict[str, Any]:
     }
 
 
+class FixtureResidueTests(unittest.TestCase):
+    def test_a_killed_runs_fixture_residue_leaves_the_checkout_clean(self) -> None:
+        before = git(ROOT, "status", "--porcelain", "--untracked-files=all")
+        residue = Path(
+            tempfile.mkdtemp(prefix=".plumbrule-delivery-flow-", dir=fixture_parent())
+        )
+        try:
+            (residue / "unformatted.py").write_text("value=1\n", encoding="utf-8")
+            after = git(ROOT, "status", "--porcelain", "--untracked-files=all")
+        finally:
+            shutil.rmtree(residue)
+
+        self.assertEqual(_new_status_lines(before, after), set())
+
+
 class DeliveryFlowE2ETests(unittest.TestCase):
     """One base package, then an independent shared clone for each scenario."""
 
@@ -323,7 +346,7 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             raise AssertionError("delivery-flow module is absent from the full gate")
         cls.source_status = git(ROOT, "status", "--porcelain")
         cls._temporary = tempfile.TemporaryDirectory(
-            prefix=".plumbrule-delivery-flow-", dir=ROOT
+            prefix=".plumbrule-delivery-flow-", dir=fixture_parent()
         )
         cls.temporary_root = Path(cls._temporary.name)
         cls.fixture_runtime = cls.temporary_root / "fixture-runtime"
