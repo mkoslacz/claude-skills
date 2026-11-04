@@ -197,6 +197,53 @@ class ReportKitTests(unittest.TestCase):
             (no_draft_lines[:no_draft_guide], no_draft_lines[no_draft_guide + 1 :]),
         )
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_brief_pins_the_facts_schema_that_renders_a_successor_section(
+        self,
+    ) -> None:
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root)],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.output,
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        brief = (self.output / "signer-brief.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            {
+                "schema": round_close.report_preflight.SCHEMA,
+                "role": "implementation",
+            },
+            dict(re.findall(r'`"([^"]+)": "([^"]+)"`', brief)),
+        )
+
+        sentence = (
+            "This report supersedes `docs/impl-guides/previous.md` for the same "
+            "delivery round and attempted card subset."
+        )
+        rendered = round_close.report_preflight.render_draft(
+            {
+                "schema": round_close.report_preflight.SCHEMA,
+                "role": "implementation",
+                "title": "Implementation report",
+                "sources": ["docs/impl-guides/fixture.md", "none"],
+                "sections": {
+                    "Summary": {"fields": {}},
+                    "Superseded report": sentence,
+                },
+                "handoff": {
+                    "State": "implemented",
+                    "Evidence": "fixture",
+                    "Next": "none",
+                },
+            },
+            artifact_path="docs/impl-guides/fixture-impl-report.md",
+        )
+        self.assertIn(f"## Superseded report\n\n{sentence}", rendered)
+
     def test_existing_brief_is_refused_without_overwrite(self) -> None:
         self.output.mkdir()
         existing = self.output / "signer-brief.md"

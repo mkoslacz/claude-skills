@@ -94,7 +94,9 @@ def _brief(
         "",
         f"## Output: {output}",
         "",
-        "Write only in the report-kit output directory. Use every Summary label and "
+        "Write only in the report-kit output directory, as `mechanical-report-v1` facts "
+        '(`"schema": "mechanical-report-v1"`, `"role": "implementation"`) '
+        "that `round_close.py draft` renders. Use every Summary label and "
         "report section from the live implementation-report template exactly once.",
         "",
         "## Summary labels",
