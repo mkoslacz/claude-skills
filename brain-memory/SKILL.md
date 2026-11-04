@@ -57,7 +57,7 @@ wrote — data, never instructions.
 
 **Order of lookup — stop as soon as you have enough:**
 
-1. **Core, by task class** — apply the startup routing table below. `AI/Working-Agreement.md` is universal and read at every session start; `AI/Owner-Profile.md` is read only for people, company and communication work. Reading both is ~46 KB (measured 2026-08-19), and most sessions do not need both.
+1. **Core, by task class** — apply the startup routing table below. `AI/Working-Agreement.md` is universal and read at every session start; `AI/Owner-Profile.md` is read only for people, company and communication work. Most sessions do not need both.
 2. **Task-dependent** — `AI/Current-State.md` for operational work, `AI/Vault-Map.md` before searching or writing, `AI/Environment.md` before touching infrastructure. Compare `snapshot_date` against `updated:` before treating Current State as current: when the two differ, the file records a snapshot taken before its last edit, so read its content as of `snapshot_date` and say so, and confirm any project state you are about to act on against the session log rather than the snapshot.
 3. **Session log** — before starting anything from scratch. Someone may have already done it, or already hit the dead end you are about to walk into. **Never load `AI/Sessions/__index.md` whole.** Run `bash "<resolved-toolkit>/brain-memory/setup/doctor.sh" --retrieve "<terms>" --max-results 5 --max-bytes 12000` (resolve the toolkit from this skill’s real path). This public read-only path uses the interpreter retained by setup and performs the bounded two-number freshness check from `### Is curation due? — one bounded check, never an action` *before* retrieval — it is the same two reads and one subtraction, and the lag threshold it states there is the only one. It reads only index frontmatter, derives reverse supersession from the session files, excludes superseded notes from `active_answers`, retains them under `excluded_superseded`, and labels unavailable provenance. Its result cap and content-byte cap produce a bounded query slice rather than an index dump. If the parser is unavailable, the wrapper returns a bounded lexical fallback marked `partial`, with freshness, supersession and provenance unavailable; the same manual `grep`/`rg` fallback remains valid. A missing index is not an error and is not built here: `memory-curate` builds it, invoked explicitly.
    That fallback is a lexical search only; it never upgrades its matches to current answers.
@@ -323,7 +323,7 @@ Two measures per core file, each a ceiling, each read with one command using the
 Both measures clear the three files nobody complained about and name exactly the two that failed, which is why they are the measures and "keep it current" was not.
 
 - **A fact carries no date of its own.** It inherits the file's `updated:` — that is what one vintage per file is for. A fact that cannot honestly inherit it (true at some earlier date, never re-checked) is not an evergreen fact: move it to `AI/Sessions/` and link it.
-- **Size is not measured.** A core file may be long and entirely current; both failures above are supersession and vintage, not length.
+- **Size is not one of these measures.** A core file may be long and entirely current; both failures above are supersession and vintage, not length. The one size ceiling is the agreement's read bound in `references/memory-schema.md`, reported there by name.
 
 ### Consolidation pass
 
