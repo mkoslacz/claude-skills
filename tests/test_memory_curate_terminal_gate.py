@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ REFRESH_HEADING = "### The deterministic refresh is separately runnable"
 INDEX_HEADING = "## Phase 1 — the index"
 JUDGEMENT_HEADING = "## Phase 2 — duplicates and superseded content"
 DERIVED_SLICE_HEADINGS = ("## Recent",)
+CONFIG_PATH = re.compile(r"[\w.-]+/config\.json")
 FORBIDDEN_WRITE_DIRECTORIES = ("Drafts/", "Quicknotes/", "Dashboards/")
 
 COMPLETE = "Terminal disposition: complete — no operator decision"
@@ -534,6 +536,18 @@ class BrainMemoryReadPathTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, index_half)
 
+
+def config_paths(text: str) -> set[str]:
+    return set(CONFIG_PATH.findall(text))
+
+
+class VaultResolutionPointerTests(unittest.TestCase):
+    RESOLVE = BRAIN_MEMORY.split("## Resolve the local vault first", 1)[1].split(
+        "\n## ", 1
+    )[0]
+
+    def test_memory_curate_names_no_config_brain_memory_does_not_read(self) -> None:
+        self.assertEqual(config_paths(SKILL) - config_paths(self.RESOLVE), set())
 
 if __name__ == "__main__":
     unittest.main()

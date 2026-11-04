@@ -33,9 +33,9 @@ somewhere new is surfaced verbatim with its path — and is itself a finding.
   the conversation.
 - Never edit this toolkit's own test tree, and never touch its fixtures.
 
-Resolve the vault exactly as `brain-memory` does — `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`
-→ `vault_root` — never from a username, an old session, or another host. No config, no `vault_root`,
-or no such directory: say so and stop. Do not guess a path.
+Resolve the vault exactly as `brain-memory/SKILL.md` `## Resolve the local vault first` does — never from
+a username, an old session, or another host. No config, no `vault_root`, or no such directory: say so
+and stop. Do not guess a path.
 
 ## Phase 1 — the index
 
