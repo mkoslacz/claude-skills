@@ -1661,5 +1661,79 @@ class LandedRowClosingOutcomeTests(unittest.TestCase):
                     )
 
 
+class InlineLandedReReadTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.fixture = OutcomeResumeFixture(
+            Path(self.temporary.name), with_closing=False
+        )
+
+    def test_a_roots_outcome_may_re_read_only_its_own_inline_landed_rows(self):
+        refused = (
+            1,
+            "round close blocked: resume/outcome: measurements must cover exactly "
+            "the source findings\n",
+        )
+        cases = (
+            ("reachable same-source trailer", "first", False, (0, "")),
+            ("no trailer", None, False, refused),
+            ("other source trailer", "second", False, refused),
+            ("trailer after report", "first", True, refused),
+        )
+        for name, trailer_source, after_first, expected in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+                first_source, second_source = fixture.sources
+                measured_ref = (
+                    f"{first_source}#OP-02"
+                    if trailer_source != "second"
+                    else f"{second_source}#OP-02"
+                )
+                if trailer_source is not None and not after_first:
+                    trailer_source_path = (
+                        first_source if trailer_source == "first" else second_source
+                    )
+                    git(
+                        fixture.root,
+                        "commit",
+                        "--allow-empty",
+                        "-qm",
+                        "inline repair evidence\n\n"
+                        f"Inline-repair: {trailer_source_path}#OP-02",
+                    )
+                first_row = (
+                    f"| `{first_source}#OP-01` | achieved | product marker | absent | "
+                    "present | independent fixture read |"
+                )
+                extra_row = (
+                    f"| `{measured_ref}` | achieved | product marker | absent | "
+                    "present | independent fixture read |"
+                )
+                first_text = fixture.closing_outcome_text(achieved=True).replace(
+                    first_row, f"{first_row}\n{extra_row}", 1
+                )
+                fixture.write(fixture.outcome, first_text)
+                fixture.commit("publish first achieved closing outcome")
+                if trailer_source is not None and after_first:
+                    git(
+                        fixture.root,
+                        "commit",
+                        "--allow-empty",
+                        "-qm",
+                        "inline repair evidence\n\n"
+                        f"Inline-repair: {first_source}#OP-02",
+                    )
+                fixture.write(
+                    fixture.second_outcome,
+                    fixture.closing_outcome_text(second=True),
+                )
+                fixture.commit("publish second achieved closing outcome")
+                status, out, err = fixture.cli(second=True, accounting=False)
+                self.assertEqual((status, err), expected)
+                if expected == (0, ""):
+                    self.assertIs(json.loads(out)["cycle_complete"], True)
+
+
 if __name__ == "__main__":
     unittest.main()

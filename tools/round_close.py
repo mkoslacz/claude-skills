@@ -3968,7 +3968,31 @@ def _replay_outcome_group(
                 if ref.rpartition("#")[0] == source
             }
         )
-        if set(measured) != required:
+        measured_refs = set(measured)
+        if scope is None:
+            trailers = guard._inline_repair_trailers(
+                git(
+                    root,
+                    "resume/outcome-inline-repair-trailers",
+                    "log",
+                    "-z",
+                    "--fixed-strings",
+                    f"--grep={guard.INLINE_REPAIR_TRAILER}:",
+                    guard.INLINE_REPAIR_FORMAT,
+                    "--end-of-options",
+                    added,
+                )
+            )
+            admitted = required | {
+                ref
+                for refs in trailers.values()
+                for ref in refs
+                if ref.rpartition("#")[0] == source
+            }
+            matches = required <= measured_refs <= admitted
+        else:
+            matches = measured_refs == required
+        if not matches:
             raise RoundCloseError(
                 "resume/outcome: measurements must cover exactly the source findings"
                 if scope is None
