@@ -2632,6 +2632,31 @@ class RoundEvidenceTests(unittest.TestCase):
             err,
         )
 
+    def test_a_parking_refusal_names_the_register_column_it_read(self) -> None:
+        plan = "docs/impl-guides/guide.md"
+        (self.root / plan).parent.mkdir(parents=True)
+        (self.root / plan).write_text("# Guide\n\n### IMPL-2: two\n")
+        register = "docs/cycle-state/cycle-decisions-20261009-1138.md"
+        (self.root / register).parent.mkdir(parents=True)
+        (self.root / register).write_text(
+            "| # | Gate or card ref | The exact question | Re-test command |\n"
+            "|---|---|---|---|\n"
+            f"| D-01 | decision-needed card `{plan}#IMPL-2` | Admit its scope? | "
+            "`python3 -c 'print(1)'` |\n"
+        )
+        self.commit("guide and its decision register")
+
+        self.assertEqual(
+            evidence.parked_decision_entries(self.root, plan, [f"{register}#D-01"]),
+            (
+                [],
+                [
+                    f"{register}#D-01 parks nothing: no single card of {plan} "
+                    "in `Gate / card ref`"
+                ],
+            ),
+        )
+
     def test_repair_preflight_admits_an_attempt_omitting_exactly_its_parked_cards(
         self,
     ) -> None:
@@ -2759,9 +2784,12 @@ class RoundEvidenceTests(unittest.TestCase):
                 "CLAUDE.md#D-02",
                 "no single entry D-02 is committed in a decision register at HEAD",
             ),
-            (f"{register}#D-03", f"it names no single card of {plan}"),
-            (f"{register}#D-04", "it carries no re-test command"),
-            (f"{register}#D-06", "it carries no question"),
+            (
+                f"{register}#D-03",
+                f"no single card of {plan} in `Gate / card ref`",
+            ),
+            (f"{register}#D-04", "no `Re-test command` code span"),
+            (f"{register}#D-06", "no `The exact question` text"),
             (f"{register}#D-07", f"{plan} has no IMPL-9"),
         ):
             with (

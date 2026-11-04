@@ -2767,12 +2767,12 @@ def parked_decision_entries(
         retest = _code_spans(rows[0].get("Re-test command"))
         if len(named) != 1:
             reasons.append(
-                f"{reference} parks nothing: it names no single card of {guide}"
+                f"{reference} parks nothing: no single card of {guide} in `Gate / card ref`"
             )
         elif question is None or not question.content.strip():
-            reasons.append(f"{reference} parks nothing: it carries no question")
+            reasons.append(f"{reference} parks nothing: no `The exact question` text")
         elif not retest:
-            reasons.append(f"{reference} parks nothing: it carries no re-test command")
+            reasons.append(f"{reference} parks nothing: no `Re-test command` code span")
         else:
             parked.append(
                 {
