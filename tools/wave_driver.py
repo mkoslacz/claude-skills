@@ -1256,7 +1256,7 @@ def render_brief(
         + "\n```\n"
         "This is the sole test assignment. Run targeted reproductions and the tests of "
         "your cards and owned modules; the final close's full gate runs every other "
-        "module importing a changed file. Select those tests from "
+        "test. Select those tests from "
         "the repository; report their exact commands and results. A missing fast/wave lane "
         "does not authorize the whole suite. Run each targeted check as "
         f"`{checks} run --family <fixture or bootstrap it depends on> "
