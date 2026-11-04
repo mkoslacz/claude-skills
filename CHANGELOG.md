@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.1] - 2026-11-04
+
+Evidence: [pragmatic review v49](docs/audits/pragmatic-review-report-v49.md), admitted by G-162
+([decision register](docs/audits/operator-decisions-20261104-0040-v49-admission-and-release-authority.md)) and delivered by one
+guide in one round ([guide](docs/impl-guides/pragmatic-review-report-v49-impl-guide-20261104-0045.md)), and
+[pragmatic review v51](docs/audits/pragmatic-review-report-v51.md) `CR-01`, repaired inline and closed `landed` by G-165
+([register](docs/audits/operator-decisions-20261104-0530-v51-cr01-inline-landed.md)). The 16.12.0 closing
+outcomes owed under G-161 are measured: every root of both packages and the v47 `landed` row read `achieved`.
+
+### Fixed
+- The `add exactly one deviation line` refusal for an implementation report already committed when its
+  `capture --unadmitted` act was recorded now names the legal edit: write a same-attempt successor report through
+  `round_close.py draft` with a `## Superseded report` section ("This report supersedes `<old>` for the same delivery
+  round and attempted card subset."), signed and published like any report. A draft or staged-new report keeps the
+  plain refusal, since it can still take the line.
+- A launched writer brief no longer leaves `references/untrusted-content.md`'s ask-and-wait step in force for a writer
+  with no conversation to wait in: it quotes such text under `Deviations` and continues, and a report's Handoff
+  `Next` line is named as the orchestrator's route, never the writer's scope. A repair writer reading its feedback
+  report's `/start-impl` line stopped with `DELEGATED_NO_DELIVERY` (v51 CR-01).
+
 ## [16.12.0] - 2026-11-03
 
 Evidence: two deliveries, both verify clean. The first delivered five roots in one guide: the
