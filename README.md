@@ -158,8 +158,7 @@ immutability guard — that is the accepted residual, not a bug to work around w
 ## Shared brain memory
 
 `brain-memory` connects Codex, Claude Code, and OpenClaw to Mateusz's local Obsidian `AI/`
-memory. The vault path is machine-local and resolved from
-`${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`.
+memory. The vault path is machine-local and resolved as `brain-memory/SKILL.md` says.
 
 ```bash
 cd brain-memory/setup

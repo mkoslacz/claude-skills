@@ -561,5 +561,11 @@ class VaultResolutionPointerTests(unittest.TestCase):
             lookup,
         )
 
+    def test_the_readme_names_no_config_brain_memory_does_not_read(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = readme.split("## Shared brain memory", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(config_paths(section) - config_paths(self.RESOLVE), set())
+
+
 if __name__ == "__main__":
     unittest.main()
