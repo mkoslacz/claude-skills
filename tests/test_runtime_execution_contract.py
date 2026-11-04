@@ -9087,6 +9087,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "(OP-09: about 1.4 GB per worktree; a full disk killed a writer)",
             "`session_effort_override`",
             "`WAVE_DRIVER_MIXED_WAVE`",
+            "`python3 <resolved-toolkit>/tools/workflow_codex.py toolchain-rules --program "
+            "<name|path> …` writes `${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` "
+            "with one whole-program allow rule per declared program (G-173).",
             "`<run>/worktrees/<workstream>`",
             "`cd <worktree> && `",
             "`git rev-parse --show-toplevel`",

@@ -2265,5 +2265,80 @@ class SandboxRefusedDeliveryTests(unittest.TestCase):
         self.assertEqual(("IMPL-3", "FAILED"), status.groups())
 
 
+class ToolchainRulesCommandTests(unittest.TestCase):
+    """G-173: `toolchain-rules` writes the host rules file from declared programs only."""
+
+    def test_toolchain_rules_writes_only_the_declared_programs_under_codex_home(
+        self,
+    ) -> None:
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as scratch:
+            home, codex_home, bin_dir = (Path(scratch) / n for n in ("h", "c", "b"))
+            home.mkdir()
+            bin_dir.mkdir()
+            flutter, inert = bin_dir / "flutter", bin_dir / "dart"
+            flutter.write_text("#!/bin/sh\n", encoding="utf-8")
+            flutter.chmod(0o755)
+            inert.write_text("", encoding="utf-8")
+            inherited = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "CODEX_HOME": str(codex_home),
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "PYTHONPATH": os.pathsep.join(
+                    p for p in inherited if p and Path(p).resolve() != repository
+                ),
+            }
+
+            def run(*programs: str) -> subprocess.CompletedProcess[str]:
+                flags = [a for p in programs for a in ("--program", p)]
+                return subprocess.run(
+                    [sys.executable, str(repository / "tools/workflow_codex.py")]
+                    + ["toolchain-rules", *flags],
+                    env=env,
+                    cwd=scratch,
+                    capture_output=True,
+                    text=True,
+                )
+
+            target = codex_home / "rules" / "plumbrule-toolchain.rules"
+            written = run("flutter", str(flutter), "flutter")
+            self.assertEqual(
+                (0, f"written: {target}\n", ""),
+                (written.returncode, written.stdout, written.stderr),
+            )
+            expected = (
+                "# Managed by plumbrule `tools/workflow_codex.py toolchain-rules` "
+                "(G-173); rerun it to refresh.\n"
+                'prefix_rule(pattern=["flutter"], decision="allow")\n'
+                f'prefix_rule(pattern=["{flutter}"], decision="allow")\n'
+            )
+            self.assertEqual(expected, target.read_text(encoding="utf-8"))
+            stamp = target.stat().st_mtime_ns
+            again = run("flutter", str(flutter))
+            self.assertEqual(
+                (0, f"unchanged: {target}\n", ""),
+                (again.returncode, again.stdout, again.stderr),
+            )
+            for program in (str(inert), "b/flutter", "no-such-toolchain"):
+                with self.subTest(program=program):
+                    refused = run(program)
+                    self.assertEqual(
+                        (
+                            2,
+                            "",
+                            f"CODEX_TOOLCHAIN_PROGRAM: {program} is not an executable file\n",
+                        ),
+                        (refused.returncode, refused.stdout, refused.stderr),
+                    )
+            self.assertEqual(stamp, target.stat().st_mtime_ns)
+            self.assertEqual(expected, target.read_text(encoding="utf-8"))
+            self.assertEqual([], list(home.rglob("*")))
+            self.assertEqual(
+                [target], [p for p in codex_home.rglob("*") if p.is_file()]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -2006,7 +2007,37 @@ def threads(spec_path: Path) -> int:
     return 0
 
 
+def toolchain_rules(programs: Sequence[str]) -> tuple[Path, bool]:
+    """Write one whole-program allow rule per declared program (G-166, G-170, G-173)."""
+    rules = [
+        "# Managed by plumbrule `tools/workflow_codex.py toolchain-rules` (G-173); rerun it to refresh.\n"
+    ]
+    for program in dict.fromkeys(programs):
+        relative = None if "/" in program else shutil.which(program)
+        found = program if os.path.isabs(program) else relative
+        if not found or not os.path.isfile(found) or not os.access(found, os.X_OK):
+            raise ValueError(
+                f"CODEX_TOOLCHAIN_PROGRAM: {program} is not an executable file"
+            )
+        rules.append(
+            f'prefix_rule(pattern=[{json.dumps(program, ensure_ascii=False)}], decision="allow")\n'
+        )
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    target, text = home / "rules" / "plumbrule-toolchain.rules", "".join(rules)
+    if target.is_file() and target.read_text(encoding="utf-8") == text:
+        return target, False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    return target, True
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["toolchain-rules"]:
+        rules = argparse.ArgumentParser(prog="workflow_codex.py toolchain-rules")
+        rules.add_argument("--program", action="append", required=True)
+        target, changed = toolchain_rules(rules.parse_args(sys.argv[2:]).program)
+        print(f"{'written' if changed else 'unchanged'}: {target}")
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",

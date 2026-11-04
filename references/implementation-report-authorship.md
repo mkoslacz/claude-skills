@@ -84,6 +84,8 @@ Name durable briefs, logs, markers, and tables in launch input; never use tempor
 briefs omit Claude-only parameters. The pinned sandbox may deny a capability a check needs; the
 Test scope runner leaves that check pending, and refusals are reported verbatim. The round record/report retain the four fields listed under
 `### Delegated workstream report fields`. Other orchestrators keep their native/CLI paths.
+On the host, `python3 <resolved-toolkit>/tools/workflow_codex.py toolchain-rules --program <name|path> …` writes
+`${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` with one whole-program allow rule per declared program (G-173).
 
 ### Prepare and retain
 
