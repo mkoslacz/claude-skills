@@ -4519,7 +4519,9 @@ class NoWriterCommitTests(StubToolkitFixture):
         )
 
         empty = self.captures("close-empty", Agent_1={}, Agent_2={})
-        code, result = self.close(*(a for c in empty for a in ("--capture", str(c))))
+        code, result = self.close(
+            *(a for c in empty for a in ("--capture", str(c))), "--final"
+        )
         self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code)
         self.assertEqual("blocked", result["status"])
         self.assertIsNone(result["failed_step"])
@@ -4538,6 +4540,18 @@ class NoWriterCommitTests(StubToolkitFixture):
             (result["steps"][0]["step"], result["steps"][0]["status"]),
         )
         self.assertEqual("round_close.py", self.calls()[0]["tool"])
+
+    def test_a_non_final_wave_without_a_writer_commit_still_collects(self) -> None:
+        declared, guide = self.launch_input(), self.guide_at_base()
+        captures = self.captures("non-final", Agent_1={}, Agent_2={})
+        self.assertTrue(subject.no_writer_commit(declared, captures, guide))
+
+        code, result = self.close(*(a for c in captures for a in ("--capture", str(c))))
+        self.assertNotEqual(subject.NO_WRITER_COMMIT_EXIT, code)
+        self.assertEqual(
+            ("integrate", "ok"),
+            (result["steps"][0]["step"], result["steps"][0]["status"]),
+        )
 
     def test_a_measure_only_card_does_not_block_its_wave(self) -> None:
         captures = self.captures("measure", Agent_1={}, Agent_2={})

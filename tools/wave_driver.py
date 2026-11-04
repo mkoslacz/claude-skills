@@ -3407,7 +3407,8 @@ def close(
         )
     )
     blocked = (
-        no_writer_commit(combined_declared, inputs.captures, guide_text)
+        inputs.final
+        and no_writer_commit(combined_declared, inputs.captures, guide_text)
         and not delegated_writers
     )
     if blocked:
