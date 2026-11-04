@@ -102,6 +102,7 @@ def executor_text(text: str) -> str:
         "Run them through the Test scope runner; report any refused command and its refusal verbatim, "
         "never silently skip it or request orchestrator-tool parameters. "
         "Do not commit, spawn agents, change sandbox settings or run whole-tree gates.\n"
+        "A command whose program a `prefix_rule` with `decision=\"allow\"` in `${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` names (such as `flutter` or `dart`) runs outside this sandbox: run it directly as the whole shell command with the shell tool's workdir set to its package directory, never after `cd … &&` and never through the Test scope runner, whose child stays sandboxed; where the repository pins a toolchain version, call that file's absolute path of that version. Report its command and exit status verbatim.\n"
         "If a card's source supports a measure-only disposition and it needs no delivered paths, "
         "end its final status line with exactly ` — measure-only` (for example, `IMPL-14: OK — measure-only`). "
         "Use the suffix only for that card; every assigned card needs it for an empty-delivery run to continue to the integrator.\n"

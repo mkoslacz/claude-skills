@@ -2220,5 +2220,30 @@ class DelegatedStageTests(DelegatedRunFixture):
                 )
 
 
+def codex_interface_lines() -> list[str]:
+    """The lines of the `## Codex execution interface` a Codex writer brief ends with."""
+    text = subject.executor_text("x")
+    return text.split("## Codex execution interface\n", 1)[1].splitlines()
+
+
+class ToolchainEscalationBriefTests(unittest.TestCase):
+    """v52 CR-01 (G-166): the brief routes an allowed toolchain command to its host rule."""
+
+    def test_the_codex_interface_runs_an_allowed_toolchain_command_directly(
+        self,
+    ) -> None:
+        line = (
+            'A command whose program a `prefix_rule` with `decision="allow"` in '
+            "`${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` names (such as "
+            "`flutter` or `dart`) runs outside this sandbox: run it directly as the whole "
+            "shell command with the shell tool's workdir set to its package directory, "
+            "never after `cd … &&` and never through the Test scope runner, whose child "
+            "stays sandboxed; where the repository pins a toolchain version, call that "
+            "file's absolute path of that version. Report its command and exit status "
+            "verbatim."
+        )
+        self.assertEqual(1, codex_interface_lines().count(line))
+
+
 if __name__ == "__main__":
     unittest.main()
