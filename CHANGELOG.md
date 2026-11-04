@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.2] - 2026-11-04
+
+Evidence: [pragmatic review v50](docs/audits/pragmatic-review-report-v50.md) (`CR-01`, `CR-02`) and
+[pragmatic review v51](docs/audits/pragmatic-review-report-v51.md) `CR-02`, admitted by G-164
+([decision register](docs/audits/operator-decisions-20261104-0130-v50-v51-admission.md)) and delivered by one guide in
+one round ([guide](docs/impl-guides/pragmatic-review-report-v50-impl-guide-20261104-0130.md)). v51 `CR-01` shipped in
+16.12.1.
+
+### Fixed
+- `round_close.py report-kit`'s signer brief names the facts schema the renderer reads: `mechanical-report-v1` with
+  role `implementation`, rendered by `round_close.py draft`. A signer that wrote v1 facts could not carry the
+  `## Superseded report` section a same-attempt successor needs (v50 CR-01).
+- `repair-preflight --parked`'s refusals name the decision-register column each reads (`Gate / card ref`,
+  `The exact question`, `Re-test command`) instead of saying only that the row parks nothing (v50 CR-02).
+- The no-delivery hint of a delegated workstream states when its `prepare --cards … --decisions` relaunch is admitted
+  (the wave's first, planned dispatch), and at the internal redispatch cap tells the orchestrator to report the card
+  undelivered and repair it in the next delivery round (v51 CR-02).
+
 ## [16.12.1] - 2026-11-04
 
 Evidence: [pragmatic review v49](docs/audits/pragmatic-review-report-v49.md), admitted by G-162
