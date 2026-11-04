@@ -1241,11 +1241,10 @@ def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> li
             in_attempt.append(act)
     guard = _guard()
     artifact, _ = guard._artifact_from_text(artifact_path, text)
+    committed = guard._committed_history(root, artifact_path) is True
     attempted = {
         _card_key(guard._canonical_artifact_path(ref)).rsplit("#", 1)[-1]
-        for ref in guard.effective_attempted_cards(
-            artifact, committed=guard._committed_history(root, artifact_path) is True
-        )
+        for ref in guard.effective_attempted_cards(artifact, committed=committed)
     }
     visible = _visible(text)
     section = _section(visible, "## Deviations from plan")
@@ -1286,7 +1285,16 @@ def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> li
             )
     for key, line in expected.items():
         if seen.get(key, 0) == 0:
-            errors.append(f"unadmitted writer: add exactly one deviation line: {line}")
+            error = f"unadmitted writer: add exactly one deviation line: {line}"
+            if committed:
+                error += (
+                    f"; `{artifact_path}` is committed history, so carry the line "
+                    "in its same-attempt successor: the same facts through "
+                    f"`round_close.py draft` plus `## Superseded report` reading "
+                    f"This report supersedes `{artifact_path}` for the same delivery "
+                    "round and attempted card subset."
+                )
+            errors.append(error)
         elif seen[key] > 1:
             errors.append(
                 "unadmitted writer: remove duplicate deviation line: "

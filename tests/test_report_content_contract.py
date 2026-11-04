@@ -10457,6 +10457,145 @@ class ClaimResolutionBindingTests(unittest.TestCase):
             )
         return corpus
 
+    @staticmethod
+    def _fixture_git(root: Path, *args: str) -> str:
+        completed = subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return completed.stdout.strip()
+
+    def _committed_unadmitted_report_fixture(
+        self, root: Path, cards: tuple[str, ...]
+    ) -> dict[str, Any]:
+        self._fixture_git(root, "init", "--quiet", "--initial-branch=main")
+        self._fixture_git(root, "config", "user.email", "reader@example.invalid")
+        self._fixture_git(root, "config", "user.name", "Reader")
+
+        guide = "docs/impl-guides/fixture-impl-guide.md"
+        card_tag = "[" + ", ".join(cards) + "]"
+        guide_lines = ["# Guide", "**Delivery round:** 1 of 50", ""]
+        for index, card in enumerate(cards):
+            product = f"src/{chr(ord('a') + index)}.py"
+            guide_lines.extend(
+                [
+                    f"### {card}: Fixture",
+                    "",
+                    "#### Scope",
+                    f"- Files: `{product}`",
+                    "- New files: none",
+                    "- Dependencies: none",
+                    "",
+                    "#### Definition of Done",
+                    "- [ ] fixture card bytes exist",
+                    "",
+                ]
+            )
+        guide_path = root / guide
+        guide_path.parent.mkdir(parents=True)
+        guide_path.write_text("\n".join(guide_lines), encoding="utf-8")
+        self._fixture_git(root, "add", "--all")
+        self._fixture_git(root, "commit", "--quiet", "--message", f"guide {card_tag}")
+
+        card_paths = [f"src/{chr(ord('a') + index)}.py" for index in range(len(cards))]
+        for index, product in enumerate(card_paths):
+            path = root / product
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"VALUE = {index + 1}\n", encoding="utf-8")
+        self._fixture_git(root, "add", "--all")
+        self._fixture_git(
+            root, "commit", "--quiet", "--message", f"card bytes {card_tag}"
+        )
+        product_commit = self._fixture_git(root, "rev-parse", "HEAD")
+
+        report_path = "docs/impl-guides/fixture-impl-report-20260101-1000.md"
+        successor_path = "docs/impl-guides/fixture-impl-report-20260101-1100.md"
+        facts: dict[str, Any] = {
+            "schema": "mechanical-report-v1",
+            "role": "implementation",
+            "title": "Implementation report",
+            "sources": [guide, "none"],
+            "delivery_round": "1 of 50",
+            "sections": {
+                "Summary": {"fields": {"Result commit": f"`{product_commit}`"}},
+                "Card results": {
+                    "columns": ["Card", "Outcome", "Evidence"],
+                    "rows": [
+                        [f"`{guide}#{card}`", "implemented", "fixture card bytes"]
+                        for card in cards
+                    ],
+                },
+                "Deviations from plan": "none",
+            },
+            "handoff": {
+                "State": "implemented",
+                "Evidence": "fixture card bytes",
+                "Next": "/impl-verify",
+            },
+        }
+        report_text = report_preflight.render_draft(
+            facts, artifact_path=report_path, root=root
+        )
+        report_file = root / report_path
+        report_file.parent.mkdir(parents=True, exist_ok=True)
+        report_file.write_text(report_text, encoding="utf-8")
+        self._fixture_git(root, "add", "--all")
+        self._fixture_git(
+            root,
+            "commit",
+            "--quiet",
+            "--message",
+            f"implementation report {card_tag}",
+        )
+
+        decision = "docs/audits/operator-decisions-fixture.md#UW-01"
+        register = root / "docs/audits/operator-decisions-fixture.md"
+        register.parent.mkdir(parents=True)
+        register.write_text(
+            "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| UW-01 | {guide} | {', '.join(cards)} | {product_commit} | "
+            "lost writer return | Mateusz | approved |\n",
+            encoding="utf-8",
+        )
+        self._fixture_git(root, "add", "--all")
+        self._fixture_git(
+            root, "commit", "--quiet", "--message", f"approved act {card_tag}"
+        )
+
+        deviation_lines = [
+            "unadmitted-writer: "
+            f"{card} — launch not admitted; decision `{decision}`; commits "
+            f"`{product_commit}`; native record none; tier unknown; model unknown; "
+            "effort unknown; cost unknown"
+            for card in cards
+        ]
+        bare_refusals = [
+            "unadmitted writer: add exactly one deviation line: " + line
+            for line in deviation_lines
+        ]
+        committed_refusals = [
+            refusal
+            + f"; `{report_path}` is committed history, so carry the line in its "
+            "same-attempt successor: the same facts through `round_close.py draft` "
+            f"plus `## Superseded report` reading This report supersedes `{report_path}` "
+            "for the same delivery round and attempted card subset."
+            for refusal in bare_refusals
+        ]
+        return {
+            "guide": guide,
+            "report_path": report_path,
+            "successor_path": successor_path,
+            "report_text": report_text,
+            "facts": facts,
+            "decision": decision,
+            "deviation_lines": deviation_lines,
+            "bare_refusals": bare_refusals,
+            "committed_refusals": committed_refusals,
+        }
+
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_report_claims_only_registered_rows(self) -> None:
         post, _ = self.reports()
@@ -10601,6 +10740,131 @@ class ClaimResolutionBindingTests(unittest.TestCase):
                 ["unadmitted writer: remove unsupported deviation line: " + deviation],
                 report_preflight.unadmitted_writer_errors(
                     report(deviation), root=root, artifact_path=report_path
+                ),
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_report_committed_before_its_act_names_the_successor_route(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="committed-unadmitted-report-") as raw:
+            root = Path(raw)
+            fixture = self._committed_unadmitted_report_fixture(root, ("IMPL-1",))
+            report_path = fixture["report_path"]
+            report_text = fixture["report_text"]
+            refusal = fixture["committed_refusals"][0]
+            self.assertEqual(
+                [refusal],
+                report_preflight.unadmitted_writer_errors(
+                    report_text, root=root, artifact_path=report_path
+                ),
+            )
+
+            draft = root / report_path
+            command = [
+                sys.executable,
+                str(Path(report_preflight.__file__).with_name("round_close.py")),
+                "preflight",
+                "--root",
+                str(root),
+                "--draft",
+                str(draft),
+                "--artifact-path",
+                report_path,
+                "--role",
+                "implementation",
+            ]
+            preflight = subprocess.run(
+                command, capture_output=True, text=True, check=False
+            )
+            self.assertEqual(
+                1, preflight.returncode, preflight.stderr + preflight.stdout
+            )
+            self.assertEqual([refusal], json.loads(preflight.stdout)["errors"])
+
+            readiness = root / "readiness.json"
+            readiness.write_text(
+                json.dumps(
+                    {
+                        "admitted_head": self._fixture_git(root, "rev-parse", "HEAD"),
+                        "collection": {"receipts": []},
+                        "required_readings": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            before_verifier = subprocess.run(
+                [*command, "--before-verifier", str(readiness)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                1,
+                before_verifier.returncode,
+                before_verifier.stderr + before_verifier.stdout,
+            )
+            self.assertIn(refusal, json.loads(before_verifier.stdout)["errors"])
+
+            successor_facts = {
+                **fixture["facts"],
+                "sections": {
+                    **fixture["facts"]["sections"],
+                    "Deviations from plan": "- " + fixture["deviation_lines"][0],
+                    "Superseded report": (
+                        f"This report supersedes `{report_path}` for the same delivery "
+                        "round and attempted card subset."
+                    ),
+                },
+            }
+            successor_path = fixture["successor_path"]
+            successor = report_preflight.render_draft(
+                successor_facts, artifact_path=successor_path, root=root
+            )
+            self.assertEqual(
+                [],
+                report_preflight.implementation_readiness_errors(
+                    successor, root=root, artifact_path=successor_path
+                ),
+            )
+            successor_file = root / successor_path
+            successor_file.write_text(successor, encoding="utf-8")
+            self._fixture_git(root, "add", "--all")
+            self._fixture_git(
+                root,
+                "commit",
+                "--quiet",
+                "--message",
+                "same-attempt successor [IMPL-1]",
+            )
+            from tools import round_close
+
+            self.assertEqual(
+                [report_path],
+                round_close.attempt_lineage(root, successor, successor_path),
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_each_missing_line_of_a_committed_report_names_the_successor_route(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="committed-unadmitted-report-") as raw:
+            root = Path(raw)
+            fixture = self._committed_unadmitted_report_fixture(
+                root, ("IMPL-1", "IMPL-2")
+            )
+            self.assertEqual(
+                fixture["committed_refusals"],
+                report_preflight.unadmitted_writer_errors(
+                    fixture["report_text"],
+                    root=root,
+                    artifact_path=fixture["report_path"],
+                ),
+            )
+            self.assertEqual(
+                fixture["bare_refusals"],
+                report_preflight.unadmitted_writer_errors(
+                    fixture["report_text"],
+                    root=root,
+                    artifact_path="docs/impl-guides/uncommitted-report.md",
                 ),
             )
 
