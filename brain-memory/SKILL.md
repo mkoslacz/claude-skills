@@ -297,13 +297,17 @@ durable preference, or the SAVE routing table identifies a canonical update.
 
 **Decision (2026-08-19): keep the single files and enforce consolidation on them; do not split them into per-fact folders.** The evidence, not preference, decides it. The per-note shape does scale — `AI/Sessions/` held 339 notes, 2,079,313 B, on 2026-08-19 — but notes are retrieved *selectively*, while a core file is read *whole*, every session, and the bounded vault read that eleven other skills now perform names exactly one file with one byte cap; a folder would replace that bound with an unbounded fan-out. And the measured damage is not size: it is 24,025 B of superseded release log kept beside its replacement in `AI/Current-State.md`, and four dated incident narratives in `AI/Environment.md` duplicating a session note that already covers them. Split across N files, that supersession failure persists, distributed. The shape was never the defect — the missing measurement was.
 
-Two measures per core file, each a ceiling, each read with one command.
+Two measures per core file, each a ceiling, each read with one command using the same date pattern.
+
+   ```bash
+   D='20[0-9]{2}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\.[0-9]{1,2}\.20[0-9]{2}|[0-9]{1,2} (stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|września|października|listopada|grudnia) 20[0-9]{2}'
+   ```
 
 1. **Vintages — distinct dates in frontmatter date keys and in headings. Ceiling: 1.**
 
    ```bash
-   grep -hoE '^[a-z_]*date[a-z_]*:.*|^updated(_at)?:.*|^#{1,6}.*20[0-9]{2}-[0-9]{2}-[0-9]{2}.*' "$f" \
-     | grep -oE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort -u | wc -l
+   grep -hoE "^[a-z_]*date[a-z_]*:.*|^updated(_at)?:.*|^#{1,6}.*($D).*" "$f" \
+     | grep -oE "$D" | sort -u | wc -l
    ```
 
    Measured 2026-08-19 — `Working-Agreement.md` 1, `Owner-Profile.md` 1, `Vault-Map.md` 1; `Current-State.md` **3**, `Environment.md` **3**.
@@ -311,7 +315,7 @@ Two measures per core file, each a ceiling, each read with one command.
 2. **Inline history — sections whose own heading carries a date. Ceiling: 0.**
 
    ```bash
-   grep -cE '^#{1,6}.*20[0-9]{2}-[0-9]{2}-[0-9]{2}' "$f"
+   grep -cE "^#{1,6}.*($D)" "$f"
    ```
 
    Measured 2026-08-19 — `Working-Agreement.md` 0, `Owner-Profile.md` 0, `Vault-Map.md` 0; `Current-State.md` **1**, `Environment.md` **4**.

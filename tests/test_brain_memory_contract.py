@@ -2188,3 +2188,50 @@ class BrainMemorySemanticLayerTests(unittest.TestCase):
         profile = PROFILE.read_text(encoding="utf-8")
         self.assertIn("DEFAULT_TIMEOUT = 150", profile)
         self.assertIn('"OPENCLAW_MCP_TIMEOUT_SEC": "150"', profile)
+
+
+class EvergreenMeasureTests(unittest.TestCase):
+    @staticmethod
+    def bash_blocks() -> tuple[str, str, str]:
+        skill = (ROOT / "brain-memory" / "SKILL.md").read_text(encoding="utf-8")
+        section = skill.split(
+            "### The evergreen files: one vintage, no inline history", 1
+        )[1].split("\n### ", 1)[0]
+        blocks = re.findall(r"```bash\n(.*?)\n\s*```", section, re.DOTALL)
+        return blocks[0], blocks[1], blocks[2]
+
+    def run_measure(
+        self, pattern: str, measure: str
+    ) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            core = Path(directory) / "core.md"
+            core.write_text(
+                "---\n"
+                "updated: 2026-11-04\n"
+                "---\n"
+                "## ISO 2026-11-01\n"
+                "## 2.11.2026\n"
+                "## 3 listopada 2026\n"
+                "## Dateless heading\n"
+                "A dated paragraph: 2026-11-05.\n",
+                encoding="utf-8",
+            )
+            return subprocess.run(
+                ["bash", "-c", f'{pattern}\nf="$1"\n{measure}', "bash", str(core)],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, "LC_ALL": "C"},
+            )
+
+    def test_inline_history_counts_all_heading_notations(self) -> None:
+        pattern, _, inline_history = self.bash_blocks()
+        result = self.run_measure(pattern, inline_history)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "3")
+
+    def test_vintages_count_updated_and_all_heading_notations(self) -> None:
+        pattern, vintages, _ = self.bash_blocks()
+        result = self.run_measure(pattern, vintages)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "4")
