@@ -1552,6 +1552,7 @@ def _all_plan_ownership(guide: str) -> dict[str, list[str]]:
 
 DIAGNOSIS_SCHEMA = "collect-ownership-diagnosis-v1"
 PLAN_ADMISSION_SCHEMA = "guide-plan-admission-v1"
+PLAN_OWNERSHIP_OVERLAP_SCHEMA = "guide-plan-ownership-overlap-v1"
 CARD_HEADING = re.compile(r"^#{3,4} (IMPL-\d+)\b", re.M)
 SCOPE_SECTION = re.compile(r"^#### Scope$(.*?)(?=^#{1,4} |\Z)", re.M | re.S)
 SCOPE_FILES = re.compile(r"^- (?:New files|Files):(.*)$", re.M)
@@ -1931,7 +1932,9 @@ def ownership_diagnosis(
     }
 
 
-def plan_admission(guide: str, wave: int) -> dict[str, Any]:
+def plan_admission(
+    guide: str, wave: int, cards: Sequence[str] | None = None
+) -> dict[str, Any]:
     """Dry-run the wave's collection over the plan alone, with no writers at all.
 
     The cause of an ownership refusal is knowable while the guide is still
@@ -1940,10 +1943,12 @@ def plan_admission(guide: str, wave: int) -> dict[str, Any]:
     of the plan against each other refuses the **guide** instead, with the same
     diagnosis a collection would have produced.
     """
+    planned = [agent for agent in tier.read_plan(guide) if agent.wave == wave]
+    launched = wave_card_subset(planned, cards, wave)
     ownership = plan_ownership(guide, wave)
     bodies = card_sections(guide)
     refusals = []
-    for agent in (agent for agent in tier.read_plan(guide) if agent.wave == wave):
+    for agent in planned:
         required: list[str] = []
         for card in agent.cards:
             for path in card_scope_paths(bodies.get(tier.normalise_card(card), "")):
@@ -1952,6 +1957,39 @@ def plan_admission(guide: str, wave: int) -> dict[str, Any]:
         outside = outside_ownership(ownership.get(agent.name, []), required)
         if outside:
             refusals.append(ownership_diagnosis(guide, wave, None, agent.name, outside))
+    for offset, left in enumerate(launched):
+        left_paths = ownership.get(left.name, [])
+        for right in launched[offset + 1 :]:
+            right_paths = ownership.get(right.name, [])
+            shared_paths = {
+                path
+                for path in left_paths
+                if not outside_ownership(right_paths, [path])
+            }
+            shared_paths.update(
+                path
+                for path in right_paths
+                if not outside_ownership(left_paths, [path])
+            )
+            if shared_paths:
+                shared = sorted(shared_paths)
+                reading = (
+                    f"wave {wave}: {left.name} and {right.name} both claim {shared}. "
+                    "One wave's agents need disjoint owned paths: put those cards in "
+                    "one agent or in ordered waves while the guide is editable; a "
+                    "committed guide runs each agent as its own --cards run"
+                )
+                refusals.append(
+                    {
+                        "schema": PLAN_OWNERSHIP_OVERLAP_SCHEMA,
+                        "guard": "tools/round_evidence.py, the guide plan ownership check",
+                        "property": "agents in one wave have disjoint owned paths",
+                        "reading": reading,
+                        "wave": wave,
+                        "agents": [left.name, right.name],
+                        "shared_paths": shared,
+                    }
+                )
     return {
         "schema": PLAN_ADMISSION_SCHEMA,
         "wave": wave,
@@ -3677,12 +3715,17 @@ def declare(
     # Read the final cards again at launch: a reviewer may have expanded Scope
     # after the execution plan was composed. Reuse the editable-plan admission
     # rather than waiting for the writer's already-produced bytes to be refused.
-    admission = plan_admission(guide_text, wave)
+    admission = plan_admission(guide_text, wave, cards)
     if admission["refusals"]:
         refusal = admission["refusals"][0]
+        message = refusal["reading"]
+        if refusal["schema"] != PLAN_OWNERSHIP_OVERLAP_SCHEMA:
+            message = (
+                "guide plan does not admit every path its final cards require: "
+                + message
+            )
         raise OwnershipRefusal(
-            "guide plan does not admit every path its final cards require: "
-            + refusal["reading"],
+            message,
             refusal,
         )
     if "## Measurement corrections" in guide_text:
@@ -5940,7 +5983,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cards,
                     args.attempt_context,
                 )
-            result = plan_admission(guide_text, args.wave)
+            result = plan_admission(guide_text, args.wave, cards)
             if "## Measurement corrections" in guide_text:
                 guide_path = (
                     args.guide.resolve().relative_to(args.root.resolve()).as_posix()
@@ -5952,14 +5995,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                     raise RoundEvidenceError("; ".join(correction_errors))
             if result["refusals"]:
                 print(canonical_json(result), end="")
+                readings = []
                 for refusal in result["refusals"]:
                     if register is not None:
                         append_failure_row(register, refusal, args.observed_against)
-                print(
-                    "round evidence blocked: the guide's own plan does not admit "
-                    "every path its cards require",
-                    file=sys.stderr,
-                )
+                    reading = (
+                        refusal["reading"]
+                        if refusal["schema"] == PLAN_OWNERSHIP_OVERLAP_SCHEMA
+                        else "the guide's own plan does not admit every path its cards require"
+                    )
+                    if reading not in readings:
+                        readings.append(reading)
+                print(f"round evidence blocked: {'; '.join(readings)}", file=sys.stderr)
                 return 1
         elif args.command == "gate-reuse":
             flags = (

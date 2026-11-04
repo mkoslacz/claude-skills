@@ -387,7 +387,9 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
             {"Agent 1": ["src/", "acceptance/probes/op_54.py"], "Agent 2": ["src/"]},
         )
         self.assertEqual((self.root / self.ORIGINAL).read_text(), original)
-        self.assertEqual(evidence.plan_admission(effective, 1)["refusals"], [])
+        self.assertEqual(
+            evidence.plan_admission(effective, 1, ["IMPL-78"])["refusals"], []
+        )
         output = self.root / "declaration.json"
         result = evidence.declare(
             self.root / self.ORIGINAL,

@@ -4752,6 +4752,118 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(admitted["refusals"], [])
 
+    def test_the_dry_run_refuses_two_agents_of_one_wave_claiming_one_path(
+        self,
+    ) -> None:
+        reading = (
+            "wave 1: Agent 1 and Agent 2 both claim ['l10n/app_cs.arb']. "
+            "One wave's agents need disjoint owned paths: put those cards in one "
+            "agent or in ordered waves while the guide is editable; a committed "
+            "guide runs each agent as its own --cards run"
+        )
+        text = self.carded_guide(
+            ("Agent 1", "IMPL-1", "l10n/app_cs.arb", "l10n/app_cs.arb"),
+            ("Agent 2", "IMPL-2", "l10n/", "l10n/"),
+            ("Agent 3", "IMPL-3", "other.py", "other.py"),
+        )
+        result = evidence.plan_admission(text, 1)
+        self.assertEqual(
+            [
+                (refusal["agents"], refusal["shared_paths"])
+                for refusal in result["refusals"]
+            ],
+            [(["Agent 1", "Agent 2"], ["l10n/app_cs.arb"])],
+        )
+        self.assertEqual(
+            result["refusals"][0]["schema"], "guide-plan-ownership-overlap-v1"
+        )
+        self.assertEqual(result["refusals"][0]["reading"], reading)
+
+        exact = self.carded_guide(
+            ("Agent 1", "IMPL-1", "a.py", "a.py"),
+            ("Agent 2", "IMPL-2", "a.py", "a.py"),
+        )
+        exact_refusal = evidence.plan_admission(exact, 1)["refusals"][0]
+        self.assertEqual(exact_refusal["shared_paths"], ["a.py"])
+        self.assertEqual(evidence.plan_admission(text, 1, ["IMPL-1"])["refusals"], [])
+
+        disjoint = self.carded_guide(
+            ("Agent 1", "IMPL-1", "l10n/app_cs.arb", "l10n/app_cs.arb"),
+            ("Agent 2", "IMPL-2", "l10n/app_en.arb", "l10n/app_en.arb"),
+            ("Agent 3", "IMPL-3", "app/", "app/"),
+            ("Agent 4", "IMPL-4", "application.py", "application.py"),
+        )
+        self.assertEqual(evidence.plan_admission(disjoint, 1)["refusals"], [])
+
+    def test_the_cli_and_declare_refuse_an_overlapping_wave_before_launch(
+        self,
+    ) -> None:
+        reading = (
+            "wave 1: Agent 1 and Agent 2 both claim ['a.py']. One wave's agents "
+            "need disjoint owned paths: put those cards in one agent or in ordered "
+            "waves while the guide is editable; a committed guide runs each agent "
+            "as its own --cards run"
+        )
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(
+            self.carded_guide(
+                ("Agent 1", "IMPL-1", "a.py", "a.py"),
+                ("Agent 2", "IMPL-2", "a.py", "a.py"),
+            )
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = evidence.main(
+                ["plan-admission", "--guide", str(plan), "--wave", "1"]
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(err.getvalue(), f"round evidence blocked: {reading}\n")
+        self.assertEqual(
+            json.loads(out.getvalue())["refusals"][0]["schema"],
+            "guide-plan-ownership-overlap-v1",
+        )
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = evidence.main(
+                [
+                    "plan-admission",
+                    "--guide",
+                    str(plan),
+                    "--wave",
+                    "1",
+                    "--cards",
+                    "IMPL-2",
+                ]
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(json.loads(out.getvalue())["refusals"], [])
+
+        calls = [
+            {
+                "agent": agent,
+                "runtime": "claude",
+                "model_evidence": model_evidence(),
+                "record": f"{agent.lower().replace(' ', '-')}.jsonl",
+                "arguments": {"model": "claude-opus-5-5", "effort": "high"},
+            }
+            for agent in ("Agent 1", "Agent 2")
+        ]
+        output = Path(self.directory.name) / "overlap-declaration.json"
+        with (
+            patch.object(evidence, "launch_pair") as launch,
+            self.assertRaises(evidence.OwnershipRefusal) as raised,
+        ):
+            evidence.declare(plan, 1, calls, output)
+        self.assertEqual(str(raised.exception), reading)
+        self.assertEqual(launch.call_count, 0)
+        self.assertEqual(output.exists(), False)
+
+        subset_output = Path(self.directory.name) / "subset-declaration.json"
+        declared = evidence.declare(plan, 1, [calls[0]], subset_output, ["IMPL-1"])
+        self.assertEqual([agent["agent"] for agent in declared["agents"]], ["Agent 1"])
+
     def test_the_dry_run_admits_a_directory_boundary_and_reads_new_files(self) -> None:
         text = self.carded_guide(("Agent 1", "IMPL-1", "docs/audits/", "docs/audits/"))
         text = text.replace(
