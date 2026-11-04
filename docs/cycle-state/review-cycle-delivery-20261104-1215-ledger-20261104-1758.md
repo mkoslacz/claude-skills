@@ -1,0 +1,7 @@
+# Iteration ledger — review-cycle-delivery-20261104-1215
+
+**Cycle plan:** `docs/impl-guides/review-cycle-delivery-20261104-1215.md`
+
+| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | package | `8bcdb547b3b8cc3a664464859b828865ee6259f22a326911eb26b0b8ae8d8ead` · 73 | — (first observation) | — (first observation) | `docs/audits/pragmatic-review-report-v53.md#CR-01`, `docs/audits/pragmatic-review-report-v53.md#CR-02`, `docs/audits/pragmatic-review-report-v54.md#CR-01`, `docs/audits/pragmatic-review-report-v54.md#CR-02`, `docs/audits/pragmatic-review-report-v55.md#CR-01`, `docs/audits/pragmatic-review-report-v55.md#CR-02`, `docs/audits/pragmatic-review-report-v57.md#CR-01`, `docs/audits/pragmatic-review-report-v59.md#CR-01`, `docs/audits/pragmatic-review-report-v59.md#CR-02`, `docs/audits/pragmatic-review-report-v59.md#CR-03`, `docs/audits/pragmatic-review-report-v59.md#CR-04`, `docs/audits/pragmatic-review-report-v59.md#CR-05`, `docs/audits/pragmatic-review-report-v60.md#CR-01`, `docs/audits/pragmatic-review-report-v61.md#CR-01`, `docs/audits/pragmatic-review-report-v62.md#CR-01`, `docs/audits/pragmatic-review-report-v62.md#CR-02`, `docs/audits/pragmatic-review-report-v62.md#CR-03` | `docs/impl-guides/pragmatic-review-report-v53-impl-guide-20261104-1215.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
