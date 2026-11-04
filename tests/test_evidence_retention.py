@@ -57,6 +57,13 @@ def clone(source: Path, destination: Path) -> Path:
     return destination
 
 
+def cite(repo: Path, *paths: Path) -> None:
+    citations = "".join(f"{path}/tracked.txt\n" for path in paths)
+    (repo / "citations.md").write_text(citations, encoding="utf-8")
+    git(repo, "add", "citations.md")
+    git(repo, "commit", "--quiet", "-m", "citations")
+
+
 def worktree(source: Path, destination: Path, *, locked: bool = False) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     git(source, "worktree", "add", "--quiet", "--detach", str(destination), "HEAD")
@@ -699,16 +706,41 @@ class EvidenceRetentionTests(unittest.TestCase):
         entry = self.entry(self.classified(), "mixed")
         self.assertEqual(entry["reasons"], ["active-state"])
 
+    def test_a_committed_citation_frees_a_repo_clone_even_in_a_live_run(self) -> None:
+        source = repository(self.base / "source")
+        other = repository(self.base / "other")
+        run = make_run(self.root, "live", state="active")
+        target = clone(source, run / "outcome-target-1")
+        clone(source, run / "outcome-target-2")
+        foreign = clone(other, run / "foreign")
+        held = clone(source, run / "held")
+        cited_worktree = worktree(source, run / "worktrees" / "A")
+        cite(source, target, foreign, held, cited_worktree)
+
+        entry = self.entry(
+            self.classified(source, process_paths=[str(held / "tracked.txt")]),
+            "live",
+        )
+
+        self.assertEqual(entry["reasons"], ["active-state", "cited", "open-handle"])
+        self.assertEqual(
+            [item["path"] for item in entry["prunable"]],
+            [str(target.relative_to(self.root))],
+        )
+
     def test_cited_whole_run_returns_only_clean_uncited_checkouts(self) -> None:
         source = repository(self.base / "source")
         run = make_run(self.root, "cited-whole")
         named_path = run / "clones" / "named"
         (source / "citations.md").write_text(
-            f"whole run {run}/\ncheckout path {named_path}/tracked.txt\n",
+            f"whole run {run}/\n",
             encoding="utf-8",
         )
         git(source, "add", "citations.md")
         git(source, "commit", "--quiet", "-m", "cite run and clone")
+        (source / "draft.md").write_text(
+            f"checkout path {named_path}/tracked.txt\n", encoding="utf-8"
+        )
         first = clone(source, run / "clones" / "free")
         named = clone(source, named_path)
         worktree_path = worktree(source, run / "worktrees" / "A")
@@ -1355,6 +1387,35 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertEqual(user_file.read_bytes(), user_bytes)
         self.assertEqual(file_digest(other), other_files_before)
         self.assertEqual(registrations(other), other_worktrees_before)
+
+    def test_sweep_names_why_it_frees_a_committed_clone_of_a_live_run(self) -> None:
+        source = repository(self.base / "source")
+        project_evidence = subject.work_root(source) / "evidence"
+        project_evidence.mkdir(parents=True)
+        run = make_run(project_evidence, "live", state="active")
+        target = clone(source, run / "outcome-target-1")
+        cite(source, target)
+
+        status, output = self.main(
+            "sweep", "--repo", source, "--root", project_evidence
+        )
+
+        self.assertEqual(status, 0, output)
+        evidence = next(
+            step
+            for step in json.loads(output)["steps"]
+            if step["name"] == "evidence-runs"
+        )
+        self.assertEqual(
+            [(row["path"], row["reason"]) for row in evidence["removed"]],
+            [
+                (
+                    "live/outcome-target-1",
+                    "regenerable clone a committed artifact names",
+                )
+            ],
+        )
+        self.assertTrue(target.exists())
 
     def test_sweep_measures_bytes_only_for_what_it_removes(self) -> None:
         source = repository(self.base / "source")

@@ -22,6 +22,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 CLOSED = "Evidence status: closed"
+COMMITTED_CLONE_REASON = "regenerable clone a committed artifact names"
 STATE_NAME = re.compile(r"^(STATE\.md|RESUME.*\.md)$")
 PATH_TAIL = r"[^\s`'\"|()<>\[\]{}]*"
 SHARE = Path.home() / ".local" / "share" / "plumbrule"
@@ -201,11 +202,14 @@ def _citation_paths(text: str, forms: Sequence[str]) -> set[str]:
     return cited
 
 
-def _repository_citations(repo: Path, forms: Sequence[str]) -> set[str]:
+def _repository_citations(
+    repo: Path, forms: Sequence[str]
+) -> tuple[set[str], set[str]]:
     if _git(repo, "rev-parse", "--git-dir").returncode:
         raise RuntimeError(f"cannot read citations from non-repository {repo}")
     needles = [argument for form in forms for argument in ("-e", form + "/")]
-    cited: set[str] = set()
+    committed: set[str] = set()
+    working: set[str] = set()
     head = _git(repo, "rev-parse", "--verify", "HEAD")
     if head.returncode == 0:
         result = _git(repo, "grep", "-I", "-h", "-F", *needles, "HEAD", "--")
@@ -213,7 +217,7 @@ def _repository_citations(repo: Path, forms: Sequence[str]) -> set[str]:
             raise RuntimeError(
                 f"cannot read committed citations in {repo}: {result.stderr.strip()}"
             )
-        cited.update(_citation_paths(result.stdout, forms))
+        committed.update(_citation_paths(result.stdout, forms))
     elif head.returncode != 128:
         raise RuntimeError(f"cannot read HEAD in {repo}: {head.stderr.strip()}")
 
@@ -223,8 +227,8 @@ def _repository_citations(repo: Path, forms: Sequence[str]) -> set[str]:
             raise RuntimeError(
                 f"cannot read working-tree citations in {repo}: {result.stderr.strip()}"
             )
-        cited.update(_citation_paths(result.stdout, forms))
-    return cited
+        working.update(_citation_paths(result.stdout, forms))
+    return committed, committed | working
 
 
 def state_files(run: Path) -> list[Path]:
@@ -497,10 +501,14 @@ def classify(
     read_process_table = process_table_reader or open_handle_paths
     held = _held(read_process_table())
     citations: dict[Path, set[str]] = {root: set() for root in resolved_roots}
+    committed_citations: dict[Path, set[str]] = {root: set() for root in resolved_roots}
+    repo_identities = {repo: _repository_identity(repo) for repo in resolved_repos}
     for root in resolved_roots:
         forms = _root_forms(root)
         for repo in resolved_repos:
-            citations[root].update(_repository_citations(repo, forms))
+            committed, all_citations = _repository_citations(repo, forms)
+            committed_citations[root].update(committed)
+            citations[root].update(all_citations)
     for _, run in runs:
         if states[run] is True:
             continue
@@ -534,6 +542,7 @@ def classify(
             reasons.add("cited")
         checkout_rows: list[dict[str, object]] = []
         free_checkouts: list[dict[str, object]] = []
+        done_checkouts: list[dict[str, object]] = []
         for checkout in checkouts(run):
             info = _checkout_info(checkout)
             relative = checkout.relative_to(root).as_posix()
@@ -548,6 +557,28 @@ def classify(
                 "cited": checkout_cited,
             }
             checkout_rows.append(row)
+            source_repo = None
+            if (
+                info["regenerable"]
+                and info["kind"] == "clone"
+                and held is not None
+                and checkout.absolute().parts not in held
+                and _has_citation(committed_citations[root], relative)
+            ):
+                source = info["source"]
+                if isinstance(source, str):
+                    source_identity = _repository_identity(Path(source))
+                    source_repo = next(
+                        (
+                            repo
+                            for repo, identity in repo_identities.items()
+                            if identity == source_identity
+                        ),
+                        None,
+                    )
+            if source_repo is not None:
+                row["freed_by"] = COMMITTED_CLONE_REASON
+                done_checkouts.append(row)
             if not info["regenerable"]:
                 reasons.add("unregenerable-checkout")
             elif not checkout_cited:
@@ -558,6 +589,10 @@ def classify(
             and reasons <= {"cited", "unregenerable-checkout"}
             and state is True
         )
+        prunable_checkouts = {str(row["path"]): row for row in done_checkouts}
+        if can_prune_inside:
+            for row in free_checkouts:
+                prunable_checkouts.setdefault(str(row["path"]), row)
         entries.append(
             {
                 "name": run.name,
@@ -571,9 +606,9 @@ def classify(
                         for key, value in row.items()
                         if key in ("path", "kind", "bytes", "head", "source")
                     }
-                    for row in free_checkouts
+                    for row in prunable_checkouts.values()
                 ]
-                if can_prune_inside
+                if reasons
                 else [],
                 "_checkouts": checkout_rows,
             }
@@ -893,7 +928,16 @@ def sweep(
                 if kind == "run"
                 else "checkout in closed, uncited run"
                 if run_entry is not None and run_entry["status"] == "prunable"
-                else "uncited regenerable checkout"
+                else next(
+                    (
+                        str(checkout["freed_by"])
+                        for checkout in (run_entry or {}).get("_checkouts", [])
+                        if isinstance(checkout, dict)
+                        and checkout.get("path") == path
+                        and isinstance(checkout.get("freed_by"), str)
+                    ),
+                    "uncited regenerable checkout",
+                )
             )
             evidence_removed.append(dict(item, root=str(root), reason=reason))
     _apply_removal_plan(plans, apply)
