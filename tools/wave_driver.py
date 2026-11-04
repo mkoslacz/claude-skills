@@ -6431,7 +6431,9 @@ def launch_verify(
     attempted_refs = report_preflight._guard().effective_attempted_cards(
         report_artifact, committed=True
     )
-    attempted_cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
+    attempted_cards = sorted(
+        tier.normalise_card(ref.rsplit("#", 1)[-1]) for ref in attempted_refs
+    )
     collection_receipts = []
     for collection_path in inputs.collections:
         try:

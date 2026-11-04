@@ -7649,6 +7649,38 @@ class LaunchVerifyTests(StubToolkitFixture):
         collect = self.tool_argv("round_evidence.py", "collect")
         self.assertEqual("IMPL-3", collect[collect.index("--cards") + 1])
 
+    def test_launch_verify_default_cards_drop_a_zero_padded_skipped_row(
+        self,
+    ) -> None:
+        self.write_report_cards(("IMPL-01", "IMPL-3"))
+        report = self.root / self.REPORT
+        report.write_text(
+            report.read_text(encoding="utf-8").replace(
+                f"| `{GUIDE_PATH}#IMPL-01` | implemented | change made |",
+                f"| `{GUIDE_PATH}#IMPL-01` | skipped | no writer delivery |",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "padded skipped card")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [{"cards": [f"{GUIDE_PATH}#IMPL-3"]}],
+                    "manifest": {"workers": []},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_verify()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual("IMPL-3", collect[collect.index("--cards") + 1])
+
     def test_launch_verify_records_host_facts_invocation_mode_and_tier_declarations(
         self,
     ) -> None:
