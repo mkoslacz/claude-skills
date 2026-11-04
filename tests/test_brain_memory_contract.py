@@ -1718,6 +1718,19 @@ session_contract_cutover: 2026-07-24-1720
             text += "\n" + ("p" * padding) + "\n"
         return text
 
+    def delivery_note(self, record_type: str, delivery_state: str) -> str:
+        text = self.note(
+            profile=None,
+            extra_body="\n## Stan wykonania i provenance\n\n",
+        )
+        return text.replace(
+            "record_type: audit\n", f"record_type: {record_type}\n", 1
+        ).replace(
+            "delivery_state: not-applicable\n",
+            f"delivery_state: {delivery_state}\n",
+            1,
+        )
+
     def lint(self, notes: dict[str, str]) -> subprocess.CompletedProcess[str]:
         """Write a synthetic vault holding `notes`, then run the real linter."""
         with tempfile.TemporaryDirectory() as directory:
@@ -1860,6 +1873,37 @@ session_contract_cutover: 2026-07-24-1720
         name = "2026-07-26-0900-claude-bez-profilu.md"
         result = self.lint({name: self.note(profile=None, padding=40_000)})
         self.assertEqual(self.warnings_about(result.stdout, name), [], result.stdout)
+
+    def test_one_session_that_implemented_and_verified_is_a_legal_pair(self) -> None:
+        for record_type, delivery_state in (
+            ("implementation", "verified"),
+            ("configuration", "deployed"),
+        ):
+            with self.subTest(record_type=record_type, delivery_state=delivery_state):
+                name = f"2026-07-26-0900-claude-{record_type}-{delivery_state}.md"
+                result = self.lint(
+                    {name: self.delivery_note(record_type, delivery_state)}
+                )
+                self.assertEqual(self.failures_about(result.stdout, name), [])
+
+    def test_a_pair_the_table_still_refuses_fails_by_name(self) -> None:
+        for record_type, delivery_state in (
+            ("implementation-report", "verified"),
+            ("verification", "deployed"),
+            ("decision", "planned"),
+        ):
+            with self.subTest(record_type=record_type, delivery_state=delivery_state):
+                name = f"2026-07-26-0900-claude-{record_type}-{delivery_state}.md"
+                result = self.lint(
+                    {name: self.delivery_note(record_type, delivery_state)}
+                )
+                self.assertEqual(
+                    self.failures_about(result.stdout, name),
+                    [
+                        f"FAIL sesja {name}: niedozwolona para record_type: "
+                        f"{record_type} / delivery_state: {delivery_state}"
+                    ],
+                )
 
     def test_a_thin_and_a_durable_note_keep_the_pre_existing_exit_status(self) -> None:
         budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]

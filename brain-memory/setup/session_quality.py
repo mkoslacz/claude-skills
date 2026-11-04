@@ -61,13 +61,20 @@ CONTRACT3_FIELDS: dict[str, str] = {
 ALLOWED_STATES = {
     "implementation-guide": {"planned", "blocked", "superseded"},
     "implementation-report": {"implemented", "partial", "blocked", "superseded"},
-    "implementation": {"implemented", "partial", "blocked", "superseded"},
+    "implementation": {
+        "implemented",
+        "verified",
+        "partial",
+        "blocked",
+        "superseded",
+    },
     "verification": {"verified", "partial", "blocked", "superseded"},
     "release": {"merged", "deployed", "partial", "blocked", "superseded"},
     "configuration": {
         "planned",
         "implemented",
         "verified",
+        "deployed",
         "blocked",
         "superseded",
     },
