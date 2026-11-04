@@ -2245,5 +2245,25 @@ class ToolchainEscalationBriefTests(unittest.TestCase):
         self.assertEqual(1, codex_interface_lines().count(line))
 
 
+class SandboxRefusedDeliveryTests(unittest.TestCase):
+    """v52 CR-02: a refused command that writes a card's bytes fails the card, never pends."""
+
+    def test_the_codex_interface_fails_a_card_whose_generating_command_was_refused(
+        self,
+    ) -> None:
+        line = (
+            "A refused command that writes a card's delivered bytes (a capture or golden "
+            "refresh, a code generator) is not a check: end that card's status line "
+            "`IMPL-n: FAILED — sandbox refused <command>`, never `OK` over bytes it did "
+            "not refresh."
+        )
+        self.assertEqual(1, codex_interface_lines().count(line))
+        status = subject._CARD_STATUS.match(
+            "IMPL-3: FAILED — sandbox refused `flutter test --update-goldens`"
+        )
+        assert status is not None
+        self.assertEqual(("IMPL-3", "FAILED"), status.groups())
+
+
 if __name__ == "__main__":
     unittest.main()
