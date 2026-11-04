@@ -982,6 +982,9 @@ def sweep(
             path = str(item["path"])
             run_name = path if kind == "run" else path.split("/", maxsplit=1)[0]
             run_entry = run_entries.get((root, run_name))
+            checkout_rows = (run_entry or {}).get("_checkouts", [])
+            if not isinstance(checkout_rows, list):
+                checkout_rows = []
             reason = (
                 "closed, uncited run"
                 if kind == "run"
@@ -990,7 +993,7 @@ def sweep(
                 else next(
                     (
                         str(checkout["freed_by"])
-                        for checkout in (run_entry or {}).get("_checkouts", [])
+                        for checkout in checkout_rows
                         if isinstance(checkout, dict)
                         and checkout.get("path") == path
                         and isinstance(checkout.get("freed_by"), str)
