@@ -692,8 +692,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `wave_driver.py close-round` closes a wave — retain, each writer's captures and `--commit-index`
   commit, the `close` steps, and with `--final` the official gates in a clean shared clone plus the
   cards' readings — and writes `close-round/handover.md` for the next round's fresh orchestrator
-  session; `wave_driver.py launch-verify` assembles a protected verifier launch. A wave whose
-  `--final` wave whose file-owning writers committed nothing ends `wave N: blocked — no writer commit` (exit 3). A writer
+  session; `wave_driver.py launch-verify` assembles a protected verifier launch. A `--final` wave
+  whose file-owning writers committed nothing ends `wave N: blocked — no writer commit` (exit 3). A writer
   walks only a card whose DoD names a probe. A one- or two-card report whose outcomes are all
   `implemented` admits a standard-tier signer (`report-route --report`). The delegated Codex
   pipeline is launcher, integrator and a fix stage that runs only on the integrator's
