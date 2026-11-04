@@ -510,7 +510,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.2`.
+- Version: `16.12.3`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -526,7 +526,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   (`round_close.py draft` with a canonical `## Superseded report` section). A launched writer brief tells the writer, which has no conversation, to quote ask-and-wait
   text under `Deviations` and continue (v51 CR-01, inline, G-165). Every 16.12.0 closing outcome reads `achieved`. 16.12.2 (v50, v51 CR-02, G-164):
   report-kit's signer brief pins `mechanical-report-v1` facts, parking refusals name the register column they read, and
-  the no-delivery relaunch hint says when inner redispatch admits it and what to do at the cap.
+  the no-delivery relaunch hint says when inner redispatch admits it and what to do at the cap. 16.12.3 (v52, G-166):
+  a delegated Codex writer runs a toolchain program the host file `~/.codex/rules/plumbrule-toolchain.rules` allows
+  directly as the whole command, outside its seatbelt, and a refused generating command fails its card.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

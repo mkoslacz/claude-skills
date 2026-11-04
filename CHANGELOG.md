@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.3] - 2026-11-04
+
+Evidence: [pragmatic review v52](docs/audits/pragmatic-review-report-v52.md), both findings repaired inline and closed
+`landed` by G-168 ([register](docs/audits/operator-decisions-20261104-0950-v52-inline-landed.md)) under operator decision
+G-166 ([register](docs/audits/operator-decisions-20261104-0850-codex-toolchain-escalation.md)): a delegated Codex writer
+runs the Flutter/Dart toolchain by per-command escalation.
+
+### Fixed
+- A delegated Codex writer brief tells the writer to run a program the host execpolicy file
+  `${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` allows (such as `flutter` or `dart`) directly as the whole
+  shell command, with the shell tool's workdir, never after `cd … &&` and never through the Test scope runner, whose
+  child stays sandboxed; where the repository pins a toolchain version, it calls that version's absolute path. On an
+  Intel macOS host Codex's seatbelt denies the `machdep.cpu.*` sysctls the Dart VM reads, so without the rule every
+  Flutter/Dart command failed (v52 CR-01).
+- A refused command that writes a card's delivered bytes (a capture or golden refresh, a code generator) ends the card
+  `IMPL-n: FAILED — sandbox refused <command>`, never `OK` over bytes nobody refreshed (v52 CR-02).
+
+### Operator setup
+- The rules file is host configuration, not toolkit-installed: a `prefix_rule(pattern=["<program path>"],
+  decision="allow")` line per toolchain program, in `~/.codex/rules/plumbrule-toolchain.rules`. Codex reads rules at
+  launch, so prepare a fresh run after changing them.
+
 ## [16.12.2] - 2026-11-04
 
 Evidence: [pragmatic review v50](docs/audits/pragmatic-review-report-v50.md) (`CR-01`, `CR-02`) and
