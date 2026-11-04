@@ -3894,6 +3894,11 @@ def _replay_outcome_group(
             raise RoundCloseError(
                 "resume/outcome: report precedes its observation or prior outcome"
             )
+        if machine.outcomes.empty:
+            raise RoundCloseError(
+                f"resume/outcome: no queued root or effect source is left for {path}; "
+                "omit it from --outcome"
+            )
         previous_commit = added
         history.previous_commit = added
         next_source = (

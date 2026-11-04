@@ -1734,6 +1734,38 @@ class InlineLandedReReadTests(unittest.TestCase):
                 if expected == (0, ""):
                     self.assertIs(json.loads(out)["cycle_complete"], True)
 
+    def test_an_outcome_past_the_drained_queue_is_refused_by_name(self):
+        fixture = self.fixture
+        fixture.write(
+            fixture.outcome,
+            fixture.closing_outcome_text(achieved=True),
+        )
+        fixture.commit("publish first achieved closing outcome")
+        fixture.write(
+            fixture.second_outcome,
+            fixture.closing_outcome_text(second=True),
+        )
+        fixture.commit("publish second achieved closing outcome")
+        third = "docs/audits/outcome-review-landed-20260101-1400.md"
+        third_text = fixture.closing_outcome_text(second=True).replace(
+            fixture.sources[1], "docs/audits/landed.md"
+        )
+        fixture.write(third, third_text)
+        fixture.commit("publish unqueued closing outcome")
+
+        status, _, err = fixture.cli(
+            outcomes=[fixture.outcome, fixture.second_outcome, third],
+            accounting=False,
+        )
+        self.assertEqual(
+            (status, err),
+            (
+                1,
+                "round close blocked: resume/outcome: no queued root or effect source "
+                f"is left for {third}; omit it from --outcome\n",
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
