@@ -1285,16 +1285,16 @@ def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> li
             )
     for key, line in expected.items():
         if seen.get(key, 0) == 0:
-            error = f"unadmitted writer: add exactly one deviation line: {line}"
+            message = f"unadmitted writer: add exactly one deviation line: {line}"
             if committed:
-                error += (
+                message += (
                     f"; `{artifact_path}` is committed history, so carry the line "
                     "in its same-attempt successor: the same facts through "
                     f"`round_close.py draft` plus `## Superseded report` reading "
                     f"This report supersedes `{artifact_path}` for the same delivery "
                     "round and attempted card subset."
                 )
-            errors.append(error)
+            errors.append(message)
         elif seen[key] > 1:
             errors.append(
                 "unadmitted writer: remove duplicate deviation line: "
