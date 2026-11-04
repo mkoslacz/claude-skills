@@ -782,6 +782,64 @@ class EvidenceRetentionTests(unittest.TestCase):
         )
         self.assertTrue(target.exists())
 
+    def test_a_control_clone_goes_with_the_committed_clone_it_chains_to(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "live", state="active")
+        target = clone(source, run / "outcome-target-1")
+        sibling_target = clone(source, run / "outcome-target-2")
+        held_target = clone(source, run / "outcome-target-3")
+        lost_target = clone(source, run / "outcome-target-4")
+        chain_rc = clone(target, run / "records" / "outcome-1" / "rc")
+        chain_ctl = clone(chain_rc, run / "records" / "outcome-1" / "ctl")
+        sibling_rc = clone(sibling_target, run / "records" / "outcome-2" / "rc")
+        dirty_gc = clone(sibling_target, run / "records" / "outcome-2" / "gc")
+        (dirty_gc / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+        held_rc = clone(held_target, run / "records" / "outcome-3" / "rc")
+
+        git(lost_target, "switch", "--quiet", "-c", "lost-only")
+        (lost_target / "lost.txt").write_text("lost\n", encoding="utf-8")
+        git(lost_target, "add", "lost.txt")
+        git(lost_target, "commit", "--quiet", "-m", "lost head")
+        lost_head = git(lost_target, "rev-parse", "HEAD")
+        git(lost_target, "switch", "--quiet", "main")
+        git(lost_target, "branch", "--quiet", "-D", "lost-only")
+        git(lost_target, "update-ref", "refs/remotes/origin/lost", lost_head)
+        lost_rc = clone(lost_target, run / "records" / "outcome-4" / "rc")
+        git(lost_rc, "checkout", "--quiet", "--detach", lost_head)
+        cite(source, target, sibling_target, held_target, lost_target)
+
+        entry = self.entry(
+            self.classified(source, process_paths=[str(held_rc / "tracked.txt")]),
+            "live",
+        )
+        paths = [item["path"] for item in entry["prunable"]]
+        chain_order = [
+            str(chain_ctl.relative_to(self.root)),
+            str(chain_rc.relative_to(self.root)),
+            str(target.relative_to(self.root)),
+        ]
+
+        self.assertEqual(entry["status"], "keep")
+        self.assertEqual(
+            entry["reasons"],
+            [
+                "active-state",
+                "borrowed-checkout",
+                "cited",
+                "open-handle",
+                "unregenerable-checkout",
+            ],
+        )
+        self.assertEqual(
+            set(paths),
+            {
+                *chain_order,
+                str(sibling_rc.relative_to(self.root)),
+            },
+        )
+        self.assertEqual(len(paths), len(set(paths)))
+        self.assertEqual([path for path in paths if path in chain_order], chain_order)
+
     def test_a_run_whose_borrowers_all_go_stays_prunable_whole(self) -> None:
         source = repository(self.base / "source")
         run = make_run(self.root, "all-go")
@@ -1416,6 +1474,40 @@ class EvidenceRetentionTests(unittest.TestCase):
             ],
         )
         self.assertTrue(target.exists())
+
+    def test_sweep_names_why_it_frees_a_chained_control_clone(self) -> None:
+        source = repository(self.base / "source")
+        project_evidence = subject.work_root(source) / "evidence"
+        project_evidence.mkdir(parents=True)
+        run = make_run(project_evidence, "live", state="active")
+        target = clone(source, run / "outcome-target-1")
+        control = clone(target, run / "records" / "outcome-1" / "rc")
+        cite(source, target)
+
+        status, output = self.main(
+            "sweep", "--repo", source, "--root", project_evidence
+        )
+
+        self.assertEqual(status, 0, output)
+        evidence = next(
+            step
+            for step in json.loads(output)["steps"]
+            if step["name"] == "evidence-runs"
+        )
+        self.assertEqual(
+            [(row["path"], row["reason"]) for row in evidence["removed"]],
+            [
+                (
+                    "live/records/outcome-1/rc",
+                    "clone whose source chain ends at a clone a committed artifact names",
+                ),
+                (
+                    "live/outcome-target-1",
+                    "regenerable clone a committed artifact names",
+                ),
+            ],
+        )
+        self.assertTrue(control.exists())
 
     def test_sweep_measures_bytes_only_for_what_it_removes(self) -> None:
         source = repository(self.base / "source")

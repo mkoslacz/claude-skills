@@ -23,6 +23,9 @@ if __package__ in {None, ""}:
 
 CLOSED = "Evidence status: closed"
 COMMITTED_CLONE_REASON = "regenerable clone a committed artifact names"
+CHAINED_CLONE_REASON = (
+    "clone whose source chain ends at a clone a committed artifact names"
+)
 STATE_NAME = re.compile(r"^(STATE\.md|RESUME.*\.md)$")
 PATH_TAIL = r"[^\s`'\"|()<>\[\]{}]*"
 SHARE = Path.home() / ".local" / "share" / "plumbrule"
@@ -481,6 +484,59 @@ def _keep_borrowed(entries: list[dict[str, object]]) -> None:
             return
 
 
+def _free_source_chains(
+    entries: list[dict[str, object]], ends: dict[Path, Path], held: set[tuple[str, ...]]
+) -> None:
+    freed_by = dict(ends)
+    while True:
+        changed = False
+        for entry in entries:
+            root = Path(str(entry["root"]))
+            rows = cast(list[dict[str, object]], entry["_checkouts"])
+            for row in rows:
+                checkout = (root / str(row["path"])).resolve()
+                if checkout in freed_by:
+                    continue
+                if row.get("kind") != "clone" or row.get("regenerable") is not True:
+                    continue
+                source = row.get("source")
+                if not isinstance(source, str):
+                    continue
+                source_repo = freed_by.get(Path(source).resolve())
+                if source_repo is None or checkout.parts in held:
+                    continue
+                head = row.get("head")
+                if not isinstance(head, str):
+                    continue
+                contains = _git(
+                    source_repo,
+                    "for-each-ref",
+                    "--count=1",
+                    "--contains",
+                    head,
+                    "--format=%(refname)",
+                )
+                if contains.returncode or not contains.stdout.strip():
+                    continue
+
+                freed_by[checkout] = source_repo
+                row["freed_by"] = CHAINED_CLONE_REASON
+                if entry.get("status") == "keep":
+                    relative = str(row["path"])
+                    free = cast(list[dict[str, object]], entry["prunable"])
+                    item = {
+                        key: row[key]
+                        for key in ("path", "kind", "bytes", "head", "source")
+                    }
+                    entry["prunable"] = [
+                        item,
+                        *(item for item in free if item.get("path") != relative),
+                    ]
+                changed = True
+        if not changed:
+            return
+
+
 def classify(
     roots: Sequence[Path],
     repos: Sequence[Path] = (),
@@ -524,6 +580,7 @@ def classify(
                     citations[root].update(_citation_paths(text, _root_forms(root)))
 
     entries: list[dict[str, object]] = []
+    chain_ends: dict[Path, Path] = {}
     for root, run in runs:
         reasons: set[str] = set()
         state = states[run]
@@ -579,6 +636,7 @@ def classify(
             if source_repo is not None:
                 row["freed_by"] = COMMITTED_CLONE_REASON
                 done_checkouts.append(row)
+                chain_ends[checkout.resolve()] = source_repo
             if not info["regenerable"]:
                 reasons.add("unregenerable-checkout")
             elif not checkout_cited:
@@ -613,6 +671,7 @@ def classify(
                 "_checkouts": checkout_rows,
             }
         )
+    _free_source_chains(entries, chain_ends, held if held is not None else set())
     _keep_borrowed(entries)
     return {
         "root": str(resolved_roots[0]) if resolved_roots else None,
