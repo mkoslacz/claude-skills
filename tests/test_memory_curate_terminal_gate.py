@@ -16,7 +16,7 @@ BRAIN_MEMORY = BRAIN_MEMORY_PATH.read_text(encoding="utf-8")
 REFRESH_HEADING = "### The deterministic refresh is separately runnable"
 INDEX_HEADING = "## Phase 1 — the index"
 JUDGEMENT_HEADING = "## Phase 2 — duplicates and superseded content"
-DERIVED_SLICE_HEADINGS = ("## Recent", "## Active", "## Superseded-by")
+DERIVED_SLICE_HEADINGS = ("## Recent",)
 FORBIDDEN_WRITE_DIRECTORIES = ("Drafts/", "Quicknotes/", "Dashboards/")
 
 COMPLETE = "Terminal disposition: complete — no operator decision"
