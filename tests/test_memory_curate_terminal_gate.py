@@ -7,6 +7,8 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = ROOT / "memory-curate" / "SKILL.md"
@@ -548,6 +550,16 @@ class VaultResolutionPointerTests(unittest.TestCase):
 
     def test_memory_curate_names_no_config_brain_memory_does_not_read(self) -> None:
         self.assertEqual(config_paths(SKILL) - config_paths(self.RESOLVE), set())
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_snapshot_comparison_binds_only_while_the_field_exists(self) -> None:
+        lookup = BRAIN_MEMORY.split("**Order of lookup", 1)[1].split(
+            "### Startup routing table", 1
+        )[0]
+        self.assertIn(
+            "Compare `snapshot_date` against `updated:` when the frontmatter still carries it, before treating Current State as current",
+            lookup,
+        )
 
 if __name__ == "__main__":
     unittest.main()
