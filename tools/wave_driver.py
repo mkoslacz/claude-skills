@@ -2285,6 +2285,25 @@ def _workflow_result_ids(path: Path) -> dict[str, int]:
     return events
 
 
+def _workflow_restarts(path: Path) -> dict[str, int]:
+    """Count earlier ended starts for each agent's journal key."""
+
+    restarts: dict[str, int] = {}
+    ended: dict[str, int] = {}
+    running: set[str] = set()
+    for row in _jsonl_rows(path):
+        key, identity = row.get("key"), _workflow_agent_id(row)
+        if not isinstance(key, str):
+            continue
+        if row.get("type") == "started" and identity is not None:
+            restarts[identity] = ended.get(key, 0)
+            running.add(key)
+        elif row.get("type") in {"result", "failed"} and key in running:
+            running.discard(key)
+            ended[key] = ended.get(key, 0) + 1
+    return restarts
+
+
 def _workflow_final_reply(
     rows: Sequence[Mapping[str, Any]],
 ) -> Mapping[str, Any] | None:
@@ -2334,7 +2353,7 @@ def _workflow_final_text(rows: Sequence[Mapping[str, Any]]) -> str:
 #: A Workflow transcript: its path, bytes, `.meta.json` bytes and rows, and the
 #: attempt at each generated prompt its first prompt-carrying user record starts.
 _WorkflowTranscript = tuple[
-    Path, bytes, bytes, list[dict[str, Any]], dict[str, int], int, int
+    Path, bytes, bytes, list[dict[str, Any]], dict[str, int], tuple[int, int], int
 ]
 
 
@@ -2433,8 +2452,12 @@ def retain_workflow_records(
         _workflow_result_ids(workflow_dir / "journal.jsonl")
         for workflow_dir in workflow_dirs
     ]
+    restarts = [
+        _workflow_restarts(workflow_dir / "journal.jsonl")
+        for workflow_dir in workflow_dirs
+    ]
     transcripts: dict[str, list[_WorkflowTranscript]] = {}
-    # Each transcript carries its source directory and that directory's own result count.
+    # Each transcript carries its directory/restart order and its result count.
     launches: list[tuple[int, dict[str, int]]] = []
     for directory_index, workflow_dir in enumerate(workflow_dirs):
         transcript_paths = sorted(workflow_dir.rglob("agent-*.jsonl"), key=str)
@@ -2474,7 +2497,7 @@ def retain_workflow_records(
                     meta_bytes,
                     rows,
                     launched,
-                    directory_index,
+                    (directory_index, restarts[directory_index].get(identity, 0)),
                     results[directory_index].get(identity, 0),
                 )
             )
@@ -2561,14 +2584,14 @@ def retain_workflow_records(
         ]
         previous = 0
         logical: list[tuple[int, _WorkflowTranscript]] = []
-        by_directory: dict[int, list[_WorkflowTranscript]] = {}
+        by_order: dict[tuple[int, int], list[_WorkflowTranscript]] = {}
         for transcript in candidates:
-            by_directory.setdefault(transcript[5], []).append(transcript)
-        for directory_index, copies in sorted(by_directory.items()):
+            by_order.setdefault(transcript[5], []).append(transcript)
+        for _order, copies in sorted(by_order.items()):
             current: list[tuple[int, _WorkflowTranscript]] = []
             for transcript in copies:
                 attempt = transcript[4][prompt]
-                if directory_index > 0 and previous and attempt <= previous:
+                if previous and attempt <= previous:
                     attempt = previous + 1
                 current.append((attempt, transcript))
             logical.extend(current)
@@ -2818,7 +2841,8 @@ def retain_workflow_records(
             attempts = unique_attempts(agent, role, prompt)
             # A stage that follows a resumed launcher is owed by that attempt.
             resumed = any(
-                attempt > 1 or transcript[5] > 0 for attempt, transcript in attempts
+                attempt > 1 or transcript[5][0] > 0 or transcript[5][1] > 0
+                for attempt, transcript in attempts
             ) or (role == "integrator" and agent in resumed_launchers)
             if ended is None:
                 if role == "fix" and not has_candidate(prompt) and not target.exists():

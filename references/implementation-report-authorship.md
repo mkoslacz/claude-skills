@@ -128,6 +128,8 @@ not infer model or effort from a brief. `wave_driver.py retain <run-id> --workfl
 each transcript using its first user record that carries a generated prompt, then matches the brief
 digest and retains the transcript; a missing or ambiguous completed match refuses retention. Repeat
 `--workflow-dir` to include the original Workflow directory when a resume runs in another session.
+A Workflow-tool resume into the same directory is read from its journal: a stage started again
+under the same `key` after its earlier start ended is that stage's next attempt.
 For a delegated pipeline, the starting launcher's transcript is the launcher record; a reattaching
 launcher transcript is kept beside it. A resumed stage transcript replaces that stage's kept record,
 preserving the earlier record as `<stem>.<role>.attempt-<n>.jsonl`; stages before the resumed stage

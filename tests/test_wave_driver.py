@@ -3171,6 +3171,74 @@ class NativeRecordRetentionTests(GitFixture):
             {row["owner"] for row in result["retained"]},
         )
 
+    def same_directory_launcher_resume(
+        self, *, restarted_after_result: bool
+    ) -> tuple[dict[str, Any], bytes]:
+        call = self.delegated_run_without_fix("re-measured\nREMEASUREMENT=PASS\n")
+        launcher_prompt = call["workflow_stages"][0]["prompt"]
+        _source, resumed_bytes, _meta = self.transcript(
+            "launcher-resume",
+            launcher_prompt,
+            wrapper_result="wrapper already started or complete",
+            launcher_return=launcher_receipt(["delivered.txt"]),
+        )
+
+        def row(kind: str, identity: str, key: str) -> str:
+            return json.dumps({"type": kind, "key": key, "agentId": identity})
+
+        first = [row("started", "stage-1", "v2:launcher")]
+        restart = [row("started", "launcher-resume", "v2:launcher")]
+        first_end = [row("result", "stage-1", "v2:launcher")]
+        events = [
+            *first,
+            *(first_end if restarted_after_result else restart),
+            *(restart if restarted_after_result else first_end),
+            row("result", "launcher-resume", "v2:launcher"),
+            row("started", "stage-2", "v2:integrator"),
+            row("result", "stage-2", "v2:integrator"),
+            self.result_event("writer-2"),
+        ]
+        (self.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        return call, resumed_bytes
+
+    def test_a_launcher_restarted_in_its_own_workflow_dir_is_its_next_attempt(
+        self,
+    ) -> None:
+        from tools.delegated_routing import stage_record
+
+        call, resumed_bytes = self.same_directory_launcher_resume(
+            restarted_after_result=True
+        )
+        starting = (self.workflow / "agent-stage-1.jsonl").read_bytes()
+        result = subject.retain_workflow_records(self.run_dir, self.workflow)
+        record = Path(call["record"])
+        attempt_two = record.with_name(f"{record.stem}.launcher.attempt-2.jsonl")
+        self.assertEqual(
+            (starting, resumed_bytes),
+            (
+                stage_record(record, "launcher").read_bytes(),
+                attempt_two.read_bytes(),
+            ),
+        )
+        self.assertLessEqual(
+            {"Agent 1/launcher", "Agent 1/launcher attempt 2"},
+            {row["owner"] for row in result["retained"]},
+        )
+
+    def test_a_launcher_started_twice_while_running_still_refuses(self) -> None:
+        call, _resumed = self.same_directory_launcher_resume(
+            restarted_after_result=False
+        )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "launcher needs .* found 2"
+        ):
+            subject.retain_workflow_records(self.run_dir, self.workflow)
+        self.assertFalse(
+            Path(call["record"])
+            .with_name(f"{Path(call['record']).stem}.launcher.jsonl")
+            .exists()
+        )
+
     def test_retain_commands_accept_workflow_directories_in_order(self) -> None:
         for command, arguments in (
             (
