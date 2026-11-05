@@ -439,6 +439,7 @@ SPLIT_SHARDS = (
     "tests.test_round_close_outcome_recovery_2",
     "tests.test_round_close_outcome_recovery_3",
     "tests.test_asystent_round18_flow_2",
+    "tests.test_delivery_flow_e2e_2",
 )
 
 

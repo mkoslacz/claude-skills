@@ -333,16 +333,17 @@ class FixtureResidueTests(unittest.TestCase):
         self.assertEqual(_new_status_lines(before, after), set())
 
 
-class DeliveryFlowE2ETests(unittest.TestCase):
-    """One base package, then an independent shared clone for each scenario."""
+class DeliveryFlowFixture(unittest.TestCase):
+    """One base package, then an independent shared clone for each scenario.
+
+    The slow shard reaches this fixture through the module by attribute.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
         if shutil.which("git") is None:
             raise unittest.SkipTest("the delivery flow drives real git")
-        if "tests.test_delivery_flow_e2e" not in gate_depth.members_for_depth(
-            "full", ROOT
-        ):
+        if cls.__module__ not in gate_depth.members_for_depth("full", ROOT):
             raise AssertionError("delivery-flow module is absent from the full gate")
         cls.source_status = git(ROOT, "status", "--porcelain")
         cls._temporary = tempfile.TemporaryDirectory(
@@ -1800,6 +1801,119 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             f"fixture:{step}",
         )
 
+    def _mid_round_observation(self, phase: str) -> None:
+        # An inner re-dispatch amendment needs an `implement` observation inside
+        # round 1; resume replays it before that round's verification, whose IV
+        # it could not have carried.
+        self.prepare_writers_close("mid_round_observation", "mid-run-1", 1)
+        self.prepare_writers_close("mid_round_observation", "mid-run-2", 2)
+        targets = (f"{SOURCE}#OP-01", f"{SOURCE}#OP-02")
+        ledger = str(self.root / self.ledger)
+        common = ("--root", str(self.root), "--ledger", ledger, "--guide", GUIDE)
+        tail = ("--progress-render", "--gate", "none", "--terminator", "none")
+        mid = self.step(
+            "mid_round_observation",
+            "observe",
+            "round_close.py",
+            "observe",
+            *common,
+            "--iter",
+            "1",
+            "--delivery-round",
+            "1",
+            "--phase",
+            phase,
+            "--round-cost",
+            "1",
+            *tail,
+            "--previous",
+            str(self.initial_snapshot_path),
+            *(arg for ref in targets for arg in ("--target-subset", ref)),
+        )
+        self.commit_observation(mid)
+        implementation = self._manual_implementation_report(
+            cards=("IMPL-1", "IMPL-2"),
+            wave_status="wave 1: blocked — non-final wave close; wave 2: blocked — mid-round fixture",
+        )
+        path = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0220.md"
+        iv = f"{path}#IV-01"
+        verification = self._verification_report(
+            implementation,
+            card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
+            path=path,
+            log_path="mid_round_observation",
+            findings={
+                "Findings": {
+                    "columns": [
+                        "ID",
+                        "Type",
+                        "Severity",
+                        "Source",
+                        "Location",
+                        "Problem",
+                        "Recommendation",
+                    ],
+                    "rows": [
+                        [
+                            "IV-01",
+                            "Fixture drift",
+                            "💡 low",
+                            "IMPL-1",
+                            "`fixture.txt`",
+                            "The fixture output is stale. Reach: pipeline; trigger: fixture reading; evidence: fixture",
+                            "Refresh the fixture output.",
+                        ]
+                    ],
+                },
+                "Expected effects": {
+                    "columns": [
+                        "Finding",
+                        "Observable",
+                        "Read how",
+                        "Value at emission",
+                    ],
+                    "rows": [
+                        [
+                            f"`{iv}`",
+                            "fixture output",
+                            "`python3 -c \"print('fixture')\"`",
+                            "stale",
+                        ]
+                    ],
+                },
+            },
+        )
+        observed = self.step(
+            "mid_round_observation",
+            "observe",
+            "round_close.py",
+            "observe",
+            *common,
+            "--iter",
+            "2",
+            "--delivery-round",
+            "1",
+            "--phase",
+            "verify dirty",
+            "--round-cost",
+            "0",
+            *tail,
+            "--previous",
+            mid["snapshot"],
+            "--target-subset",
+            targets[0],
+            "--target-subset",
+            iv,
+        )
+        self.commit_observation(observed)
+        resumed = self.resume("mid_round_observation", verification)
+        self.assertEqual(
+            ("verify dirty", [f"{GUIDE}#IMPL-1"]),
+            (resumed["phase"], resumed["dirty"]),
+        )
+
+
+class DeliveryFlowE2ETests(DeliveryFlowFixture):
     def test_helper_fails_without_logging_a_nonzero_toolkit_step(self) -> None:
         log = self.directory / "steps.jsonl"
         previous = os.environ.get("PLUMBRULE_E2E_STEP_LOG")
@@ -1848,69 +1962,6 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         )
         self.assertEqual("launch-verify", result["command"])
         self.assertEqual("ok", result["status"])
-
-    def test_full_flow(self) -> None:
-        self.prepare("full_flow", "run-1", wave=1)
-        self.writer_commits("run-1")
-        first = self.close_round("full_flow", "run-1", 1)
-        self.assertEqual("ok", first["status"])
-        self.retain_final_writer_captures("run-1")
-        self.prepare("full_flow", "run-2", wave=2)
-        self.writer_commits("run-2")
-        final = self.close_round(
-            "full_flow",
-            "run-2",
-            2,
-            final=True,
-        )
-        self.assertEqual("ok", final["status"])
-        self.retain_final_writer_captures("run-2")
-        implementation = self.stub_implementation_report(
-            "full_flow",
-            ("run-1", "run-2"),
-            wave_status=(
-                "wave 1: blocked — the first wave closed before final integration; "
-                "wave 2: 0 (marker present, log 13B)"
-            ),
-        )
-        collections = tuple(
-            self.records / run / "collect.json" for run in ("run-1", "run-2")
-        )
-        verified = self.launch_verify(
-            "full_flow",
-            implementation,
-            collections=collections,
-            cards=("IMPL-1", "IMPL-2"),
-            wave=2,
-        )
-        self.assertEqual(
-            ("ok", "launch-verify"), (verified["status"], verified["command"])
-        )
-        verifier_report = self._verification_report(
-            implementation,
-            card_outcomes={"IMPL-1": "verified", "IMPL-2": "verified"},
-            log_path="full_flow",
-        )
-        observed = self.observe_verify("full_flow")
-        self.assertEqual(
-            ("round-close-observe-v1", 1),
-            (observed["schema"], observed["iteration"]),
-        )
-        self.commit_observation(observed)
-        resumed = self.resume("full_flow", verifier_report)
-        self.assertEqual("verify clean", resumed["phase"])
-        outcome = self.launch_outcome(
-            "full_flow",
-            verifier_report,
-            collections=(
-                *collections,
-                self.records / "verify-full_flow" / "collect-final.json",
-            ),
-            include_ledger=False,
-        )
-        self.assertEqual(
-            ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
-        )
 
     def test_native_uncommitted(self) -> None:
         self._native_prepare = True
@@ -2551,35 +2602,6 @@ class DeliveryFlowE2ETests(unittest.TestCase):
             ("ok", "launch-verify"), (verified["status"], verified["command"])
         )
 
-    def test_failed_card_no_bytes(self) -> None:
-        self._rewrite_plan(both_in_wave_one=True)
-        self.prepare("failed_card_no_bytes", "failed-no-bytes-run")
-        self._no_op_collection("failed_card_no_bytes", "failed-no-bytes-run", "IMPL-1")
-        self.writer_commits("failed-no-bytes-run", cards=("IMPL-2",))
-        self.close_round("failed_card_no_bytes", "failed-no-bytes-run", 1)
-        report = self._manual_implementation_report(
-            cards=("IMPL-1", "IMPL-2"),
-            outcome="implemented",
-            card_outcomes={"IMPL-1": "failed", "IMPL-2": "implemented"},
-            wave_status="wave 1: blocked — failed-card fixture does not run final integration",
-        )
-        report_collection = self._include_report_commit(
-            "failed_card_no_bytes", "failed-no-bytes-run", "IMPL-2"
-        )
-        verified = self.launch_verify(
-            "failed_card_no_bytes",
-            report,
-            collections=(
-                self.records / "failed-no-bytes-run" / "collect.json",
-                report_collection,
-            ),
-            cards=("IMPL-1", "IMPL-2"),
-            wave=1,
-        )
-        self.assertEqual(
-            ("ok", "launch-verify"), (verified["status"], verified["command"])
-        )
-
     def test_multi_collection_verify(self) -> None:
         self.prepare_writers_close("multi_collection_verify", "multi-run-1", 1)
         self.prepare_writers_close("multi_collection_verify", "multi-run-2", 2)
@@ -2692,117 +2714,6 @@ class DeliveryFlowE2ETests(unittest.TestCase):
         )
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
-        )
-
-    def _mid_round_observation(self, phase: str) -> None:
-        # An inner re-dispatch amendment needs an `implement` observation inside
-        # round 1; resume replays it before that round's verification, whose IV
-        # it could not have carried.
-        self.prepare_writers_close("mid_round_observation", "mid-run-1", 1)
-        self.prepare_writers_close("mid_round_observation", "mid-run-2", 2)
-        targets = (f"{SOURCE}#OP-01", f"{SOURCE}#OP-02")
-        ledger = str(self.root / self.ledger)
-        common = ("--root", str(self.root), "--ledger", ledger, "--guide", GUIDE)
-        tail = ("--progress-render", "--gate", "none", "--terminator", "none")
-        mid = self.step(
-            "mid_round_observation",
-            "observe",
-            "round_close.py",
-            "observe",
-            *common,
-            "--iter",
-            "1",
-            "--delivery-round",
-            "1",
-            "--phase",
-            phase,
-            "--round-cost",
-            "1",
-            *tail,
-            "--previous",
-            str(self.initial_snapshot_path),
-            *(arg for ref in targets for arg in ("--target-subset", ref)),
-        )
-        self.commit_observation(mid)
-        implementation = self._manual_implementation_report(
-            cards=("IMPL-1", "IMPL-2"),
-            wave_status="wave 1: blocked — non-final wave close; wave 2: blocked — mid-round fixture",
-        )
-        path = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0220.md"
-        iv = f"{path}#IV-01"
-        verification = self._verification_report(
-            implementation,
-            card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
-            path=path,
-            log_path="mid_round_observation",
-            findings={
-                "Findings": {
-                    "columns": [
-                        "ID",
-                        "Type",
-                        "Severity",
-                        "Source",
-                        "Location",
-                        "Problem",
-                        "Recommendation",
-                    ],
-                    "rows": [
-                        [
-                            "IV-01",
-                            "Fixture drift",
-                            "💡 low",
-                            "IMPL-1",
-                            "`fixture.txt`",
-                            "The fixture output is stale. Reach: pipeline; trigger: fixture reading; evidence: fixture",
-                            "Refresh the fixture output.",
-                        ]
-                    ],
-                },
-                "Expected effects": {
-                    "columns": [
-                        "Finding",
-                        "Observable",
-                        "Read how",
-                        "Value at emission",
-                    ],
-                    "rows": [
-                        [
-                            f"`{iv}`",
-                            "fixture output",
-                            "`python3 -c \"print('fixture')\"`",
-                            "stale",
-                        ]
-                    ],
-                },
-            },
-        )
-        observed = self.step(
-            "mid_round_observation",
-            "observe",
-            "round_close.py",
-            "observe",
-            *common,
-            "--iter",
-            "2",
-            "--delivery-round",
-            "1",
-            "--phase",
-            "verify dirty",
-            "--round-cost",
-            "0",
-            *tail,
-            "--previous",
-            mid["snapshot"],
-            "--target-subset",
-            targets[0],
-            "--target-subset",
-            iv,
-        )
-        self.commit_observation(observed)
-        resumed = self.resume("mid_round_observation", verification)
-        self.assertEqual(
-            ("verify dirty", [f"{GUIDE}#IMPL-1"]),
-            (resumed["phase"], resumed["dirty"]),
         )
 
     def test_mid_round_observation(self) -> None:
