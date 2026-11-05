@@ -2923,8 +2923,12 @@ def _resume_observations(
             or not entered <= current
             or left & entered
         ):
+            outside = sorted((target | entered) - current)
+            left_but_still_held = sorted(left & (current | entered))
             raise RoundCloseError(
                 f"resume: O({number}) target or deltas contradict the recorded set"
+                f"; outside the set: {outside}; left but still held: "
+                f"{left_but_still_held}"
             )
         if number == 0 and (left or entered):
             raise RoundCloseError("resume: bootstrap observation must have no deltas")

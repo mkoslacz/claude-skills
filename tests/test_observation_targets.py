@@ -76,6 +76,14 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             with self.subTest(targets=targets):
                 self.assertEqual(expected, self.refused_without_mutation(*targets))
 
+    def test_a_departed_target_is_named_in_the_contradiction_refusal(self) -> None:
+        closed = f"{self.helper.fixture.SOURCE}#OP-01"
+        self.assertEqual(
+            "round close blocked: resume: O(2) target or deltas contradict the "
+            f"recorded set; outside the set: ['{closed}']; left but still held: []\n",
+            self.refused_without_mutation(self.op, self.iv, closed),
+        )
+
     def test_initial_observation_cannot_bootstrap_already_closed_guide_sources(
         self,
     ) -> None:
