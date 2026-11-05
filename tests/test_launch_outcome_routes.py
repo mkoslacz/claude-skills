@@ -22,6 +22,29 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         return fixture
 
+    def decided_source(self, fixture):
+        (fixture.root / fixture.SOURCE).write_text(
+            "# Source finding\n\n"
+            "## Findings\n\n"
+            "| ID | Severity | Problem |\n|---|---|---|\n"
+            "| OP-01 | medium | the marker is absent |\n\n"
+            "## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            f"| `{fixture.SOURCE}#OP-01` | marker | independent fixture read | absent |\n\n"
+            "## Finding decisions\n\n"
+            "| Finding | Decision | Confirmed by | Reason | Revisit when |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{fixture.SOURCE}#OP-01` | rejected | operator | Not selected this cycle. | the operator resubmits it |\n\n"
+            "## Handoff\n\n"
+            "- Source: `operator request`\n"
+            "- Scope: `OP-01`\n"
+            "- State: `reviewed`\n"
+            "- Evidence: `fixture`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+
     def test_effect_pending_refs_and_resume_summary_share_the_replayed_queue(self):
         from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 
@@ -640,3 +663,61 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             err,
         )
         self.assertFalse(fixture.out.exists())
+
+    def test_a_target_ref_a_committed_decision_closes_admits_the_launch(self):
+        fixture = self.launch_fixture()
+        self.decided_source(fixture)
+        wave_driver._git(fixture.root, "add", "--", fixture.SOURCE)
+        wave_driver._git(
+            fixture.root, "commit", "--quiet", "--message", "decide source finding"
+        )
+        fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
+        fixture.write_ledger(f"`{fixture.SOURCE}#OP-01`")
+
+        code, result, err = fixture.launch_outcome("--ledger", str(fixture.ledger))
+
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+
+    def test_an_uncommitted_decision_does_not_close_a_target_ref(self):
+        fixture = self.launch_fixture()
+        fixture.write_ledger(f"`{fixture.SOURCE}#OP-01`")
+        self.decided_source(fixture)
+
+        code, _result, err = fixture.launch_outcome("--ledger", str(fixture.ledger))
+
+        self.assertEqual(2, code)
+        self.assertEqual(
+            "wave driver: WAVE_DRIVER_OUTCOME: launch-outcome: a decision-closed target ref is read only from a lifecycle corpus identical to HEAD; uncommitted: docs/audits/source.md",
+            err.strip().splitlines()[-1],
+        )
+        self.assertFalse(fixture.out.exists())
+
+    def test_a_decision_closed_ref_leaves_the_effect_pending_subset_to_its_check(self):
+        fixture = self.launch_fixture()
+        self.decided_source(fixture)
+        wave_driver._git(fixture.root, "add", "--", fixture.SOURCE)
+        wave_driver._git(
+            fixture.root, "commit", "--quiet", "--message", "decide source finding"
+        )
+        fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
+        effect_ref = "docs/audits/outcome-review-source-20260101-1200.md#EFF-01"
+        fixture.write_ledger(f"`{effect_ref}`, `{fixture.SOURCE}#OP-01`")
+        accounting_path = fixture.directory / "outcome-accounting.json"
+        accounting_path.write_text(
+            json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
+            encoding="utf-8",
+        )
+        machine = SimpleNamespace(
+            outcomes=SimpleNamespace(
+                effect_pending=[SimpleNamespace(refs=(effect_ref,))]
+            )
+        )
+        with patch.object(round_close, "resume_machine", return_value=(machine, {})):
+            code, result, err = fixture.launch_outcome(
+                "--ledger",
+                str(fixture.ledger),
+                "--outcome-accounting",
+                str(accounting_path),
+            )
+
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))

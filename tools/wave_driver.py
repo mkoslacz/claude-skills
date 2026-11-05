@@ -6059,7 +6059,7 @@ def _validate_outcome_observation(
     outcome_accounting: Any = None,
     outcome_accounting_supplied: bool = False,
 ) -> dict[str, Any]:
-    from tools import round_close
+    from tools import report_preflight, round_close
 
     ledger = ledger_path if ledger_path.is_absolute() else root / ledger_path
     try:
@@ -6096,6 +6096,20 @@ def _validate_outcome_observation(
     latest = records[-1]
     iteration = iterations[-1]
     latest_refs = round_close._ledger_refs(latest["exact target subset"])
+    if latest_refs:
+        analysis = report_preflight._guard().analyze(root)
+        decided = round_close._decisions_by_identity(analysis)
+        decision_closed = {
+            ref for ref in latest_refs if analysis.canonical_finding(ref) in decided
+        }
+        if decision_closed:
+            try:
+                round_close._require_committed_lifecycle_corpus(
+                    root, boundary="launch-outcome: a decision-closed target ref"
+                )
+            except round_close.RoundCloseError as error:
+                raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+            latest_refs = latest_refs - decision_closed
     try:
         first_commit = round_close._row_commit(
             root, head, ledger=relative, iteration=iteration
