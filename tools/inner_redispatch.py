@@ -376,7 +376,7 @@ def _launch_evidence(run: Path, reservation: Sequence[str], ledger: str) -> str 
     expected = {
         "record": ledger,
         "feedback": reservation[1],
-        "kind": "planned",
+        "kind": reservation[4],
         "cycle": int(reservation[3]),
         "dispatch": reservation[7],
     }

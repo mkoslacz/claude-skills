@@ -2060,6 +2060,126 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             (code, err),
         )
 
+    def test_a_never_launched_repair_run_is_re_prepared_with_fresh_model_evidence(
+        self,
+    ) -> None:
+        claude = tempfile.TemporaryDirectory()
+        self.addCleanup(claude.cleanup)
+        self.enterContext(patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": claude.name}))
+        self.prepare()
+        repair = self.directory / "repair-budget.json"
+        repair.write_text(
+            json.dumps(
+                {**self.budget, "kind": "repair", "cycle": 1, "dispatch": "repair-1"}
+            ),
+            encoding="utf-8",
+        )
+
+        def prepare_repair(catalogue: Path) -> tuple[int, str, str]:
+            return drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-repair",
+                "--execution-budget",
+                str(repair),
+                "--claude-catalogue",
+                str(catalogue),
+                "--cards",
+                "IMPL-1",
+                "--json",
+            )
+
+        def expiry(record: dict[str, Any]) -> float:
+            script = Path(record["launch_script"]).read_text(encoding="utf-8")
+            return float(re.findall(r'"modelEvidenceExpiresAt": ([0-9.]+)', script)[0])
+
+        now = time.time() * 1000
+        older = write_cache(self.directory / "older.json", now=now - 600_000)
+        code, out, err = prepare_repair(older)
+        self.assertEqual(0, code, err)
+        first = json.loads(out)
+        self.base = json.loads(Path(first["launch_input"]).read_text())["base"]
+        reservation, stale = git(self.root, "rev-parse", "HEAD"), expiry(first)
+        renewed = write_cache(self.directory / "renewed.json", now=now)
+        code, out, err = prepare_repair(renewed)
+        self.assertEqual((0, ""), (code, err))
+        again = json.loads(out)
+        self.assertEqual(reservation, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(first["launch_script"], again["launch_script"])
+        self.assertEqual(stale + 600_000, expiry(again))
+        with patch.object(subject, "_run", return_value=(1, "fixture refusal")):
+            self.assertEqual(2, prepare_repair(renewed)[0])
+        self.assertEqual((0, ""), prepare_repair(renewed)[::2])
+        Path(again["agents"][0]["record"]).write_text("{}\n", encoding="utf-8")
+        self.assertEqual(
+            (
+                2,
+                "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
+                "existing execution, do not relaunch\n",
+            ),
+            prepare_repair(renewed)[::2],
+        )
+
+    def test_a_never_launched_run_is_not_renewed_after_a_later_commit(self) -> None:
+        claude = tempfile.TemporaryDirectory()
+        self.addCleanup(claude.cleanup)
+        self.enterContext(patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": claude.name}))
+        self.prepare()
+        repair = self.directory / "repair-budget.json"
+        repair.write_text(
+            json.dumps(
+                {**self.budget, "kind": "repair", "cycle": 1, "dispatch": "repair-1"}
+            ),
+            encoding="utf-8",
+        )
+        catalogue = write_cache(self.directory / "repair.json")
+
+        def prepare_repair() -> tuple[int, str, str]:
+            return drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-repair",
+                "--execution-budget",
+                str(repair),
+                "--claude-catalogue",
+                str(catalogue),
+                "--cards",
+                "IMPL-1",
+                "--json",
+            )
+
+        code, out, err = prepare_repair()
+        self.assertEqual((0, ""), (code, err))
+        first = json.loads(out)
+        self.base = json.loads(Path(first["launch_input"]).read_text())["base"]
+        reservation = git(self.root, "rev-parse", "HEAD")
+        (self.root / "later.txt").write_text("later commit\n", encoding="utf-8")
+        git(self.root, "add", "later.txt")
+        git(self.root, "commit", "--quiet", "--message", "unrelated later commit")
+        self.assertNotEqual(reservation, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(
+            (
+                2,
+                "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
+                "existing execution, do not relaunch\n",
+            ),
+            prepare_repair()[::2],
+        )
+
     def test_a_call_without_its_provisioned_worktree_is_refused_even_with_harness_isolation(
         self,
     ) -> None:

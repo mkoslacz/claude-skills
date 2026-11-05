@@ -389,14 +389,17 @@ def _unspent_reservation(
     agents: Sequence[str],
     base: str,
     request: object,
-) -> str | None:
+    run_dir: Path,
+) -> tuple[str, bool] | None:
     """HEAD, when it is *request*'s reservation commit and no run prepared it.
 
     A prepare refused after its reservation commit launched nothing, and that
     reservation stays spent: its retry, from the reservation commit or from the
     base it was made on, starts at the same commit instead of reserving again.
     A run under *records_root* whose calls carry the dispatch has prepared it,
-    so a second prepare of that dispatch stays refused.
+    so a second prepare of that dispatch stays refused, unless it is *run_dir*
+    itself holding no launch evidence: re-preparing it renews its model
+    evidence at the same reservation, and the flag returned beside HEAD says so.
     """
 
     if not isinstance(request, Mapping):
@@ -412,7 +415,7 @@ def _unspent_reservation(
     if base not in {head, parent}:
         return None
     try:
-        inner_redispatch.reserved_at(
+        record, _event = inner_redispatch.reserved_at(
             root,
             head,
             request,
@@ -422,6 +425,8 @@ def _unspent_reservation(
         )
     except inner_redispatch.InnerRedispatchError:
         return None
+    reservation = inner_redispatch._rows(_git(root, "show", f"{head}:{record}"))[-1]
+    renewed = False
     for calls_path in sorted(records_root.glob(f"*/{CALLS_NAME}")):
         try:
             calls = json.loads(calls_path.read_text(encoding="utf-8"))
@@ -430,12 +435,18 @@ def _unspent_reservation(
             }
         except (OSError, ValueError, AttributeError, TypeError):
             dispatches = {request.get("dispatch")}
-        if request.get("dispatch") in dispatches:
+        if request.get("dispatch") not in dispatches:
+            continue
+        if (
+            calls_path.parent.resolve() != run_dir.resolve()
+            or inner_redispatch._launch_evidence(run_dir, reservation, record)
+        ):
             raise inner_redispatch.InnerRedispatchError(
                 "INNER_REDISPATCH: dispatch already reserved; use its existing "
                 "execution, do not relaunch"
             )
-    return head
+        renewed = True
+    return head, renewed
 
 
 def _session_effort_override(environ: Mapping[str, str]) -> str | None:
@@ -1708,6 +1719,7 @@ def prepare(
         [agent.plan.name for agent in agents],
         base,
         execution_budget,
+        records_root / run_id,
     )
     budget = (
         {"required": True}
@@ -1809,8 +1821,9 @@ def prepare(
                 f"{required_bytes} B; {free_bytes} B are free"
             )
 
+    renewed = False
     if reserved is not None:
-        base = reserved
+        base, renewed = reserved
     elif budget["required"]:
         # The reservation is a commit before the run's base is read, so every
         # writer starts from a base that contains it and the index stays clean.
@@ -1830,6 +1843,8 @@ def prepare(
     run_dir = records_root / run_id
     fresh_run = not run_dir.exists()
     provisioned: list[Path] = []
+    replaced: bytes | None = None
+    resolution = run_dir / tier.RESOLUTION_FILENAME
     try:
         briefs = run_dir / "briefs"
         briefs.mkdir(parents=True, exist_ok=True)
@@ -2070,7 +2085,6 @@ def prepare(
         )
         script_path.write_text(script, encoding="utf-8")
 
-        resolution = run_dir / tier.RESOLUTION_FILENAME
         repair_arguments: list[str] = []
         for flag, value in (
             ("--cards", ",".join(cards) if cards is not None else None),
@@ -2083,6 +2097,9 @@ def prepare(
         ):
             if value is not None:
                 repair_arguments.extend((flag, value))
+        if renewed:
+            replaced = resolution.read_bytes()
+            resolution.unlink()
         declared, detail = _run(
             [
                 sys.executable,
@@ -2153,6 +2170,8 @@ def prepare(
             ),
         }
     except BaseException:
+        if replaced is not None and not resolution.exists():
+            resolution.write_bytes(replaced)
         # A refusal after the first write leaves nothing a retry trips on.
         _discard_refused_run(root, run_dir if fresh_run else None, provisioned)
         raise
