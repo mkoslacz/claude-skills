@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.6] - 2026-11-05
+
+Evidence: pragmatic reviews [v65](docs/audits/pragmatic-review-report-v65.md) and
+[v66](docs/audits/pragmatic-review-report-v66.md), delivered by one guide in one round
+([guide](docs/impl-guides/pragmatic-review-report-v65-impl-guide-20261105-1015.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v65-impl-guide-20261105-1015-verify-report-20261105-1340.md): 3 of 3 cards verified).
+
+### Fixed
+- `wave_driver.py prepare` re-prepares a native run that reserved a dispatch but never launched: it renews the run's
+  model evidence at the same reservation commit and spends no round, instead of refusing `dispatch already reserved`. A
+  refused renewal leaves the run renewable; a run holding launch evidence still refuses (v65 CR-01).
+- `retain` reads a Workflow-tool resume into the same transcript directory from the harness journal: a stage started
+  again under the same key after its earlier start ended is that stage's next attempt, so `close-round` no longer refuses
+  `needs exactly one completed transcript … found 2`. Concurrent starts and unkeyed journals still refuse (v66 CR-01).
+- `claude_models.py refresh` prints one `CLAUDE_MODEL_REFRESH_WAIT` line naming the expiry before it sleeps inside the
+  launch margin, instead of waiting up to 600 s silently (v65 CR-02).
+
 ## [16.12.5] - 2026-11-05
 
 Evidence: pragmatic reviews [v63](docs/audits/pragmatic-review-report-v63.md) and

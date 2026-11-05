@@ -510,7 +510,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.5`.
+- Version: `16.12.6`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -534,7 +534,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   two agents claiming one path, and `workflow_codex.py toolchain-rules` writes the Codex rules file. 16.12.5 (v63,
   v64): `resume` reads a declared `**Stall window:**` (Goal = parent plan, integer >= 2), `launch-verify` drops
   receiptless cards from an explicit `--cards`, `observe`'s contradiction refusal names its refs, and the e2e module
-  has a `_2` shard.
+  has a `_2` shard. 16.12.6 (v65, v66): `prepare` re-prepares a never-launched native run at its
+  reservation, `retain` reads a same-directory Workflow resume from its journal, and `claude_models.py refresh` names
+  its wait before sleeping.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).
