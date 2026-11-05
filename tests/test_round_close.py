@@ -3603,6 +3603,43 @@ Independent walk found the remaining product gap recorded below.
         with self.assertRaisesRegex(subject.RoundCloseError, "Round bound differs"):
             self.resume()
 
+    def test_resume_refuses_a_parent_stall_window_that_differs_from_the_goal(
+        self,
+    ) -> None:
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        goal.write_text(
+            goal.read_text().replace(
+                "**Round bound:** 50",
+                "**Round bound:** 50\n**Stall window:** 4",
+            )
+        )
+        parent = "docs/impl-guides/cycle.md"
+        for path in (self.root / "docs/impl-guides").glob("*.md"):
+            path.write_text(
+                path.read_text().replace(
+                    "**Parent cycle:** `none — standalone goal`",
+                    f"**Parent cycle:** `{parent}`",
+                )
+            )
+        parent_text = "\n".join(
+            line
+            for line in goal.read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Stall window:")
+        )
+        (self.root / parent).write_text(parent_text)
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                "**Cycle plan:** `none — standalone goal`",
+                f"**Cycle plan:** `{parent}`",
+            )
+        )
+        self.commit()
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "^resume: parent cycle Stall window differs from Goal$",
+        ):
+            self.resume()
+
     def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
         text = self.ledger.read_text()
         lines = [

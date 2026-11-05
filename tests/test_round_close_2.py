@@ -1100,6 +1100,84 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 str(self.helper.ledger),
             )
 
+    def replayed_stall_history(
+        self,
+        helper: base.RoundCloseResumeTests,
+        stall_window: str | None = None,
+    ) -> dict[str, str]:
+        paths = build_replan_history(helper, with_replan_guide=False)
+        if stall_window is not None:
+            goal = helper.root / "docs/impl-guides/first-guide-goal.md"
+            goal.write_text(
+                goal.read_text().replace(
+                    "**Round bound:** 6",
+                    f"**Round bound:** 6\n**Stall window:** {stall_window}",
+                )
+            )
+            helper.commit()
+        g0, v4 = paths["g0"], paths["v4"]
+        source = helper.fixture.SOURCE
+        still_open = {
+            f"{source}#OP-02",
+            f"{v4}#IV-01",
+            f"{paths['adjudication']}#IV-01",
+        }
+        ledger = helper.ledger
+        text = (
+            ledger.read_text()
+            .replace("| 4 | 5 | operator decision", "| 5 | 5 | operator decision")
+            .replace("| 3 | 5 | verify-complete", "| 4 | 5 | verify-complete")
+        )
+        head, marker, rest = text.partition(
+            "\n| 2 | 4 | historical-reader-adjudication"
+        )
+        row, newline, tail = rest.partition("\n")
+        stall = _ledger_row(3, 4, "verify-complete", still_open, set(), set(), g0)
+        ledger.write_text(head + marker + row + "\n" + stall + newline + tail)
+        helper.commit()
+        return paths
+
+    def test_a_raised_stall_window_resumes_past_two_quiet_observations(self) -> None:
+        paths = self.replayed_stall_history(self.helper, "3")
+        machine, result = self.resume(paths["g0"], paths["v5"])
+        self.assertEqual(
+            (None, None, 3),
+            (
+                machine.terminal_reason,
+                result["stop_reason"],
+                machine.GLOBAL_STALL_WINDOW,
+            ),
+        )
+
+    def test_a_stall_window_below_the_default_is_refused(self) -> None:
+        paths = self.replayed_stall_history(self.helper, "1")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            r"^resume: Stall window must be an integer of at least 2$",
+        ):
+            self.resume(paths["g0"], paths["v5"])
+
+    def test_a_stall_window_that_is_not_an_integer_is_refused(self) -> None:
+        for value in ("two", "3.5"):
+            with self.subTest(value=value):
+                helper = base.RoundCloseResumeTests()
+                helper.setUp()
+                self.addCleanup(helper.doCleanups)
+                paths = self.replayed_stall_history(helper, value)
+                with (
+                    patch.object(subject, "validate_record_bytes", return_value=[]),
+                    self.assertRaisesRegex(
+                        subject.RoundCloseError,
+                        r"^resume: Stall window must be an integer of at least 2$",
+                    ),
+                ):
+                    subject.resume_machine(
+                        root=helper.root,
+                        guide=paths["g0"],
+                        verification=paths["v5"],
+                        ledger=helper.ledger,
+                    )
+
     def test_the_replaced_head_s_guide_observes_until_the_ledger_names_the_replan(
         self,
     ) -> None:
@@ -1524,28 +1602,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
     def test_a_delivery_round_after_a_replayed_stall_is_refused(self) -> None:
         # O(2) and a new O(3) of round 4 leave nothing: the stall ends the cycle
         # there, so the committed round 5 is contradictory history, not a repair.
-        paths = build_replan_history(self.helper, with_replan_guide=False)
-        g0, v4 = paths["g0"], paths["v4"]
-        source = self.helper.fixture.SOURCE
-        still_open = {
-            f"{source}#OP-02",
-            f"{v4}#IV-01",
-            f"{paths['adjudication']}#IV-01",
-        }
-        ledger = self.helper.ledger
-        text = (
-            ledger.read_text()
-            .replace("| 4 | 5 | operator decision", "| 5 | 5 | operator decision")
-            .replace("| 3 | 5 | verify-complete", "| 4 | 5 | verify-complete")
-        )
-        head, marker, rest = text.partition(
-            "\n| 2 | 4 | historical-reader-adjudication"
-        )
-        row, newline, tail = rest.partition("\n")
-        stall = _ledger_row(3, 4, "verify-complete", still_open, set(), set(), g0)
-        ledger.write_text(head + marker + row + "\n" + stall + newline + tail)
-        self.helper.commit()
-        code, out, err = self.public(g0, paths["v5"])
+        paths = self.replayed_stall_history(self.helper)
+        code, out, err = self.public(paths["g0"], paths["v5"])
         self.assertEqual((1, ""), (code, out))
         self.assertEqual(
             "round close blocked: resume: delivery round 5 follows the terminal stall "

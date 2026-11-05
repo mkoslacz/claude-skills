@@ -37,7 +37,9 @@ carry over unchanged. A bound below the `n` any verification recorded in `Delive
 refuses, so an amendment never lowers the bound below an earlier recorded one. A Goal or plan that
 carries a complete `## Handoff` is immutable to `finding_guard.py check` and cannot be amended in
 place. A submitted Goal condition fixes the numeric `N` and `N + 1` as text, so emit it again from
-the amended Goal before the next attempt.
+the amended Goal before the next attempt. The stall window `K` (default 2) is amended the same way: one `**Stall window:** K` line, an
+integer of at least 2, equal in the Goal and its parent plan, which `round_close.py resume` reads, so a
+raised `K` lifts a stall stop as a raised bound lifts BOUND; the plan's Termination row only displays it.
 
 For an attempted package's metadata correction, preserve history, source bytes, BCs, floor and
 profile. The successor Goal's `**Migration predecessor:**` names the exact old Goal, first guide

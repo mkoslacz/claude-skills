@@ -6446,6 +6446,24 @@ def resume_machine(
             terminal_context=context,
         )
 
+    stall_window = _package_field(goal_text, "Stall window")
+    if (
+        parent != "none — standalone goal"
+        and _package_field(parent_text, "Stall window") != stall_window
+    ):
+        raise RoundCloseError("resume: parent cycle Stall window differs from Goal")
+    if stall_window is not None:
+        minimum_stall_window = machine.GLOBAL_STALL_WINDOW
+        if (
+            not re.fullmatch(r"[0-9]+", stall_window)
+            or int(stall_window) < minimum_stall_window
+        ):
+            raise RoundCloseError(
+                "resume: Stall window must be an integer of at least "
+                f"{minimum_stall_window}"
+            )
+        machine.GLOBAL_STALL_WINDOW = int(stall_window)
+
     # An automatic terminator the oracle returns while replaying the ledger (a
     # stall, a scope gate) is the cycle's own terminal truth, not a replay defect:
     # it is kept with its real reason and nothing may follow it in the history.
