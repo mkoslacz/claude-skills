@@ -84,6 +84,31 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             self.refused_without_mutation(self.op, self.iv, closed),
         )
 
+    def test_recorded_deltas_are_named_in_the_contradiction_refusal(self) -> None:
+        ledger = self.helper.ledger
+        _, _, rows = subject._register_rows(
+            ledger.read_text().splitlines(), subject.LEDGER_HEADER, step="test"
+        )
+        columns = subject._table_columns(ledger, subject.LEDGER_HEADER, step="test")
+        opened = frozenset({self.op, self.iv})
+        closed = f"{self.helper.fixture.SOURCE}#OP-01"
+        row = list(rows[-1][1])
+        for column, value in (
+            ("Iter", str(len(rows))),
+            ("O(n) digest + cardinality", f"`{subject.open_set_digest(opened)}` · 2"),
+            ("exact target subset", f"`{self.iv}`"),
+            ("exact left(n)", f"`{self.op}`"),
+            ("exact entered(n)", f"`{closed}`"),
+        ):
+            row[columns.index(column)] = value
+        with self.assertRaises(subject.RoundCloseError) as refused:
+            subject._resume_observations(ledger, [*rows, (0, row)], opened)
+        self.assertEqual(
+            f"resume: O({len(rows)}) target or deltas contradict the recorded set; "
+            f"outside the set: ['{closed}']; left but still held: ['{self.op}']",
+            str(refused.exception),
+        )
+
     def test_initial_observation_cannot_bootstrap_already_closed_guide_sources(
         self,
     ) -> None:
