@@ -155,7 +155,7 @@ def _launcher_header(returned: str) -> dict[str, list[str]]:
     head = returned.split("CODEX-FINAL-BEGIN\n", 1)[0]
     for line in _JS_LINE_TERMINATOR.split(head):
         key, separator, value = line.partition("=")
-        if separator:
+        if separator and (key != "CODEX-EXIT" or re.fullmatch(r"\S+", value)):
             header.setdefault(key, []).append(value)
     return header
 

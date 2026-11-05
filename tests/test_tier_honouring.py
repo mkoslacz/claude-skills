@@ -2487,6 +2487,32 @@ class DelegatedStageEffortTests(TierHonouringFixture):
             ),
         )
 
+    def test_a_prose_codex_exit_line_is_not_a_header_line(self) -> None:
+        # v69 CR-01: wave c23-16127-w1's launcher B led its relay with
+        # `CODEX-EXIT=0 for workstream B …`. The pipeline's /^CODEX-EXIT=(\S+)$/gm
+        # skipped that line and ran on; honouring counted it and refused the round.
+        guide = self.delegated("low", "low", roles=self.STAGES, delivery=("a.txt",))
+        prose = "CODEX-EXIT=0 for workstream A, its wait output is below, verbatim.\n\n"
+        self.relay(prose + "```\n" + launcher_return(["a.txt"]))
+        self.assertEqual(
+            self.reading(guide),
+            (TIER.EXIT_REFUSED, [(TIER.REFUSED, [self.due("integrator")])]),
+        )
+        self.keep("integrator", "low")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+        # Prose alone holds no CODEX-EXIT, so the pipeline reattached its launcher
+        # and the wrapper's published return decided.
+        (self.records / "executor.integrator.jsonl").unlink()
+        self.relay(prose)
+        self.publish(wrapper_receipt(["a.txt"]))
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [(TIER.REFUSED, [self.due("integrator", source="codex-A.out")])],
+            ),
+        )
+
     def test_an_unreadable_deciding_return_never_shows_a_stage_did_not_run(
         self,
     ) -> None:
