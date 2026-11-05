@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.5] - 2026-11-05
+
+Evidence: pragmatic reviews [v63](docs/audits/pragmatic-review-report-v63.md) and
+[v64](docs/audits/pragmatic-review-report-v64.md), delivered by one guide in one round
+([guide](docs/impl-guides/pragmatic-review-report-v63-impl-guide-20261105-0120.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v63-impl-guide-20261105-0120-verify-report-20261105-0940.md): 4 of 4 cards verified). The verification's `IV-01` (a missing test) is repaired inline and closed `landed` (G-198).
+
+### Added
+- `round_close.py resume` reads an optional `**Stall window:** K` package field from the Goal and its parent plan: the two
+  must agree and `K` must be an integer of at least 2 (G-192), else resume refuses; the declared `K` replaces the default 2,
+  so an operator budget amendment of the stall window lifts a stall stop as a raised round bound lifts BOUND (v63 CR-01).
+
+### Fixed
+- `launch-verify` drops a receiptless skipped, failed or blocked card from an explicit `--cards` selection as it already
+  did from the derived one, so a zero-padded skipped row no longer refuses `missing card receipts` (v64 CR-02).
+- `observe`'s "target or deltas contradict the recorded set" refusal names the refs outside the current set and the refs
+  that left but are still held (v64 CR-03).
+
+### Changed
+- `tests/test_delivery_flow_e2e.py` is split into a `_2` shard (`test_full_flow` and `test_failed_card_no_bytes` move to
+  `tests/test_delivery_flow_e2e_2.py`), so neither module runs near the runner's 1,800 s bound: 1,195.4 s and 273.5 s in
+  the final integration gate (v64 CR-01).
+
 ## [16.12.4] - 2026-11-05
 
 Evidence: pragmatic reviews [v53](docs/audits/pragmatic-review-report-v53.md), [v54](docs/audits/pragmatic-review-report-v54.md),
