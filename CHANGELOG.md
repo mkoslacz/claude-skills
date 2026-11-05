@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.4] - 2026-11-05
+
+Evidence: pragmatic reviews [v53](docs/audits/pragmatic-review-report-v53.md), [v54](docs/audits/pragmatic-review-report-v54.md),
+[v55](docs/audits/pragmatic-review-report-v55.md), [v57](docs/audits/pragmatic-review-report-v57.md),
+[v59](docs/audits/pragmatic-review-report-v59.md), [v60](docs/audits/pragmatic-review-report-v60.md),
+[v61](docs/audits/pragmatic-review-report-v61.md) and [v62](docs/audits/pragmatic-review-report-v62.md), delivered by one
+guide in one round ([guide](docs/impl-guides/pragmatic-review-report-v53-impl-guide-20261104-1215.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v53-impl-guide-20261104-1215-verify-report-20261105-0005.md): 17 of 17
+cards verified). Inline repairs closed `landed`: v56 `CR-01` (G-178), v58 `CR-01` (G-181) and the verification's `IV-01`
+(G-194).
+
+### Fixed
+- A root's closing outcome may also re-read that root's own inline-landed refs (named by an `Inline-repair:` trailer
+  reachable from the report's adding commit); the exact-cover refusal keeps everything else (v53 CR-01). An outcome report
+  passed after the drained queue is refused by name instead of crashing with `IndexError` (v53 CR-02).
+- `evidence_retention.py sweep` frees a clean clone of the swept repository that a committed artifact names, even inside a
+  run still kept, and the clean control clones whose source chain ends at such a clone (v55 CR-01, v60 CR-01).
+- The delivery-flow e2e fixture lives under the excluded work root, so a killed run no longer leaves residue that fails
+  `ruff format --check .` (v55 CR-02).
+- Only a `--final` wave whose file-owning writers committed nothing stops `wave N: blocked — no writer commit`; a
+  non-final zero-byte wave closes and collects its receipt (v57 CR-01).
+- Plan admission refuses two agents of one wave that claim one path, before any writer launches (v61 CR-01).
+- `launch-verify` normalises a report's card spelling (`IMPL-01` against `IMPL-1`) before dropping receiptless skipped,
+  failed or blocked cards (v56 CR-01, inline).
+- The native writer brief no longer names the deleted importer closure as the full gate's scope (v58 CR-01, inline).
+- Memory: both evergreen measures read the vault's three date notations; the session-quality lint admits
+  `implementation/verified` and `configuration/deployed`; RECALL loses its stale size constant and its description of the
+  vault archived on 2026-09-16, and its `snapshot_date` comparison binds only while the field exists; `memory-curate`
+  Phase 1 rebuilds `## Recent` alone; `memory-curate` and the README point at `brain-memory` for the vault resolution
+  (v59 CR-01..CR-05, v62 CR-01..CR-03).
+
+### Added
+- `python3 tools/workflow_codex.py toolchain-rules --program <path> [--program <path> ...]` writes
+  `${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules`, one allow rule per declared program, refusing a
+  non-executable program and leaving an identical file untouched (v54 CR-01).
+
+### Documentation
+- The on-demand authorship reference says that omitting the three executor flags prepares a deliberate native writer
+  (v54 CR-02).
+
 ## [16.12.3] - 2026-11-04
 
 Evidence: [pragmatic review v52](docs/audits/pragmatic-review-report-v52.md), both findings repaired inline and closed
