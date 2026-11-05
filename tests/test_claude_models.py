@@ -409,6 +409,63 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self.assertEqual(1, run.call_count)
         self.assertEqual(2, capture.call_count)
 
+    def test_refresh_names_its_wait_before_it_sleeps(self) -> None:
+        now = 1_800_000_000.0
+        now_ms = now * 1000
+        near_expiry = evidence(now=now_ms)
+        near_expiry["payload"]["staleAt"] = now_ms + 510_000
+        near_expiry["sha256"] = subject._digest(near_expiry["payload"])
+        fresh = evidence(now=now_ms + 510_000)
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        expected = (
+            "CLAUDE_MODEL_REFRESH_WAIT: the cache goes stale at 2027-01-15T08:08:30Z, "
+            "inside the 600 s launch margin; waiting 510 s for it, then one headless call\n"
+        )
+        stderr = io.StringIO()
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed) as run,
+            patch.object(
+                subject, "capture", side_effect=[near_expiry, fresh]
+            ) as capture,
+            patch.object(subject.time, "time", return_value=now),
+            patch.object(subject.time, "sleep") as sleep,
+            redirect_stderr(stderr),
+        ):
+            sleep.side_effect = lambda _seconds: self.assertEqual(
+                expected, stderr.getvalue()
+            )
+            self.assertEqual(fresh, subject.refresh())
+        sleep.assert_called_once_with(510.0)
+        self.assertEqual(expected, stderr.getvalue())
+        self.assertEqual(1, run.call_count)
+        self.assertEqual(2, capture.call_count)
+
+    def test_a_refresh_that_does_not_wait_prints_nothing(self) -> None:
+        now = 1_800_000_000.0
+        now_ms = now * 1000
+        fresh = evidence(now=now_ms)
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        no_cache = subject.ModelRefusal("no cache")
+        for label, capture_results in (
+            ("fresh cache", [fresh, fresh]),
+            ("no cache", [no_cache, fresh]),
+        ):
+            with self.subTest(cache=label):
+                stderr = io.StringIO()
+                with (
+                    patch.object(
+                        subject.shutil, "which", return_value="/usr/bin/claude"
+                    ),
+                    patch.object(subject.subprocess, "run", return_value=completed),
+                    patch.object(subject, "capture", side_effect=capture_results),
+                    patch.object(subject.time, "time", return_value=now),
+                    patch.object(subject.time, "sleep") as sleep,
+                    redirect_stderr(stderr),
+                ):
+                    self.assertEqual(fresh, subject.refresh())
+                    self.assertEqual((sleep.call_count, stderr.getvalue()), (0, ""))
+
     def test_a_refresh_without_a_fresh_catalogue_does_not_ask_for_another_refresh(
         self,
     ) -> None:

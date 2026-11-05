@@ -478,6 +478,13 @@ def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
     if current is not None and validity(current)[1] < LAUNCH_MARGIN_SECONDS:
         seconds_to_expiry = max(0.0, expires_at(current) / 1000 - time.time())
         if seconds_to_expiry:
+            print(
+                f"CLAUDE_MODEL_REFRESH_WAIT: the cache goes stale at {validity(current)[0]}, "
+                f"inside the {LAUNCH_MARGIN_SECONDS} s launch margin; waiting "
+                f"{seconds_to_expiry:.0f} s for it, then one headless call",
+                file=sys.stderr,
+                flush=True,
+            )
             time.sleep(seconds_to_expiry)
     environment = os.environ.copy()
     environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
