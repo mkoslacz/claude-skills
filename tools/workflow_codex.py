@@ -898,9 +898,19 @@ def stages(
                 + "\n"
             )
             quoted_worktree = shlex.quote(str(spec["worktree"]))
+            commit_route = shlex.join(
+                [
+                    spec["interpreter"],
+                    str(toolkit / "tools/lifecycle_gate_dispatch.py"),
+                    "--root",
+                    str(spec["worktree"]),
+                    "--commit-index",
+                ]
+            )
             text += (
                 "The Workflow tool resets the shell to the orchestrator's checkout between commands. "
-                f"Start every shell command with `cd {quoted_worktree} && `; pass `--root {quoted_worktree}` to any commit route; "
+                f"Start every shell command with `cd {quoted_worktree} && `; commit only through `{commit_route} --message-file <file> --path <each staged path>`, "
+                "never `--execute --then-commit`, the orchestrator's gated route; "
                 f"before each commit, check that `git -C {quoted_worktree} rev-parse --show-toplevel` prints `{spec['worktree']}`.\n"
                 "Escape a literal pipe inside a cell with a backslash. "
                 "End each commit subject with its card list `[IMPL-n]` (for example, `[IMPL-8]` or `[IMPL-8, IMPL-9]`); the Commit cell is for display.\n"
@@ -914,7 +924,7 @@ def stages(
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
                     "Re-run each check the executor return lists under `Pending integration checks` at its card's commit as a `test` or `reading` row, preserving the exact command, real exit, observation and full commit IDs. "
                     f"The exact card IDs for this workstream are: {', '.join(spec.get('cards') or agent.plan.cards)}. Use those IDs in the Card cell; do not use ranges or lists. "
-                    "Commit one focused commit per card using the project's admitted commit route; split shared files by hunk. "
+                    "Commit one focused commit per card through that route; split shared files by hunk. "
                     f"Each commit carrying the executor's bytes carries `Executed-by: codex {spec['model']} {spec['effort']} (delegated)`; "
                     f"a commit holding only bytes you wrote yourself carries `Fixed-by: {model} {effort} (delegated integrator stage)` instead, never both. "
                     f"Write `{prefix}.integration.md` with this table: "

@@ -2086,6 +2086,105 @@ class DelegatedStageTests(DelegatedRunFixture):
     def stages_of(self, prepared, index=0):
         return prepared["agents"][index]["stages"]
 
+    def test_a_committing_stage_brief_names_the_route_that_commits_its_worktree(self):
+        prepared = self.prepare()
+        stages = self.stages_of(prepared)
+        agent = prepared["agents"][0]
+        spec = subject.read_spec(Path(agent["workflow_executor"]))
+        briefs = {stage["role"]: Path(stage["brief"]).read_text() for stage in stages}
+        backtick = "`"
+        routes = {
+            role: re.findall(
+                "commit only through "
+                + backtick
+                + "(.+?) --message-file <file> --path <each staged path>"
+                + backtick,
+                brief,
+            )
+            for role, brief in briefs.items()
+        }
+        self.assertEqual(
+            {role: len(route) for role, route in routes.items()},
+            {"launcher": 0, "integrator": 1, "fix": 1},
+        )
+        self.assertEqual(routes["integrator"], routes["fix"])
+        expected_route = shlex.join(
+            [
+                spec["interpreter"],
+                str(fixtures.ROOT / "tools/lifecycle_gate_dispatch.py"),
+                "--root",
+                spec["worktree"],
+                "--commit-index",
+            ]
+        )
+        self.assertEqual(routes["integrator"], [expected_route])
+        self.assertEqual(
+            {
+                role: brief.count(
+                    "never `--execute --then-commit`, the orchestrator's gated route"
+                )
+                for role, brief in briefs.items()
+            },
+            {"launcher": 0, "integrator": 1, "fix": 1},
+        )
+        self.assertEqual(
+            {
+                role: brief.count(
+                    "Commit one focused commit per card through that route; "
+                    "split shared files by hunk."
+                )
+                for role, brief in briefs.items()
+            },
+            {"launcher": 0, "integrator": 1, "fix": 0},
+        )
+
+        quoted_worktree = shlex.quote(spec["worktree"])
+        self.assertEqual(
+            {
+                role: (
+                    brief.count(f"`cd {quoted_worktree} && `"),
+                    brief.count(
+                        f"`git -C {quoted_worktree} rev-parse --show-toplevel` "
+                        f"prints `{spec['worktree']}`"
+                    ),
+                )
+                for role, brief in briefs.items()
+            },
+            {"launcher": (0, 0), "integrator": (1, 1), "fix": (1, 1)},
+        )
+
+        worktree = Path(spec["worktree"])
+        worktree.parent.mkdir(parents=True, exist_ok=True)
+        fixtures.git(
+            Path(spec["root"]),
+            "worktree",
+            "add",
+            "--detach",
+            str(worktree),
+            spec["base"],
+        )
+        (worktree / "integrated.txt").write_text("integrated\n", encoding="utf-8")
+        fixtures.git(worktree, "add", "--", "integrated.txt")
+        message = self.directory / "integrator-message.txt"
+        message.write_text("integrate [IMPL-1]\n", encoding="utf-8")
+        result = subprocess.run(
+            [
+                *shlex.split(routes["integrator"][0]),
+                "--message-file",
+                str(message),
+                "--path",
+                "integrated.txt",
+            ],
+            cwd=self.directory,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(
+            "integrate [IMPL-1]",
+            fixtures.git(worktree, "log", "-1", "--format=%s"),
+        )
+
     def test_the_fix_brief_names_the_card_list_grammar(self):
         prepared = self.prepare()
         stages = self.stages_of(prepared)
