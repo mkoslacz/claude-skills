@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.7] - 2026-11-05
+
+Evidence: pragmatic reviews [v67](docs/audits/pragmatic-review-report-v67.md) and
+[v68](docs/audits/pragmatic-review-report-v68.md), delivered by one guide in one round
+([guide](docs/impl-guides/pragmatic-review-report-v67-impl-guide-20261105-1430.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v67-impl-guide-20261105-1430-verify-report-20261105-1805.md): 2 of 2 cards verified). Inline repairs closed `landed`:
+[v69](docs/audits/pragmatic-review-report-v69.md) `CR-01` (G-201) and [v70](docs/audits/pragmatic-review-report-v70.md) `CR-01`
+(G-202).
+
+### Fixed
+- `wave_driver.py launch-outcome` drops from the latest observation's exact target subset the refs a committed decision
+  row closed, as `observe` and `resume` already do, so a closing outcome whose `O(n)` holds a target IV closed `landed`
+  launches instead of refusing `latest O(n) has a non-empty exact target subset`; the effect-pending check reads the same
+  reduced set (v67 CR-01).
+- The delegated integrator and fix briefs name the one route that commits their worktree,
+  `lifecycle_gate_dispatch.py --root <worktree> --commit-index --message-file <file> --path <path>`, and never
+  `--execute --then-commit`, which cannot pass from an executor worktree (v68 CR-01).
+- Tier honouring reads a launcher return's `CODEX-EXIT` as the generated pipeline does, one token per line, so a prose
+  line opening with `CODEX-EXIT=0` before the verbatim wait output no longer refuses a delivered workstream as
+  incomplete (v69 CR-01, inline).
+- The staged report readers sweep the report corpus of the checkout the dispatcher binds as its target, not the toolkit
+  checkout's own index, so a verifier staging its report in its own clone no longer sees every corpus sweep skip
+  (v70 CR-01, inline).
+
 ## [16.12.6] - 2026-11-05
 
 Evidence: pragmatic reviews [v65](docs/audits/pragmatic-review-report-v65.md) and
