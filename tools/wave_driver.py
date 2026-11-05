@@ -6471,8 +6471,10 @@ def launch_verify(
             # An unreadable base only forgoes the leading-gap fill; the ordinary
             # preflight still reads the same Source tuple for the receiptless cards.
             leading_attempt_base = None
-    selected_cards = inputs.cards or tuple(
-        card for card in attempted_cards if card not in receiptless
+    selected_cards = tuple(
+        card
+        for card in inputs.cards or attempted_cards
+        if tier.normalise_card(card) not in receiptless
     )
     judgment_fields = judgment_tier_fields(guide_text, attempted_cards)
     from tools import round_close
