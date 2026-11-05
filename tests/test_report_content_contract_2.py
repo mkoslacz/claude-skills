@@ -4148,6 +4148,33 @@ class ImplementationAuthorshipBindingTests(unittest.TestCase):
             self.assertEqual(implementation_authorship_subjects(root=root), [])
 
 
+class BoundTargetCorpusTests(unittest.TestCase):
+    """v70 CR-01: the report corpus is the dispatcher-bound target's.
+
+    A verifier stages its report in a stage clone and runs the readers from another
+    toolkit checkout. Read from `ROOT`, the staged report was absent from the corpus,
+    so every sweep narrowed to nothing and skipped green.
+    """
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_report_staged_in_the_bound_target_is_the_swept_subject(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory).resolve()
+            head = _init_test_git_repository(target)
+            record = "docs/impl-guides/fixture-impl-report-20990101-0000.md"
+            path = target / record
+            path.parent.mkdir(parents=True)
+            path.write_text("# Fixture\n", encoding="utf-8")
+            _test_git(target, "add", record)
+            environment = {
+                "LIFECYCLE_GATE_TARGET_ROOT": str(target),
+                STAGED_SUBJECT_ENVIRONMENT: json.dumps([record]),
+            }
+            with patch.dict(os.environ, environment):
+                corpus = tracked_report_corpus(head, role=IMPLEMENTATION_REPORT_ROLE)
+        self.assertEqual(corpus, ([(record, "# Fixture\n")], []))
+
+
 class BoundDispatchReportTests(unittest.TestCase):
     @staticmethod
     def report_fixture(root: Path) -> tuple[str, str, dict[str, Any]]:

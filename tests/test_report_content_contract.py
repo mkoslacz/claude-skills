@@ -937,6 +937,8 @@ def tracked_report_corpus(
     rather than of the staged artifact, so they run in the gate that has a whole
     corpus and are guarded by `sweeping_the_whole_corpus()` at their call sites.
     """
+    target = artifact_target_root()
+    root = target if root.resolve() == ROOT.resolve() else root
     inventory = indexed_report_inventory(
         prefix=prefix, role=role, subtree=subtree, root=root
     )
@@ -952,7 +954,7 @@ def tracked_report_corpus(
         role=role,
         read_text=texts.get,
     )
-    staged = staged_subject_paths() if root.resolve() == ROOT.resolve() else None
+    staged = staged_subject_paths() if root.resolve() == target else None
     if staged is None:
         return post, pre
     narrowed_post = narrow_to_staged_subject(post, staged)
