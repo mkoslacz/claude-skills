@@ -85,8 +85,17 @@
       "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-luna --sandbox workspace-write*)",
       "Bash(python3 tools/round_close.py progress*)",
       "Bash(python3 tools/round_close.py resume*)",
+      "Bash(python3 tools/round_close.py observe*)",
+      "Bash(python3 tools/round_close.py report-kit*)",
+      "Bash(python3 tools/round_close.py draft*)",
+      "Bash(python3 tools/round_close.py preflight*)",
+      "Bash(python3 tools/round_close.py report-author*)",
+      "Bash(python3 tools/wave_driver.py launch-verify*)",
+      "Bash(python3 tools/wave_driver.py launch-outcome*)",
+      "Bash(python3 tools/claude_models.py refresh*)",
       "Bash(python3 tools/durable_projection.py*)",
-      "Bash(rg *)"
+      "Bash(rg *)",
+      "Bash(shasum -a 256*)"
     ]
   }
 }
