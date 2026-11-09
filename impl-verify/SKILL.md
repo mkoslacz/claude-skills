@@ -189,8 +189,8 @@ requirement unchanged. Re-run the resulting DoD and write a new minute-stamped
 report; never edit an earlier report or create `## Finding decisions`. Still-`partial` stays
 partial; global regression uses `partial`, `failed`, or `blocked` and emits the required target `IV-nn`.
 
-Re-measure a card when it is not `verified` in the most recently committed verification report, or
-when any file in its declared scope changed since the commit that report names; every other card
+Outside the attempted set, re-measure a previously `verified` card only when a file in its declared
+scope changed since the commit the latest committed verification report names; every other card
 abstains, and its row records `not checked` — the abstention a non-re-measured card records, never a
 `partial`, and outside the downgrade rule. When an `Inline-repair:` commit
 (`references/inline-repair.md`) touched a card's declared scope, re-measure that card like any scope

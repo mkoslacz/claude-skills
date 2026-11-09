@@ -136,10 +136,10 @@ When a ledger diverges or a combined projection dispatches, read `references/div
 implementation report, then use `/impl-verify {guide} {newer-impl-report}`.
 
 Unplanned findings need a guide; dirty cards repair first under the oracle. Retain each IV for
-its subsequent guide; operator gates stop. Re-measure a card when it is not `verified`
-in the most recently committed verification report, or when any file in its declared scope changed
-since the commit that report names; every other card abstains, and its row records `not checked` —
-the abstention a non-re-measured card records, never a `partial`, and outside the downgrade rule.
+its subsequent guide; operator gates stop. Outside the attempted set, re-measure a previously
+`verified` card only when a file in its declared scope changed since the commit the latest committed
+verification report names; every other card abstains, and its row records `not checked` — the
+abstention a non-re-measured card records, never a `partial`, and outside the downgrade rule.
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate block,
 and the holistic regression audit cover the whole tree, every time, because the `IV-nn` downgrade
 rule needs that full look to catch a card an earlier committed report marked `verified` being

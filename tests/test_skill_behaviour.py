@@ -8292,12 +8292,13 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
     citation, exercised below against disposable Git state."""
 
     SCOPE_SENTENCE = (
-        "Re-measure a card when it is not `verified` in the most recently committed "
-        "verification report, or when any file in its declared scope changed since the "
-        "commit that report names; every other card abstains, and its row records "
+        "Outside the attempted set, re-measure a previously `verified` card only when a file "
+        "in its declared scope changed since the commit the latest committed verification "
+        "report names; every other card abstains, and its row records "
         "`not checked` — the abstention a non-re-measured card records, never a "
         "`partial`, and outside the downgrade rule."
     )
+    DELETED_CLAUSE = "when it is not `verified` in the most recently committed verification report, or"
 
     REGRESSION_EXEMPTION_SENTENCE = (
         "The regression sweep is never scoped by this mode: the full test suite, the "
@@ -8315,11 +8316,28 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
                 self.assertIn(
                     self.SCOPE_SENTENCE,
                     text,
-                    f"{skill}/SKILL.md no longer states the re-measurement pass's "
-                    "scoping half — the selection rule (not `verified`, or scope "
-                    "changed since the verifying commit) and the `not checked` "
-                    "abstention it needs, outside the downgrade rule",
+                    f"{skill}/SKILL.md no longer states the re-measurement pass's selection "
+                    "rule — only a previously verified card outside the attempted set whose "
+                    "declared scope changed, while every other card abstains with `not checked` "
+                    "outside the downgrade rule",
                 )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_neither_file_re_measures_an_unverified_card_outside_the_attempted_set(
+        self,
+    ) -> None:
+        files = skill_files()
+        counts = {}
+        for skill in ("impl-verify", "review-cycle"):
+            text = " ".join(read(files[skill]).split())
+            counts[skill] = (
+                text.count(self.DELETED_CLAUSE),
+                text.count(self.SCOPE_SENTENCE),
+            )
+        self.assertEqual(
+            {"impl-verify": (0, 1), "review-cycle": (0, 1)},
+            counts,
+        )
 
     def test_each_file_states_the_regression_exemption_half(self) -> None:
         files = skill_files()
