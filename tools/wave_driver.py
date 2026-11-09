@@ -3294,7 +3294,8 @@ def no_writer_commit(
     A measure-only card names no file in its `#### Scope`, so an agent carrying
     only such cards is no owner; a writer declared lost keeps its bounded shutdown,
     and one writer that committed lifts the rule for its siblings.  A capture that
-    cannot be read proves nothing either way, so it never blocks.
+    cannot be read proves nothing either way, so it never blocks.  A Scope entry
+    ending in `/` names a directory, not a file.
     """
 
     from tools.round_evidence import card_scope_paths, card_sections
@@ -3309,6 +3310,16 @@ def no_writer_commit(
             for card in agent.get("cards") or ()
         )
     }
+    has_file_owner = any(
+        isinstance(agent, Mapping)
+        and str(agent["name"]) in owners
+        and any(
+            not path.endswith("/")
+            for card in agent.get("cards") or ()
+            for path in card_scope_paths(bodies.get(tier.normalise_card(str(card)), ""))
+        )
+        for agent in declared.get("agents") or ()
+    )
     produced: dict[str, bool] = {}
     for path in captures:
         try:
@@ -3320,7 +3331,12 @@ def no_writer_commit(
             produced[name] = produced.get(name, False) or bool(
                 capture.get("produced_entries") or capture.get("declared_loss")
             )
-    return bool(owners) and set(produced) == owners and not any(produced.values())
+    return (
+        bool(owners)
+        and has_file_owner
+        and set(produced) == owners
+        and not any(produced.values())
+    )
 
 
 def close(

@@ -4757,6 +4757,50 @@ class NoWriterCommitTests(StubToolkitFixture):
             (result["steps"][0]["step"], result["steps"][0]["status"]),
         )
 
+    def test_a_card_whose_scope_names_only_a_directory_is_no_owner(self) -> None:
+        declared, guide = self.launch_input(), self.guide_at_base()
+        captures = self.captures("directory", Agent_1={}, Agent_2={})
+        directory = guide.replace("- Files: `src/a.py`", "- Files: `docs/impl-guides/`")
+        self.assertEqual(
+            (False, True),
+            (
+                subject.no_writer_commit(
+                    declared,
+                    captures,
+                    directory.replace(
+                        "- Files: `src/b.py`", "- Files: `docs/impl-guides/`"
+                    ),
+                ),
+                subject.no_writer_commit(declared, captures, directory),
+            ),
+        )
+
+    def test_a_directory_only_writer_that_committed_still_lifts_the_stop(self) -> None:
+        declared, guide = self.launch_input(), self.guide_at_base()
+        directory = guide.replace("- Files: `src/a.py`", "- Files: `docs/impl-guides/`")
+        committed = {"produced_entries": self.ENTRY}
+        lost = {"declared_loss": {"reason": "host killed it"}}
+        self.assertEqual(
+            (False, False, False),
+            (
+                subject.no_writer_commit(
+                    declared,
+                    self.captures("directory-committed", Agent_1=committed, Agent_2={}),
+                    directory,
+                ),
+                subject.no_writer_commit(
+                    declared,
+                    self.captures("directory-lost", Agent_1=lost, Agent_2={}),
+                    directory,
+                ),
+                subject.no_writer_commit(
+                    declared,
+                    self.captures("directory-missing", Agent_2={}),
+                    directory,
+                ),
+            ),
+        )
+
 
 class CollectFlagsTests(unittest.TestCase):
     """IMPL-1: the one flag order `close`, its final handover and `launch-verify` hand `collect`."""
