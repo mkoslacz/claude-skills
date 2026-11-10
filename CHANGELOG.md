@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.8] - 2026-11-10
+
+Evidence: pragmatic reviews [v71](docs/audits/pragmatic-review-report-v71.md) and
+[v72](docs/audits/pragmatic-review-report-v72.md), delivered by one guide in one round
+([guide](docs/impl-guides/pragmatic-review-report-v71-impl-guide-20261109-2045.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v71-impl-guide-20261109-2045-verify-report-20261110-1830.md): 2 of 2 cards verified). Integration repair of the round, closed `landed`:
+[v73](docs/audits/pragmatic-review-report-v73.md) `CR-01` to `CR-05` (G-204, G-205).
+
+### Fixed
+- `wave_driver.py`'s `--final` no-writer-commit stop counts a card as a file owner only when its Scope names a file, so a
+  final wave whose only card is an orchestrator-owned reading card scoped to a directory closes instead of ending
+  `blocked — no writer commit` (v71 CR-01).
+- `impl-verify` and `review-cycle` re-measure a card outside the attempted set only when it was `verified` and a file in
+  its declared scope changed, as `accept_verification` admits, so a parked or decision-closed dirty card records
+  `not checked` and `observe` no longer refuses the next observation (v72 CR-01).
+- Five whole-tree gate modules (`test_report_content_contract_2`, `test_terminal_owner`,
+  `test_outcome_measurement_recovery`, `test_wave_driver`, `test_delivery_flow_e2e`) are sharded by `TestCase` into
+  sibling modules that reach the original by attribute, so the published gate passes on a throttled host within the
+  unchanged 1,800 s module bound; every test, test body and staged reader selection is unchanged (v73 CR-01 to CR-05).
+
 ## [16.12.7] - 2026-11-05
 
 Evidence: pragmatic reviews [v67](docs/audits/pragmatic-review-report-v67.md) and
