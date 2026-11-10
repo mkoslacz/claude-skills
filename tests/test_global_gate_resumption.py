@@ -486,6 +486,40 @@ class GlobalGateResumptionTests(TestCase):
         self.assertEqual({}, resumed.cumulative_outcomes)
         self.assertEqual({}, resumed.latest_measured_outcomes)
 
+    def test_a_stop_after_an_accepted_dirty_verification_resumes(self) -> None:
+        # Round 1 is accepted dirty, so the round-2 stop follows an accepted report.
+        machine = phase.machine(round_bound=5)
+        self.assertIsNone(verify(machine, 1, (True, True, True), "partial"))
+        phase.admit_and_accept_implementation(
+            machine,
+            phase.implementation(
+                phase.IMPL_2, 2, frozenset({phase.CARD_B}), phase.VERIFY_1
+            ),
+        )
+        handover = machine.accept_verification(
+            phase.verification(
+                report=phase.VERIFY_2,
+                implementation_report=phase.IMPL_2,
+                implementation_order=2,
+                previous=phase.VERIFY_1,
+                outcomes={phase.CARD_A: "not checked", phase.CARD_B: "verified"},
+                checks=CONTRACT.GlobalChecks(False, False, True),
+            )
+        )
+        self.assertIs(CONTRACT.StopReason.GLOBAL_GATE, handover.stop_reason)
+        resumed = machine.resume_global_gate(
+            evidence(
+                report=phase.VERIFY_2,
+                implementation_report=phase.IMPL_2,
+                implementation_order=2,
+            )
+        )
+        self.assertIs(CONTRACT.Phase.VERIFY_DIRTY, resumed.phase)
+        self.assertEqual(phase.VERIFY_2, resumed.pointers.verification_chain_head)
+        self.assertEqual(
+            frozenset({phase.CARD_B}), resumed.required_implementation_cards()
+        )
+
     def test_the_global_gate_handover_names_the_resumption_route(self) -> None:
         _, handover = stopped()
         self.assertEqual(NEXT_ACTION, handover.next_action)

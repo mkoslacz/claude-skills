@@ -6340,7 +6340,6 @@ class DeliveryPhaseMachine:
             or evidence.implementation_order != implementation.order
             or evidence.round_bound != self._round_bound
             or evidence.failed_global_checks != handover.failed_global_checks
-            or self._accepted_verification_report is not None
             or blocked.report in self._global_gate_resumptions
             or any(
                 evidence.decision == prior.decision
