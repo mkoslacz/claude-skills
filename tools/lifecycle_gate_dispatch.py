@@ -273,6 +273,8 @@ GATE_COMMANDS = MappingProxyType(
         # for 126.3 s of the 135.9 s of per-test time. This selection runs 192 of them
         # in 18.2 s.
         # IMPL-5 (round-12 package): same split, same reason as FINDING_READER above.
+        # `docs/audits/pragmatic-review-report-v73.md#CR-01` split `_2` once more by
+        # whole TestCase into `_3`; every test still runs once under this one gate.
         GateId.REPORT_READER: GateCommand(
             (
                 _PYTHON,
@@ -280,6 +282,7 @@ GATE_COMMANDS = MappingProxyType(
                 "unittest",
                 "tests.test_report_content_contract",
                 "tests.test_report_content_contract_2",
+                "tests.test_report_content_contract_3",
             ),
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),

@@ -1,0 +1,5938 @@
+"""Second shard of `tests.test_wave_driver`, split off by whole TestCase.
+
+`docs/audits/pragmatic-review-report-v73.md#CR-04`: the module ran 766 s at `4becae3` and
+1,327–1,786 s in the three throttled runs at `740408f`, against the 1,800 s module bound.
+The four `StubToolkitFixture` classes below (268 s of the module's 548 s run class by
+class) move here unchanged. They reach the fixture classes of `tests.test_wave_driver`
+through the module (`base`), never by importing a TestCase by name, which would collect
+it a second time here; `tests.test_wave_driver` re-exports them by attribute.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from collections.abc import Sequence
+from itertools import pairwise
+from pathlib import Path
+from tools import (
+    claude_models,
+    round_close,
+    round_evidence,
+    tier_honouring,
+    wave_driver as subject,
+)
+from typing import Any
+from unittest.mock import patch
+
+from tests import test_wave_driver as base
+from tests.test_wave_driver import (
+    GUIDE,
+    GUIDE_PATH,
+    LAUNCHABLE_GUIDE,
+    ROOT,
+    STUB,
+    drive,
+    git,
+)
+
+
+class CloseRoundTests(base.StubToolkitFixture):
+    """`OP-04`: one command retains, commits, closes and gates a wave, or names its failing step."""
+
+    READING = (
+        "\n#### Reading at guide time\n\n"
+        "`docs/audits/fixture.md#OP-01` — From the repository root: `echo reading-{n}`\n\n"
+        "Value at emission: nothing\n"
+    )
+    COMMIT_EXIT = "WAVE_DRIVER_STUB_EXIT_LIFECYCLE_GATE_DISPATCH"
+    PREPARE_CARDS_BY_TEST = {
+        "test_the_final_handover_of_a_repair_subset_hands_launch_verify_every_collect_input": (
+            "IMPL-1",
+        ),
+        "test_the_final_handover_of_a_repair_round_hands_launch_verify_its_verification_inputs": (
+            "IMPL-1",
+        ),
+        "test_the_final_readings_follow_the_round_s_declared_card_subset": ("IMPL-1",),
+        "test_close_round_readings_accept_the_read_how_lead": ("IMPL-1",),
+        "test_close_round_final_runs_shell_readings_from_the_final_clone": ("IMPL-1",),
+        "test_close_round_final_refuses_empty_reading_output": ("IMPL-1",),
+        "test_close_round_final_records_nonzero_reading_output": ("IMPL-1",),
+        "test_close_round_final_records_reading_timeout": ("IMPL-1",),
+        "test_close_round_readings_accept_three_leads": ("IMPL-1",),
+        "test_close_round_final_records_empty_reading_and_continues": (
+            "IMPL-1",
+            "IMPL-2",
+        ),
+        "test_close_round_final_skip_readings_records_reason": ("IMPL-1",),
+        "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
+            "IMPL-1",
+        ),
+        "test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings": (
+            "IMPL-1",
+            "IMPL-2",
+        ),
+        "test_final_handover_uses_the_latest_collection_head_for_integration_base": (
+            "IMPL-1",
+        ),
+        "test_real_single_wave_collection_is_admitted_from_the_handover_base": (
+            "IMPL-1",
+        ),
+        "test_a_final_handover_names_the_earlier_waves_it_does_not_carry": (
+            "IMPL-1",
+            "IMPL-2",
+        ),
+    }
+
+    SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
+
+    def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        if self._testMethodName in {
+            "test_close_round_final_gate_overlay_supplies_ignored_environment",
+            "test_close_round_final_gate_without_overlay_cannot_import_ignored_environment",
+        }:
+            (self.root / "check.sh").write_text(
+                "#!/bin/sh\nPYTHONPATH=.venv python3 -c 'import overlay_only'\n",
+                encoding="utf-8",
+            )
+            (self.root / "check.sh").chmod(0o755)
+        reading = self.READING
+        if (
+            self._testMethodName
+            == "test_close_round_deduplicates_readings_before_preflight"
+        ):
+            reading = (
+                "\n#### Reading at guide time\n\n"
+                "`docs/fixture.md#OP-01` — Read how: `echo shared`\n"
+                "`docs/fixture.md#OP-02` — From the repository root: `echo shared`\n\n"
+                "Value at emission: shared\n"
+            )
+        if self._testMethodName == "test_close_round_readings_accept_the_read_how_lead":
+            reading = reading.replace("From the repository root:", "Read how:").replace(
+                "\n\nValue at emission: nothing",
+                "\n`docs/audits/fixture.md#OP-01` — Read how: inspect the result manually\n\nValue at emission: nothing",
+            )
+        if self._testMethodName == "test_close_round_readings_accept_three_leads":
+            reading = ""
+        if self._testMethodName == self.SECOND_WAVE_TEST:
+            # The closed cards become wave 2, so wave 1 is an earlier wave of the plan.
+            text = (
+                text.replace("**Wave:** 2", "**Wave:** 0")
+                .replace("**Wave:** 1", "**Wave:** 2")
+                .replace("**Wave:** 0", "**Wave:** 1")
+                .replace(
+                    "### Guide execution wave 2 (after wave 1)",
+                    "### Guide execution wave 0",
+                )
+                .replace(
+                    "### Guide execution wave 1 (parallel)",
+                    "### Guide execution wave 2 (after wave 1)",
+                )
+                .replace("### Guide execution wave 0", "### Guide execution wave 1")
+            )
+            kwargs["wave"] = 2
+        if (
+            self._testMethodName
+            == "test_close_round_final_runs_shell_readings_from_the_final_clone"
+        ):
+            reading = reading.replace(
+                "echo reading-{n}", "value=$(printf READ) && printf '%s_OK' \"$value\""
+            )
+        for number in ("1", "2", "3"):
+            source = f"{'abc'[int(number) - 1]}.py"
+            files = f"- Files: `src/{source}`\n- New files: none\n"
+            card_reading = (
+                ""
+                if self._testMethodName
+                == "test_close_round_refuses_a_selected_card_without_a_reading_by_name"
+                and number == "1"
+                else reading
+            )
+            if self._testMethodName == "test_close_round_readings_accept_three_leads":
+                lead, command = {
+                    "1": ("From the repository root:", "repo"),
+                    "2": ("From the toolkit root:", "toolkit"),
+                    "3": ("Read how:", "how"),
+                }[number]
+                card_reading = (
+                    "\n#### Reading at guide time\n\n"
+                    f"`docs/fixture.md#OP-0{number}` — {lead} `echo {command}`\n\n"
+                    "Value at emission: one lead\n"
+                )
+            text = text.replace(files, files + card_reading.format(n=number), 1)
+        guide.write_text(text, encoding="utf-8")
+        if (self.root / "check.sh").exists():
+            git(self.root, "add", "--", "check.sh")
+        git(self.root, "commit", "--quiet", "--all", "--message", "readings")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        if (
+            self._testMethodName
+            == "test_operator_acts_start_after_writer_only_collection"
+        ):
+            integration_head = self.base
+            writer_heads = []
+            for name in ("redelivery-1", "redelivery-2"):
+                target = self.root / "src" / f"{name}.py"
+                target.write_text(f"{name}\n", encoding="utf-8")
+                git(self.root, "add", "--", str(target.relative_to(self.root)))
+                git(self.root, "commit", "--quiet", "--message", name)
+                writer_heads.append(git(self.root, "rev-parse", "HEAD"))
+            integration_owner = "orchestrator:integration-w1"
+            writer_owner = "writer-x"
+            integration_collection = self.records_root / "wave-0" / "integration.json"
+            writer_collection = self.records_root / "wave-0" / "writers.json"
+            integration_collection.parent.mkdir(parents=True, exist_ok=True)
+            integration_collection.write_text(
+                json.dumps(
+                    {
+                        "writers": [
+                            {"owner": integration_owner, "final_head": integration_head}
+                        ],
+                        "receipts": [
+                            {"owner": integration_owner, "final_head": integration_head}
+                        ],
+                        "manifest": {
+                            "workers": [
+                                {"owner": integration_owner, "role": "integration"}
+                            ]
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            writer_collection.write_text(
+                json.dumps(
+                    {
+                        "writers": [
+                            {"owner": writer_owner, "final_head": writer_heads[-1]}
+                        ],
+                        "receipts": [
+                            {
+                                "owner": writer_owner,
+                                "expected_base": integration_head,
+                                "final_head": writer_heads[-1],
+                            }
+                        ],
+                        "manifest": {
+                            "workers": [{"owner": writer_owner, "role": "writer"}]
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.writer_reach_collections = (integration_collection, writer_collection)
+            self.base = writer_heads[-1]
+        if (
+            self._testMethodName
+            == "test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections"
+        ):
+            earlier_head = self.base
+            snapshot = round_evidence.capture(
+                self.root,
+                earlier_head,
+                integration_owner="orchestrator:integration-w0",
+            )
+            earlier = self.records_root / "wave-0" / "collect.json"
+            earlier.parent.mkdir(parents=True)
+            earlier.write_text(
+                json.dumps(
+                    round_evidence.generate_round(
+                        self.root,
+                        "## Execution plan\n",
+                        1,
+                        [snapshot],
+                        earlier_head,
+                        integration_only=True,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.earlier_collection = earlier
+            for number in (1, 2):
+                act = self.root / "docs" / "cycle-state" / f"operator-act-{number}.md"
+                act.parent.mkdir(parents=True, exist_ok=True)
+                act.write_text(f"operator act {number}\n", encoding="utf-8")
+                git(self.root, "add", "--", str(act.relative_to(self.root)))
+                git(
+                    self.root,
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    f"operator act {number}",
+                )
+            self.base = git(self.root, "rev-parse", "HEAD")
+        return super().prepare(*args, **kwargs)
+
+    def setUp(self) -> None:
+        super().setUp()
+        model_evidence = claude_models.capture(self.claude_catalogue)
+        capture = patch.object(claude_models, "capture", return_value=model_evidence)
+        capture.start()
+        self.addCleanup(capture.stop)
+        os.environ["WAVE_DRIVER_STUB_COMMIT_INDEX"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COMMIT_INDEX", None)
+        self.addCleanup(os.environ.pop, self.COMMIT_EXIT, None)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_GATE_RUN_EXIT", None)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_DELETED_PATH", None)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_RENAME_PATH", None)
+        self.run_dir = self.records_root / "run-1"
+        for name, edited in (("A", "a"), ("B", "b")):
+            worktree = self.run_dir / "worktrees" / name
+            # A repair subset provisions only its own agents' worktrees.
+            if worktree.is_dir():
+                (worktree / "src" / f"{edited}.py").write_text(
+                    f"# {edited} edited\n", encoding="utf-8"
+                )
+
+    def close_round(
+        self, *extra: str, skip_context_install: bool = True, wave: str = "1"
+    ) -> tuple[int, dict[str, Any], str]:
+        skips = ("commit",) + ("context",) if skip_context_install else ("commit",)
+        code, out, err = drive(
+            "close-round",
+            wave,
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--records",
+            str(self.records),
+            "--skip",
+            "retain=the fixture launched no workflow",
+            *(a for step in skips for a in ("--skip", f"{step}=fixture omits {step}")),
+            *extra,
+        )
+        return code, dict(json.loads(out)) if out else {}, err
+
+    def intercept_integration_child(self) -> tuple[list[tuple[Path, list[str]]], Any]:
+        selected: list[tuple[Path, list[str]]] = []
+        real_run = subprocess.run
+
+        def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+            cwd = Path(kwargs.get("cwd", self.root))
+            if (
+                isinstance(argv, (list, tuple))
+                and len(argv) > 1
+                and Path(str(argv[1])).is_absolute()
+                and Path(str(argv[1])).resolve()
+                == (cwd / "tools" / "concurrent_test_run.py").resolve()
+            ):
+                modules = [
+                    str(argv[index + 1])
+                    for index, argument in enumerate(argv[:-1])
+                    if argument == "--module"
+                ]
+                selected.append((cwd, modules))
+                return subprocess.CompletedProcess(
+                    argv, 0, "selected integration report\n", ""
+                )
+            return real_run(argv, *args, **kwargs)
+
+        return selected, patch.object(subject.subprocess, "run", side_effect=run)
+
+    def test_close_round_forwards_both_shared_attribution_flags(self) -> None:
+        code, result, err = self.close_round(
+            "--workspace-mode",
+            "shared",
+            "--shared-serial",
+            "--authoritative-attribution",
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertIn("--shared-serial", gate)
+        self.assertIn("--authoritative-attribution", gate)
+        self.assertEqual(0, self.called("worker_terminal_record.py"))
+
+    def test_close_round_refuses_shared_attribution_flags_without_shared_mode(
+        self,
+    ) -> None:
+        for flag in ("--shared-serial", "--authoritative-attribution"):
+            with self.subTest(flag=flag):
+                self.log.write_text("[]", encoding="utf-8")
+                code, result, err = self.close_round(flag)
+                self.assertEqual(1, code)
+                self.assertEqual("failed", result["status"])
+                self.assertIn(flag, result["steps"][-1]["detail"] + err)
+
+    def test_operator_acts_start_after_writer_only_collection(self) -> None:
+        code, result, err = self.close_round(
+            "--collection",
+            str(self.writer_reach_collections[0]),
+            "--collection",
+            str(self.writer_reach_collections[1]),
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        operator_acts = next(
+            step for step in result["steps"] if step["step"] == "operator-acts"
+        )
+        # The acts start at the writer-only collection's head, so the one
+        # inter-wave commit captured is this wave's own reservation commit.
+        collection = self.run_dir / "operator-acts.json"
+        self.assertEqual(
+            f"captured inter-wave commits in {collection}", operator_acts["detail"]
+        )
+        collected = json.loads(collection.read_text())
+        self.assertEqual(
+            [["execution.md"]],
+            [receipt["actual_changed_paths"] for receipt in collected["receipts"]],
+        )
+
+    def test_close_round_isolated_mode_carries_neither_shared_flag(self) -> None:
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "worker_terminal_record.py"
+        )
+        self.assertNotIn("--shared-serial", gate)
+        self.assertNotIn("--authoritative-attribution", gate)
+
+    def names(self, result: dict[str, Any]) -> list[str]:
+        return [step["step"] for step in result["steps"]]
+
+    def handover(self) -> tuple[dict[str, str], str, list[str]]:
+        """The handover's `- Key: value` fields, its next-command note and its fenced command words."""
+
+        text = (self.run_dir / "close-round" / "handover.md").read_text()
+        fields = dict(
+            line[2:].split(": ", 1)
+            for line in text.splitlines()
+            if line.startswith("- ") and ": " in line
+        )
+        note = text.split("## Next command\n\n", 1)[1].split("\n\n```", 1)[0]
+        command = text.split("```\n", 1)[1].split("\n```", 1)[0]
+        return fields, note, shlex.split(command)
+
+    def called(self, tool: str) -> int:
+        return self.tools_called().count(tool)
+
+    def tools_called(self) -> list[str]:
+        return [
+            f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
+        ]
+
+    def collect_argv(self) -> list[str]:
+        """The argv the last `round_evidence.py collect` call received."""
+
+        return [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        ][-1]
+
+    @staticmethod
+    def integration_arguments(argv: list[str]) -> list[str]:
+        """Each `--integration-path`/`--integration-repair` flag of an argv with its value, in order."""
+
+        return [
+            part
+            for flag, value in pairwise(argv)
+            if flag in {"--integration-path", "--integration-repair"}
+            for part in (flag, value)
+        ]
+
+    @staticmethod
+    def own(argv: list[str]) -> tuple[list[str], str, str]:
+        """The argv less the head and the integration capture each collect supplies itself."""
+
+        head = argv.index("--admitted-head") + 1
+        capture = len(argv) - argv[::-1].index("--capture")
+        kept = [part for index, part in enumerate(argv) if index not in {head, capture}]
+        return kept, argv[head], argv[capture]
+
+    def launch_verify_from_handover(self, command: str) -> list[str]:
+        """Commit a report, fill in a final handover's command, run it on the stub toolkit; its collect argv."""
+
+        report = "docs/impl-guides/fixture-impl-report-20260907-1500.md"
+        command_words = shlex.split(command.split(" (add --collection", 1)[0])
+        if "--verification" in command_words:
+            verification = command_words[command_words.index("--verification") + 1]
+            verification_path = self.root / verification
+            if not verification_path.exists():
+                verification_path.parent.mkdir(parents=True, exist_ok=True)
+                verification_path.write_text("# Verification\n", encoding="utf-8")
+                git(self.root, "add", "--", verification)
+                git(
+                    self.root,
+                    "commit",
+                    "--quiet",
+                    "--message",
+                    "verification fixture",
+                )
+        rows = "".join(
+            f"| `{GUIDE_PATH}#{card}` | implemented | change made |\n"
+            for card in ("IMPL-1", "IMPL-2")
+        )
+        (self.root / report).write_text(
+            "# report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n" + rows,
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", report)
+        git(self.root, "commit", "--quiet", "--message", "report")
+        target = self.directory / "verify-target"
+        target.mkdir()
+        printed = command.split(" (add --collection", 1)[0]
+        for placeholder, value in (
+            ("<implementation report path>", report),
+            ("<report commit>", git(self.root, "rev-parse", "HEAD")),
+            ("<family alias>", "opus"),
+            ("<effort>", "high"),
+            ("<nonce>", "nonce-1"),
+            ("<clean checkout at the report commit>", str(target)),
+        ):
+            printed = printed.replace(placeholder, shlex.quote(value))
+        words = shlex.split(printed)
+        self.assertEqual(
+            [
+                "python3",
+                str(self.toolkit / "tools" / "wave_driver.py"),
+                "launch-verify",
+            ],
+            words[:3],
+        )
+        collect_out = self.directory / "collect-out.json"
+        collect_out.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "Agent 1"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            )
+        )
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect_out)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        self.log.unlink(missing_ok=True)
+        # In process, --toolkit is the printed script's own toolkit, and the fixture's
+        # model catalogue stands in for the session's live one.
+        code, out, err = drive(
+            *words[2:],
+            "--toolkit",
+            str(self.toolkit),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+        )
+        self.assertEqual(0, code, (out, err))
+        return self.collect_argv()
+
+    def test_close_round_runs_its_steps_in_order_and_stops_at_the_first_failure(
+        self,
+    ) -> None:
+        agents = ("agent-1", "agent-2")
+        expected = [
+            "retain",
+            *(
+                f"{kind}-{agent}"
+                for agent in agents
+                for kind in ("precommit", "stage", "commit", "capture")
+            ),
+            "close",
+        ]
+        declared = json.loads((self.run_dir / "launch-input.json").read_text())
+        wave_plan = expected
+        self.assertEqual(wave_plan, subject.close_round_plan(declared, False))
+        self.assertEqual(
+            [*expected, *subject.CLOSE_ROUND_FINAL_STEPS],
+            subject.close_round_plan(declared, True),
+        )
+
+        os.environ[self.COMMIT_EXIT] = "7"
+        code, result, _ = self.close_round()
+        self.assertEqual(1, code)
+        self.assertEqual("failed", result["status"])
+        self.assertEqual("commit-agent-1", result["failed_step"])
+        # Nothing after the failing step ran: no second writer, no integration.
+        self.assertEqual(
+            ["retain", "precommit-agent-1", "stage-agent-1", "commit-agent-1"],
+            self.names(result),
+        )
+        self.assertEqual(
+            [7], [s["exit"] for s in result["steps"] if s["status"] == "failed"]
+        )
+        self.assertEqual(0, self.called("round_close.py integrate"))
+        directory = self.run_dir / "close-round"
+        self.assertTrue((directory / "04-commit-agent-1.err").is_file())
+        self.assertEqual(4, len(json.loads((directory / "steps.json").read_text())))
+        fields, _, words = self.handover()
+        self.assertEqual("failed at commit-agent-1", fields["Status"])
+        self.assertEqual(
+            ["close-round", "1", "run-1"], words[words.index("close-round") :][:3]
+        )
+        self.assertEqual(result["next_command"], shlex.join(words))
+
+        # Repaired, the same invocation resumes and closes the wave.
+        del os.environ[self.COMMIT_EXIT]
+        code, result, _ = self.close_round()
+        self.assertEqual(0, code, result)
+        self.assertEqual(wave_plan, self.names(result))
+        self.assertEqual({"skipped", "ok"}, {s["status"] for s in result["steps"]})
+        self.assertEqual(
+            ["retain"], [s["step"] for s in result["steps"] if s["status"] == "skipped"]
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(head, result["integration_head"])
+        for agent in ("A", "B"):
+            writer = git(self.run_dir / "worktrees" / agent, "rev-parse", "HEAD")
+            self.assertNotEqual(self.base, writer)
+        integrate = next(
+            c
+            for c in self.calls()
+            if c["tool"] == "round_close.py" and c["argv"][0] == "integrate"
+        )
+        self.assertEqual(2, integrate["argv"].count("--writer"))
+        fields, _, words = self.handover()
+        self.assertEqual(
+            [GUIDE_PATH, self.base, head, "ok"],
+            [
+                fields["Guide"],
+                fields["Base"],
+                fields["Integrated head"],
+                fields["Status"],
+            ],
+        )
+        self.assertEqual(
+            ["prepare", GUIDE_PATH, "2", head], words[words.index("prepare") :][:4]
+        )
+
+        # A non-final close ends at close; the final close owns the full gate.
+        self.assertEqual("close", self.names(result)[-1])
+        self.assertEqual(
+            "close", json.loads((directory / "steps.json").read_text())[-1]["step"]
+        )
+        self.assertEqual([], list(directory.glob("*clone*")))
+        self.assertFalse(
+            {"full-gate", "quality-gate", "readings"} & set(self.names(result))
+        )
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        self.assertFalse((directory / "required-readings.json").exists())
+
+    def test_close_round_captures_orchestrator_commits_made_before_integration(
+        self,
+    ) -> None:
+        lifecycle_path = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle_path.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle_path.write_text(
+            "# Lifecycle report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
+            "| implemented | lifecycle update |\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "docs/impl-guides/between-waves.md")
+        git(self.root, "commit", "--quiet", "--message", "lifecycle update")
+        orchestrator_head = git(self.root, "rev-parse", "HEAD")
+
+        code, result, err = self.close_round()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        integration_capture_path = self.run_dir / "capture-integration.json"
+        integration_capture = json.loads(
+            integration_capture_path.read_text(encoding="utf-8")
+        )
+        self.assertEqual(self.base, integration_capture["expected_base"])
+        self.assertEqual(
+            result["integration_head"], integration_capture["observed_head"]
+        )
+        self.assertIn(
+            orchestrator_head,
+            git(
+                self.root, "rev-list", f"{self.base}..{result['integration_head']}"
+            ).split(),
+        )
+        self.assertEqual(
+            ["docs/impl-guides/between-waves.md"],
+            [
+                entry
+                for entry in integration_capture["produced_entries"]
+                if entry == "docs/impl-guides/between-waves.md"
+            ],
+        )
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual(
+            ["--capture-base", self.base],
+            integrate[
+                integrate.index("--capture-base") : integrate.index("--capture-base")
+                + 2
+            ],
+        )
+        arguments = self.collect_argv()
+        captures = [
+            arguments[index + 1]
+            for index, argument in enumerate(arguments[:-1])
+            if argument == "--capture"
+        ]
+        self.assertIn(str(integration_capture_path), captures)
+
+    def test_close_round_refuses_removed_next_option(self) -> None:
+        self.assert_removed_option("close-round", "--next", "3")
+
+    def test_close_round_without_a_workflow_dir_or_skip_names_retain(self) -> None:
+        code, out, _ = drive(
+            "close-round",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+        )
+        result = json.loads(out)
+        self.assertEqual(1, code)
+        self.assertEqual("retain", result["failed_step"])
+        self.assertIn("--skip retain=REASON", result["steps"][0]["detail"])
+        self.assertEqual([], self.calls())
+
+    def test_final_close_plan_keeps_clone_and_official_gates(self) -> None:
+        self.assertEqual(
+            ["retain", "close", "clone", "full-gate", "quality-gate", "readings"],
+            subject.close_round_plan(
+                {"agents": []},
+                True,
+                has_context_budget=False,
+            ),
+        )
+
+    def test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings(
+        self,
+    ) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(0, self.names(result).count("install"))
+        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-4:])
+        directory = self.run_dir / "close-round"
+        gates = [
+            c["argv"]
+            for c in self.calls()
+            if c["tool"] == "round_evidence.py" and c["argv"][0] == "gate-run"
+        ]
+        clone = str(directory / "final-clone")
+        self.assertEqual(
+            [["full regression", "quality gates"], [clone, clone]],
+            [
+                [argv[argv.index("--gate") + 1] for argv in gates],
+                [argv[argv.index("--root") + 1] for argv in gates],
+            ],
+        )
+        self.assertEqual(
+            ["tools/concurrent_test_run.py"], gates[0][gates[0].index("--") + 2 :]
+        )
+        script = (directory / "quality-gates.sh").read_text()
+        self.assertEqual(
+            subject.QUALITY_GATE_COMMANDS,
+            tuple(
+                line.split(" ", 2)[2]
+                for line in script.splitlines()
+                if line.startswith("run ")
+            ),
+        )
+        self.assertEqual(
+            git(self.root, "rev-parse", "HEAD"), git(Path(clone), "rev-parse", "HEAD")
+        )
+        readings = json.loads((directory / "required-readings.json").read_text())
+        self.assertEqual(
+            [
+                {
+                    "card": f"{GUIDE_PATH}#IMPL-{n}",
+                    "command": f"echo reading-{n}",
+                    "result": f"reading-{n}",
+                }
+                for n in (1, 2)
+            ],
+            readings,
+        )
+        self.assertEqual("launch-verify", self.handover()[2][2])
+
+        # A failing official gate stops the round at that gate, before the quality block.
+        os.environ["WAVE_DRIVER_STUB_GATE_RUN_EXIT"] = "1"
+        code, result, _ = self.close_round("--final")
+        self.assertEqual(1, code)
+        self.assertEqual("full-gate", result["failed_step"])
+        self.assertEqual("full-gate", self.names(result)[-1])
+        self.assertEqual("failed at full-gate", self.handover()[0]["Status"])
+
+    def test_target_gate_plan_and_close_use_the_target_argv_and_handoff_evidence(
+        self,
+    ) -> None:
+        self.assertEqual(
+            ["retain", "close", "clone", "target-gate", "readings"],
+            subject.close_round_plan(
+                {"agents": []},
+                True,
+                target_gate=("./check.sh",),
+                has_context_budget=False,
+            ),
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_GATE_ENVIRONMENT": "1",
+                "WAVE_DRIVER_STUB_GATE_RECORD": "1",
+            },
+        ):
+            code, result, err = self.close_round(
+                "--final",
+                "--gate-command",
+                "sh -c 'echo target'",
+                "--no-context-budget",
+                skip_context_install=False,
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            [
+                "retain",
+                *(
+                    f"{kind}-agent-{number}"
+                    for number in ("1", "2")
+                    for kind in ("precommit", "stage", "commit", "capture")
+                ),
+                "close",
+                "clone",
+                "target-gate",
+                "readings",
+            ],
+            self.names(result),
+        )
+        gate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["gate-run"]
+        )
+        self.assertEqual(["sh", "-c", "echo target"], gate[gate.index("--") + 1 :])
+        directory = self.run_dir / "close-round"
+        self.assertEqual(
+            0, json.loads((directory / "target-gate.record.json").read_text())["exit"]
+        )
+        self.assertTrue((directory / "target-gate.log.environment.json").is_file())
+        words = shlex.split(result["next_command"])
+        self.assertEqual(
+            ["--gate-environment", str(directory / "target-gate.log.environment.json")],
+            words[words.index("--gate-environment") :][:2],
+        )
+        self.assertEqual(1, words.count("--required-readings"))
+        close_step = next(step for step in result["steps"] if step["step"] == "close")
+        inner = json.loads(Path(close_step["log"] + ".out").read_text())
+        inner_steps = {step["step"]: step for step in inner["steps"]}
+        self.assertEqual(
+            "the target declares no context budget",
+            inner_steps["context"]["skip_reason"],
+        )
+        self.assertEqual(0, list(inner_steps).count("install"))
+
+    def test_final_handover_uses_the_latest_collection_head_for_integration_base(
+        self,
+    ) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+
+        launch_input = json.loads((self.run_dir / "launch-input.json").read_text())
+        words = shlex.split(result["next_command"])
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        self.assertEqual(result["integration_head"], parsed.integration_base)
+        self.assertNotEqual(launch_input["base"], parsed.integration_base)
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+        self.assertFalse((self.run_dir / "operator-acts.json").exists())
+
+    def test_no_operator_acts_between_collections_writes_no_act_collection(
+        self,
+    ) -> None:
+        earlier_root = self.directory / "earlier-wave"
+        subprocess.run(
+            ["git", "clone", "--shared", "--quiet", str(self.root), str(earlier_root)],
+            check=True,
+            capture_output=True,
+        )
+        parent = git(earlier_root, "rev-parse", f"{self.base}^")
+        integration = round_evidence.capture(
+            earlier_root,
+            parent,
+            integration_owner="orchestrator:integration-w0",
+        )
+        earlier = self.records_root / "wave-0" / "collect.json"
+        earlier.parent.mkdir(parents=True)
+        # The base is the wave's reservation commit; this fixture keeps its record
+        # outside the lifecycle directories, so the earlier integration declares it.
+        reserved = git(earlier_root, "diff", "--name-only", parent, self.base)
+        self.assertEqual("execution.md", reserved)
+        earlier.write_text(
+            json.dumps(
+                round_evidence.generate_round(
+                    earlier_root,
+                    "## Execution plan\n",
+                    1,
+                    [integration],
+                    self.base,
+                    declared=[reserved],
+                    integration_repairs={reserved: "the wave's reservation commit"},
+                    integration_only=True,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        code, result, err = self.close_round("--final", "--collection", str(earlier))
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertFalse((self.run_dir / "operator-acts.json").exists())
+        parsed, _unknown = subject._parser().parse_known_args(
+            shlex.split(result["next_command"])[2:]
+        )
+        self.assertEqual([earlier, self.run_dir / "collect.json"], parsed.collection)
+
+    def test_real_single_wave_collection_is_admitted_from_the_handover_base(
+        self,
+    ) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        words = shlex.split(result["next_command"])
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        printed_base = parsed.integration_base
+
+        proof_root = self.directory / "single-wave-admission"
+        subprocess.run(
+            ["git", "clone", "--shared", "--quiet", str(self.root), str(proof_root)],
+            check=True,
+            capture_output=True,
+        )
+        git(proof_root, "config", "user.email", "wave@example.com")
+        git(proof_root, "config", "user.name", "Wave")
+        git(proof_root, "checkout", "--quiet", "--detach", printed_base)
+        self.assertEqual(result["integration_head"], printed_base)
+
+        writer = self.directory / "single-wave-writer"
+        git(
+            proof_root,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(writer),
+            printed_base,
+        )
+        (writer / "src" / "a.py").write_text(
+            "# delivered writer change\n", encoding="utf-8"
+        )
+        git(writer, "add", "--", "src/a.py")
+        git(writer, "commit", "--quiet", "--message", "writer output")
+        writer_head = git(writer, "rev-parse", "HEAD")
+
+        native = self.directory / "single-wave-writer.jsonl"
+        native.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-15T10:00:00Z",
+                    "payload": {"session_id": "worker:single-wave"},
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n",
+            encoding="utf-8",
+        )
+        writer_capture = round_evidence.capture(
+            writer,
+            printed_base,
+            agent="Agent 1",
+            runtime="codex",
+            record=native,
+        )
+        git(proof_root, "merge", "--quiet", "--ff-only", writer_head)
+
+        ledger = proof_root / "docs" / "cycle-state" / "single-wave-ledger.md"
+        report = proof_root / "docs" / "impl-guides" / "single-wave-report.md"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(
+            "| Iter | O(n) |\n|---|---|\n| 0 | observed |\n", encoding="utf-8"
+        )
+        report.write_text("# Single wave implementation report\n", encoding="utf-8")
+        git(
+            proof_root,
+            "add",
+            "--",
+            str(ledger.relative_to(proof_root)),
+            str(report.relative_to(proof_root)),
+        )
+        git(proof_root, "commit", "--quiet", "--message", "integrate report and ledger")
+        integration_head = git(proof_root, "rev-parse", "HEAD")
+        integration_capture = round_evidence.capture(
+            proof_root,
+            writer_head,
+            integration_owner="orchestrator:integration",
+        )
+
+        collected = round_evidence.generate_round(
+            proof_root,
+            LAUNCHABLE_GUIDE,
+            1,
+            [writer_capture, integration_capture],
+            integration_head,
+            cards=["IMPL-1"],
+        )
+        self.assertEqual(printed_base, collected["receipts"][0]["expected_base"])
+        self.assertNotEqual(printed_base, integration_head)
+        integration_paths = next(
+            receipt["actual_changed_paths"]
+            for receipt in collected["receipts"]
+            if receipt["owner"] == "orchestrator:integration"
+        )
+        self.assertEqual(
+            {
+                "docs/cycle-state/single-wave-ledger.md",
+                "docs/impl-guides/single-wave-report.md",
+            },
+            set(integration_paths),
+        )
+        admitted = round_evidence.admitted_probe(
+            proof_root,
+            collected,
+            integration_head,
+            required_cards=["IMPL-1"],
+        )
+        self.assertEqual(integration_head, admitted["expected_base"])
+
+    def test_a_failing_target_gate_keeps_its_record_and_fails_the_close(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_GATE_ENVIRONMENT": "1",
+                "WAVE_DRIVER_STUB_GATE_RECORD": "1",
+                "WAVE_DRIVER_STUB_GATE_RUN_EXIT": "7",
+            },
+        ):
+            code, result, _ = self.close_round(
+                "--final", "--gate-command", "./check.sh"
+            )
+        self.assertEqual((1, "target-gate"), (code, result["failed_step"]))
+        record = json.loads(
+            (self.run_dir / "close-round" / "target-gate.record.json").read_text()
+        )
+        self.assertEqual(7, record["exit"])
+        self.assertTrue(
+            (
+                self.run_dir / "close-round" / "target-gate.log.environment.json"
+            ).is_file()
+        )
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        self.assertEqual(1, handover.splitlines().count("- Exit status: 7"))
+
+    def _install_overlay_gate(self) -> None:
+        virtualenv = self.root / ".venv"
+        virtualenv.mkdir()
+        (virtualenv / "overlay_only.py").write_text("value = True\n", encoding="utf-8")
+        exclude = self.root / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        prior = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+        exclude.write_text(prior + ".venv/\n", encoding="utf-8")
+
+    def _run_target_gate_from_clone(self, exit_code: int | None = None) -> Any:
+        original = subject.StepLog.command
+
+        def command(log, name, argv, *, cwd, artifact=None, parse=False):
+            if name != "target-gate":
+                return original(
+                    log, name, argv, cwd=cwd, artifact=artifact, parse=parse
+                )
+            clone = Path(argv[argv.index("--root") + 1])
+            gate = argv[argv.index("--") + 1 :]
+            done = subprocess.run(gate, cwd=clone, capture_output=True, text=True)
+            actual = done.returncode if exit_code is None else exit_code
+            record = {
+                "schema": "full-gate-run-v1",
+                "gates": ["full regression"],
+                "exit": actual,
+            }
+            step = log.keep(
+                subject.StepResult(
+                    name,
+                    "ok" if actual == 0 else "failed",
+                    actual,
+                    (done.stderr or done.stdout).strip(),
+                    tuple(argv),
+                ),
+                json.dumps(record),
+                done.stderr,
+            )
+            return step, {}
+
+        return patch.object(subject.StepLog, "command", new=command)
+
+    def test_close_round_final_gate_overlay_supplies_ignored_environment(self) -> None:
+        self._install_overlay_gate()
+        with self._run_target_gate_from_clone():
+            code, result, err = self.close_round(
+                "--final", "--gate-overlay", ".venv", "--gate-command", "./check.sh"
+            )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        clone = self.run_dir / "close-round" / "final-clone"
+        self.assertTrue((clone / ".venv").is_symlink())
+        self.assertEqual(".venv", Path(os.readlink(clone / ".venv")).name)
+        exclude = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+        self.assertEqual(1, exclude.count("/.venv"))
+        self.assertEqual([".venv"], result["gate_overlays"])
+
+    def test_close_round_final_gate_without_overlay_cannot_import_ignored_environment(
+        self,
+    ) -> None:
+        self._install_overlay_gate()
+        with self._run_target_gate_from_clone():
+            code, result, _ = self.close_round(
+                "--final", "--gate-command", "./check.sh"
+            )
+        self.assertEqual((1, "failed"), (code, result["status"]))
+        self.assertEqual("target-gate", result["failed_step"])
+
+    def test_close_round_rejects_invalid_gate_overlays_before_any_step(self) -> None:
+        for overlay in (
+            str(self.root / "absolute-overlay"),
+            "../outside",
+            GUIDE_PATH,
+            "missing-overlay",
+        ):
+            with self.subTest(overlay=overlay):
+                code, out, err = drive(
+                    "close-round",
+                    "1",
+                    "run-1",
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--toolkit",
+                    str(self.toolkit),
+                    "--final",
+                    "--gate-overlay",
+                    overlay,
+                    "--gate-command",
+                    "./check.sh",
+                )
+                self.assertNotEqual(0, code)
+                self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
+                self.assertEqual([], self.calls())
+
+    def test_close_round_readings_accept_the_read_how_lead(self) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            ["echo reading-1", "manual — inspect the result manually"],
+            [row["command"] for row in readings],
+        )
+        self.assertEqual(
+            [{"card", "command", "result"}, {"card", "command", "result"}],
+            [set(row) for row in readings],
+        )
+        self.assertEqual("inspect the result manually", readings[1]["result"])
+
+    def test_close_round_deduplicates_readings_before_preflight(self) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            [(f"IMPL-{number}", "echo shared") for number in (1, 2, 3)],
+            [(row["card"].split("#")[-1], row["command"]) for row in readings],
+        )
+
+    def test_close_round_final_runs_shell_readings_from_the_final_clone(self) -> None:
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual("READ_OK", readings[0]["result"])
+        self.assertEqual(
+            "value=$(printf READ) && printf '%s_OK' \"$value\"", readings[0]["command"]
+        )
+        clone = next(step for step in result["steps"] if step["step"] == "clone")
+        self.assertEqual(
+            str(self.run_dir / "close-round" / "final-clone"), clone["argv"][-1]
+        )
+
+    def test_close_round_final_records_empty_reading_and_continues(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            side_effect=(
+                subprocess.CompletedProcess([], 1, "", "failed"),
+                subprocess.CompletedProcess([], 0, "SECOND_READING", ""),
+            ),
+        ):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            [{"card", "command", "result"}, {"card", "command", "result"}],
+            [set(row) for row in readings],
+        )
+        self.assertEqual("(no stdout; exit 1)", readings[0]["result"])
+        self.assertEqual("SECOND_READING", readings[1]["result"])
+
+    def test_close_round_final_records_nonzero_reading_output(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            return_value=subprocess.CompletedProcess([], 7, "READING_OUTPUT\n", "bad"),
+        ):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual("READING_OUTPUT (exit 7)", readings[0]["result"])
+        self.assertEqual({"card", "command", "result"}, set(readings[0]))
+        reading_log = Path(result["steps"][-1]["log"] + ".out").read_text()
+        self.assertEqual(
+            1, len([line for line in reading_log.splitlines() if "exit 7" in line])
+        )
+
+    def test_close_round_final_skip_readings_records_reason(self) -> None:
+        code, result, err = self.close_round(
+            "--final", "--skip", "readings=operator recorded this omission"
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        reading = next(row for row in result["steps"] if row["step"] == "readings")
+        self.assertEqual("skipped", reading["status"])
+        self.assertEqual("operator recorded this omission", reading["skip_reason"])
+
+    def test_close_round_readings_accept_three_leads(self) -> None:
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        self.assertEqual(
+            ["echo repo", "echo toolkit", "echo how"],
+            [command for _card, command in subject.guide_readings(guide_text)],
+        )
+
+    def test_close_round_final_records_reading_timeout(self) -> None:
+        with patch.object(
+            subject,
+            "run_guide_reading",
+            side_effect=subprocess.TimeoutExpired("reading", 1800),
+        ):
+            code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "readings"), (code, result["failed_step"]))
+        self.assertIn("TimeoutExpired", result["steps"][-1]["detail"])
+
+    def test_close_round_readings_attempt_one_model_refresh_after_margin_refusal(
+        self,
+    ) -> None:
+        with (
+            patch.object(
+                claude_models,
+                "capture",
+                side_effect=claude_models.ModelRefusal("cache too close"),
+            ),
+            patch.object(
+                claude_models,
+                "refresh",
+                side_effect=claude_models.ModelRefusal("refresh unavailable"),
+            ) as refresh,
+        ):
+            code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        refresh.assert_called_once_with()
+
+    def test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections(
+        self,
+    ) -> None:
+        earlier = self.earlier_collection
+        earlier_head = json.loads(earlier.read_text())["receipts"][0]["final_head"]
+        commits = subject.operator_act_commits(
+            self.root,
+            earlier_head,
+            self.base,
+        )
+        # The wave's own reservation commit is the last inter-wave commit.
+        self.assertEqual(3, len(commits))
+        self.assertEqual(
+            [
+                ["docs/cycle-state/operator-act-1.md"],
+                ["docs/cycle-state/operator-act-2.md"],
+                ["execution.md"],
+            ],
+            [row["paths"] for row in commits],
+        )
+        self.assertEqual(
+            [row["expected_base"] for row in commits],
+            [earlier_head, commits[0]["commit"], commits[1]["commit"]],
+        )
+
+        code, result, err = self.close_round("--final", "--collection", str(earlier))
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        operator_collection = self.run_dir / "operator-acts.json"
+        self.assertTrue(operator_collection.is_file())
+        collected = json.loads(operator_collection.read_text())
+        self.assertEqual(
+            [row["owner"] for row in commits],
+            [receipt["owner"] for receipt in collected["receipts"]],
+        )
+        self.assertEqual(
+            {path for row in commits for path in row["paths"]},
+            {
+                path
+                for receipt in collected["receipts"]
+                for path in receipt["actual_changed_paths"]
+            },
+        )
+        self.assertEqual(
+            3,
+            len(round_evidence.collection_reaches(self.root, collected, self.base)),
+        )
+
+        parsed, _unknown = subject._parser().parse_known_args(
+            shlex.split(result["next_command"])[2:]
+        )
+        self.assertEqual(
+            [earlier, operator_collection, self.run_dir / "collect.json"],
+            parsed.collection,
+        )
+        self.assertEqual(result["integration_head"], parsed.integration_base)
+        self.assertEqual(
+            str(self.run_dir / "launch-verify"),
+            shlex.split(result["next_command"])[-1],
+        )
+
+    def test_operator_act_commits_refuse_a_non_ancestor_and_merge(self) -> None:
+        unrelated_tree = git(self.root, "rev-parse", f"{self.base}^{{tree}}")
+        unrelated = git(
+            self.root,
+            "commit-tree",
+            unrelated_tree,
+            "-m",
+            "unrelated history",
+        )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "previous head .* is not an ancestor"
+        ):
+            subject.operator_act_commits(self.root, unrelated, self.base)
+
+        git(self.root, "checkout", "--quiet", "-b", "operator-side")
+        side = self.root / "docs" / "cycle-state" / "side.md"
+        side.parent.mkdir(parents=True, exist_ok=True)
+        side.write_text("side\n", encoding="utf-8")
+        git(self.root, "add", "--", str(side.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "side act")
+        git(self.root, "checkout", "--quiet", "main")
+        main = self.root / "docs" / "cycle-state" / "main.md"
+        main.parent.mkdir(parents=True, exist_ok=True)
+        main.write_text("main\n", encoding="utf-8")
+        git(self.root, "add", "--", str(main.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "main act")
+        git(
+            self.root,
+            "merge",
+            "--no-ff",
+            "--quiet",
+            "operator-side",
+            "--message",
+            "merge acts",
+        )
+        merge_head = git(self.root, "rev-parse", "HEAD")
+        with self.assertRaisesRegex(subject.WaveDriverError, "merge commit"):
+            subject.operator_act_commits(self.root, self.base, merge_head)
+
+    def test_close_round_handover_reports_partial_delegated_admission(self) -> None:
+        (self.run_dir / "close.json").write_text(
+            json.dumps({"partial_result": {"status": "complete"}}),
+            encoding="utf-8",
+        )
+        partial = {
+            "status": "partial",
+            "failed_step": None,
+            "integration_head": None,
+            "steps": [],
+            "delegated_admission": {
+                "status": "partial",
+                "admitted_workstreams": ["Agent 1"],
+                "refusals": [
+                    {
+                        "workstream": "Agent 2",
+                        "cards": ["IMPL-2"],
+                        "reason": "fixture refusal",
+                    }
+                ],
+            },
+        }
+        with patch.object(subject, "close", return_value=partial):
+            code, result, err = self.close_round()
+        self.assertEqual((1, "partial"), (code, result["status"]), (result, err))
+        handover_lines = Path(result["handover"]).read_text().splitlines()
+        self.assertEqual(
+            ["- Agent 2 (IMPL-2): fixture refusal"],
+            [line for line in handover_lines if line.endswith("fixture refusal")],
+        )
+        self.assertEqual(
+            ["- Replaced prior complete admission: true"],
+            [line for line in handover_lines if line.startswith("- Replaced prior")],
+        )
+        self.assertEqual(
+            [
+                "Delegated admission is partial; resolve the listed workstream "
+                "refusals and rerun this invocation. This handover does not close "
+                "the wave. Start it in a fresh orchestrator session from this file."
+            ],
+            [line for line in handover_lines if line.startswith("Delegated admission")],
+        )
+        self.assertEqual(
+            ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
+        )
+
+    def test_close_round_final_partial_admission_runs_all_final_steps(self) -> None:
+        (self.run_dir / "close.json").write_text(
+            json.dumps({"partial_result": {"status": "complete"}}),
+            encoding="utf-8",
+        )
+        partial = {
+            "status": "partial",
+            "failed_step": None,
+            "integration_head": None,
+            "steps": [],
+            "delegated_admission": {
+                "status": "partial",
+                "admitted_workstreams": ["Agent 1"],
+                "refusals": [
+                    {
+                        "workstream": "Agent 2",
+                        "cards": ["IMPL-2"],
+                        "reason": "fixture refusal",
+                    }
+                ],
+            },
+        }
+        with (
+            patch.object(subject, "close", return_value=partial),
+            patch.object(subject, "final_readings", return_value=([], [])),
+        ):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((1, "partial"), (code, result["status"]), (result, err))
+        final_steps = [
+            name
+            for name in self.names(result)
+            if name in {"clone", "full-gate", "quality-gate", "readings"}
+        ]
+        self.assertEqual(
+            ["clone", "full-gate", "quality-gate", "readings"], final_steps
+        )
+        self.assertEqual(
+            ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
+        )
+        handover = Path(result["handover"]).read_text(encoding="utf-8")
+        self.assertEqual(
+            ["- Replaced prior complete admission: true"],
+            [
+                line
+                for line in handover.splitlines()
+                if line.startswith("- Replaced prior complete admission")
+            ],
+        )
+
+    def test_close_round_final_refused_admission_stops_at_close(self) -> None:
+        refused = {
+            "status": "refused",
+            "failed_step": "close",
+            "integration_head": None,
+            "steps": [],
+            "delegated_admission": {
+                "status": "refused",
+                "admitted_workstreams": [],
+                "refusals": [
+                    {
+                        "workstream": "Agent 1",
+                        "cards": ["IMPL-1"],
+                        "reason": "no receipt",
+                    }
+                ],
+            },
+        }
+        with patch.object(subject, "close", return_value=refused):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((1, "refused"), (code, result["status"]), (result, err))
+        self.assertEqual("close", self.names(result)[-1])
+        self.assertFalse(
+            {"clone", "full-gate", "target-gate", "quality-gate", "readings"}
+            & set(self.names(result))
+        )
+
+    def test_close_round_handover_reports_all_refused_admission(self) -> None:
+        (self.run_dir / "close.json").write_text(
+            json.dumps(
+                {
+                    "partial_result": {
+                        "status": "refused",
+                        "admitted_workstreams": [],
+                        "refusals": [
+                            {
+                                "workstream": "Agent 1",
+                                "cards": ["IMPL-1"],
+                                "reason": "no receipt",
+                            }
+                        ],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        with patch.object(
+            subject,
+            "close",
+            side_effect=ValueError("DELEGATED_CLOSE_REFUSED: Agent 1 has no receipt"),
+        ):
+            code, result, err = self.close_round()
+        self.assertEqual((1, "refused"), (code, result["status"]), (result, err))
+        self.assertEqual(["Agent 1 (IMPL-1): no receipt"], result["handover_refusals"])
+        self.assertEqual(
+            ["- Agent 1 (IMPL-1): no receipt"],
+            [
+                line
+                for line in Path(result["handover"]).read_text().splitlines()
+                if line.endswith("no receipt")
+            ],
+        )
+
+    def test_close_round_refuses_a_selected_card_without_a_reading_by_name(
+        self,
+    ) -> None:
+        code, result, _ = self.close_round("--final")
+        self.assertEqual((1, "readings"), (code, result["failed_step"]))
+        self.assertIn(
+            "IMPL-1: selected card has no command or manual reading",
+            result["steps"][-1]["detail"],
+        )
+
+    def test_the_final_handover_hands_launch_verify_the_full_gate_s_environment(
+        self,
+    ) -> None:
+        """OP-02: the final close's full-gate environment file reaches the printed launch-verify."""
+
+        install = self.root / "install.sh"
+        install.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        install.chmod(0o755)
+        directory = self.run_dir / "close-round"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_GATE_ENVIRONMENT", None)
+        for written in (False, True):
+            with self.subTest(written=written):
+                self.log.unlink(missing_ok=True)
+                for stale in directory.glob("*.environment.json"):
+                    stale.unlink()
+                if written:
+                    os.environ["WAVE_DRIVER_STUB_GATE_ENVIRONMENT"] = "1"
+                code, result, err = self.close_round("--final")
+                self.assertEqual(0, code, (result, err))
+                words = shlex.split(result["next_command"])
+                at = (
+                    words.index("--gate-environment")
+                    if "--gate-environment" in words
+                    else None
+                )
+                self.assertEqual(
+                    [
+                        "--gate-environment",
+                        str(directory / "full-gate.log.environment.json"),
+                    ]
+                    if written
+                    else [],
+                    words[at : at + 2] if at is not None else [],
+                )
+
+    def test_the_final_handover_command_carries_the_integration_pairs_its_collect_received(
+        self,
+    ) -> None:
+        """IMPL-2 repair: a fresh session runs the named launch-verify, so it needs the round's pairs."""
+
+        declared = [
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            "src/a.py=integration fix of a writer file",
+        ]
+        for pairs in (declared, []):
+            with self.subTest(pairs=pairs):
+                self.log.unlink(missing_ok=True)
+                code, result, err = self.close_round("--final", *pairs)
+                self.assertEqual(0, code, (result, err))
+                _, _, words = self.handover()
+                self.assertEqual(
+                    (pairs, pairs, words),
+                    (
+                        self.integration_arguments(self.collect_argv()),
+                        self.integration_arguments(words),
+                        shlex.split(result["next_command"]),
+                    ),
+                )
+
+    def test_the_printed_final_handover_command_hands_launch_verify_the_same_pairs(
+        self,
+    ) -> None:
+        """IMPL-2 repair: the named command, filled in and run, reaches collect with those pairs."""
+
+        repair_a = "src/a.py=integration fix of a writer file"
+        repair_b = "src/b.py=the writer's own file, kept by the integrator"
+        declared = [
+            "--integration-path",
+            "src/a.py",
+            "--integration-path",
+            "src/b.py",
+            "--integration-repair",
+            repair_a,
+            "--integration-repair",
+            repair_b,
+        ]
+        code, result, err = self.close_round("--final", *declared)
+        self.assertEqual(0, code, (result, err))
+        collected = self.integration_arguments(self.collect_argv())
+        launched = self.launch_verify_from_handover(result["next_command"])
+        self.assertEqual(
+            (declared, declared),
+            (collected, self.integration_arguments(launched)),
+        )
+        # The shared mechanism itself: every path, then every repair.
+        self.assertEqual(
+            declared,
+            subject.integration_flags(["src/a.py", "src/b.py"], [repair_a, repair_b]),
+        )
+
+    def test_the_final_handover_of_a_repair_subset_hands_launch_verify_every_collect_input(
+        self,
+    ) -> None:
+        """IMPL-2 repair: run from the handover file, launch-verify's collect gets the final close's inputs."""
+
+        extra = self.directory / "capture-delegated.json"
+        extra.write_text("{}", encoding="utf-8")
+        repair = "src/a.py=integration fix of a writer file"
+        code, result, err = self.close_round(
+            "--final",
+            "--capture",
+            str(extra),
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            repair,
+        )
+        self.assertEqual(0, code, (result, err))
+        closed = self.collect_argv()
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
+        launched = self.launch_verify_from_handover(command)
+
+        # Close carries the wave inputs in its collection; launch-verify adds only
+        # its final integration capture to that cumulative collection chain.
+        close_received = [
+            "collect",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            GUIDE_PATH,
+            "--wave",
+            "1",
+            "--admitted-head",
+            "--capture",
+            str(extra),
+            "--capture",
+            str(self.run_dir / "close-round" / "capture-agent-1.json"),
+            "--capture",
+            "--cards",
+            "IMPL-1",
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            repair,
+        ]
+        out = (self.run_dir / "launch-verify").resolve()
+        launched_received = [
+            "collect",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            GUIDE_PATH,
+            "--wave",
+            "1",
+            "--admitted-head",
+            "--capture",
+            "--integration-only",
+            "--cards",
+            "IMPL-1",
+            "--closed-by",
+            "IMPL-2=IMPL-1",
+            "--integration-path",
+            "src/a.py",
+            "--integration-repair",
+            repair,
+        ]
+        self.assertEqual(
+            (
+                (
+                    close_received,
+                    result["integration_head"],
+                    str(self.run_dir / "capture-integration.json"),
+                ),
+                (
+                    launched_received,
+                    git(self.root, "rev-parse", "HEAD"),
+                    str(out / "capture-integration-final.json"),
+                ),
+                result["next_command"],
+            ),
+            (self.own(closed), self.own(launched), command),
+        )
+        parsed, _unknown = subject._parser().parse_known_args(shlex.split(command)[2:])
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+
+    def test_the_final_handover_of_a_repair_round_hands_launch_verify_its_verification_inputs(
+        self,
+    ) -> None:
+        """IMPL-1: the repair round's verification inputs reach launch-verify's collect as close hands them."""
+
+        verification = f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md"
+        supplement = "docs/impl-guides/fixture-measurement-repairs-20260907-1440.md"
+        context = str(self.directory / "the round's attempt context.json")
+        launch_input = self.run_dir / "launch-input.json"
+        # The keys a repair prepare records; close and close-round read them from here alone.
+        launch_input.write_text(
+            json.dumps(
+                {
+                    **json.loads(launch_input.read_text(encoding="utf-8")),
+                    "verification": verification,
+                    "measurement_repairs": supplement,
+                    "attempt_context": context,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        command = handover.split("```\n", 1)[1].split("\n```", 1)[0]
+        launched = self.launch_verify_from_handover(command)
+        received = [
+            "collect",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            GUIDE_PATH,
+            "--wave",
+            "1",
+            "--admitted-head",
+            "--capture",
+            "--integration-only",
+            "--cards",
+            "IMPL-1",
+            "--verification",
+            verification,
+            "--measurement-repairs",
+            supplement,
+            "--attempt-context",
+            context,
+        ]
+        out = (self.run_dir / "launch-verify").resolve()
+        self.assertEqual(
+            (
+                received,
+                git(self.root, "rev-parse", "HEAD"),
+                str(out / "capture-integration-final.json"),
+            ),
+            self.own(launched),
+        )
+        parsed, _unknown = subject._parser().parse_known_args(shlex.split(command)[2:])
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+
+    def test_the_final_readings_follow_the_round_s_declared_card_subset(self) -> None:
+        """OP-02: a repair round closed without `--cards` reads the subset its collect receives."""
+
+        readings_file = self.run_dir / "close-round" / "required-readings.json"
+
+        def read_cards() -> list[str]:
+            return [
+                row["card"].rpartition("#")[2]
+                for row in json.loads(readings_file.read_text())
+            ]
+
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        collected = self.collect_argv()
+        self.assertEqual(
+            (["IMPL-1"], ["IMPL-1"]),
+            (collected[collected.index("--cards") + 1].split(","), read_cards()),
+        )
+
+        # An explicit `--cards` still wins, for the readings as for the collect.
+        code, result, err = self.close_round("--final", "--cards", "IMPL-2")
+        self.assertEqual(0, code, (result, err))
+        collected = self.collect_argv()
+        self.assertEqual(
+            (["IMPL-2"], ["IMPL-2"]),
+            (collected[collected.index("--cards") + 1].split(","), read_cards()),
+        )
+
+    def test_a_final_handover_without_declared_inputs_hands_on_its_wave_collection(
+        self,
+    ) -> None:
+        """IMPL-2 repair: without extra inputs, the handover names its own wave collection."""
+
+        code, result, err = self.close_round("--final")
+        self.assertEqual(0, code, (result, err))
+        words = shlex.split(result["next_command"])
+        parsed, _unknown = subject._parser().parse_known_args(words[2:])
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+        self.assertEqual(
+            [],
+            [
+                part
+                for part in words[
+                    words.index("--integration-base") + 2 : words.index(
+                        "--required-readings"
+                    )
+                ]
+                if part == "--capture"
+            ],
+        )
+
+    def test_a_final_handover_names_the_earlier_waves_it_does_not_carry(
+        self,
+    ) -> None:
+        """v42 CR-01: a later wave's first attempt names wave 1 and hands no `--cards`."""
+
+        def handed() -> tuple[bool, str]:
+            code, result, err = self.close_round("--final", wave="2")
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            words = shlex.split(result["next_command"])
+            parsed, _unknown = subject._parser().parse_known_args(words[2:])
+            self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+            return "--cards" in words, self.handover()[1]
+
+        self.assertEqual(
+            (
+                False,
+                "Write the implementation report from this record, commit it, then launch the "
+                "verifier. This command carries no collect.json of earlier wave 1: add each one's "
+                "close-round collect.json as --collection ahead of this wave's, or launch-verify "
+                "refuses missing card receipts. Start it in a fresh orchestrator session from this file.",
+            ),
+            handed(),
+        )
+        # A repair attempt carries its own receipts in one collection and keeps its `--cards`.
+        launch_input = self.run_dir / "launch-input.json"
+        launch_input.write_text(
+            json.dumps(
+                {
+                    **json.loads(launch_input.read_text(encoding="utf-8")),
+                    "verification": f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md",
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.log.unlink(missing_ok=True)
+        repaired, note = handed()
+        self.assertEqual(
+            (True, True),
+            (repaired, "already reach --integration-base" in note),
+        )
+
+    def test_a_close_round_over_a_wave_without_a_writer_commit_ends_blocked(
+        self,
+    ) -> None:
+        for name in ("A", "B"):
+            git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")
+        code, result, _ = self.close_round("--final")
+        self.assertEqual(subject.NO_WRITER_COMMIT_EXIT, code)
+        self.assertEqual("blocked", result["status"])
+        self.assertEqual("close", self.names(result)[-1])
+        self.assertEqual(
+            "wave 1: blocked — no writer commit",
+            result["steps"][-1]["detail"].split(": ", 1)[1],
+        )
+        self.assertEqual(0, self.called("round_close.py integrate"))
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
+        fields, note, words = self.handover()
+        self.assertEqual("blocked", fields["Status"])
+        self.assertEqual(
+            "wave 1: blocked — no writer commit. The round ends here with no gate, report or verification; "
+            "re-plan the wave with the operator. Start it in a fresh orchestrator session from this file.",
+            note,
+        )
+        self.assertEqual(["none"], words)
+
+
+class SelfClosingWaveTests(base.StubToolkitFixture):
+    """OP-06: a partial delegated close, a retry, and verification compose."""
+
+    REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
+    READING = CloseRoundTests.READING
+
+    def setUp(self) -> None:
+        durable = tempfile.TemporaryDirectory(dir=ROOT / "tests")
+        self.addCleanup(durable.cleanup)
+        self.durable_root = Path(durable.name)
+        self._composed_prepare = False
+        super().setUp()
+        self.run_dir = self.records_root / "run-1"
+        os.environ["WAVE_DRIVER_STUB_COLLECT_INTEGRATION"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_INTEGRATION", None)
+        os.environ["WAVE_DRIVER_STUB_INTEGRATION_OWNER_BY_HEAD"] = "1"
+        self.addCleanup(
+            os.environ.pop, "WAVE_DRIVER_STUB_INTEGRATION_OWNER_BY_HEAD", None
+        )
+
+    def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if not self._composed_prepare:
+            self.records_root = self.durable_root / "records"
+            guide = self.root / GUIDE_PATH
+            text = guide.read_text(encoding="utf-8")
+            text = text.replace(
+                "### IMPL-3: The next wave's card\n\n**Wave:** 2",
+                "### IMPL-3: The next wave's card\n\n**Wave:** 1",
+                1,
+            )
+            text = text.replace(
+                "- **Agent 1 — Workstream A: alpha** — IMPL-1 — files: `src/a.py`",
+                "- **Agent 1 — Workstream A: alpha** — IMPL-1, IMPL-2 — files: `src/a.py`, `src/b.py`",
+                1,
+            ).replace(
+                "- **Agent 2 — Workstream B: beta** — IMPL-2 — files: `src/b.py`",
+                "- **Agent 2 — Workstream B: beta** — IMPL-3 — files: `src/c.py`",
+                1,
+            )
+            wave_two = text.index("### Guide execution wave 2 (after wave 1)")
+            handoff = text.index("## Handoff", wave_two)
+            text = text[:wave_two] + text[handoff:]
+            for number, path in (("1", "a.py"), ("2", "b.py"), ("3", "c.py")):
+                scope = f"- Files: `src/{path}`\n- New files: none"
+                text = text.replace(
+                    scope,
+                    scope + CloseRoundTests.READING.format(n=number),
+                    1,
+                )
+            guide.write_text(text, encoding="utf-8")
+            git(self.root, "add", "--", GUIDE_PATH)
+            git(self.root, "commit", "--quiet", "--message", "compose delegated wave")
+            self.base = git(self.root, "rev-parse", "HEAD")
+            self._composed_prepare = True
+        return base.GitFixture.prepare(self, *args, **kwargs)
+
+    def _delegate_agents(self) -> tuple[list[dict[str, Any]], Path]:
+        from tests.test_delegated_pipeline_integrity import _close_fixture
+        from tools import claude_models, workflow_codex
+
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        launch["executor_context"] = {"orchestrator_runtime": "claude"}
+        calls_path = Path(launch["calls"])
+        workflow_dir = self.durable_root / "workflow"
+        workflow_dir.mkdir()
+        native_records = object.__new__(base.NativeRecordRetentionTests)
+        native_records.workflow = workflow_dir
+        native_records.calls = []
+        plans = {
+            agent.plan.name: agent
+            for agent in subject.read_wave_agents(
+                (self.root / GUIDE_PATH).read_text(encoding="utf-8"), 1
+            )
+        }
+        evidence = claude_models.capture(self.claude_catalogue)
+        delegated: dict[str, dict[str, Any]] = {}
+        calls: list[dict[str, Any]] = []
+        for name, final in (
+            ("Agent 1", "IMPL-1: OK\nIMPL-2: FAILED\nTerminal state: complete"),
+            ("Agent 2", "IMPL-3: OK\nTerminal state: complete"),
+        ):
+            plan = plans[name]
+            fixture_root = (
+                self.durable_root / f"{name.lower().replace(' ', '-')}-fixture"
+            )
+            fixture_root.mkdir()
+            agent, _table = _close_fixture(
+                fixture_root, final, cards=tuple(plan.plan.cards)
+            )
+            spec_path = Path(str(agent["workflow_executor"]))
+            spec = json.loads(spec_path.read_text(encoding="utf-8"))
+            spec.update(
+                guide=str((self.root / GUIDE_PATH).resolve()),
+                wave=1,
+                agent=name,
+            )
+            spec_path.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+            (spec_path.parent / "launch-input.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "wave-launch-input-v1",
+                        "agents": [
+                            {
+                                "name": name,
+                                "record": spec["record"],
+                                "cards": list(plan.plan.cards),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stages = workflow_codex.stages(
+                agent=plan,
+                spec=spec,
+                spec_path=spec_path,
+                model_evidence=evidence,
+                toolkit=ROOT,
+            )
+            agent.update(
+                name=name,
+                agent=name,
+                cards=list(plan.plan.cards),
+                stages=stages,
+                workflow_stages=stages,
+            )
+            record = Path(str(spec["record"]))
+            record.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in (
+                        {
+                            "type": "session_meta",
+                            "timestamp": "2026-10-20T10:00:00Z",
+                            "payload": {"id": f"{name}-executor", "cwd": spec["root"]},
+                        },
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-10-20T10:00:01Z",
+                            "payload": {
+                                "model": spec["model"],
+                                "effort": spec["effort"],
+                            },
+                        },
+                        {
+                            "type": "event_msg",
+                            "timestamp": "2026-10-20T10:01:00Z",
+                            "payload": {"type": "task_complete"},
+                        },
+                    )
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            if name == "Agent 2":
+                prefix = Path(str(spec["prefix"]))
+                receipt = Path(str(prefix) + ".out")
+                data = (
+                    receipt.read_bytes()
+                    .replace(b"CODEX-EXIT=0\n", b"CODEX-EXIT=1\n", 1)
+                    .replace(b"WRAPPER-EXIT=0\n", b"WRAPPER-EXIT=1\n", 1)
+                )
+                receipt.write_bytes(data)
+                Path(str(prefix) + ".done").write_text(
+                    hashlib.sha256(data).hexdigest() + "\n", encoding="utf-8"
+                )
+                Path(str(prefix) + ".launcher-return.txt").unlink(missing_ok=True)
+            call = {
+                "agent": name,
+                "runtime": "codex",
+                "record": str(record),
+                "workflow_executor": str(spec_path),
+                "workflow_stages": stages,
+            }
+            calls.append(call)
+            delegated[name] = agent
+
+        by_name = {agent["name"]: agent for agent in launch["agents"]}
+        for name, agent in delegated.items():
+            by_name[name].update(
+                record=agent["record"],
+                workflow_executor=agent["workflow_executor"],
+                stages=agent["stages"],
+            )
+            by_name[name].pop("worktree", None)
+        launch["calls"] = str(calls_path)
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps(launch, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        calls_path.write_text(json.dumps(calls, indent=2, sort_keys=True) + "\n")
+        native_records.calls = calls
+        rows: list[str] = []
+        for call in calls:
+            name = call["agent"].lower().replace(" ", "-")
+            stages = call["workflow_stages"]
+            for stage in stages:
+                if call["agent"] == "Agent 2" and stage["role"] != "launcher":
+                    continue
+                identity = f"{name}-{stage['role']}"
+                native_records.transcript(
+                    identity,
+                    stage["prompt"],
+                    (
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-10-20T10:00:02Z",
+                            "model": stage["model"],
+                            "effort": stage["effort"],
+                        },
+                    ),
+                    wrapper_result=(
+                        "wrapper started\nLAUNCH_DONE_RC=0"
+                        if stage["role"] == "launcher"
+                        else "stage completed"
+                    ),
+                    launcher_return=(
+                        "wrapper returned without a receipt"
+                        if call["agent"] == "Agent 2" and stage["role"] == "launcher"
+                        else None
+                    ),
+                )
+                rows.append(native_records.result_event(identity))
+        (workflow_dir / "journal.jsonl").write_text("\n".join(rows) + "\n")
+        return calls, workflow_dir
+
+    def test_a_failed_card_and_a_dead_launcher_close_by_toolkit_commands_only(
+        self,
+    ) -> None:
+        from tools import codex_native
+
+        calls, workflow_dir = self._delegate_agents()
+        code, out, err = drive(
+            "retain",
+            "run-1",
+            "--records-root",
+            str(self.records_root),
+            "--workflow-dir",
+            str(workflow_dir),
+        )
+        self.assertEqual(0, code, (out, err))
+        declared = json.loads((self.run_dir / "launch-input.json").read_text())
+        kept_calls = json.loads(Path(declared["calls"]).read_text())
+        self.assertEqual(
+            {agent["name"]: agent["record"] for agent in declared["agents"]},
+            {call["agent"]: call["record"] for call in kept_calls},
+        )
+        self.assertEqual({"Agent 1", "Agent 2"}, {call["agent"] for call in calls})
+
+        code, out, err = drive(
+            "close-round",
+            "1",
+            "run-1",
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--toolkit",
+            str(self.toolkit),
+            "--workflow-dir",
+            str(workflow_dir),
+        )
+        self.assertEqual(1, code, (out, err))
+        partial = json.loads(out)
+        handover = (self.run_dir / "close-round" / "handover.md").read_text()
+        self.assertEqual(
+            "partial", partial["status"], (partial.get("handover_refusals"), handover)
+        )
+        self.assertEqual(
+            [False, True], [card in handover for card in ("IMPL-2", "IMPL-3")]
+        )
+        close_record = json.loads((self.run_dir / "close.json").read_text())
+        self.assertEqual(
+            ["Agent 1"], close_record["partial_result"]["admitted_workstreams"]
+        )
+        self.assertEqual(
+            ["IMPL-1", "IMPL-2"],
+            [row["card"] for row in close_record["delegated_execution"][0]["commits"]],
+        )
+
+        parent = self.durable_root / "native-parent.jsonl"
+        parent.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-20T10:00:00Z",
+                    "payload": {"id": "parent", "cwd": str(self.root)},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        children = self.durable_root / "native-children"
+        children.mkdir()
+        capabilities = self.durable_root / "native-capabilities.json"
+        capabilities.write_text(
+            json.dumps(
+                {
+                    "schema": codex_native.SCHEMA,
+                    "tool": codex_native.TOOL,
+                    "selectors": ["model", "reasoning_effort"],
+                    "fork_turns": "none",
+                    "evidence": "parent-call-and-child-rollout",
+                    "parent_record": str(parent),
+                    "child_records": str(children),
+                    "models": {
+                        "gpt-6-luna": ["max"],
+                        "gpt-6.1-sol": ["ultra"],
+                        "gpt-6-astra": ["ultra"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        retries = self.durable_root / "routing-retries.json"
+        retries.write_text(
+            json.dumps(
+                {
+                    name: {
+                        "record": call["record"],
+                        "reason": "the wrapper died before completing the wave",
+                    }
+                    for name, call in zip(("Agent 1", "Agent 2"), calls, strict=True)
+                }
+            ),
+            encoding="utf-8",
+        )
+        retry_base = git(self.root, "rev-parse", "HEAD")
+        retry_budget = self.durable_root / "retry-budget.json"
+        retry_budget.write_text(
+            json.dumps(
+                {
+                    **self.budget,
+                    "kind": "repair",
+                    "cycle": 1,
+                    "dispatch": "fixture-dead-wrapper-retry",
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            retry_base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "retry-1",
+            "--cards",
+            "IMPL-2,IMPL-3",
+            "--native-capabilities",
+            str(capabilities),
+            "--routing-retries",
+            str(retries),
+            "--execution-budget",
+            str(retry_budget),
+            "--json",
+        )
+        self.assertEqual(0, code, (out, err))
+        retry = json.loads(out)
+        self.assertEqual(
+            {"Agent 1": "IMPL-2", "Agent 2": "IMPL-3"},
+            {agent["name"]: ",".join(agent["cards"]) for agent in retry["agents"]},
+        )
+
+        retry_writers = []
+        for card, path in (("IMPL-2", "src/b.py"), ("IMPL-3", "src/c.py")):
+            (self.root / path).write_text(f"# retry output for {card}\n")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", f"retry {card}")
+            retry_writers.append(git(self.root, "rev-parse", "HEAD"))
+
+        prior_collection = self.run_dir / "collect.json"
+        for final in (False, True):
+            argv = [
+                "close-round",
+                "1",
+                "retry-1",
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--toolkit",
+                str(self.toolkit),
+                "--cards",
+                "IMPL-2,IMPL-3",
+            ]
+            for writer in retry_writers:
+                argv.extend(("--writer", writer))
+            if final:
+                os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+                self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+                argv.extend(
+                    (
+                        "--final",
+                        "--collection",
+                        str(prior_collection),
+                        "--message-file",
+                        str(self.durable_root / "final-message.txt"),
+                    )
+                )
+            else:
+                argv.extend(("--collection", str(prior_collection)))
+                (self.durable_root / "final-message.txt").write_text(
+                    "wave final\n", encoding="utf-8"
+                )
+            code, out, err = drive(*argv)
+            self.assertEqual(0, code, (out, err))
+            result = json.loads(out)
+            self.assertEqual("ok", result["status"])
+            retain = next(step for step in result["steps"] if step["step"] == "retain")
+            self.assertEqual("skipped", retain["status"])
+            self.assertEqual("run declares no Workflow executor", retain["skip_reason"])
+        os.environ.pop("WAVE_DRIVER_STUB_KEEP_HEAD", None)
+
+        self.REPORT = "docs/impl-guides/fixture-impl-report-20261020-1600.md"
+        LaunchVerifyTests.write_report_cards(self, ("IMPL-2", "IMPL-3"))
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "implementation report")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.out = self.directory / "launch-verify"
+        self.target = self.directory / "verify-target"
+        self.target.mkdir()
+        self.earlier = prior_collection
+        self.readings = (
+            self.records_root / "retry-1" / "close-round" / "required-readings.json"
+        )
+        final_readings = json.loads(self.readings.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [f"{GUIDE_PATH}#IMPL-{number}" for number in (2, 3)],
+            [row["card"] for row in final_readings],
+        )
+        self.assertEqual(
+            [{"card", "command", "result"} for _ in final_readings],
+            [set(row) for row in final_readings],
+        )
+        (self.directory / "capture-1.json").write_text("{}")
+        collect_output = self.durable_root / "collect-output.json"
+        collect_output.write_text(
+            json.dumps(
+                {
+                    "writers": [],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect_output)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        code, result, err = LaunchVerifyTests.launch_verify(
+            self,
+            "--cards",
+            "IMPL-2,IMPL-3",
+            wave="1",
+            integration_base=str(result["integration_head"]),
+            collections=(
+                prior_collection,
+                self.records_root / "retry-1" / "collect.json",
+            ),
+        )
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+
+        written = {
+            str(self.run_dir / "close-round" / f"capture-{name}.json")
+            for name in ("agent-1", "agent-2")
+        }
+        written.update(
+            str(path)
+            for path in (
+                self.run_dir / "capture-integration.json",
+                self.run_dir / "collect.json",
+                self.records_root / "retry-1" / "capture-integration.json",
+                self.records_root / "retry-1" / "collect.json",
+            )
+        )
+        for run_dir in (self.run_dir, self.records_root / "retry-1"):
+            written.update(
+                str(path)
+                for path in run_dir.glob("capture-integration.superseded-*.json")
+            )
+            for path in run_dir.rglob("*.json"):
+                if path.name == "collect.json" or path.name.startswith("capture-"):
+                    self.assertIn(str(path), written, path)
+
+
+class LaunchVerifyTests(base.StubToolkitFixture):
+    """`OP-04`: the final verification's protected-launch inputs, written in order."""
+
+    REPORT = "docs/impl-guides/fixture-impl-report-20260907-1500.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_report_cards(("IMPL-1",))
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "report")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.out = self.directory / "launch-verify"
+        self.target = self.directory / "verify-target"
+        self.target.mkdir()
+        collect = self.directory / "collect-out.json"
+        collect.write_text(
+            json.dumps(
+                {
+                    "writers": [
+                        {"owner": "Agent 1"},
+                        {
+                            "owner": subject.integration_final_owner_for_commit(
+                                self.head
+                            )
+                        },
+                    ],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            )
+        )
+        earlier = self.directory / "earlier-collect.json"
+        earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                }
+            )
+        )
+        self.earlier = earlier
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        for variable in (
+            "WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS",
+            "WAVE_DRIVER_STUB_PREFLIGHT_STATUS",
+        ):
+            self.addCleanup(os.environ.pop, variable, None)
+        self.readings = self.directory / "readings.json"
+        self.readings.write_text(
+            json.dumps(
+                [{"card": f"{GUIDE_PATH}#IMPL-1", "command": "echo 1", "result": "1"}]
+            )
+        )
+        (self.directory / "capture-1.json").write_text("{}")
+
+    def write_report_cards(self, cards: tuple[str, ...]) -> None:
+        rows = "".join(
+            f"| `{GUIDE_PATH}#{card}` | implemented | change made |\n" for card in cards
+        )
+        (self.root / self.REPORT).write_text(
+            "# report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n" + rows,
+            encoding="utf-8",
+        )
+
+    def commit_report_cards(self, cards: tuple[str, ...]) -> None:
+        self.write_report_cards(cards)
+        git(self.root, "add", "--", self.REPORT)
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "update attempted cards",
+        )
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+    def launch_verify(
+        self,
+        *extra: str,
+        model: str = "opus",
+        wave: str = "2",
+        integration_base: str | None = None,
+        collections: Sequence[Path] | None = None,
+        guide: str = GUIDE_PATH,
+        report: str | None = None,
+    ) -> tuple[int, dict[str, Any], str]:
+        selected_collections = collections or (self.earlier,)
+        code, out, err = drive(
+            "launch-verify",
+            "--root",
+            str(self.root),
+            "--toolkit",
+            str(self.toolkit),
+            "--guide",
+            guide,
+            "--report",
+            report or self.REPORT,
+            "--head",
+            self.head,
+            "--wave",
+            wave,
+            "--integration-base",
+            integration_base or self.base,
+            "--capture",
+            str(self.directory / "capture-1.json"),
+            *(
+                argument
+                for path in selected_collections
+                for argument in ("--collection", str(path))
+            ),
+            "--required-readings",
+            str(self.readings),
+            "--model",
+            model,
+            "--effort",
+            "high",
+            "--run-nonce",
+            "nonce-1",
+            "--target",
+            str(self.target),
+            "--out",
+            str(self.out),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+            *extra,
+        )
+        return code, dict(json.loads(out)) if out else {}, err
+
+    def test_launch_verify_reads_canonical_and_physical_paths_under_docs_plumbrule(
+        self,
+    ) -> None:
+        canonical_guide = GUIDE_PATH
+        canonical_report = self.REPORT
+        physical_guide = canonical_guide.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        physical_report = canonical_report.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        (self.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        for index, (guide, report) in enumerate(
+            (
+                (canonical_guide, canonical_report),
+                (physical_guide, physical_report),
+            )
+        ):
+            self.out = self.directory / f"launch-verify-{index}"
+            self.log.unlink(missing_ok=True)
+            code, result, err = self.launch_verify(guide=guide, report=report)
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            collect = next(
+                call["argv"]
+                for call in self.calls()
+                if call["tool"] == "round_evidence.py"
+                and call["argv"][:1] == ["collect"]
+            )
+            self.assertEqual(physical_guide, collect[collect.index("--guide") + 1])
+            context = json.loads((self.out / "launch-context.json").read_text())[
+                "protected_dispatch"
+            ]
+            self.assertEqual(
+                f"/impl-verify {canonical_guide} {canonical_report}",
+                context["instruction"],
+            )
+            self.assertEqual(
+                [canonical_guide, canonical_report], context["source_paths"][:2]
+            )
+
+    def test_launch_verify_writes_every_launch_input_and_the_dispatch_call(
+        self,
+    ) -> None:
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            list(subject.LAUNCH_VERIFY_STEPS), [s["step"] for s in result["steps"]]
+        )
+        self.assertEqual({"ok"}, {s["status"] for s in result["steps"]})
+        for name in (
+            "capture-integration-final",
+            "collect-final",
+            "merged-collection",
+            "readiness",
+            "before-verifier",
+            "launch-preconditions",
+            "probe",
+            "inventory",
+            "preflight-launch",
+            "launch-context",
+            "binding",
+            "dispatch-calls",
+            "args",
+        ):
+            self.assertTrue((self.out / f"{name}.json").is_file(), name)
+        self.assertTrue((self.out / "prompt.txt").is_file())
+        self.assertEqual(
+            [
+                "round_evidence.py capture",
+                "round_evidence.py collect",
+                "round_close.py preflight",
+                "launch_preconditions.py --root",
+                "round_evidence.py admitted-state",
+                "protected_runtime_record.py --preflight",
+                "context_packet.py protected-payload",
+            ],
+            self.tools_called(),
+        )
+        capture = next(c["argv"] for c in self.calls() if c["argv"][0] == "capture")
+        self.assertEqual(
+            [
+                "--integration-owner",
+                subject.integration_final_owner_for_commit(self.head),
+            ],
+            capture[-2:],
+        )
+        readiness = json.loads((self.out / "readiness.json").read_text())
+        self.assertEqual(
+            {"admitted_head", "collection", "required_readings"}, set(readiness)
+        )
+        self.assertEqual(self.head, readiness["admitted_head"])
+        self.assertEqual(
+            [
+                "Agent 1",
+                subject.integration_final_owner_for_commit(self.head),
+                "orchestrator:integration-w1",
+            ],
+            [w["owner"] for w in readiness["collection"]["writers"]],
+        )
+        context = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        self.assertEqual("claude-opus-5-5", context["envelope"]["resolved_model"])
+        self.assertEqual("high", context["envelope"]["resolved_effort"])
+        self.assertEqual(
+            f"/impl-verify {GUIDE_PATH} {self.REPORT}", context["instruction"]
+        )
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
+            sorted(calls[0]),
+        )
+        self.assertEqual("opus", calls[0]["arguments"]["model"])
+        self.assertEqual("high", calls[0]["arguments"]["effort"])
+        self.assertEqual(
+            json.loads((self.out / "binding.json").read_text()),
+            calls[0]["dispatch_payload_binding"],
+        )
+        self.assertEqual({**calls[0]["arguments"]}, result["launch"]["arguments"])
+
+    def test_launch_verify_tier_fields_follow_attempted_cards_and_keep_the_floor(
+        self,
+    ) -> None:
+        cases = (
+            (("IMPL-1", "IMPL-3"), "high", "high"),
+            (("IMPL-1",), "standard", "standard"),
+        )
+        for cards, expected, _description in cases:
+            with self.subTest(cards=cards):
+                self.commit_report_cards(cards)
+                self.log.unlink(missing_ok=True)
+                code, result, err = self.launch_verify()
+                self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+                execution = json.loads((self.out / "inventory.json").read_text())[
+                    "execution_context"
+                ]
+                context = json.loads((self.out / "launch-context.json").read_text())[
+                    "protected_dispatch"
+                ]["envelope"]
+                self.assertEqual(expected, execution["reasoning_tier"])
+                self.assertEqual(expected, execution["required_reasoning_tier"])
+                # Preflight reads the readiness input, never the report preflight's
+                # result, and refuses unless it admits the dispatch's own head.
+                readiness = json.loads(
+                    Path(execution["before_verifier"]).read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    execution["protected_dispatch"]["expected_base"],
+                    readiness["admitted_head"],
+                )
+                self.assertEqual(expected, context["reasoning_tier"])
+                self.assertEqual(expected, context["required_reasoning_tier"])
+                self.assertEqual("promoted", context["start_profile"])
+
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        guide.write_text(
+            text.replace("**Reasoning tier:** standard", "**Reasoning tier:** economy")
+            .replace("**Reasoning tier:** high", "**Reasoning tier:** economy")
+            .replace("reasoning: standard", "reasoning: economy")
+            .replace("reasoning: high", "reasoning: economy"),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "economy guide tiers")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.commit_report_cards(("IMPL-1",))
+        self.log.unlink(missing_ok=True)
+        code, result, err = self.launch_verify()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        execution = json.loads((self.out / "inventory.json").read_text())[
+            "execution_context"
+        ]
+        self.assertEqual("standard", execution["reasoning_tier"])
+        self.assertEqual("promoted", execution["start_profile"])
+
+    def test_launch_verify_refuses_a_missing_attempted_card_tier(self) -> None:
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        guide.write_text(
+            text.replace("reasoning: standard", "reasoning: unlisted", 1),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "remove attempted tier")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        code, _result, err = self.launch_verify()
+        self.assertEqual(2, code)
+        self.assertEqual(
+            1,
+            err.splitlines().count(
+                "wave driver: WAVE_DRIVER_JUDGMENT: IMPL-1 needs exactly one reasoning tier"
+            ),
+        )
+
+    def test_judgment_tier_fields_refuse_unknown_cards_and_invalid_tiers(self) -> None:
+        guide = """**Start profile:** default
+
+### IMPL-1: unassigned card
+
+**Reasoning tier:** standard
+
+### IMPL-2: card with an unlisted agent tier
+
+**Reasoning tier:** standard
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: unlisted tier** — IMPL-2 — files: `src/a.py` — complexity: S — reasoning: unlisted
+"""
+        with self.assertRaisesRegex(subject.WaveDriverError, "unknown card IMPL-9"):
+            subject.judgment_tier_fields(guide, ("IMPL-9",))
+        for card in ("IMPL-2", "IMPL-1"):
+            with (
+                self.subTest(card=card),
+                self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    f"{card} needs exactly one reasoning tier",
+                ),
+            ):
+                subject.judgment_tier_fields(guide, (card,))
+        guide_without_plan = guide.split("\n## Execution plan\n", 1)[0]
+        for card in ("IMPL-2", "IMPL-1"):
+            with (
+                self.subTest(card=card, plan="missing"),
+                self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    "WAVE_DRIVER_PLAN: guide carries no execution plan",
+                ),
+            ):
+                subject.judgment_tier_fields(guide_without_plan, (card,))
+
+    def test_judgment_tier_fields_read_the_execution_plan_agent_tier(self) -> None:
+        guide = """**Start profile:** default
+
+### IMPL-1: card with trailing rationale
+
+**Reasoning tier:** high — triage names the architectural change
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: tier fixture** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: high
+"""
+        self.assertEqual(
+            {"reasoning_tier": "high", "required_reasoning_tier": "high"},
+            subject.judgment_tier_fields(guide, ("IMPL-1",)),
+        )
+
+    def test_judgment_tier_fields_read_the_anchored_plan_for_plain_and_code_span_tiers(
+        self,
+    ) -> None:
+        self.assertEqual(
+            "standard",
+            subject.judgment_tier_fields(GUIDE, ("IMPL-1",))["reasoning_tier"],
+        )
+        code_span_card_tier = GUIDE.replace(
+            "**Reasoning tier:** standard",
+            "**Reasoning tier:** `standard`",
+            1,
+        )
+        self.assertEqual(
+            "standard",
+            subject.judgment_tier_fields(code_span_card_tier, ("IMPL-1",))[
+                "reasoning_tier"
+            ],
+        )
+
+    def test_launch_verify_stops_at_the_first_failing_step_and_names_it(self) -> None:
+        os.environ["WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS"] = "1"
+        code, result, _ = self.launch_verify()
+        self.assertEqual(1, code)
+        self.assertEqual("launch-preconditions", result["failed_step"])
+        self.assertEqual("launch-preconditions", result["steps"][-1]["step"])
+        self.assertFalse((self.out / "dispatch-calls.json").exists())
+        self.assertNotIn(
+            "round_evidence.py admitted-state",
+            [f"{c['tool']} {c['argv'][0]}" for c in self.calls()],
+        )
+        os.environ.pop("WAVE_DRIVER_STUB_EXIT_LAUNCH_PRECONDITIONS")
+
+        os.environ["WAVE_DRIVER_STUB_PREFLIGHT_STATUS"] = "refused"
+        code, result, _ = self.launch_verify()
+        self.assertEqual(1, code)
+        self.assertEqual("preflight", result["failed_step"])
+
+    def test_a_dispatch_call_with_an_agent_key_an_inherited_effort_or_a_canonical_model_is_refused(
+        self,
+    ) -> None:
+        good = {
+            "arguments": {
+                "model": "opus",
+                "effort": "max",
+                "phase": "Verify",
+                "label": "x",
+                "prompt": "p",
+            },
+            "dispatch_payload_binding": {"schema": "protected-payload-binding-v1"},
+            "provenance": "verification",
+            "runtime": "claude-code",
+        }
+        efforts = ["high", "max"]
+        subject.validate_verify_call(good, "claude-opus-5-5", efforts)
+        for label, change in (
+            ("agent key", {"agent": "orchestrator"}),
+            (
+                "canonical model",
+                {"arguments": {**good["arguments"], "model": "claude-opus-5-5"}},
+            ),
+            ("inherited effort", {"arguments": {**good["arguments"], "effort": ""}}),
+            (
+                "unenumerated effort",
+                {"arguments": {**good["arguments"], "effort": "ultra"}},
+            ),
+            ("other family", {"arguments": {**good["arguments"], "model": "sonnet"}}),
+        ):
+            with self.subTest(case=label), self.assertRaises(subject.WaveDriverError):
+                subject.validate_verify_call(
+                    {**good, **change}, "claude-opus-5-5", efforts
+                )
+        code, _, err = self.launch_verify(model="claude-opus-5-5")
+        self.assertEqual(2, code)
+        self.assertIn("family alias", err)
+        self.assertEqual([], self.calls())
+
+    def envelope(self) -> dict[str, Any]:
+        context = json.loads((self.out / "launch-context.json").read_text())
+        return dict(context["protected_dispatch"]["envelope"])
+
+    def tool_argv(self, tool: str, command: str) -> list[str]:
+        return next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == tool and call["argv"][:1] == [command]
+        )
+
+    def test_launch_verify_hands_declared_integration_repairs_to_collect(self) -> None:
+        declared = {
+            "tools/a.py": "wave 1 owns the file",
+            "tests/test_a.py": "the regression test of that repair",
+        }
+        paths = [part for path in declared for part in ("--integration-path", path)]
+        repairs = [
+            part
+            for path, reason in declared.items()
+            for part in ("--integration-repair", f"{path}={reason}")
+        ]
+        code, result, err = self.launch_verify(*paths, *repairs)
+        self.assertEqual(0, code, (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        # Handed over unchanged, in the order `close` hands them.
+        self.assertEqual(
+            paths + repairs, collect[collect.index("--integration-path") :]
+        )
+        recorded = shlex.split(self.envelope()["collection_commands"][0])
+        self.assertEqual(
+            paths + repairs, recorded[recorded.index("--integration-path") :]
+        )
+        # A repair without its path, or a path without its repair, is refused before any step.
+        for unmatched in (repairs[:2], paths[:2], [*paths, *repairs[:2]]):
+            with self.subTest(unmatched=unmatched):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(
+                    (
+                        2,
+                        {},
+                        "wave driver: WAVE_DRIVER_VERIFY: every --integration-repair "
+                        "needs its matching --integration-path and every path its "
+                        "repair\n",
+                    ),
+                    self.launch_verify(*unmatched),
+                )
+                self.assertEqual([], self.calls())
+
+    def test_repair_inputs_without_a_verification_are_refused_before_any_step(
+        self,
+    ) -> None:
+        """OP-03: a repair input needs the verification it repairs, refused before `capture` runs."""
+
+        supplement = "docs/impl-guides/fixture-measurement-repairs-20260907-1440.md"
+        context = str(self.directory / "attempt-context.json")
+        for flag, value in (
+            ("--measurement-repairs", supplement),
+            ("--attempt-context", context),
+        ):
+            with self.subTest(flag=flag):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(
+                    (
+                        2,
+                        {},
+                        f"wave driver: WAVE_DRIVER_VERIFY: {flag} needs --verification\n",
+                    ),
+                    self.launch_verify(flag, value),
+                )
+                self.assertEqual(([], False), (self.calls(), self.out.exists()))
+
+        # `--verification` alone, or beside both repair inputs, launches as before.
+        verification = f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md"
+        verification_path = self.root / verification
+        verification_path.write_text("# Verification fixture\n", encoding="utf-8")
+        git(self.root, "add", "--", verification)
+        git(self.root, "commit", "--quiet", "--message", "verification fixture")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        for extra in (
+            ["--verification", verification],
+            [
+                "--verification",
+                verification,
+                "--measurement-repairs",
+                supplement,
+                "--attempt-context",
+                context,
+            ],
+        ):
+            with self.subTest(extra=extra):
+                self.log.unlink(missing_ok=True)
+                code, result, err = self.launch_verify(*extra)
+                self.assertEqual(0, code, (result, err))
+                collect = self.tool_argv("round_evidence.py", "collect")
+                self.assertEqual(extra, collect[collect.index("--verification") :])
+
+    def test_launch_verify_refuses_an_uncommitted_verification_before_any_step(
+        self,
+    ) -> None:
+        verification = "docs/impl-guides/missing-verification.md"
+        code, result, err = self.launch_verify("--verification", verification)
+        self.assertEqual(2, code, (result, err))
+        self.assertIn(
+            f"source has missing or ambiguous physical identity: {verification}", err
+        )
+        self.assertEqual(([], False), (self.calls(), self.out.exists()))
+
+    def test_launch_verify_hands_closed_by_declarations_to_collect(self) -> None:
+        closed_by = [
+            part
+            for value in ("IMPL-2=IMPL-1", "IMPL-3=IMPL-1")
+            for part in ("--closed-by", value)
+        ]
+        pair = [
+            "--integration-path",
+            "tools/a.py",
+            "--integration-repair",
+            "tools/a.py=wave 1 owns the file",
+        ]
+        code, result, err = self.launch_verify("--cards", "IMPL-1", *closed_by, *pair)
+        self.assertEqual(0, code, (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        recorded = shlex.split(self.envelope()["collection_commands"][0])
+        # After the repair subset and before the integration pairs, as `close` hands them.
+        for name, argv in (("collect", collect), ("recorded", recorded)):
+            with self.subTest(argv=name):
+                self.assertEqual(
+                    ["--cards", "IMPL-1", *closed_by, *pair],
+                    argv[argv.index("--cards") :],
+                )
+
+    def test_an_integration_only_launch_hands_collect_its_repair_cards(self) -> None:
+        """G-12: collections without a capture still name the repair subset to collect."""
+
+        code, out, err = drive(
+            "launch-verify",
+            "--root",
+            str(self.root),
+            "--toolkit",
+            str(self.toolkit),
+            "--guide",
+            GUIDE_PATH,
+            "--report",
+            self.REPORT,
+            "--head",
+            self.head,
+            "--wave",
+            "2",
+            "--integration-base",
+            self.base,
+            "--collection",
+            str(self.earlier),
+            "--required-readings",
+            str(self.readings),
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+            "--run-nonce",
+            "nonce-1",
+            "--target",
+            str(self.target),
+            "--out",
+            str(self.out),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+            "--cards",
+            "IMPL-1",
+        )
+        self.assertEqual(0, code, (out, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual(
+            ["--integration-only", "--cards", "IMPL-1"],
+            collect[collect.index("--integration-only") : collect.index("--cards") + 2],
+        )
+
+    def test_launch_verify_passes_each_collection_with_its_own_flag(self) -> None:
+        second = self.directory / "second-collect.json"
+        second.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w2"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                }
+            )
+        )
+        code, result, err = self.launch_verify("--collection", str(second))
+        self.assertEqual(0, code, (result, err))
+        final = self.out.resolve() / "collect-final.json"
+        collected = [str(self.earlier), str(second), str(final)]
+        flags = [part for path in collected for part in ("--collected", path)]
+        admitted = self.tool_argv("round_evidence.py", "admitted-state")
+        probe = shlex.split(self.envelope()["admitted_state_probe"]["command"])
+        for argv in (admitted, probe):
+            with self.subTest(argv=argv[:3]):
+                self.assertEqual(
+                    flags, argv[argv.index("--collected") : argv.index("--head")]
+                )
+        self.assertEqual(collected, self.envelope()["collections"])
+
+    def test_launch_verify_default_cards_drop_failed_rows_without_receipts(
+        self,
+    ) -> None:
+        self.write_report_cards(("IMPL-1", "IMPL-3"))
+        report = self.root / self.REPORT
+        report.write_text(
+            report.read_text(encoding="utf-8").replace(
+                f"| `{GUIDE_PATH}#IMPL-1` | implemented | change made |",
+                f"| `{GUIDE_PATH}#IMPL-1` | failed | needs repair |",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "failed card result")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [{"cards": [f"{GUIDE_PATH}#IMPL-3"]}],
+                    "manifest": {"workers": []},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_verify()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual("IMPL-3", collect[collect.index("--cards") + 1])
+
+    def test_launch_verify_default_cards_drop_a_zero_padded_skipped_row(
+        self,
+    ) -> None:
+        self.write_report_cards(("IMPL-01", "IMPL-3"))
+        report = self.root / self.REPORT
+        report.write_text(
+            report.read_text(encoding="utf-8").replace(
+                f"| `{GUIDE_PATH}#IMPL-01` | implemented | change made |",
+                f"| `{GUIDE_PATH}#IMPL-01` | skipped | no writer delivery |",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "padded skipped card")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [{"cards": [f"{GUIDE_PATH}#IMPL-3"]}],
+                    "manifest": {"workers": []},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_verify()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual("IMPL-3", collect[collect.index("--cards") + 1])
+
+    def test_launch_verify_explicit_cards_drop_a_zero_padded_skipped_row(
+        self,
+    ) -> None:
+        self.write_report_cards(("IMPL-01", "IMPL-3"))
+        report = self.root / self.REPORT
+        report.write_text(
+            report.read_text(encoding="utf-8").replace(
+                f"| `{GUIDE_PATH}#IMPL-01` | implemented | change made |",
+                f"| `{GUIDE_PATH}#IMPL-01` | skipped | no writer delivery |",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.REPORT)
+        git(self.root, "commit", "--quiet", "--message", "padded skipped card")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "orchestrator:integration-w1"}],
+                    "receipts": [{"cards": [f"{GUIDE_PATH}#IMPL-3"]}],
+                    "manifest": {"workers": []},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_verify("--cards", "IMPL-01,IMPL-3")
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collect = self.tool_argv("round_evidence.py", "collect")
+        self.assertEqual("IMPL-3", collect[collect.index("--cards") + 1])
+
+    def test_launch_verify_records_host_facts_invocation_mode_and_tier_declarations(
+        self,
+    ) -> None:
+        facts = {"python": "python3 is 3.14", "foreground_bound": "10 minutes"}
+        host = self.directory / "host-facts.json"
+        host.write_text(json.dumps(facts))
+        tiers = [self.directory / f"w{n}-tier-resolution.json" for n in (1, 2)]
+        for path in tiers:
+            path.write_text("{}")
+        mode = "repair: attempted set IMPL-1; previous verification-chain head none"
+        recorded = (
+            "--host-facts",
+            str(host),
+            "--invocation-mode",
+            mode,
+            *(part for path in tiers for part in ("--tier-declaration", str(path))),
+        )
+        code, result, err = self.launch_verify(*recorded)
+        self.assertEqual(0, code, (result, err))
+        envelope = self.envelope()
+        self.assertEqual(
+            (facts, mode, [str(path) for path in tiers]),
+            (
+                envelope["host_facts"],
+                envelope["invocation_mode"],
+                envelope["tier_declarations"],
+            ),
+        )
+        # Without the three flags the launch still writes its envelope, without them.
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            set(),
+            {"host_facts", "invocation_mode", "tier_declarations"}
+            & set(self.envelope()),
+        )
+        # Host facts that are no JSON object, and a missing declaration, refuse before any step.
+        host.write_text("[1]")
+        absent = self.directory / "absent.json"
+        for flags, refusal in (
+            (("--host-facts", str(host)), "--host-facts holds no JSON object"),
+            (
+                ("--tier-declaration", str(absent)),
+                f"--tier-declaration {absent} is no file",
+            ),
+        ):
+            with self.subTest(refusal=refusal):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(
+                    (2, {}, f"wave driver: WAVE_DRIVER_VERIFY: {refusal}\n"),
+                    self.launch_verify(*flags),
+                )
+                self.assertEqual([], self.calls())
+
+    def commit_full_gate_run(self, measured: str) -> None:
+        """Commit the report holding one full-gate-run-v1 record at *measured*; the launch's head moves to it."""
+
+        from tools.round_evidence import FULL_GATE_ENVIRONMENT
+
+        python = {"path": "/usr/bin/python3", "sha256": "b" * 64}
+        record = {
+            "schema": "full-gate-run-v1",
+            "gates": ["full regression"],
+            "argv": ["python3", "tools/concurrent_test_run.py"],
+            "measured": measured,
+            "exit": 0,
+            "started_at": "2026-10-13T16:00:00Z",
+            "ended_at": "2026-10-13T16:30:00Z",
+            "log_sha256": "a" * 64,
+            "log_bytes": 1,
+            "last_line": "ok",
+            "executables": {"python3": python},
+            "pythons": {
+                "python3": {
+                    "path": python["path"],
+                    "version": "3.14.5",
+                    "distributions": 1,
+                    "distributions_sha256": "c" * 64,
+                }
+            },
+            "environment": dict.fromkeys(FULL_GATE_ENVIRONMENT),
+        }
+        self.write_report_cards(("IMPL-1",))
+        with (self.root / self.REPORT).open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"\n## Full-gate runs\n\n```json\n{json.dumps(record, indent=1)}\n```\n"
+            )
+        git(self.root, "commit", "--quiet", "--all", "--message", "full-gate run")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+    def test_launch_verify_records_the_gate_environment_in_the_envelope(self) -> None:
+        measured = self.head
+        self.commit_full_gate_run(measured)
+        copy = self.out / "gate-environment.json"
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        without = self.envelope()
+        self.assertEqual(
+            (set(), False), ({"gate_environment"} & set(without), copy.exists())
+        )
+        environment = self.directory / "full-gate.log.environment.json"
+        environment.write_text(
+            json.dumps(
+                {
+                    "schema": "full-gate-environment-v1",
+                    "measured": measured,
+                    "environment": {"PATH": "/opt/gate/bin:/usr/bin", "LANG": None},
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_verify("--gate-environment", str(environment))
+        self.assertEqual(0, code, (result, err))
+        envelope = self.envelope()
+        recorded = envelope.pop("gate_environment")
+        # The copy beside the launch outputs is what the envelope names; nothing else changes.
+        self.assertEqual(
+            (
+                {
+                    "path": str(self.out.resolve() / "gate-environment.json"),
+                    "sha256": hashlib.sha256(environment.read_bytes()).hexdigest(),
+                },
+                environment.read_bytes(),
+                without,
+                {"ok"},
+                True,
+            ),
+            (
+                recorded,
+                copy.read_bytes(),
+                envelope,
+                {step["status"] for step in result["steps"]},
+                (self.out / "dispatch-calls.json").is_file(),
+            ),
+        )
+
+    def test_a_gate_environment_of_another_measured_commit_is_refused_before_any_step(
+        self,
+    ) -> None:
+        measured = self.head
+        environment = self.directory / "full-gate.log.environment.json"
+        valid = {
+            "schema": "full-gate-environment-v1",
+            "measured": measured,
+            "environment": {"PATH": "/usr/bin"},
+        }
+        runs = f"not a commit the ## Full-gate runs records of {self.REPORT} name"
+        shape = (
+            " holds no full-gate-environment-v1 object of exactly schema, measured "
+            "and environment"
+        )
+
+        def refused(path: Path, refusal: str) -> None:
+            self.log.unlink(missing_ok=True)
+            self.assertEqual(
+                (
+                    2,
+                    {},
+                    f"wave driver: WAVE_DRIVER_VERIFY: --gate-environment{refusal}\n",
+                ),
+                self.launch_verify("--gate-environment", str(path)),
+            )
+            self.assertEqual(([], False), (self.calls(), self.out.exists()))
+
+        # A report that records no run names no commit the file could be measured at.
+        environment.write_text(json.dumps(valid), encoding="utf-8")
+        refused(environment, f" measured {measured}, {runs} (none)")
+        self.commit_full_gate_run(measured)
+        for label, content, refusal in (
+            (
+                "another measured commit",
+                {**valid, "measured": self.base},
+                f" measured {self.base}, {runs} ({measured})",
+            ),
+            ("an extra key", {**valid, "values": {}}, shape),
+            ("a missing key", {"schema": valid["schema"], "measured": measured}, shape),
+            ("another schema", {**valid, "schema": "full-gate-environment-v2"}, shape),
+            ("a short commit", {**valid, "measured": measured[:7]}, shape),
+            ("a value no string", {**valid, "environment": {"PATH": 1}}, shape),
+            ("no JSON object", [valid], shape),
+        ):
+            with self.subTest(case=label):
+                environment.write_text(json.dumps(content), encoding="utf-8")
+                refused(environment, refusal)
+        absent = self.directory / "absent.environment.json"
+        refused(absent, f": [Errno 2] No such file or directory: {str(absent)!r}")
+
+    def test_launch_verify_refuses_an_integration_base_before_steps(self) -> None:
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": self.head}],
+                    "receipts": [{"owner": owner, "final_head": self.head}],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            )
+        )
+        code, result, err = self.launch_verify()
+        self.assertEqual(
+            (
+                2,
+                {},
+                f"wave driver: WAVE_DRIVER_VERIFY: --integration-base {self.base} "
+                f"is not {self.head}, the head the last --collection reaches\n",
+            ),
+            (code, result, err),
+        )
+        self.assertEqual([], self.calls())
+        self.assertFalse(self.out.exists())
+
+        code, result, err = self.launch_verify(integration_base=self.head)
+        self.assertEqual(0, code, (result, err))
+        self.assertEqual(
+            list(subject.LAUNCH_VERIFY_STEPS), [row["step"] for row in result["steps"]]
+        )
+
+    def test_collection_reached_head_follows_a_writer_only_redelivery(self) -> None:
+        integration_head = self.head
+        writer_heads = []
+        for name in ("w1", "w2"):
+            target = self.root / "src" / f"{name}.py"
+            target.write_text(f"{name}\n", encoding="utf-8")
+            git(self.root, "add", "--", str(target.relative_to(self.root)))
+            git(self.root, "commit", "--quiet", "--message", f"writer {name}")
+            writer_heads.append(git(self.root, "rev-parse", "HEAD"))
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": integration_head}],
+                    "receipts": [
+                        {
+                            "owner": owner,
+                            "expected_base": self.base,
+                            "final_head": integration_head,
+                        }
+                    ],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        writer_owner = "writer-x"
+        writer_collection = self.directory / "writer-only.json"
+        writer_collection.write_text(
+            json.dumps(
+                {
+                    "writers": [
+                        {"owner": writer_owner, "final_head": writer_heads[-1]}
+                    ],
+                    "receipts": [
+                        {
+                            "owner": writer_owner,
+                            "expected_base": integration_head,
+                            "final_head": writer_heads[-1],
+                        }
+                    ],
+                    "manifest": {
+                        "workers": [{"owner": writer_owner, "role": "writer"}]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            writer_heads[-1],
+            subject._collection_reached_head(
+                self.root, [self.earlier, writer_collection]
+            ),
+        )
+        self.assertEqual(
+            integration_head,
+            subject._collection_reached_head(self.root, [self.earlier]),
+        )
+        self.assertEqual(
+            [writer_heads[-1]],
+            subject._collection_integration_heads(
+                self.root, [self.earlier, writer_collection]
+            ),
+        )
+
+    def test_collection_reached_head_refuses_a_forked_writer_only_collection(
+        self,
+    ) -> None:
+        integration_head = self.head
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": integration_head}],
+                    "receipts": [{"owner": owner, "final_head": integration_head}],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        heads = []
+        for name in ("left", "right"):
+            checkout = self.directory / name
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(checkout),
+                integration_head,
+            )
+            target = checkout / "src" / f"{name}.py"
+            target.write_text(name, encoding="utf-8")
+            git(checkout, "add", "--", str(target.relative_to(checkout)))
+            git(checkout, "commit", "--quiet", "--message", name)
+            heads.append(git(checkout, "rev-parse", "HEAD"))
+        writer_collection = self.directory / "forked-writers.json"
+        writer_collection.write_text(
+            json.dumps(
+                {
+                    "receipts": [
+                        {"owner": name, "final_head": head}
+                        for name, head in zip(("left", "right"), heads, strict=True)
+                    ],
+                    "manifest": {
+                        "workers": [
+                            {"owner": name, "role": "writer"}
+                            for name in ("left", "right")
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "one sequential reach"):
+            subject._collection_reached_head(
+                self.root, [self.earlier, writer_collection]
+            )
+
+    def test_launch_verify_uses_the_writer_only_collection_head(self) -> None:
+        integration_head = self.head
+        target = self.root / "src" / "writer.py"
+        target.write_text("writer\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/writer.py")
+        git(self.root, "commit", "--quiet", "--message", "writer re-delivery")
+        writer_head = git(self.root, "rev-parse", "HEAD")
+        owner = "orchestrator:integration-w1"
+        self.earlier.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": owner, "final_head": integration_head}],
+                    "receipts": [{"owner": owner, "final_head": integration_head}],
+                    "manifest": {"workers": [{"owner": owner, "role": "integration"}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        writer_collection = self.directory / "writer-only.json"
+        writer_owner = "writer-x"
+        writer_collection.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": writer_owner, "final_head": writer_head}],
+                    "receipts": [{"owner": writer_owner, "final_head": writer_head}],
+                    "manifest": {
+                        "workers": [{"owner": writer_owner, "role": "writer"}]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.head = writer_head
+        collections = (self.earlier, writer_collection)
+
+        code, result, err = self.launch_verify(
+            integration_base=integration_head, collections=collections
+        )
+        self.assertEqual(2, code)
+        self.assertIn(
+            f"is not {writer_head}, the head the last --collection reaches", err
+        )
+        self.assertEqual([], self.calls())
+
+        code, result, err = self.launch_verify(
+            integration_base=writer_head, collections=collections
+        )
+        self.assertNotIn("--integration-base", err, (result, err))
+
+    def test_launch_verify_refuses_forked_collection_integration_heads(self) -> None:
+        heads = []
+        for name in ("left", "right"):
+            path = self.directory / name
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(path),
+                self.base,
+            )
+            (path / "src" / f"{name}.py").write_text(name, encoding="utf-8")
+            git(path, "add", "--all", "--")
+            git(path, "commit", "--quiet", "--message", f"{name} fork")
+            heads.append(git(path, "rev-parse", "HEAD"))
+        owner = "orchestrator:integration"
+        for path, head in zip(
+            (self.earlier, self.directory / "second-collect.json"), heads, strict=True
+        ):
+            path.write_text(
+                json.dumps(
+                    {
+                        "writers": [{"owner": owner, "final_head": head}],
+                        "receipts": [{"owner": owner, "final_head": head}],
+                        "manifest": {
+                            "workers": [{"owner": owner, "role": "integration"}]
+                        },
+                    }
+                )
+            )
+        code, result, err = self.launch_verify(
+            "--collection", str(self.directory / "second-collect.json")
+        )
+        self.assertEqual(
+            (
+                2,
+                {},
+                "wave driver: WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain\n",
+            ),
+            (code, result, err),
+        )
+        self.assertEqual([], self.calls())
+        self.assertFalse(self.out.exists())
+
+    def test_launch_verify_binds_all_guide_source_paths(self) -> None:
+        source = "**Source:** docs/audits/a.md, docs/audits/b.md\n"
+        guide = self.root / GUIDE_PATH
+        guide.write_text(
+            guide.read_text(encoding="utf-8").replace(
+                "**Start profile:**", source + "\n**Start profile:**", 1
+            ),
+            encoding="utf-8",
+        )
+        (self.root / "docs" / "audits").mkdir(parents=True, exist_ok=True)
+        for name in ("a.md", "b.md"):
+            (self.root / "docs" / "audits" / name).write_text(
+                "# source\n", encoding="utf-8"
+            )
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "guide sources")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        code, result, err = self.launch_verify()
+
+        self.assertEqual(0, code, (result, err))
+        context = json.loads((self.out / "launch-context.json").read_text())
+        self.assertEqual(
+            [GUIDE_PATH, self.REPORT, "docs/audits/a.md", "docs/audits/b.md"],
+            context["protected_dispatch"]["source_paths"],
+        )
+
+    def tools_called(self) -> list[str]:
+        return [
+            f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
+        ]
+
+
+class LaunchOutcomeTests(base.StubToolkitFixture):
+    SOURCE = "docs/audits/source.md"
+    IMPLEMENTATION = "docs/impl-guides/fixture-impl-report-20260907-1450.md"
+    VERIFICATION = "docs/impl-guides/fixture-verify-report-20260907-1500.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
+        (self.root / self.SOURCE).write_text("# Source finding\n", encoding="utf-8")
+        (self.root / self.IMPLEMENTATION).write_text(
+            "# Implementation report\n", encoding="utf-8"
+        )
+        (self.root / self.VERIFICATION).write_text(
+            f"# Verification report\n\n**Source:** `{GUIDE_PATH}`, `{self.IMPLEMENTATION}`, `none`\n\n"
+            "## Verification moment\n\n"
+            f"- **Impl guide:** `{GUIDE_PATH}`\n"
+            f"- **Implementation report:** `{self.IMPLEMENTATION}`\n"
+            "- **Previous verification-chain head:** `none`\n\n"
+            "## Card verification\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n\n"
+            "## Handoff\n\n"
+            f"- Source: `{GUIDE_PATH}`, `{self.IMPLEMENTATION}`, `none`\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "verified outcome fixture")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        default_record = self.directory / "outcome-agent-1-native.jsonl"
+        default_record.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-15T00:00:00+00:00",
+                    "payload": {
+                        "id": "worker:agent-1",
+                        "model": "gpt-6.1-sol",
+                        "effort": "ultra",
+                    },
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n",
+            encoding="utf-8",
+        )
+        self.default_capture = self.directory / "outcome-agent-1-capture.json"
+        snapshot = round_evidence.capture(
+            self.root,
+            self.head,
+            agent="Agent 1",
+            runtime="codex",
+            record=default_record,
+        )
+        self.default_capture.write_text(json.dumps(snapshot), encoding="utf-8")
+        self.out = self.directory / "launch-outcome"
+        self.target = self.directory / "outcome-target"
+        self.target.mkdir()
+        collection = self.directory / "outcome-collect.json"
+        collection.write_text(
+            json.dumps(
+                {
+                    "writers": [{"owner": "Agent 1"}],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collection)
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_COLLECT_OUT", None)
+        self.ledger = self.root / "docs" / "cycle-state" / "outcome-ledger.md"
+
+    def launch_outcome(
+        self,
+        *extra: str,
+        model: str = "opus",
+        effort: str = "high",
+        include_default_capture: bool = True,
+        timeout: float | None = 7200,
+        source: str | None = None,
+        verification: str | None = None,
+        guide: str = GUIDE_PATH,
+    ) -> tuple[int, dict[str, Any], str]:
+        capture_args = (
+            ("--capture", str(self.default_capture))
+            if include_default_capture and "--capture" not in extra
+            else ()
+        )
+        runtime_args = extra
+        if (
+            "--runtime" in extra
+            and extra[extra.index("--runtime") + 1] == "codex"
+            and "--timeout" not in extra
+            and timeout is not None
+        ):
+            runtime_args = (*extra, "--timeout", str(timeout))
+        code, out, err = drive(
+            "launch-outcome",
+            "--root",
+            str(self.root),
+            "--toolkit",
+            str(self.toolkit),
+            "--source",
+            source or self.SOURCE,
+            "--verification",
+            verification or self.VERIFICATION,
+            "--guide",
+            guide,
+            "--head",
+            self.head,
+            "--model",
+            model,
+            "--effort",
+            effort,
+            "--run-nonce",
+            "outcome-1",
+            "--target",
+            str(self.target),
+            "--out",
+            str(self.out),
+            "--claude-catalogue",
+            str(self.claude_catalogue),
+            *capture_args,
+            *runtime_args,
+        )
+        return code, json.loads(out) if out else {}, err
+
+    def test_launch_outcome_reads_canonical_and_physical_paths_under_docs_plumbrule(
+        self,
+    ) -> None:
+        physical_verification = self.VERIFICATION.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        physical_guide = GUIDE_PATH.replace(
+            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        )
+        (self.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        for index, (guide, verification) in enumerate(
+            (
+                (GUIDE_PATH, self.VERIFICATION),
+                (physical_guide, physical_verification),
+            )
+        ):
+            self.out = self.directory / f"launch-outcome-{index}"
+            self.log.unlink(missing_ok=True)
+            code, result, err = self.launch_outcome(
+                guide=guide, verification=verification
+            )
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            collect = next(
+                call["argv"]
+                for call in self.calls()
+                if call["tool"] == "round_evidence.py"
+                and call["argv"][:1] == ["collect"]
+            )
+            self.assertEqual(physical_guide, collect[collect.index("--guide") + 1])
+            context = json.loads((self.out / "launch-context.json").read_text())[
+                "protected_dispatch"
+            ]
+            self.assertEqual(
+                f"/outcome-review {self.SOURCE} {self.VERIFICATION}",
+                context["instruction"],
+            )
+            self.assertEqual(
+                [self.SOURCE, self.VERIFICATION, GUIDE_PATH],
+                context["source_paths"],
+            )
+
+    def test_launch_outcome_binds_a_bare_impl_guide_field(self) -> None:
+        verification = self.root / self.VERIFICATION
+        backticked = verification.read_text(encoding="utf-8")
+        bare = backticked.replace(
+            f"**Impl guide:** `{GUIDE_PATH}`", "**Impl guide:** " + GUIDE_PATH
+        )
+        self.assertNotEqual(backticked, bare)
+        verification.write_text(bare, encoding="utf-8")
+        other_guide = GUIDE_PATH.replace("-impl-guide-", "-other-impl-guide-")
+        (self.root / other_guide).write_text("# Other guide\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "bare impl guide field")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+
+        self.out = self.directory / "launch-outcome-other-guide"
+        code, result, err = self.launch_outcome(guide=other_guide)
+        self.assertEqual(
+            (
+                2,
+                {},
+                "wave driver: WAVE_DRIVER_OUTCOME: "
+                "verification must bind exactly the supplied guide\n",
+            ),
+            (code, result, err),
+        )
+
+    def test_launch_outcome_refuses_collection_and_capture_before_every_step(
+        self,
+    ) -> None:
+        code, result, err = self.launch_outcome(
+            "--collection", str(self.directory / "outcome-collect.json")
+        )
+
+        self.assertEqual(1, code)
+        self.assertEqual("failed", result["status"])
+        self.assertIsNone(result["failed_step"])
+        self.assertEqual([], result["steps"])
+        self.assertIn("--collection", result["refusal"])
+        self.assertIn("--capture", result["refusal"])
+        self.assertIn("--collection", err)
+        self.assertIn("--capture", err)
+        self.assertEqual([], self.calls())
+
+    def test_launch_outcome_derives_lifecycle_gaps_and_distinct_final_owners(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+
+        def commit_lifecycle(path: str, body: str, message: str) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", message)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def collection(base: str, owner: str, label: str) -> Path:
+            snapshot = round_evidence.capture(self.root, base, integration_owner=owner)
+            value = round_evidence.generate_round(
+                self.root,
+                guide_text,
+                1,
+                [snapshot],
+                snapshot["observed_head"],
+                integration_only=True,
+            )
+            path = self.directory / f"{label}-collect.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return path
+
+        initial = self.head
+        first_head = commit_lifecycle(
+            "docs/impl-guides/round-one.md", "round one\n", "round one"
+        )
+        first = collection(initial, "orchestrator:integration-w1", "round-one")
+        second_base = commit_lifecycle(
+            "docs/cycle-state/inter-wave.md", "inter-wave lifecycle\n", "gap"
+        )
+        second_head = commit_lifecycle(
+            "docs/cycle-state/round-two.md", "round two\n", "round two"
+        )
+        second = collection(second_base, "orchestrator:integration-w2", "round-two")
+        final_head = commit_lifecycle(
+            "docs/impl-guides/after-round-two.md", "closing lifecycle\n", "tail"
+        )
+        self.head = final_head
+        out = self.directory / "derived-outcome"
+
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (second, first), final_head, GUIDE_PATH, 1, out
+        )
+
+        self.assertEqual(
+            [
+                first,
+                (out / "collection-outcome-gap-1.json").resolve(),
+                second,
+                (out / "collection-outcome-gap-3.json").resolve(),
+            ],
+            ordered,
+        )
+        gaps = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in ordered
+            if path not in {first, second}
+        ]
+        gap_owners = [row["owner"] for gap in gaps for row in gap["writers"]]
+        self.assertEqual(
+            [
+                f"orchestrator:outcome-gap-1-{second_base[:12]}",
+                f"orchestrator:outcome-gap-3-{final_head[:12]}",
+            ],
+            gap_owners,
+        )
+        self.assertEqual(
+            4,
+            len(
+                round_evidence.merge_collections(
+                    [json.loads(path.read_text(encoding="utf-8")) for path in ordered]
+                )["writers"]
+            ),
+        )
+        self.assertNotEqual(
+            subject.integration_final_owner_for_commit(first_head),
+            subject.integration_final_owner_for_commit(second_head),
+        )
+        self.assertEqual(
+            [second],
+            subject._outcome_collections_with_gaps(
+                self.root,
+                (second,),
+                second_head,
+                GUIDE_PATH,
+                1,
+                self.directory / "one-round-outcome",
+            ),
+        )
+
+        code_head = commit_lifecycle("src/unowned.py", "code\n", "code in gap")
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "non-lifecycle paths: src/unowned.py"
+        ):
+            subject._outcome_collections_with_gaps(
+                self.root,
+                (first, second),
+                code_head,
+                GUIDE_PATH,
+                1,
+                self.directory / "code-gap-outcome",
+            )
+
+    def test_launch_outcome_derives_a_gap_over_inline_repair_commits(self) -> None:
+        from tools import round_evidence
+
+        findings = ("CR-02", "CR-03", "CR-04", "CR-05")
+        source = self.root / self.SOURCE
+        source.write_text(
+            "# Inline repair source\n\n"
+            "## Findings\n"
+            "| ID | Severity | Problem |\n|---|---|---|\n"
+            + "".join(
+                f"| {finding} | low | `VALUE` in `pkg/mod.py` is wrong |\n"
+                for finding in findings
+            )
+            + "\n## Expected effects\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            + "".join(
+                f'| `{self.SOURCE}#{finding}` | `VALUE` | `python3 -c "print(1)"` | 1 |\n'
+                for finding in findings
+            )
+            + "\n## Handoff\n"
+            "- Source: `operator request`\n"
+            f"- Scope: `{', '.join(findings)}`\n"
+            "- State: `reviewed`\n"
+            "- Evidence: `uncommitted`\n"
+            "- Next: `none`\n",
+            encoding="utf-8",
+        )
+        module = self.root / "pkg" / "mod.py"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text("VALUE = 1\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "inline repair fixture")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+
+        def commit_lifecycle(path: str, body: str, message: str) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", message)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def commit_code(
+            path: str, body: str, message: str, trailers: tuple[str, ...] = ()
+        ) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            arguments = ["commit", "--quiet", "--message", message]
+            for ref in trailers:
+                arguments.extend(("--trailer", f"Inline-repair: {ref}"))
+            git(self.root, *arguments)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def collection(base: str, owner: str, label: str) -> Path:
+            snapshot = round_evidence.capture(self.root, base, integration_owner=owner)
+            value = round_evidence.generate_round(
+                self.root,
+                guide_text,
+                1,
+                [snapshot],
+                snapshot["observed_head"],
+                integration_only=True,
+            )
+            path = self.directory / f"{label}-collect.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return path
+
+        def refuses_gap(
+            label: str,
+            path: str,
+            body: str,
+            expected_path: str,
+            trailers: tuple[str, ...] = (),
+        ) -> None:
+            base = git(self.root, "rev-parse", "HEAD")
+            first_head = commit_lifecycle(
+                f"docs/impl-guides/{label}-first.md", f"{label} first\n", label
+            )
+            first = collection(base, f"orchestrator:{label}-first", label + "-first")
+            commit_code(path, body, label, trailers)
+            second_base = commit_lifecycle(
+                f"docs/cycle-state/{label}-between.md", f"{label} between\n", label
+            )
+            second_head = commit_lifecycle(
+                f"docs/impl-guides/{label}-second.md", f"{label} second\n", label
+            )
+            second = collection(
+                second_base, f"orchestrator:{label}-second", label + "-second"
+            )
+            with self.assertRaisesRegex(
+                subject.WaveDriverError,
+                re.escape(f"non-lifecycle paths: {expected_path}"),
+            ):
+                subject._outcome_collections_with_gaps(
+                    self.root,
+                    (second, first),
+                    second_head,
+                    GUIDE_PATH,
+                    1,
+                    self.directory / f"{label}-outcome",
+                )
+            self.assertNotEqual(first_head, second_head)
+
+        inline_ref = f"{self.SOURCE}#CR-02"
+        first_base = self.head
+        first_head = commit_lifecycle(
+            "docs/impl-guides/inline-first.md", "first collection\n", "first"
+        )
+        first = collection(
+            first_base, "orchestrator:integration-inline-first", "inline-first"
+        )
+        commit_code(
+            "pkg/mod.py", "VALUE = 2\n", "in-bound inline repair", (inline_ref,)
+        )
+        second_base = commit_lifecycle(
+            "docs/cycle-state/inline-between.md", "inter-wave lifecycle\n", "inline gap"
+        )
+        second_head = commit_lifecycle(
+            "docs/impl-guides/inline-second.md", "second collection\n", "second"
+        )
+        second = collection(
+            second_base, "orchestrator:integration-inline-second", "inline-second"
+        )
+        out = self.directory / "inline-outcome"
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (second, first), second_head, GUIDE_PATH, 1, out
+        )
+        gap_path = (out / "collection-outcome-gap-1.json").resolve()
+        self.assertEqual([first, gap_path, second], ordered)
+        gap = json.loads(gap_path.read_text(encoding="utf-8"))
+        gap_owner = f"orchestrator:outcome-gap-1-{second_base[:12]}"
+        self.assertEqual(gap_owner, gap["writers"][0]["owner"])
+        merged = round_evidence.merge_collections(
+            [json.loads(path.read_text(encoding="utf-8")) for path in ordered]
+        )
+        self.assertIn(gap_owner, [writer["owner"] for writer in merged["writers"]])
+        self.assertNotEqual(first_head, second_head)
+
+        refuses_gap(
+            "untrailered",
+            "src/unowned.py",
+            "VALUE = 1\n",
+            "src/unowned.py",
+        )
+        refuses_gap(
+            "out-of-bound",
+            "pkg/mod.py",
+            "VALUE = 4\nEXTRA = 1\nEXTRA = 2\nEXTRA = 3\n",
+            "pkg/mod.py",
+            (f"{self.SOURCE}#CR-03",),
+        )
+        refuses_gap(
+            "multiple-refs",
+            "pkg/mod.py",
+            "VALUE = 5\n",
+            "pkg/mod.py",
+            (f"{self.SOURCE}#CR-04", f"{self.SOURCE}#CR-05"),
+        )
+        refuses_gap(
+            "second-attempt",
+            "pkg/mod.py",
+            "VALUE = 6\n",
+            "pkg/mod.py",
+            (inline_ref,),
+        )
+
+    def test_launch_outcome_refuses_a_stale_model_cache_before_its_first_step(
+        self,
+    ) -> None:
+        from tests.claude_model_fixture import write_cache
+
+        self.claude_catalogue = write_cache(
+            self.directory / "stale-model-cache.json",
+            now=(time.time() - 10 * 60 * 60) * 1000,
+        )
+        code, result, err = self.launch_outcome()
+
+        self.assertEqual(1, code)
+        self.assertIsNone(result["failed_step"])
+        self.assertEqual([], result["steps"])
+        self.assertIn(
+            "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache", result["refusal"]
+        )
+        self.assertIn("CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache", err)
+        self.assertEqual([], self.calls())
+
+    def capture_wave_writer(
+        self, *, agent: str, position: int, base: str, owned_path: str
+    ) -> Path:
+        worktree = self.directory / f"{agent.lower().replace(' ', '-')}-worktree"
+        git(self.root, "worktree", "add", "--detach", str(worktree), base)
+        (worktree / owned_path).write_text(f"# returned by {agent}\n", encoding="utf-8")
+        git(worktree, "add", "--", owned_path)
+        git(worktree, "commit", "--quiet", "-m", f"{agent} output")
+        record = self.directory / f"{agent.lower().replace(' ', '-')}-native.jsonl"
+        record.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-10-15T00:00:00+00:00",
+                    "payload": {
+                        "id": f"worker:agent-{position}",
+                        "model": "gpt-6.1-sol",
+                        "effort": "ultra",
+                    },
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}})
+            + "\n",
+            encoding="utf-8",
+        )
+        snapshot = round_evidence.capture(
+            worktree,
+            base,
+            agent=agent,
+            runtime="codex",
+            record=record,
+        )
+        captured = self.directory / f"{agent.lower().replace(' ', '-')}-capture.json"
+        captured.write_text(json.dumps(snapshot), encoding="utf-8")
+        producing = git(worktree, "rev-parse", "HEAD")
+        git(self.root, "merge", "--ff-only", producing)
+        return captured
+
+    def test_shared_builder_assembles_both_protected_launches(self) -> None:
+        verify = LaunchVerifyTests(
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
+        )
+        verify.setUp()
+        roles: list[str] = []
+        builder = subject.build_protected_launch_bundle
+
+        def record_role(**kwargs: Any) -> dict[str, Any]:
+            roles.append(kwargs["role"])
+            return builder(**kwargs)
+
+        try:
+            with patch.object(
+                subject, "build_protected_launch_bundle", side_effect=record_role
+            ):
+                verify_code, verify_result, verify_err = verify.launch_verify()
+                os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+                collect = self.directory / "outcome-collect.json"
+                os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(collect)
+                outcome_code, outcome_result, outcome_err = self.launch_outcome()
+            self.assertEqual(
+                (0, "ok"), (verify_code, verify_result["status"]), verify_err
+            )
+            self.assertEqual(
+                (0, "ok"), (outcome_code, outcome_result["status"]), outcome_err
+            )
+            artifacts = []
+            for out, dispatch_model in ((verify.out, "opus"), (self.out, "opus")):
+                inventory = json.loads((out / "inventory.json").read_text())
+                launch_context = json.loads((out / "launch-context.json").read_text())
+                call = json.loads((out / "dispatch-calls.json").read_text())[0]
+                artifacts.append((inventory, launch_context, call, dispatch_model))
+        finally:
+            verify.doCleanups()
+            os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+            os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(
+                self.directory / "outcome-collect.json"
+            )
+        self.assertEqual(["verify", "outcome"], roles)
+        for inventory, launch_context, call, dispatch_model in artifacts:
+            canonical = inventory["launch_calls"][0]["parameters"]["model"]
+            envelope = launch_context["protected_dispatch"]["envelope"]
+            self.assertEqual(canonical, envelope["resolved_model"])
+            if "model" in envelope:
+                self.assertEqual(canonical, envelope["model"])
+            self.assertEqual(dispatch_model, call["arguments"]["model"])
+
+    def test_launch_outcome_codex_assembles_protected_app_server_dispatch(self) -> None:
+        catalogue = self.directory / "codex-catalogue.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [
+                        {
+                            "model": "gpt-6-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        context = json.loads((self.out / "launch-context.json").read_text())
+        self.assertEqual(
+            ("verification", "codex", "codex"),
+            (
+                context["task_class"],
+                context["orchestrator_runtime"],
+                context["execution_runtime"],
+            ),
+        )
+        envelope = context["protected_dispatch"]["envelope"]
+        self.assertEqual(
+            ("outcome measurement", "final"),
+            (envelope["task_class"], envelope["authority"]),
+        )
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        call = calls[0]
+        self.assertEqual(
+            ("codex", "app-server", str(catalogue)),
+            (call["runtime"], call["transport"], call["catalogue"]),
+        )
+        argv = call["argv"]
+        self.assertTrue(any(path.endswith("tools/codex_thread.py") for path in argv))
+        self.assertEqual("7200", argv[argv.index("--timeout") + 1])
+        for flag, value in (
+            ("--task-class", "verification"),
+            ("--cd", str(self.target.resolve())),
+            ("--launch-context", str((self.out / "launch-context.json").resolve())),
+            ("--orchestrator-runtime", "codex"),
+            ("--prompt-file", str((self.out / "prompt.txt").resolve())),
+            ("--payload-binding", str((self.out / "binding.json").resolve())),
+        ):
+            self.assertEqual(value, argv[argv.index(flag) + 1])
+
+    def test_launch_outcome_codex_requires_a_finite_positive_timeout(self) -> None:
+        for timeout in (None, 0, -1, float("nan")):
+            with self.subTest(timeout=timeout):
+                code, _result, err = self.launch_outcome(
+                    "--runtime",
+                    "codex",
+                    timeout=timeout,
+                )
+                self.assertNotEqual(0, code)
+                self.assertIn("--timeout", err)
+
+    def test_launch_outcome_codex_passes_the_real_protected_preflight(self) -> None:
+        runtime_record = self.toolkit / "tools" / "protected_runtime_record.py"
+        runtime_record.unlink()
+        runtime_record.symlink_to(ROOT / "tools" / "protected_runtime_record.py")
+        self.target = self.root
+        catalogue = self.directory / "codex-catalogue-real-preflight.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [
+                        {
+                            "model": "gpt-6-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+
+        preflight_result = (
+            (self.out / "preflight-launch.json").read_text()
+            if (self.out / "preflight-launch.json").is_file()
+            else "preflight result file is missing"
+        )
+        inventory_result = (self.out / "inventory.json").read_text()
+        self.assertEqual(
+            (0, "ok"),
+            (code, result["status"]),
+            (result, err, preflight_result, inventory_result),
+        )
+        self.assertEqual(
+            ["skipped", *("ok" for _ in result["steps"][1:])],
+            [step["status"] for step in result["steps"]],
+        )
+        preflight = next(
+            step for step in result["steps"] if step["step"] == "preflight"
+        )
+        self.assertEqual("ok", preflight["status"])
+        self.assertEqual(
+            "ready",
+            json.loads(Path(preflight["log"] + ".out").read_text())["status"],
+        )
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(1, len(calls))
+        self.assertEqual(
+            [
+                "accepted_model",
+                "accepted_effort",
+                "no_history_run_id",
+                "admitted_writer_owners",
+                "writer_terminal_evidence",
+            ],
+            json.loads((self.out / "inventory.json").read_text())["launch_calls"][0][
+                "proves"
+            ],
+        )
+        self.assertEqual("codex", calls[0]["runtime"])
+        self.assertEqual(
+            ("verification", "outcome measurement"),
+            (
+                json.loads((self.out / "launch-context.json").read_text())[
+                    "task_class"
+                ],
+                json.loads((self.out / "launch-context.json").read_text())[
+                    "protected_dispatch"
+                ]["envelope"]["task_class"],
+            ),
+        )
+
+    def test_unavailable_codex_outcome_pair_refuses_before_artifacts(self) -> None:
+        catalogue = self.directory / "codex-catalogue.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [{"model": "gpt-6-sol", "supportedReasoningEfforts": []}],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_OUTCOME:", err)
+        self.assertFalse(self.out.exists())
+
+    def test_verified_wave_without_a_writer_capture_refuses_before_admitted_state(
+        self,
+    ) -> None:
+        round_evidence_stub = self.toolkit / "tools" / "round_evidence.py"
+        round_evidence_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f'if sys.argv[1:2] in (["capture"], ["collect"]):\n'
+            f"    sys.path.insert(0, {str(ROOT)!r})\n"
+            "    from tools.round_evidence import main\n"
+            "    raise SystemExit(main())\n"
+            + STUB.removeprefix("#!/usr/bin/env python3\n"),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--records-root",
+            str(self.records_root),
+            include_default_capture=False,
+        )
+        self.assertNotEqual(0, code, (result, err))
+        self.assertIsNone(result["failed_step"], result)
+        self.assertEqual([], result["steps"])
+        self.assertIn("--collection", result["refusal"])
+
+    def write_ledger(
+        self, target_subset: str = "none", *, iterations: tuple[int, ...] = (0,)
+    ) -> None:
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        rows = "".join(
+            f"| {iteration} | {target_subset if iteration == iterations[-1] else 'none'} | `{'a' * 64}` · 0 |\n"
+            for iteration in iterations
+        )
+        self.ledger.write_text(
+            "| Iter | exact target subset | O(n) digest + cardinality |\n"
+            "|---|---|---|\n" + rows,
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", str(self.ledger.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "record outcome observation")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+    def test_launch_outcome_inventory_passes_the_real_protected_preflight(self) -> None:
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+
+        preflight = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/protected_runtime_record.py"),
+                "--preflight",
+                str(self.out / "inventory.json"),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, preflight.returncode, preflight.stderr)
+        self.assertEqual("ready", json.loads(preflight.stdout)["status"])
+
+    def test_outcome_plan_and_standalone_launch_write_the_protected_closing_context(
+        self,
+    ) -> None:
+        self.assertEqual(
+            (
+                "observation",
+                "capture",
+                "collect",
+                "merge",
+                "launch-preconditions",
+                "admitted-state",
+                "preflight",
+                "launch-context",
+                "payload",
+                "dispatch-calls",
+            ),
+            subject.outcome_launch_plan(),
+        )
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            ["collect"],
+            [step["step"] for step in result["steps"] if step["step"] == "collect"],
+        )
+        self.assertEqual(
+            list(subject.outcome_launch_plan()),
+            [step["step"] for step in result["steps"]],
+        )
+        self.assertEqual("skipped", result["steps"][0]["status"])
+        self.assertEqual("standalone guide", result["steps"][0]["skip_reason"])
+        inventory = json.loads((self.out / "inventory.json").read_text())
+        context = inventory["execution_context"]
+        self.assertEqual("outcome measurement", context["task_class"])
+        self.assertEqual("closing", context["invocation_mode"])
+        self.assertEqual("Outcome", context["phase"])
+        self.assertEqual("verification", context["provenance"])
+        self.assertEqual("standard", context["reasoning_tier"])
+        launch_context = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        self.assertEqual(
+            f"/outcome-review {self.SOURCE} {self.VERIFICATION}",
+            launch_context["instruction"],
+        )
+        self.assertEqual(
+            [self.SOURCE, self.VERIFICATION, GUIDE_PATH], launch_context["source_paths"]
+        )
+        self.assertEqual("Outcome", launch_context["envelope"]["phase"])
+        call = json.loads((self.out / "dispatch-calls.json").read_text())[0]
+        self.assertEqual("Outcome", call["arguments"]["phase"])
+        self.assertEqual("verification", call["provenance"])
+
+    def test_launch_outcome_collects_each_verified_wave_with_real_collect(self) -> None:
+        wave_one_base = self.head
+        first = self.capture_wave_writer(
+            agent="Agent 1",
+            position=1,
+            base=wave_one_base,
+            owned_path="src/a.py",
+        )
+        wave_two_base = git(self.root, "rev-parse", "HEAD")
+        second = self.capture_wave_writer(
+            agent="Agent 3",
+            position=3,
+            base=wave_two_base,
+            owned_path="src/c.py",
+        )
+        verification = self.root / self.VERIFICATION
+        text = verification.read_text(encoding="utf-8")
+        first_row = f"| `{GUIDE_PATH}#IMPL-1` | verified | independently read |\n"
+        self.assertEqual(1, text.count(first_row))
+        verification.write_text(
+            text.replace(
+                first_row,
+                first_row
+                + f"| `{GUIDE_PATH}#IMPL-3` | verified | independently read |\n",
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", self.VERIFICATION)
+        git(self.root, "commit", "--quiet", "--message", "verify two waves")
+        self.head = git(self.root, "rev-parse", "HEAD")
+
+        round_evidence_stub = self.toolkit / "tools" / "round_evidence.py"
+        round_evidence_stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f'if sys.argv[1:2] in (["capture"], ["collect"]):\n'
+            f"    sys.path.insert(0, {str(ROOT)!r})\n"
+            "    from tools.round_evidence import main\n"
+            "    raise SystemExit(main())\n"
+            + STUB.removeprefix("#!/usr/bin/env python3\n"),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--capture",
+            str(first),
+            "--capture",
+            str(second),
+        )
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        collects = [step for step in result["steps"] if step["step"] == "collect"]
+        self.assertEqual(2, len(collects))
+        self.assertTrue(all(step["status"] == "ok" for step in collects))
+        collect_calls = [step["argv"] for step in collects]
+        arguments = collect_calls
+        self.assertEqual(
+            [("1", "IMPL-1"), ("2", "IMPL-3")],
+            [
+                (
+                    argv[argv.index("--wave") + 1],
+                    argv[argv.index("--cards") + 1],
+                )
+                for argv in arguments
+            ],
+        )
+        self.assertEqual(
+            "ok",
+            next(step["status"] for step in result["steps"] if step["step"] == "merge"),
+        )
+        context = json.loads((self.out / "launch-context.json").read_text())
+        self.assertEqual(
+            "final", context["protected_dispatch"]["envelope"]["authority"]
+        )
+
+    def test_observation_requires_continuous_rows_and_an_empty_latest_target_subset_before_output(
+        self,
+    ) -> None:
+        self.write_ledger(f"`{self.SOURCE}#OP-01`")
+        code, result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual(2, code)
+        self.assertIn("latest O(0) has a non-empty exact target subset", err)
+        self.assertFalse(self.out.exists())
+
+        self.ledger.unlink()
+        self.write_ledger(iterations=(0, 2))
+        code, result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual(2, code)
+        self.assertIn("continuous O(0)..O(n)", err)
+        self.assertFalse(self.out.exists())
+
+        self.ledger.write_text(
+            "| Iter | exact target subset | O(n) digest + cardinality |\n"
+            "|---|---|---|\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", str(self.ledger.relative_to(self.root)))
+        git(self.root, "commit", "--quiet", "--message", "empty outcome ledger")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        code, _result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual(2, code)
+        self.assertIn("continuous O(0)..O(n)", err)
+        self.assertFalse(self.out.exists())
+
+        uncommitted_ledger = self.root / "uncommitted-outcome-ledger.md"
+        uncommitted_ledger.write_text(
+            "| Iter | exact target subset | O(n) digest + cardinality |\n"
+            "|---|---|---|\n| 0 | none | `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` · 0 |\n",
+            encoding="utf-8",
+        )
+        code, _result, err = self.launch_outcome("--ledger", str(uncommitted_ledger))
+        self.assertEqual(2, code)
+        self.assertIn("has no committed history", err)
+        self.assertFalse(self.out.exists())
+
+    def test_a_committed_empty_observation_is_admitted(self) -> None:
+        self.write_ledger()
+        code, result, err = self.launch_outcome("--ledger", str(self.ledger))
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual("ok", result["steps"][0]["status"])
+        observation = json.loads((self.out / "01-observation.out").read_text())
+        self.assertEqual(0, observation["iteration"])
+
+
+class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.run_dir = self.records_root / "run-1"
+
+    def load_launch(self, run_id: str = "run-1") -> dict[str, Any]:
+        path = self.records_root / run_id / "launch-input.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def save_launch(self, run_id: str, launch: dict[str, Any]) -> None:
+        path = self.records_root / run_id / "launch-input.json"
+        path.write_text(json.dumps(launch, indent=2) + "\n", encoding="utf-8")
+
+    def delegated_receipts(
+        self,
+        commits: dict[str, list[str]],
+        refusals: tuple[dict[str, Any], ...] = (),
+    ) -> Any:
+        from tools.workflow_codex import CloseReceipts
+
+        result = CloseReceipts()
+        result.extend(
+            {
+                "workstream": agent,
+                "commits": [{"commit": commit, "card": "IMPL-1"} for commit in heads],
+            }
+            for agent, heads in commits.items()
+        )
+        result.refusals.extend(refusals)
+        return result
+
+    def admissions(self, by_run: dict[str, Any]) -> Any:
+        from tools.workflow_codex import CloseReceipts
+
+        def admitted(launch: dict[str, Any]) -> Any:
+            delegated = [
+                agent
+                for agent in launch.get("agents", [])
+                if agent.get("workflow_executor")
+            ]
+            if not delegated:
+                return CloseReceipts()
+            run_id = Path(delegated[0]["record"]).parents[1].name
+            return by_run[run_id]
+
+        return patch("tools.workflow_codex.close_receipts", side_effect=admitted)
+
+    def commit_in_worktree(
+        self, worktree: Path, path: str, contents: str, message: str
+    ) -> str:
+        target = worktree / path
+        target.write_text(contents, encoding="utf-8")
+        git(worktree, "add", "--", path)
+        git(worktree, "commit", "--quiet", "--message", message)
+        return git(worktree, "rev-parse", "HEAD")
+
+    def delegate_agent(
+        self, launch: dict[str, Any], agent_name: str, run_id: str = "run-1"
+    ) -> dict[str, Any]:
+        agent = next(row for row in launch["agents"] if row["name"] == agent_name)
+        run_dir = self.records_root / run_id
+        agent["workflow_executor"] = str(run_dir / f"codex-{agent_name}.launch.json")
+        agent["record"] = str(run_dir / "records" / f"{agent_name}.jsonl")
+        Path(agent["workflow_executor"]).write_text(
+            json.dumps({"worktree": agent["worktree"]}), encoding="utf-8"
+        )
+        return agent
+
+    def close_inputs(self, **changes: Any) -> Any:
+        skip = tuple(
+            f"{name}=fixture omits {name}"
+            for name in subject.CLOSE_STEPS
+            if name != "integrate"
+        )
+        return subject.CloseInputs(skip_declarations=skip, **changes)
+
+    def add_sibling_run(
+        self,
+        run_id: str,
+        *,
+        agent_name: str,
+        card: str,
+        worktree_name: str,
+        commits: tuple[tuple[str, str], ...] = (),
+    ) -> tuple[dict[str, Any], list[str]]:
+        run_dir = self.records_root / run_id
+        (run_dir / "records").mkdir(parents=True)
+        reservation = f"docs/cycle-state/{run_id}-reservation.md"
+        reservation_path = self.root / reservation
+        reservation_path.parent.mkdir(parents=True, exist_ok=True)
+        reservation_path.write_text(f"# {run_id} reservation\n", encoding="utf-8")
+        git(self.root, "add", "--", reservation)
+        git(self.root, "commit", "--quiet", "--message", f"{run_id} reservation")
+        sibling_base = git(self.root, "rev-parse", "HEAD")
+        worktree = run_dir / "worktrees" / worktree_name
+        worktree.parent.mkdir(parents=True)
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            str(worktree),
+            sibling_base,
+        )
+        heads = [
+            self.commit_in_worktree(
+                worktree, path, contents, f"{card} delegated {index}"
+            )
+            for index, (path, contents) in enumerate(commits, start=1)
+        ]
+        spec = run_dir / f"codex-{worktree_name}.launch.json"
+        spec.write_text(json.dumps({"worktree": str(worktree)}), encoding="utf-8")
+        record = run_dir / "records" / f"{worktree_name}.jsonl"
+        tier_resolution = run_dir / "tier-resolution.json"
+        tier_resolution.write_text("{}\n", encoding="utf-8")
+        calls = run_dir / "calls.json"
+        agent = {
+            "name": agent_name,
+            "agent": agent_name,
+            "cards": [card],
+            "worktree": str(worktree),
+            "workflow_executor": str(spec),
+            "record": str(record),
+        }
+        calls.write_text(json.dumps([agent]), encoding="utf-8")
+        launch = {
+            "guide": GUIDE_PATH,
+            "wave": 1,
+            "base": sibling_base,
+            "cards": [card],
+            "agents": [agent],
+            "calls": str(calls),
+            "tier_resolution": str(tier_resolution),
+        }
+        self.save_launch(run_id, launch)
+        return launch, heads
+
+    def test_close_integrates_delegated_head_once_after_declared_writers(self) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        delegated = Path(agent["worktree"])
+        first = self.commit_in_worktree(
+            delegated, "src/a.py", "first\n", "first delegated"
+        )
+        last = self.commit_in_worktree(
+            delegated, "src/c.py", "last\n", "last delegated"
+        )
+        self.save_launch("run-1", launch)
+        native = self.commit_in_worktree(
+            self.run_dir / "worktrees" / "B", "src/b.py", "native\n", "native writer"
+        )
+        receipts = self.delegated_receipts({"Agent 1": [first, last]})
+
+        with self.admissions({"run-1": receipts}):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(writers=(native, last)),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        parsed = round_close._parser().parse_args(integrate)
+        self.assertEqual([native, first, last], parsed.writers)
+        self.assertEqual(len(parsed.writers), len(set(parsed.writers)))
+
+    def test_close_without_a_writer_integrates_every_admitted_commit(self) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        worktree = Path(agent["worktree"])
+        first = self.commit_in_worktree(worktree, "src/a.py", "first\n", "first")
+        last = self.commit_in_worktree(worktree, "src/c.py", "last\n", "last")
+        self.save_launch("run-1", launch)
+
+        with self.admissions(
+            {"run-1": self.delegated_receipts({"Agent 1": [first, last]})}
+        ):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        parsed = round_close._parser().parse_args(integrate)
+        self.assertEqual([first, last], parsed.writers)
+
+    def test_close_persists_partial_admission_and_integrates_only_accepted_receipts(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        accepted = self.delegate_agent(launch, "Agent 1")
+        self.delegate_agent(launch, "Agent 2")
+        first = self.commit_in_worktree(
+            Path(accepted["worktree"]), "src/a.py", "accepted\n", "accepted"
+        )
+        self.save_launch("run-1", launch)
+        receipts = self.delegated_receipts(
+            {"Agent 1": [first]},
+            (
+                {
+                    "workstream": "Agent 2",
+                    "cards": ["IMPL-2"],
+                    "reason": "fixture refusal",
+                },
+            ),
+        )
+
+        with self.admissions({"run-1": receipts}):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("partial", result["status"], result)
+        self.assertEqual(
+            {
+                "status": "partial",
+                "admitted_workstreams": ["Agent 1"],
+                "refusals": [
+                    {
+                        "workstream": "Agent 2",
+                        "cards": ["IMPL-2"],
+                        "reason": "fixture refusal",
+                    }
+                ],
+            },
+            result["delegated_admission"],
+        )
+        saved = json.loads((self.run_dir / "close.json").read_text(encoding="utf-8"))
+        self.assertEqual("partial", saved["partial_result"]["status"])
+        self.assertEqual(
+            "fixture refusal", saved["partial_result"]["refusals"][0]["reason"]
+        )
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual([first], round_close._parser().parse_args(integrate).writers)
+
+    def test_wholly_refused_workstream_is_not_selected_for_collect(self) -> None:
+        guide_path = self.root / GUIDE_PATH
+        guide_text = guide_path.read_text(encoding="utf-8")
+        guide_text = guide_text.replace(
+            "— IMPL-1 — files: `src/a.py` — complexity: S",
+            "— IMPL-1, IMPL-2 — files: `src/a.py`, `src/b.py` — complexity: S",
+        )
+        guide_text = guide_text.replace(
+            "— IMPL-2 — files: `src/b.py` — complexity: S",
+            "— IMPL-3 — files: `src/c.py` — complexity: S",
+        )
+        guide_text = guide_text.replace(
+            "### IMPL-3: The next wave's card", "### IMPL-3: The second agent's card"
+        ).replace("**Wave:** 2", "**Wave:** 1")
+        guide_path.write_text(guide_text, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "--message", "refused workstream fixture")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+        launch = self.load_launch()
+        launch["base"] = self.base
+        worktrees = {}
+        for name, cards, directory in (
+            ("Agent 1", ["IMPL-1", "IMPL-2"], "refused-A"),
+            ("Agent 2", ["IMPL-3"], "admitted-B"),
+        ):
+            agent = next(row for row in launch["agents"] if row["name"] == name)
+            worktree = self.run_dir / "worktrees" / directory
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(worktree),
+                self.base,
+            )
+            agent["cards"] = cards
+            agent["worktree"] = str(worktree)
+            worktrees[name] = worktree
+
+        self.commit_in_worktree(
+            worktrees["Agent 1"], "src/a.py", "refused A\n", "refused IMPL-1"
+        )
+        self.commit_in_worktree(
+            worktrees["Agent 1"], "src/b.py", "refused B\n", "refused IMPL-2"
+        )
+        admitted = self.commit_in_worktree(
+            worktrees["Agent 2"], "src/c.py", "admitted\n", "admitted IMPL-3"
+        )
+        for name in ("Agent 1", "Agent 2"):
+            self.delegate_agent(launch, name)
+        self.save_launch("run-1", launch)
+
+        captures = []
+        for name, worktree in worktrees.items():
+            position = name.rsplit(" ", 1)[1]
+            record = self.directory / f"{name.replace(' ', '-')}-refused.jsonl"
+            record.write_text(
+                json.dumps(
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-10-15T00:00:00+00:00",
+                        "payload": {
+                            "id": f"worker:agent-{position}",
+                            "model": "gpt-6.1-sol",
+                            "effort": "ultra",
+                        },
+                    }
+                )
+                + "\n"
+                + json.dumps(
+                    {"type": "event_msg", "payload": {"type": "task_complete"}}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            capture = round_evidence.capture(
+                worktree,
+                self.base,
+                agent=name,
+                runtime="codex",
+                record=record,
+            )
+            path = self.directory / f"{name.replace(' ', '-')}-refused-capture.json"
+            path.write_text(json.dumps(capture), encoding="utf-8")
+            captures.append(path)
+
+        receipts = self.delegated_receipts(
+            {"Agent 2": [admitted]},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1", "IMPL-2"],
+                    "reason": "DELEGATED_REMEASUREMENT_REQUIRED: corpus sweep failed at the final commit",
+                },
+            ),
+        )
+        next(row for row in receipts if row["workstream"] == "Agent 2")["commits"][0][
+            "card"
+        ] = "IMPL-3"
+        inputs = subject.CloseInputs(
+            captures=tuple(captures),
+            skip_declarations=tuple(
+                f"{name}=fixture omits {name}"
+                for name in subject.CLOSE_STEPS
+                if name not in {"integrate", "collect"}
+            ),
+        )
+
+        with self.admissions({"run-1": receipts}):
+            result = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=inputs,
+                toolkit=ROOT,
+            )
+
+        self.assertEqual("partial", result["status"], result)
+        self.assertEqual(
+            ["IMPL-1", "IMPL-2"], result["delegated_admission"]["refusals"][0]["cards"]
+        )
+        collect = next(step for step in result["steps"] if step["step"] == "collect")
+        self.assertEqual("ok", collect["status"], collect)
+        capture_args = [
+            collect["argv"][index + 1]
+            for index, value in enumerate(collect["argv"][:-1])
+            if value == "--capture"
+        ]
+        self.assertNotIn(str(captures[0]), capture_args)
+        self.assertIn(str(captures[1]), capture_args)
+        collection = json.loads((self.run_dir / "collect.json").read_text())
+        manifest_cards = {
+            worker["agent"]: set(worker["cards"])
+            for worker in collection["manifest"]["workers"]
+            if worker.get("agent")
+        }
+        self.assertIsNone(manifest_cards.get("Agent 1"), collection)
+        self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
+        self.assertEqual([], list(self.run_dir.rglob("*.admitted.json")))
+
+        operator_code = self.root / "src" / "orchestrator.py"
+        operator_code.write_text("VALUE = 'integrator'\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/orchestrator.py")
+        git(self.root, "commit", "--quiet", "--message", "orchestrator code")
+        with self.admissions({"run-1": receipts}):
+            unowned = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=inputs,
+                toolkit=ROOT,
+            )
+        self.assertEqual("failed", unowned["status"], unowned)
+        unowned_collect = next(
+            step for step in unowned["steps"] if step["step"] == "collect"
+        )
+        self.assertEqual("failed", unowned_collect["status"], unowned_collect)
+        prefix, owner, middle, path, close = unowned_collect["detail"].split("'")
+        self.assertEqual(
+            (
+                "round evidence blocked: writer ",
+                "orchestrator:integration-w1-",
+                " changed outside guide ownership: [",
+                "src/orchestrator.py",
+                "]",
+            ),
+            (prefix, owner[: len("orchestrator:integration-w1-")], middle, path, close),
+        )
+
+        lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle.write_text(
+            "# Lifecycle report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
+            "| implemented | lifecycle update |\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "docs/impl-guides/between-waves.md")
+        git(self.root, "commit", "--quiet", "--message", "lifecycle update")
+        repaired_inputs = subject.CloseInputs(
+            captures=tuple(captures),
+            integration_paths=("src/orchestrator.py",),
+            integration_repairs=("src/orchestrator.py=approved fixture repair",),
+            skip_declarations=inputs.skip_declarations,
+        )
+        with self.admissions({"run-1": receipts}):
+            rerun = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=repaired_inputs,
+                toolkit=ROOT,
+            )
+
+        self.assertEqual("partial", rerun["status"], rerun)
+        rerun_collect = next(
+            step for step in rerun["steps"] if step["step"] == "collect"
+        )
+        self.assertEqual("ok", rerun_collect["status"], rerun_collect)
+        integration_capture = self.run_dir / "capture-integration.json"
+        capture = json.loads(integration_capture.read_text(encoding="utf-8"))
+        self.assertEqual(self.base, capture["expected_base"])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), capture["observed_head"])
+        owners = [
+            worker["owner"]
+            for worker in json.loads(
+                (self.run_dir / "collect.json").read_text(encoding="utf-8")
+            )["manifest"]["workers"]
+            if worker.get("role") == "integration"
+        ]
+        self.assertEqual(1, len(owners))
+        self.assertEqual(1, len(set(owners)))
+        collection = json.loads((self.run_dir / "collect.json").read_text())
+        manifest_cards = {
+            worker["agent"]: set(worker["cards"])
+            for worker in collection["manifest"]["workers"]
+            if worker.get("agent")
+        }
+        self.assertIsNone(manifest_cards.get("Agent 1"), collection)
+        self.assertEqual({"IMPL-3"}, manifest_cards.get("Agent 2"), collection)
+
+    def test_all_refused_delegated_workstreams_stop_before_integration(self) -> None:
+        launch = self.load_launch()
+        self.delegate_agent(launch, "Agent 1")
+        self.save_launch("run-1", launch)
+        refusals = self.delegated_receipts(
+            {}, ({"workstream": "Agent 1", "cards": ["IMPL-1"], "reason": "refused"},)
+        )
+
+        with (
+            self.admissions({"run-1": refusals}),
+            self.assertRaisesRegex(ValueError, "DELEGATED_CLOSE_REFUSED"),
+        ):
+            subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual([], self.calls())
+
+    def test_close_round_admission_reports_all_refused_workstreams(self) -> None:
+        receipts = self.delegated_receipts(
+            {},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "reason": "no receipt",
+                },
+            ),
+        )
+        summary = subject.close_round_admission(
+            {"status": "refused"}, receipts, {"partial_result": {"status": "complete"}}
+        )
+        self.assertEqual(
+            {
+                "status": "refused",
+                "handover_refusals": ["Agent 1 (IMPL-1): no receipt"],
+                "replaced_prior_complete": False,
+            },
+            summary,
+        )
+
+    def test_close_reuses_an_admitted_receipt_after_its_worktree_is_reclaimed(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        worktree = Path(agent["worktree"])
+        commit = self.commit_in_worktree(
+            worktree, "src/a.py", "delegated\n", "delegated"
+        )
+        agent.pop("worktree")
+        self.save_launch("run-1", launch)
+        admitted = self.delegated_receipts({"Agent 1": [commit]})
+        refused = self.delegated_receipts(
+            {},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "reason": "worktree reclaimed",
+                },
+            ),
+        )
+
+        with patch(
+            "tools.workflow_codex.close_receipts", side_effect=[admitted, refused]
+        ):
+            first = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+            saved = json.loads((self.run_dir / "close.json").read_text())
+            git(self.root, "worktree", "remove", str(worktree))
+            second = subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual(("ok", "ok"), (first["status"], second["status"]))
+        current = json.loads((self.run_dir / "close.json").read_text())
+        self.assertEqual("complete", current["partial_result"]["status"])
+        self.assertEqual(saved["delegated_execution"], current["delegated_execution"])
+        integrations = [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        ]
+        self.assertEqual(2, len(integrations))
+        self.assertEqual(
+            [[commit], [commit]],
+            [round_close._parser().parse_args(argv).writers for argv in integrations],
+        )
+
+    def test_unadmitted_missing_delegated_worktree_refuses_without_prior_close(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        agent = self.delegate_agent(launch, "Agent 1")
+        agent["worktree"] = str(self.run_dir / "worktrees" / "missing")
+        Path(agent["workflow_executor"]).write_text(
+            json.dumps({"worktree": agent["worktree"]}), encoding="utf-8"
+        )
+        self.save_launch("run-1", launch)
+        refused = self.delegated_receipts(
+            {},
+            (
+                {
+                    "workstream": "Agent 1",
+                    "cards": ["IMPL-1"],
+                    "reason": "missing worktree",
+                },
+            ),
+        )
+
+        with (
+            self.admissions({"run-1": refused}),
+            self.assertRaisesRegex(ValueError, "DELEGATED_CLOSE_REFUSED"),
+        ):
+            subject.close(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=self.close_inputs(),
+                toolkit=self.toolkit,
+            )
+
+        saved = json.loads((self.run_dir / "close.json").read_text())
+        self.assertEqual("refused", saved["partial_result"]["status"])
+        self.assertEqual([], self.calls())
+
+    def test_delegated_close_round_captures_codex_record_and_rejects_dirty_worktree(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        launch["agents"] = [
+            next(row for row in launch["agents"] if row["name"] == "Agent 2")
+        ]
+        launch["cards"] = ["IMPL-2"]
+        agent = self.delegate_agent(launch, "Agent 2")
+        worktree = Path(agent["worktree"])
+        committed = self.commit_in_worktree(
+            worktree, "src/b.py", "delegated\n", "delegated"
+        )
+        agent.pop("worktree")
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        calls = [call for call in calls if call["agent"] == "Agent 2"]
+        calls[0].update(
+            workflow_executor=agent["workflow_executor"],
+            worktree=str(worktree),
+            record=agent["record"],
+        )
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        self.save_launch("run-1", launch)
+        agent_receipt = self.delegated_receipts({"Agent 2": [committed]})
+        install = self.root / "install.sh"
+        install.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        install.chmod(0o755)
+
+        with (
+            self.admissions({"run-1": agent_receipt}),
+            patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()),
+        ):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(
+                    final=True,
+                    skip_declarations=(
+                        "retain=fixture has no Workflow",
+                        "commit=fixture has no final message file",
+                    ),
+                ),
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual(
+            ["retain", "capture-agent-2", "close"],
+            subject.close_round_plan(launch, False),
+        )
+        self.assertEqual("ok", result["status"], result)
+        capture = self.run_dir / "close-round" / "capture-agent-2.json"
+        capture_argv = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][0] == "capture"
+        )
+        self.assertEqual("codex", capture_argv[capture_argv.index("--runtime") + 1])
+        self.assertEqual(
+            agent["record"], capture_argv[capture_argv.index("--record") + 1]
+        )
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][0] == "collect"
+        )
+        self.assertIn(str(capture), collect)
+        # The handover carries the wave's collection, which already holds the capture.
+        parsed, _unknown = subject._parser().parse_known_args(
+            shlex.split(result["next_command"])[2:]
+        )
+        self.assertEqual([self.run_dir / "collect.json"], parsed.collection)
+
+        dirty = self.run_dir / "worktrees" / "C"
+        git(self.root, "worktree", "add", "--quiet", "--detach", str(dirty), self.base)
+        launch["agents"] = [agent]
+        agent["worktree"] = str(dirty)
+        agent["workflow_executor"] = str(self.run_dir / "codex-dirty.launch.json")
+        agent["record"] = str(self.run_dir / "records" / "dirty.jsonl")
+        dirty_file = dirty / "src" / "b.py"
+        dirty_file.write_text("dirty\n", encoding="utf-8")
+        self.save_launch("run-1", launch)
+        Path(agent["workflow_executor"]).write_text(
+            json.dumps({"worktree": str(dirty)}), encoding="utf-8"
+        )
+        calls[0].update(
+            workflow_executor=agent["workflow_executor"],
+            worktree=agent["worktree"],
+            record=agent["record"],
+        )
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        self.log.unlink(missing_ok=True)
+
+        refused = subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+        self.assertEqual(
+            ("failed", "capture-agent-2"), (refused["status"], refused["failed_step"])
+        )
+        self.assertEqual(
+            "WAVE_DRIVER_COMMIT: Agent 2 produced uncommitted paths; "
+            "close-round never commits delegated bytes: in "
+            f"{dirty}, commit them through the writer, remove them, or ignore them "
+            "in the target repository (capture never counts an ignored path)",
+            refused["steps"][-1]["detail"],
+        )
+
+    def test_an_uncommitted_delegated_path_names_its_workspace_and_the_ignore_route(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        launch["agents"] = [
+            next(row for row in launch["agents"] if row["name"] == "Agent 2")
+        ]
+        launch["cards"] = ["IMPL-2"]
+        agent = self.delegate_agent(launch, "Agent 2")
+        worktree = Path(agent["worktree"])
+        committed = self.commit_in_worktree(
+            worktree, "src/b.py", "delegated\n", "delegated"
+        )
+        agent.pop("worktree")
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        calls = [call for call in calls if call["agent"] == "Agent 2"]
+        calls[0].update(
+            workflow_executor=agent["workflow_executor"],
+            worktree=str(worktree),
+            record=agent["record"],
+        )
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        self.save_launch("run-1", launch)
+        agent_receipt = self.delegated_receipts({"Agent 2": [committed]})
+        dirty_file = worktree / "src" / "untracked.txt"
+        dirty_file.write_text("untracked\n", encoding="utf-8")
+        self.assertEqual(
+            "?? src/untracked.txt",
+            git(worktree, "status", "--porcelain=v1", "--untracked-files=all"),
+        )
+
+        inputs = subject.CloseInputs(
+            final=True,
+            skip_declarations=(
+                "retain=fixture has no Workflow",
+                "commit=fixture has no final message file",
+            ),
+        )
+
+        def close_round() -> dict[str, Any]:
+            return subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=inputs,
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        with (
+            self.admissions({"run-1": agent_receipt}),
+            patch.object(subject, "CLOSE_ROUND_FINAL_STEPS", ()),
+        ):
+            refused = close_round()
+            self.assertEqual(
+                ("failed", "capture-agent-2"),
+                (refused["status"], refused["failed_step"]),
+                refused,
+            )
+            self.assertEqual(
+                "WAVE_DRIVER_COMMIT: Agent 2 produced uncommitted paths; "
+                f"close-round never commits delegated bytes: in {worktree}, "
+                "commit them through the writer, remove them, or ignore them in the "
+                "target repository (capture never counts an ignored path)",
+                refused["steps"][-1]["detail"],
+            )
+
+            exclude = Path(git(worktree, "rev-parse", "--git-path", "info/exclude"))
+            prior_excludes = (
+                exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+            )
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(
+                prior_excludes + "/src/untracked.txt\n", encoding="utf-8"
+            )
+            self.log.unlink(missing_ok=True)
+
+            passed = close_round()
+
+        self.assertEqual("ok", passed["status"], passed)
+        capture_status = next(
+            step["status"]
+            for step in passed["steps"]
+            if step["step"] == "capture-agent-2"
+        )
+        self.assertEqual("ok", capture_status)
+
+    def test_reclaimed_delegated_worktree_without_capture_fails_by_step_name(
+        self,
+    ) -> None:
+        launch = self.load_launch()
+        launch["agents"] = [
+            next(row for row in launch["agents"] if row["name"] == "Agent 2")
+        ]
+        agent = launch["agents"][0]
+        self.delegate_agent(launch, "Agent 2")
+        self.save_launch("run-1", launch)
+        worktree = Path(agent["worktree"])
+        git(self.root, "worktree", "remove", str(worktree))
+
+        result = subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+
+        self.assertEqual(
+            ("failed", "capture-agent-2"), (result["status"], result["failed_step"])
+        )
+        self.assertEqual(
+            f"WAVE_DRIVER_CAPTURE: reclaimed worktree {worktree.resolve()} "
+            "has no retained capture",
+            result["steps"][-1]["detail"],
+        )
+
+    def test_native_reclaimed_capture_replays_its_writer_head(self) -> None:
+        launch = self.load_launch()
+        agent = next(row for row in launch["agents"] if row["name"] == "Agent 1")
+        launch["agents"] = [agent]
+        launch["cards"] = ["IMPL-1"]
+        calls = json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+        Path(launch["calls"]).write_text(
+            json.dumps([row for row in calls if row["agent"] == "Agent 1"]),
+            encoding="utf-8",
+        )
+        self.save_launch("run-1", launch)
+        worktree = Path(agent["worktree"])
+        head = self.commit_in_worktree(
+            worktree, "src/a.py", "retained writer\n", "writer"
+        )
+        git(self.root, "worktree", "remove", str(worktree))
+        directory = self.run_dir / "close-round"
+        directory.mkdir(exist_ok=True)
+        capture = directory / "capture-agent-1.json"
+        capture.write_text(
+            json.dumps(
+                {
+                    "agent": "Agent 1",
+                    "expected_base": self.base,
+                    "observed_head": head,
+                    "committed": True,
+                    "produced_entries": {"src/a.py": "100644 blob " + "a" * 40},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        result = subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(
+                skip_declarations=("retain=fixture has no Workflow",),
+            ),
+            workflow_dir=None,
+            toolkit=self.toolkit,
+        )
+
+        self.assertEqual("ok", result["status"], result)
+        self.assertEqual(
+            [f"done: {worktree.resolve()} was reclaimed after integration"] * 4,
+            [step["detail"] for step in result["steps"][1:5]],
+        )
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual([head], round_close._parser().parse_args(integrate).writers)
+
+    def test_close_refreshes_integration_capture_and_keeps_prior_on_failure(
+        self,
+    ) -> None:
+        writer = self.commit_in_worktree(
+            self.run_dir / "worktrees" / "A", "src/a.py", "writer\n", "writer"
+        )
+        capture = self.run_dir / "capture-integration.json"
+        original = json.dumps({"expected_base": self.base, "marker": "first"}) + "\n"
+        capture.write_text(original, encoding="utf-8")
+
+        first = subject.close(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=self.close_inputs(writers=(writer,)),
+            toolkit=self.toolkit,
+        )
+
+        self.assertEqual("ok", first["status"], first)
+        first_argv = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        parsed = round_close._parser().parse_args(first_argv)
+        self.assertEqual(self.base, parsed.capture_base)
+        self.assertEqual(
+            self.run_dir / "capture-integration.next.json", parsed.capture_output
+        )
+        archived = list(self.run_dir.glob("capture-integration.superseded-*.json"))
+        self.assertEqual(1, len(archived))
+        self.assertEqual(original, archived[0].read_text(encoding="utf-8"))
+
+        previous = capture.read_bytes()
+        lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle.parent.mkdir(parents=True, exist_ok=True)
+        lifecycle.write_text(
+            "# Lifecycle report\n\n## Card results\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            "| `docs/impl-guides/fixture-impl-guide-20260907-1400.md#IMPL-1` "
+            "| implemented | lifecycle update |\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "docs/impl-guides/between-waves.md")
+        git(self.root, "commit", "--quiet", "--message", "lifecycle update")
+        second = subject.close(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=self.close_inputs(writers=(writer,)),
+            toolkit=self.toolkit,
+        )
+        self.assertEqual("ok", second["status"], second)
+        second_argv = [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        ][-1]
+        self.assertEqual(1, second_argv.count("--capture-base"))
+        self.assertEqual(
+            self.base, second_argv[second_argv.index("--capture-base") + 1]
+        )
+        recaptured = json.loads(capture.read_text(encoding="utf-8"))
+        self.assertEqual(self.base, recaptured["expected_base"])
+        self.assertEqual(
+            git(self.root, "rev-parse", "HEAD"), recaptured["observed_head"]
+        )
+        second_archive = [
+            path
+            for path in self.run_dir.glob("capture-integration.superseded-*.json")
+            if path.read_bytes() == previous
+        ]
+        self.assertEqual(1, len(second_archive))
+
+        current = capture.read_bytes()
+        os.environ["WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE", None)
+        failed = subject.close(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=self.close_inputs(writers=(writer,)),
+            toolkit=self.toolkit,
+        )
+        self.assertEqual("failed", failed["status"])
+        self.assertEqual(current, capture.read_bytes())
+        self.assertEqual(
+            2, len(list(self.run_dir.glob("capture-integration.superseded-*.json")))
+        )
+
+    def test_close_with_sibling_runs_unions_cards_honours_and_reclaims_both_runs(
+        self,
+    ) -> None:
+        main = self.load_launch()
+        main_agent = next(row for row in main["agents"] if row["name"] == "Agent 1")
+        main["agents"] = [main_agent]
+        main["cards"] = ["IMPL-1"]
+        self.save_launch("run-1", main)
+        main_calls = json.loads(Path(main["calls"]).read_text(encoding="utf-8"))
+        Path(main["calls"]).write_text(
+            json.dumps([row for row in main_calls if row["agent"] == "Agent 1"]),
+            encoding="utf-8",
+        )
+        main_worktree = Path(main_agent["worktree"])
+        (main_worktree / "src" / "a.py").write_text(
+            "native sibling test\n", encoding="utf-8"
+        )
+        sibling, delegated = self.add_sibling_run(
+            "run-2",
+            agent_name="Agent 2",
+            card="IMPL-2",
+            worktree_name="B",
+            commits=(("src/b.py", "delegated sibling\n"),),
+        )
+        receipt = self.delegated_receipts({"Agent 2": delegated})
+        tool = self.toolkit / "tools" / "round_close.py"
+        tool.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, pathlib, subprocess, sys\n"
+            "log = pathlib.Path(os.environ['WAVE_DRIVER_STUB_LOG'])\n"
+            "rows = json.loads(log.read_text()) if log.exists() else []\n"
+            "argv = sys.argv[1:]\n"
+            "rows.append({'tool': pathlib.Path(__file__).name, 'argv': argv})\n"
+            "log.write_text(json.dumps(rows))\n"
+            "root = pathlib.Path(argv[argv.index('--root') + 1])\n"
+            "base = argv[argv.index('--base') + 1]\n"
+            "writers = [argv[i + 1] for i, item in enumerate(argv[:-1]) if item == '--writer']\n"
+            "status = subprocess.run(['git', '-C', str(root), 'status', '--porcelain'], capture_output=True, text=True).stdout\n"
+            "if status:\n"
+            " print('DIRTY ROOT ' + repr(status), file=sys.stderr)\n"
+            " raise SystemExit(9)\n"
+            "for writer in writers:\n"
+            " done = subprocess.run(['git', '-C', str(root), 'cherry-pick', writer], capture_output=True, text=True)\n"
+            " if done.returncode:\n"
+            "  print(repr((done.stdout, done.stderr)), file=sys.stderr)\n"
+            "  raise SystemExit(done.returncode)\n"
+            "head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()\n"
+            "capture = pathlib.Path(argv[argv.index('--capture-output') + 1])\n"
+            "capture.write_text(json.dumps({'expected_base': base, 'observed_head': head, 'committed': True}))\n"
+            "print(json.dumps({'head': head, 'writers': writers}))\n",
+            encoding="utf-8",
+        )
+        native_head = self.commit_in_worktree(
+            main_worktree, "src/a.py", "native sibling test\n", "native"
+        )
+        # `prepare` committed its reservation into the run's base: nothing is staged.
+        self.assertEqual("", git(self.root, "diff", "--cached", "--name-only"))
+
+        with self.admissions({"run-1": self.delegated_receipts({}), "run-2": receipt}):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(
+                    sibling_runs=("run-2",),
+                    skip_declarations=("retain=fixture has no Workflow",),
+                ),
+                workflow_dir=None,
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        planned = subject.close_round_plan(
+            main, False, [("run-2", sibling)], run_id="run-1"
+        )
+        self.assertEqual(
+            [
+                "retain",
+                "precommit-agent-1",
+                "stage-agent-1",
+                "commit-agent-1",
+                "capture-agent-1",
+                "capture-run-2-agent-2",
+                "close",
+            ],
+            list(planned),
+        )
+        integrate = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_close.py" and call["argv"][0] == "integrate"
+        )
+        self.assertEqual(
+            [native_head, *delegated],
+            round_close._parser().parse_args(integrate).writers,
+        )
+        capture = self.run_dir / "close-round" / "capture-run-2-agent-2.json"
+        capture_argv = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py"
+            and call["argv"][0] == "capture"
+            and call["argv"][call["argv"].index("--agent") + 1] == "Agent 2"
+        )
+        self.assertEqual("codex", capture_argv[capture_argv.index("--runtime") + 1])
+        self.assertEqual(
+            sibling["agents"][0]["record"],
+            capture_argv[capture_argv.index("--record") + 1],
+        )
+        collect = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][0] == "collect"
+        )
+        self.assertEqual("IMPL-1,IMPL-2", collect[collect.index("--cards") + 1])
+        self.assertEqual(
+            [
+                str(self.run_dir / "close-round" / "capture-agent-1.json"),
+                str(capture),
+                str(self.run_dir / "capture-integration.json"),
+            ],
+            [
+                value
+                for flag, value in zip(collect, collect[1:], strict=False)
+                if flag == "--capture"
+            ],
+        )
+        self.assertTrue((self.run_dir / "collect.json").is_file())
+        self.assertFalse((self.records_root / "run-2" / "collect.json").exists())
+        self.assertTrue((self.records_root / "run-2" / "close.json").is_file())
+        honourings = [
+            tier_honouring._parser().parse_args(call["argv"])
+            for call in self.calls()
+            if call["tool"] == "tier_honouring.py"
+        ]
+        self.assertEqual(2, len(honourings))
+        self.assertEqual(
+            [
+                (Path(main["tier_resolution"]), self.run_dir / "records", ["IMPL-1"]),
+                (
+                    Path(sibling["tier_resolution"]),
+                    self.records_root / "run-2" / "records",
+                    ["IMPL-2"],
+                ),
+            ],
+            [
+                (
+                    row.resolution,
+                    row.records,
+                    row.cards.split(",") if row.cards else [],
+                )
+                for row in honourings
+            ],
+        )
+        self.assertFalse(main_worktree.exists())
+        self.assertFalse(Path(sibling["agents"][0]["worktree"]).exists())
+        handover = (self.run_dir / "close-round" / "handover.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(0, handover.count("## Sibling Workflow records"))
+
+    def test_close_round_retains_each_sibling_run_from_its_workflow_dir(self) -> None:
+        main = self.load_launch()
+        main_agent = next(row for row in main["agents"] if row["name"] == "Agent 1")
+        main["agents"] = [main_agent]
+        main["cards"] = ["IMPL-1"]
+        self.save_launch("run-1", main)
+        main_calls = json.loads(Path(main["calls"]).read_text(encoding="utf-8"))
+        main_calls = [row for row in main_calls if row["agent"] == "Agent 1"]
+        Path(main["calls"]).write_text(json.dumps(main_calls), encoding="utf-8")
+        main_worktree = Path(main_agent["worktree"])
+        self.commit_in_worktree(
+            main_worktree, "src/a.py", "main workflow writer\n", "main writer"
+        )
+        sibling, delegated = self.add_sibling_run(
+            "run-2",
+            agent_name="Agent 2",
+            card="IMPL-2",
+            worktree_name="B",
+            commits=(("src/b.py", "sibling workflow writer\n"),),
+        )
+        sibling_agent = sibling["agents"][0]
+        sibling_agent.pop("workflow_executor")
+        sibling_agent["runtime"] = "codex"
+        sibling_prompt = subject.brief_instruction("sibling-brief.md", "a" * 64)
+        sibling_agent["arguments"] = {"prompt": sibling_prompt}
+        Path(sibling["calls"]).write_text(json.dumps([sibling_agent]), encoding="utf-8")
+        self.save_launch("run-2", sibling)
+        sibling_record = Path(sibling_agent["record"])
+        shutil.rmtree(sibling_record.parent)
+        self.assertFalse(sibling_record.parent.exists())
+
+        main_workflow = self.directory / "workflow-main"
+        sibling_workflow = self.directory / "workflow-sibling"
+        main_workflow.mkdir()
+        sibling_workflow.mkdir()
+        recorder = object.__new__(base.NativeRecordRetentionTests)
+        recorder.calls = main_calls
+        recorder.workflow = main_workflow
+        recorder.transcript(
+            "main", main_calls[0]["arguments"]["prompt"], workflow_dir=main_workflow
+        )
+        (main_workflow / "journal.jsonl").write_text(
+            recorder.result_event("main") + "\n", encoding="utf-8"
+        )
+        recorder.calls = [sibling_agent]
+        recorder.transcript("sibling", sibling_prompt, workflow_dir=sibling_workflow)
+        (sibling_workflow / "journal.jsonl").write_text(
+            recorder.result_event("sibling") + "\n", encoding="utf-8"
+        )
+
+        receipt = self.delegated_receipts({"Agent 2": delegated})
+        with self.admissions({"run-1": self.delegated_receipts({}), "run-2": receipt}):
+            result = subject.close_round(
+                root=self.root,
+                records_root=self.records_root,
+                run_id="run-1",
+                wave=1,
+                inputs=subject.CloseInputs(sibling_runs=("run-2",)),
+                workflow_dir=(main_workflow, sibling_workflow),
+                toolkit=self.toolkit,
+            )
+
+        self.assertEqual("ok", result["status"], result)
+        sibling_precommit = next(
+            row for row in result["steps"] if row["step"] == "precommit-run-2-agent-2"
+        )
+        self.assertEqual("ok", sibling_precommit["status"])
+        self.assertTrue(sibling_record.is_file())
+        self.assertTrue(sibling_record.with_suffix(".meta.json").is_file())
+        handover = (self.run_dir / "close-round" / "handover.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(0, handover.count("## Sibling Workflow records"))
+
+    def test_sibling_base_and_agent_conflicts_refuse_before_any_step(self) -> None:
+        self.add_sibling_run(
+            "run-2", agent_name="Agent 3", card="IMPL-2", worktree_name="C"
+        )
+        sibling_path = self.records_root / "run-2" / "launch-input.json"
+        sibling = json.loads(sibling_path.read_text(encoding="utf-8"))
+        source_base = self.root / "src" / "sibling-base-change.py"
+        source_base.write_text("# source byte\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/sibling-base-change.py")
+        git(self.root, "commit", "--quiet", "--message", "non-lifecycle base change")
+        source_commit = git(self.root, "rev-parse", "HEAD")
+        sibling_base = sibling["base"]
+        for mismatch, expected in (
+            ("base", "WAVE_DRIVER_SIBLING_RUN"),
+            ("base-source-change", "WAVE_DRIVER_SIBLING_RUN"),
+            ("agent", "WAVE_DRIVER_SIBLING_RUN"),
+        ):
+            with self.subTest(mismatch=mismatch):
+                if mismatch == "base":
+                    sibling["base"] = "0" * 40
+                elif mismatch == "base-source-change":
+                    sibling["base"] = source_commit
+                else:
+                    sibling["base"] = sibling_base
+                    sibling["agents"][0]["name"] = "Agent 1"
+                sibling_path.write_text(json.dumps(sibling), encoding="utf-8")
+                code, out, err = drive(
+                    "close-round",
+                    "1",
+                    "run-1",
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--toolkit",
+                    str(self.toolkit),
+                    "--with-run",
+                    "run-2",
+                )
+                self.assertEqual((2, ""), (code, out))
+                self.assertIn(expected, err)
+                self.assertEqual([], self.calls())
+                self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())

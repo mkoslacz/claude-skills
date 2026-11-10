@@ -241,10 +241,13 @@ GATE_READER_SCOPE_DEFECT_CEILING: dict[str, int] = {
     # 28 when the reader set was read as seven modules (one per gate); 32 once
     # `gate_reader_modules` maps every module a gate names, which round 12's own shard
     # split made two of them; 35 once round 14's `OP-03` made THIS module the tenth
-    # reader, which three of that guide's cards scope without declaring. The guide is
-    # immutable and its text never changed each time: the measured subject grew, so the
-    # ceiling moves with the measurement and with this reason beside it.
-    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 35,
+    # reader, which three of that guide's cards scope without declaring; 37 once
+    # `docs/audits/pragmatic-review-report-v73.md#CR-01` split the second report-reader
+    # shard into `tests/test_report_content_contract_3.py`, which that guide's `IMPL-5`
+    # and `IMPL-9` scope without declaring. The guide is immutable and its text never
+    # changed each time: the measured subject grew, so the ceiling moves with the
+    # measurement and with this reason beside it.
+    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 37,
     # The round-13 guide, measured at its own commit: 10 of the identical defect, across
     # ten cards whose `#### Scope` names a gate reader and whose header carries no
     # `**Gate reader:**` field. This is the THIRD occurrence of one shape — v6 15,
@@ -305,12 +308,13 @@ class DerivedSubjectTests(unittest.TestCase):
     """`whole-tree`: the subject is the dispatcher's own table and this derivation."""
 
     def test_the_reader_set_is_derived_from_the_dispatcher_table(self) -> None:
-        # Seven `markdown-*` gates, ten modules: round 12's `IMPL-5` split the finding
-        # and report readers into sibling shards and round 14's `OP-03` added this
-        # module beside the runtime reader, so three gates now name two modules each
-        # and the subject is per-module and never per-gate.
+        # Seven `markdown-*` gates, eleven modules: round 12's `IMPL-5` split the finding
+        # and report readers into sibling shards, round 14's `OP-03` added this module
+        # beside the runtime reader and v73's `CR-01` gave the report reader a third
+        # shard, so three gates name more than one module and the subject is
+        # per-module and never per-gate.
         modules = gate_reader_modules()
-        self.assertEqual(len(modules), 10)
+        self.assertEqual(len(modules), 11)
         self.assertEqual(len(set(modules.values())), 7)
         for module in modules:
             self.assertTrue((ROOT / module).is_file(), module)
@@ -326,14 +330,14 @@ class DerivedSubjectTests(unittest.TestCase):
         )()
         substitute: dict[object, object] = dict(dispatch.GATE_COMMANDS)
         substitute[extra_gate] = extra_command
-        self.assertEqual(len(gate_reader_modules(substitute)), 11)
+        self.assertEqual(len(gate_reader_modules(substitute)), 12)
         self.assertIn("tests/test_extra_reader.py", gate_reader_modules(substitute))
 
     def test_every_reader_blocks_at_least_one_staged_role(self) -> None:
         # Built across the two separately loaded `GateId` classes: the dispatcher's
         # members are not the guard's, so identity keying would empty every set.
         blocked = reader_blocked_roles()
-        self.assertEqual(len(blocked), 10)
+        self.assertEqual(len(blocked), 11)
         for module, roles in blocked.items():
             self.assertTrue(roles, f"{module} resolved no staged role")
 

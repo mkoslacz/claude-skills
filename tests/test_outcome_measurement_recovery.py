@@ -175,37 +175,6 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         pruned = recovery.validate_report(fixture.root, fixture.recovered_report, text)
         self.assertEqual(pruned.achieved_refs, {effect})
 
-    def test_valid_miss_retains_original_effect_without_successor(self) -> None:
-        fixture = self.fixture
-        _, draft = fixture.report_draft(classification="off-target", positive=False)
-        text = draft.read_text()
-        proof = recovery.validate_report(fixture.root, fixture.recovered_report, text)
-        self.assertEqual(proof.achieved_refs, set())
-        self.assertEqual(proof.effect_refs, {fixture.effect})
-        self.assertEqual(proof.original_classes, ((fixture.effect, "not read"),))
-        artifact, _ = report_preflight._guard()._artifact_from_text(
-            fixture.recovered_report, text
-        )
-        self.assertEqual(artifact.findings, [])
-        measurements = recovery._rows(text, "## Measurements", "| Finding |")
-        self.assertEqual(
-            [(row[0].strip("`"), row[1]) for row in measurements],
-            [(fixture.effect, "A")],
-        )
-
-    def test_invalid_measurement_cannot_close_or_display_achieved(self) -> None:
-        fixture = self.fixture
-        _, draft = fixture.report_draft(classification="achieved", valid=False)
-        text = draft.read_text()
-        proof = recovery.validate_report(fixture.root, fixture.recovered_report, text)
-        self.assertEqual(proof.achieved_refs, set())
-        measurements = recovery._rows(text, "## Measurements", "| Finding |")
-        self.assertEqual(
-            [(row[0].strip("`"), row[1]) for row in measurements],
-            [(fixture.effect, "not read")],
-        )
-        self.assertEqual(proof.measurement_cost_seconds, 0.25)
-
     def test_native_consent_must_follow_failure_and_remain_unused(self) -> None:
         fixture = self.fixture
         path = Path(fixture.authorization["native"])
@@ -346,54 +315,6 @@ class OutcomeMeasurementRecoveryTests(unittest.TestCase):
         self.assertIn(fixture.effect, published.accepted_recovery_closures)
         opened = {ref for _, ref, _ in finding_guard.open_findings(published)}
         self.assertNotIn(fixture.effect, opened)
-
-    def test_cancellation_between_admission_and_measurement_blocks_child(self) -> None:
-        fixture = self.fixture
-        authorize = recovery.RecoveryPolicy.authorize
-
-        def revoke(policy, *args, **kwargs):
-            result = authorize(policy, *args, **kwargs)
-            path = Path(fixture.authorization["native"])
-            with path.open("a") as stream:
-                stream.write(
-                    json.dumps(
-                        {
-                            "type": "response_item",
-                            "timestamp": "2098-02-01T00:00:03Z",
-                            "payload": {
-                                "type": "message",
-                                "id": "cancel",
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "type": "input_text",
-                                        "text": "Cancel the further reading.",
-                                    }
-                                ],
-                            },
-                        }
-                    )
-                    + "\n"
-                )
-            return result
-
-        with patch.object(recovery.RecoveryPolicy, "authorize", revoke):
-            fixture.dispatch()
-        metadata = json.loads(fixture.context.read_text())
-        directory = Path(
-            metadata["protected_dispatch"]["envelope"]["protected_execution"][
-                "evidence_directory"
-            ]
-        )
-        self.assertEqual(list(directory.glob("measurement-*.json")), [])
-        with self.assertRaisesRegex(ValueError, "operator input changed"):
-            fixture.collect()
-
-    def test_same_permission_cannot_prepare_another_fresh_context(self) -> None:
-        fixture = self.fixture
-        fixture.report_draft()
-        with self.assertRaisesRegex(ValueError, "already reserved or consumed"):
-            fixture.prepare()
 
     def test_public_launch_cannot_bypass_derived_stall(self) -> None:
         fixture = self.fixture

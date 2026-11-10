@@ -1237,6 +1237,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 "unittest",
                 "tests.test_report_content_contract",
                 "tests.test_report_content_contract_2",
+                "tests.test_report_content_contract_3",
             ),
             dispatch.GateId.REVIEW_CYCLE_READER: (
                 sys.executable,
@@ -3867,12 +3868,12 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
     def test_the_reader_set_has_one_entry_per_gate_and_grows_to_eight(self) -> None:
         # IMPL-5 (round-12 package) split two readers into sibling shards and round
         # 14's `OP-03` added `tests/test_gate_reader_scope_contract.py` beside the
-        # runtime reader, so the module-path count (10) and the distinct-gate count (7)
-        # diverge on purpose; "grows to eight" is about gates, which naming a second
-        # module under an existing gate never changes.
+        # runtime reader, so the module-path count (11, with v73's third report-reader
+        # shard) and the distinct-gate count (7) diverge on purpose; "grows to eight" is
+        # about gates, which naming another module under an existing gate never changes.
         modules = _markdown_reader_modules()
         self.assertEqual(len(set(modules.values())), 7)
-        self.assertEqual(len(modules), 10)
+        self.assertEqual(len(modules), 11)
         for module in modules:
             self.assertTrue((ROOT / module).is_file(), module)
 
@@ -3886,7 +3887,7 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
         substitute[extra_gate] = extra_command
         grown = _markdown_reader_modules(substitute)
         self.assertEqual(len(set(grown.values())), 8)
-        self.assertEqual(len(grown), 11)
+        self.assertEqual(len(grown), 12)
         self.assertIn("tests/test_extra_reader.py", grown)
 
     def test_the_derivation_names_no_reader_module_by_string_literal(self) -> None:

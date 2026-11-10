@@ -7026,7 +7026,7 @@ RECEIPT_ROLE_EXEMPTIONS = {
             sweep="test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit"
         )
     ),
-    "tests/test_report_content_contract_2.py::ProducedReportSectionContractTests": (
+    "tests/test_report_content_contract_3.py::ProducedReportSectionContractTests": (
         _STAGED_TWIN.format(
             sweep="test_each_role_has_a_nonvacuous_clean_post_rule_corpus"
         )

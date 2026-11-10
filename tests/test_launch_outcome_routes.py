@@ -151,7 +151,8 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
     def test_unproduced_source_change_still_refuses_the_capture(self):
         fixture = self.launch_fixture()
         base = fixture.head
-        from tests.test_wave_driver import git, round_evidence
+        from tests.test_wave_driver import git
+        from tools import round_evidence
 
         worktree = fixture.directory / "unproduced-worktree"
         git(fixture.root, "worktree", "add", "--detach", str(worktree), base)
