@@ -13,6 +13,7 @@ commits, launches an agent, changes a gate verdict or maintains lifecycle state.
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import hashlib
 import importlib.util
@@ -1601,19 +1602,59 @@ def integration_boundary(
 def context_rerecord_targets() -> tuple[str, ...]:
     """The paths `tools/context_budget_rerecord.py apply` itself writes.
 
-    Derived from that module's own declaration so this boundary cannot go stale
-    against it; an import failure falls back to the empty tuple, which refuses
-    rather than silently widening.
+    Parse that module's declaration instead of importing it: the import reaches
+    tests and changes the caller's environment. Unsupported or unreadable source
+    returns the empty tuple, which refuses rather than silently widening.
     """
     try:
-        from tools import context_budget_rerecord
-    except Exception:  # pragma: no cover - an unimportable tool widens nothing
+        source = (
+            Path(__file__)
+            .with_name("context_budget_rerecord.py")
+            .read_text(encoding="utf-8")
+        )
+        module = ast.parse(source)
+    except (OSError, UnicodeError, SyntaxError):
         return ()
-    for name in ("OUTPUTS", "RERECORD_TARGETS", "TARGETS", "WRITTEN_PATHS"):
-        declared = getattr(context_budget_rerecord, name, None)
-        if declared:
-            return tuple(str(path) for path in declared)
-    return ()
+
+    string_names: dict[str, str] = {}
+    outputs: tuple[str, ...] | None = None
+    for statement in module.body:
+        value: ast.expr | None
+        if isinstance(statement, ast.Assign):
+            names = [
+                target.id
+                for target in statement.targets
+                if isinstance(target, ast.Name)
+            ]
+            value = statement.value
+        elif isinstance(statement, ast.AnnAssign) and isinstance(
+            statement.target, ast.Name
+        ):
+            names = [statement.target.id]
+            value = statement.value
+        else:
+            continue
+
+        if "OUTPUTS" in names:
+            if not isinstance(value, ast.Tuple):
+                return ()
+            declared: list[str] = []
+            for element in value.elts:
+                if isinstance(element, ast.Constant) and isinstance(element.value, str):
+                    declared.append(element.value)
+                elif isinstance(element, ast.Name) and element.id in string_names:
+                    declared.append(string_names[element.id])
+                else:
+                    return ()
+            outputs = tuple(declared)
+
+        if value is not None:
+            for name in names:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    string_names[name] = value.value
+                else:
+                    string_names.pop(name, None)
+    return outputs or ()
 
 
 def card_sections(guide: str) -> dict[str, str]:

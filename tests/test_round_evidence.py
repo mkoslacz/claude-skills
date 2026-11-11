@@ -163,6 +163,73 @@ class WriterBudgetScopeTests(unittest.TestCase):
             )
 
 
+class IntegrationBoundaryEnvironmentTests(unittest.TestCase):
+    def test_the_boundary_leaves_the_callers_environment_alone(self) -> None:
+        environment = os.environ.copy()
+        environment["PATH"] = os.pathsep.join(
+            entry
+            for entry in environment.get("PATH", "").split(os.pathsep)
+            if "plumbrule-suite-git-" not in entry
+        )
+        environment.pop("PLUMBRULE_HOST_GATE_LOCK", None)
+        code = """
+import json
+import os
+import sys
+
+before = os.environ.copy()
+from tools import round_evidence
+round_evidence.integration_boundary({})
+tests = sorted(
+    name for name in sys.modules if name == "tests" or name.startswith("tests.")
+)
+changed = sorted(
+    name
+    for name in before.keys() | os.environ.keys()
+    if before.get(name) != os.environ.get(name)
+)
+print(json.dumps({"tests": tests, "changed": changed}))
+"""
+        completed = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual({"tests": [], "changed": []}, json.loads(completed.stdout))
+
+    def test_the_targets_are_the_tools_own_declaration(self) -> None:
+        from tools import context_budget_rerecord
+
+        self.assertEqual(
+            context_budget_rerecord.OUTPUTS, evidence.context_rerecord_targets()
+        )
+
+    def test_unsupported_outputs_declarations_refuse(self) -> None:
+        cases = (
+            ('NAME = "declared"\nOUTPUTS = (NAME,)\n', ("declared",)),
+            (
+                'NAME: str = "declared"\nOUTPUTS: tuple[str, ...] = (NAME,)\n',
+                ("declared",),
+            ),
+            ("NAME: str\nOUTPUTS = (NAME,)\n", ()),
+            ("OUTPUTS = ['not a tuple']\n", ()),
+            ("OUTPUTS = (UNBOUND,)\n", ()),
+            ("OTHER = ('not OUTPUTS',)\n", ()),
+            ("OUTPUTS = (\n", ()),
+        )
+        for source, expected in cases:
+            with (
+                self.subTest(source=source),
+                patch.object(Path, "read_text", return_value=source),
+            ):
+                self.assertEqual(expected, evidence.context_rerecord_targets())
+        with patch.object(Path, "read_text", side_effect=OSError("unreadable")):
+            self.assertEqual((), evidence.context_rerecord_targets())
+
+
 class RoundEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
