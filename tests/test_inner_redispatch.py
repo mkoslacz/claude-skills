@@ -184,9 +184,10 @@ class RedispatchFixture(unittest.TestCase):
         folder = self.claude_home / "projects/-repo/session/subagents/workflows/wf_1"
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"agent-{len(list(folder.iterdir())) + 1}.jsonl"
+        computed_task = "\n".join("  " + line for line in prompt.splitlines())
         rows = (
             "[Workflow harness — user request] The harness relays it.\n  continue",
-            wave_driver.WORKFLOW_TASK_TAG + " The task text below.\n  " + prompt,
+            wave_driver.WORKFLOW_TASK_TAG + " The task text below.\n" + computed_task,
         )
         path.write_text(
             "".join(
@@ -868,6 +869,134 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertEqual(self.admit(self.request("repair", 1))["used"], 1)
         with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
             self.admit(self.request("repair", 2))
+
+    def test_a_refused_prepares_absent_run_relaunches_without_spending_a_repair_cycle(
+        self,
+    ) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        records_root = self.root.resolve() / "records.noindex"
+        records_root.mkdir()
+        claim = self.abandons(original, records_root / "run-refused")
+        self.launched_transcript("an unrelated Workflow task")
+
+        relaunched = self.request(abandons=claim)
+        result = self.admit(relaunched)
+        self.assertEqual(result["used"], 0)
+        self.assertEqual(result["abandoned"], [claim])
+        self.assert_committed()
+        self.assertEqual(self.admit(self.request("repair", 1))["used"], 1)
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1"):
+            self.admit(self.request("repair", 2))
+
+    def test_an_absent_run_stays_spent_while_any_launch_could_be_its_own(self) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        before = self.ledger.read_bytes()
+        self.assertIsNone(budget._workflow_launch((), 0))
+
+        def refuse(run: Path, reason: str) -> None:
+            with self.assertRaises(budget.InnerRedispatchError) as caught:
+                self.admit(self.request(abandons=self.abandons(original, run)))
+            self.assertIn(reason, str(caught.exception))
+            self.assertEqual(self.ledger.read_bytes(), before)
+
+        missing_root = self.root / "missing-records"
+        refuse(
+            missing_root / "run-refused",
+            f"{missing_root / 'run-refused'} is not a prepared run directory, and "
+            f"{missing_root} holds no runs",
+        )
+
+        records_root = self.root / "records-calls"
+        other_run = records_root / "run-carries-dispatch"
+        other_run.mkdir(parents=True)
+        (other_run / "calls.json").write_text(
+            json.dumps([{"execution_budget": {"dispatch": original["dispatch"]}}])
+        )
+        refuse(
+            records_root / "run-refused",
+            f"{other_run} prepared {original['dispatch']}; abandon that run",
+        )
+
+        unrelated_root = self.root / "records-other-dispatch"
+        unrelated_run = unrelated_root / "run-unrelated"
+        unrelated_run.mkdir(parents=True)
+        (unrelated_run / "calls.json").write_text(
+            json.dumps([{"execution_budget": {"dispatch": "other-dispatch"}}])
+        )
+        unrelated_claim = self.abandons(original, unrelated_root / "run-refused")
+        result = self.admit(self.request(abandons=unrelated_claim), reserve=False)
+        self.assertEqual(result["used"], 0)
+        self.assertFalse(result["reserved"])
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+        unreadable_root = self.root / "records-unreadable-calls"
+        unreadable_run = unreadable_root / "run-unreadable"
+        unreadable_run.mkdir(parents=True)
+        (unreadable_run / "calls.json").write_text("{")
+        refuse(
+            unreadable_root / "run-refused",
+            f"{unreadable_run} prepared {original['dispatch']}; abandon that run",
+        )
+
+        gone_root = self.root / "records-transcript-gone"
+        gone_root.mkdir()
+        gone_run = gone_root / "run-gone"
+        prompt = wave_driver.brief_instruction(
+            str(gone_run / "briefs" / "agent1.brief.txt"), "a" * 64
+        )
+        transcript = self.launched_transcript(
+            "Reattach 2 of 60: the previous launcher turn ended without CODEX-EXIT; "
+            "follow the same brief, whose markers forbid a second launch.\n" + prompt
+        )
+        refuse(
+            gone_root / "run-refused",
+            f"Workflow transcript {transcript} launched a run that is gone or carries "
+            f"{original['dispatch']}",
+        )
+        transcript.unlink()
+
+        other_root = self.root / "other-records"
+        other_run = other_root / "run-carries-dispatch"
+        other_run.mkdir(parents=True)
+        (other_run / "calls.json").write_text(
+            json.dumps([{"execution_budget": {"dispatch": original["dispatch"]}}])
+        )
+        brief = other_run / "codex-Agent-1.integrator.md"
+        prompt = (
+            f"Read {brief} in full with the Read tool. Verify SHA-256 {'b' * 64}; "
+            "stop on mismatch. That generated file is your complete stage brief. "
+            "Perform only its assigned role; repository access is permitted only "
+            "where that brief assigns it."
+        )
+        transcript = self.launched_transcript(prompt)
+        external_root = self.root / "records-external"
+        external_root.mkdir()
+        refuse(
+            external_root / "run-refused",
+            f"Workflow transcript {transcript} launched a run that is gone or carries "
+            f"{original['dispatch']}",
+        )
+
+    def test_a_dangling_run_link_stays_on_the_present_run_reading(self) -> None:
+        original = self.request()
+        self.admit(original)
+        self.commit()
+        records_root = self.root / "records.noindex"
+        records_root.mkdir()
+        run = records_root / "run-refused"
+        run.symlink_to(records_root / "missing-run")
+        before = self.ledger.read_bytes()
+
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError,
+            "stays spent: .* is not a prepared run directory",
+        ):
+            self.admit(self.request(abandons=self.abandons(original, run)))
+        self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_a_launched_planned_reservation_cannot_be_relaunched_for_free(self) -> None:
         original = self.request()

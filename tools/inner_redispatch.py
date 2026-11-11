@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -335,9 +335,13 @@ def _safe_cell(value: object) -> bool:
     )
 
 
-def _workflow_launch(prompts: Sequence[str], since: float) -> Path | None:
+def _workflow_launch(
+    prompts: Sequence[str],
+    since: float,
+    matcher: Callable[[str], bool] | None = None,
+) -> Path | None:
     """A Claude Workflow transcript written since *since* whose task is a prompt."""
-    if not prompts:
+    if not prompts and matcher is None:
         return None
     from tools import wave_driver
 
@@ -358,12 +362,93 @@ def _workflow_launch(prompts: Sequence[str], since: float) -> Path | None:
                 if row.get("type") != "user" or not isinstance(message, dict):
                     continue
                 text = wave_driver._workflow_text(message.get("content"))
-                if any(wave_driver._launched_with(text, prompt) for prompt in prompts):
+                launched = (
+                    matcher(text)
+                    if matcher is not None
+                    else any(
+                        wave_driver._launched_with(text, prompt) for prompt in prompts
+                    )
+                )
+                if launched:
                     return path
     return None
 
 
-def _launch_evidence(run: Path, reservation: Sequence[str], ledger: str) -> str | None:
+def _calls_carry_dispatch(calls_path: Path, dispatch: str) -> bool:
+    """Unreadable run calls conservatively count as carrying *dispatch*."""
+    try:
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+        dispatches = {
+            (call.get("execution_budget") or {}).get("dispatch") for call in calls
+        }
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+    return dispatch in dispatches
+
+
+def _workflow_brief_run(text: str) -> Path | None:
+    """Return the run named by a generated writer or delegated-stage brief task."""
+    from tools import wave_driver
+
+    task = wave_driver._computed_task_text(text)
+    reattach = wave_driver.REATTACH_LEAD.match(task)
+    if reattach is not None:
+        task = task[reattach.end() :]
+    writer = re.match(
+        r"Read ([^\n]+?) in full(?: with the Read tool)? before anything else\. "
+        r"Verify its SHA-256 is [0-9a-f]{64}; block on mismatch\. "
+        r"That file is your complete brief, including its sole Test scope\.",
+        task,
+    )
+    if writer is not None:
+        brief = Path(writer.group(1))
+        return (
+            brief.parent.parent
+            if brief.is_absolute() and brief.parent.name == "briefs"
+            else None
+        )
+    stage = re.match(
+        r"Read ([^\n]+?) in full with the Read tool\. "
+        r"Verify SHA-256 [0-9a-f]{64}; stop on mismatch\. "
+        r"That generated file is your complete stage brief\.",
+        task,
+    )
+    if stage is not None:
+        brief = Path(stage.group(1))
+        return brief.parent if brief.is_absolute() and brief.suffix == ".md" else None
+    return None
+
+
+def _refused_prepare_evidence(run: Path, dispatch: str, since: float) -> str | None:
+    """Read evidence a removed prepare left; native Codex launches write no Workflow transcript."""
+    if not run.parent.is_dir():
+        return f"{run} is not a prepared run directory, and {run.parent} holds no runs"
+    for calls_path in sorted(run.parent.glob("*/calls.json")):
+        if _calls_carry_dispatch(calls_path, dispatch):
+            return f"{calls_path.parent} prepared {dispatch}; abandon that run"
+
+    def workflow_may_carry_dispatch(text: str) -> bool:
+        brief_run = _workflow_brief_run(text)
+        return brief_run is not None and (
+            not brief_run.is_dir()
+            or _calls_carry_dispatch(brief_run / "calls.json", dispatch)
+        )
+
+    transcript = _workflow_launch((), since, matcher=workflow_may_carry_dispatch)
+    if transcript is not None:
+        return (
+            f"Workflow transcript {transcript} launched a run that is gone or carries "
+            f"{dispatch}"
+        )
+    return None
+
+
+def _launch_evidence(
+    run: Path,
+    reservation: Sequence[str],
+    ledger: str,
+    since: float | None = None,
+) -> str | None:
     """Why *run* is not *reservation*'s never-launched prepared run, or ``None``.
 
     The run's calls and declaration must reserve exactly this dispatch and
@@ -371,6 +456,8 @@ def _launch_evidence(run: Path, reservation: Sequence[str], ledger: str) -> str 
     retained record, an executor's start files, an app-server event log, or a
     Claude Workflow transcript launched with one of the run's prompts.
     """
+    if since is not None and not run.exists() and not run.is_symlink():
+        return _refused_prepare_evidence(run, reservation[7], since)
     from tools import tier_honouring
 
     expected = {
@@ -1310,7 +1397,17 @@ def admit(
                         "INNER_REDISPATCH: repeated planned work must retain its exact writer batch"
                     )
                 run = Path(claim["run"])
-                refusal = _launch_evidence(run, conflicts[0], record)
+                reservation_times = _git(
+                    root,
+                    "log",
+                    "--format=%ct",
+                    f"-S{conflicts[0][-1]}",
+                    "--",
+                    record,
+                    optional=True,
+                ).splitlines()
+                since = min((int(value) for value in reservation_times), default=0)
+                refusal = _launch_evidence(run, conflicts[0], record, since=since)
                 if refusal is not None:
                     raise InnerRedispatchError(
                         f"INNER_REDISPATCH: {claim['dispatch']} stays spent: {refusal}"

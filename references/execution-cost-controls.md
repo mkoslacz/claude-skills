@@ -65,7 +65,10 @@ planned reservation for the same writer batch is named and that its run has no l
 commits the replacement and one row in the `## Planned dispatch abandonments` table, which the first
 abandonment appends to the ledger: `Abandoned dispatch`, `Relaunch dispatch`, `Abandoned run`,
 `Reason`, `Abandonment event`. A started or aborted launch stays spent; its dispatch ID is never
-reused. The table is cost evidence, not a second ledger.
+reused. The table is cost evidence, not a second ledger. A `prepare` refused after its reservation
+commit removes its run, so `run` may name that absent directory when no run under its parent carries
+the dispatch and no Workflow transcript written since the reservation launched a brief whose run is
+gone or carries it; a native Codex launch writes no such transcript, so the guard cannot see one.
 
 Native shared writers use the generated `start-native` check instead of global cleanliness:
 declared disjoint sibling writes are admissible, while their own pre-existing edits and foreign
