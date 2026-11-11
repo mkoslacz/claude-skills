@@ -510,7 +510,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.8`.
+- Version: `16.12.9`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -541,7 +541,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   reads `CODEX-EXIT` one token per line as the pipeline does, and the staged report readers sweep the bound target. 16.12.8
   (v71, v72; v73 integration repair): a directory-only Scope is no file owner for the `--final` no-writer-commit
   stop, a verifier re-measures outside the attempted set only a previously verified card whose scope changed, and five
-  slow gate modules have `_2`/`_3` shards.
+  slow gate modules have `_2`/`_3` shards. 16.12.9 (v74 inline): a global-gate resumption act continues a stop on any
+  verification of a guide, not only its first.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

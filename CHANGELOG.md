@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.9] - 2026-11-11
+
+Evidence: pragmatic review [v74](docs/audits/pragmatic-review-report-v74.md) `CR-01`, repaired inline and closed
+`landed` (G-206).
+
+### Fixed
+- A global-gate resumption act continues a `GLOBAL_GATE` stop on any verification of a guide, not only its first:
+  `resume_global_gate` no longer refuses an act because an earlier verification of the same guide was accepted, so a
+  same-guide repair round blocked on its global checks resumes as the act's contract says ("one act continues one
+  blocked report, never one guide") (v74 CR-01, inline).
+
 ## [16.12.8] - 2026-11-10
 
 Evidence: pragmatic reviews [v71](docs/audits/pragmatic-review-report-v71.md) and
