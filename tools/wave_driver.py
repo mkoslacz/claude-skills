@@ -1711,6 +1711,17 @@ def prepare(
             else:
                 native_pairs[agent.plan.name] = initial
 
+    try:
+        round_evidence.writer_budget_scope(
+            root.resolve(),
+            guide_path,
+            inner_redispatch.read_guide_identity(guide_path),
+            execution_budget,
+            verification,
+        )
+    except round_evidence.RoundEvidenceError as error:
+        raise WaveDriverError(str(error)) from error
+
     reserved = _unspent_reservation(
         root,
         records_root,

@@ -1863,6 +1863,35 @@ class RoutingRetryPreparationTests(GitFixture):
 class NativeWriterWorktreeProvisioningTests(GitFixture):
     """IMPL-10: prepare owns each Workflow writer's exact-base workspace."""
 
+    def test_a_budget_scope_declare_refuses_leaves_no_reservation_commit(
+        self,
+    ) -> None:
+        budget = {**self.budget, "kind": "hunt", "cycle": 1}
+        head = git(self.root, "rev-parse", "HEAD")
+        ledger = (self.root / "execution.md").read_bytes()
+        records_root_existed = self.records_root.exists()
+
+        with self.assertRaises(subject.WaveDriverError) as refused:
+            subject.prepare(
+                root=self.root,
+                claude_catalogue=self.claude_catalogue,
+                guide=Path(GUIDE_PATH),
+                wave=1,
+                base=self.base,
+                records_root=self.records_root,
+                run_id="run-hunt",
+                execution_budget=budget,
+            )
+
+        self.assertEqual(
+            "INNER_REDISPATCH: card writers require planned or repair scope",
+            str(refused.exception),
+        )
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(ledger, (self.root / "execution.md").read_bytes())
+        self.assertEqual(records_root_existed, self.records_root.exists())
+        self.assertFalse((self.records_root / "run-hunt").exists())
+
     def test_prepare_provisions_each_native_writer_worktree_at_the_exact_base(
         self,
     ) -> None:
@@ -5560,13 +5589,15 @@ class WriterTestScopeAdmissionTests(GitFixture):
         self.assertFalse(ledger.exists())
 
     def test_selective_repair_generates_only_the_admitted_writer(self) -> None:
-        from tools import round_evidence
+        from tools import inner_redispatch, round_evidence
 
         feedback = self.root / "docs/impl-guides/verification.md"
         feedback.parent.mkdir(parents=True, exist_ok=True)
         feedback.write_text("# Independent feedback\n")
+        budget = {**self.budget, "feedback": "docs/impl-guides/verification.md"}
 
         with (
+            patch.object(inner_redispatch, "admit", return_value={"required": False}),
             patch.object(round_evidence, "repair_dispatch_context"),
             patch.object(
                 round_evidence, "repair_guide_text", return_value=LAUNCHABLE_GUIDE
@@ -5581,7 +5612,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
                 base=self.base,
                 records_root=self.records_root,
                 run_id="repair",
-                execution_budget=self.budget,
+                execution_budget=budget,
                 cards=["IMPL-2"],
                 verification="docs/impl-guides/verification.md",
             )

@@ -134,6 +134,35 @@ def _agent_files_cell(guide: str) -> str:
     return line.split("files: ", 1)[1].split(" — ", 1)[0]
 
 
+class WriterBudgetScopeTests(unittest.TestCase):
+    def test_a_verification_feedback_without_its_verification_names_the_flag(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            guide = root / "guide.md"
+            feedback = "docs/impl-guides/guide-verify-report-20261111-1335.md"
+            request = {"feedback": feedback, "kind": "planned"}
+
+            with self.assertRaises(evidence.RoundEvidenceError) as refused:
+                evidence.writer_budget_scope(root, guide, "", request, None)
+            self.assertEqual(
+                "INNER_REDISPATCH: feedback differs from the admitted attempt; "
+                f"a verification feedback launches with --verification {feedback}",
+                str(refused.exception),
+            )
+
+            with self.assertRaises(evidence.RoundEvidenceError) as unnamed:
+                evidence.writer_budget_scope(root, guide, "", {"kind": "planned"}, None)
+            self.assertEqual(
+                "INNER_REDISPATCH: feedback differs from the admitted attempt",
+                str(unnamed.exception),
+            )
+            self.assertIsNone(
+                evidence.writer_budget_scope(root, guide, "", request, feedback)
+            )
+
+
 class RoundEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

@@ -3676,6 +3676,42 @@ def parse_integration_repairs(
     return repairs
 
 
+def writer_budget_scope(
+    root: Path,
+    guide: Path,
+    identity: str,
+    request: object,
+    verification: str | None,
+) -> None:
+    """Check a writer's budget before prepare reserves and again in declare."""
+    if not isinstance(request, Mapping):
+        return
+    from tools import inner_redispatch
+
+    feedback = request.get("feedback")
+    eff_first_pass = (
+        verification is None
+        and isinstance(feedback, str)
+        and inner_redispatch.eff_replan_feedback(
+            root,
+            guide.resolve().relative_to(root).as_posix(),
+            identity,
+            feedback,
+        )
+    )
+    if request.get("feedback") != (verification or "initial") and not eff_first_pass:
+        message = "INNER_REDISPATCH: feedback differs from the admitted attempt"
+        if verification is None and isinstance(feedback, str) and feedback != "initial":
+            message += (
+                f"; a verification feedback launches with --verification {feedback}"
+            )
+        raise RoundEvidenceError(message)
+    if request.get("kind") not in {"planned", "repair"}:
+        raise RoundEvidenceError(
+            "INNER_REDISPATCH: card writers require planned or repair scope"
+        )
+
+
 def declare(
     guide: Path,
     wave: int,
@@ -4063,34 +4099,7 @@ def declare(
         raise RoundEvidenceError(str(error)) from error
     if budget_request is not None or budget_required:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
-        # An EFF replan guide's first pass has no verification: its closing
-        # outcome Source feeds it, and `admit` validates that report in full.
-        eff_first_pass = (
-            verification is None
-            and isinstance(budget_request, Mapping)
-            and isinstance(budget_request.get("feedback"), str)
-            and inner_redispatch.eff_replan_feedback(
-                root,
-                guide.resolve().relative_to(root).as_posix(),
-                identity,
-                budget_request["feedback"],
-            )
-        )
-        if (
-            isinstance(budget_request, Mapping)
-            and budget_request.get("feedback") != (verification or "initial")
-            and not eff_first_pass
-        ):
-            raise RoundEvidenceError(
-                "INNER_REDISPATCH: feedback differs from the admitted attempt"
-            )
-        if isinstance(budget_request, Mapping) and budget_request.get("kind") not in {
-            "planned",
-            "repair",
-        }:
-            raise RoundEvidenceError(
-                "INNER_REDISPATCH: card writers require planned or repair scope"
-            )
+        writer_budget_scope(root, guide, identity, budget_request, verification)
         # The reservation was committed before the wave base was read, so the
         # base is that commit: declaration reads it and never reserves again.
         bases = {
