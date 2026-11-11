@@ -2617,6 +2617,8 @@ def _cli(argv: list[str] | None = None) -> int:
             if not isinstance(loaded, Mapping):
                 raise ProtectedAdmissionError("launch context is not an object")
             context = loaded
+        envelope = context.get("protected_dispatch", {}).get("envelope", {})
+        calls = args.dispatch_calls or envelope.get("dispatch_calls")
         print(
             produce_record(
                 args.runtime,
@@ -2624,7 +2626,7 @@ def _cli(argv: list[str] | None = None) -> int:
                 state,
                 writer_runtime=args.writer_runtime,
                 writer_native_path=args.writer_native,
-                dispatch_calls_path=args.dispatch_calls,
+                dispatch_calls_path=Path(calls) if calls else None,
                 judgment_context=context,
             ),
             end="",

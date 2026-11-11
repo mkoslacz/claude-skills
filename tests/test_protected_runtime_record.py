@@ -3106,6 +3106,52 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             self.assertEqual(status, 1)
             self.assertIn("has no dispatch payload binding", err)
 
+    def test_the_launch_context_names_the_dispatch_calls_the_cli_binds(self):
+        # 16.12.11: the verifier ran impl-verify's documented command, which has
+        # --launch-context but no --dispatch-calls, and emitted a v1 record the
+        # staged reader refuses. The launch context already names the calls file.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target, native, state, binding = self.protected_payload_fixture(root)
+            del state["dispatch_payload_binding"]
+            state_path = root / "state.json"
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            calls = root / "dispatch-calls.json"
+            call = {"provenance": "verification", "dispatch_payload_binding": binding}
+            for envelope, schema in (
+                ({"dispatch_calls": str(calls)}, "direct-protected-admission-v2"),
+                ({}, "direct-protected-admission-v1"),
+            ):
+                context = root / "launch-context.json"
+                context.write_text(
+                    json.dumps({"protected_dispatch": {"envelope": envelope}}),
+                    encoding="utf-8",
+                )
+                with patch(
+                    "tools.round_evidence.read_calls", return_value=[call]
+                ) as read:
+                    status, out, err = self.run_cli(
+                        [
+                            "--runtime",
+                            "claude",
+                            "--native",
+                            str(native),
+                            "--state",
+                            str(state_path),
+                            "--launch-context",
+                            str(context),
+                        ]
+                    )
+                self.assertEqual((status, err), (0, ""))
+                self.assertEqual(json.loads(out)["schema"], schema)
+                if envelope:
+                    self.assertEqual(read.call_args.args[0], calls)
+                    self.assertEqual(
+                        json.loads(out)["dispatch_payload_binding"], binding
+                    )
+                else:
+                    read.assert_not_called()
+
     # ------------------------------------------------------------------
     # refusals that must survive the widening
     # ------------------------------------------------------------------
