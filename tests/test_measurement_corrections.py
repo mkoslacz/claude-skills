@@ -640,11 +640,16 @@ class VerificationDraftMeasurementCheckTests(unittest.TestCase):
 
 
 class VerificationMeasurementErrorEarlyExitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
     def test_source_tuple_that_is_not_three_returns_no_error(self) -> None:
         self.assertEqual(
             [],
             round_close.verification_measurement_errors(
-                Path("."),
+                self.root,
                 "**Source:** `guide.md`, `implementation.md`\n",
                 artifact_path="docs/impl-guides/verification.md",
             ),
@@ -666,7 +671,7 @@ class VerificationMeasurementErrorEarlyExitTests(unittest.TestCase):
             self.assertEqual(
                 [],
                 round_close.verification_measurement_errors(
-                    Path("."),
+                    self.root,
                     text,
                     artifact_path="docs/impl-guides/verification.md",
                 ),
