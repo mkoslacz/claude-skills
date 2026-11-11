@@ -9612,7 +9612,7 @@ def card_result_reading_errors(
             cell, record=record, root=root
         )
         if expected_key_sets:
-            if len(mappings) != len(expected_key_sets):
+            if len(mappings) < len(expected_key_sets):
                 errors.append(
                     f"{card}: the Evidence cell carries {len(mappings)} mapping "
                     f"output(s) for {len(expected_key_sets)} complete dict reading(s) "
@@ -9632,7 +9632,8 @@ def card_result_reading_errors(
                     f"{unexpected_keys}"
                 )
         named_spans = MEASUREMENT_COMMIT_SPAN.findall(evidence)
-        named = named_spans[0] if named_spans else None
+        own = [s for s in named_spans if declared and all(map(str.__eq__, s, declared))]
+        named = (own or named_spans or [None])[0]
         if named is None:
             errors.append(
                 f"{card}: the Evidence cell quotes a mapping literal but names no "
@@ -10274,6 +10275,27 @@ class CardResultReadingTests(unittest.TestCase):
         self.assertIn(ROUND17_BASE_COMMIT, errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_cell_naming_its_own_commit_after_a_foreign_one_is_unflagged(
+        self,
+    ) -> None:
+        own_span = ROUND17_BASE_COMMIT[:7]
+        evidence = (
+            f"reading re-run: `{ROUND16_REPORT_ADD_COMMIT}` — {{'x': 1}}; "
+            f"independent check at `{own_span}`"
+        )
+        fixture = _card_result_fixture(
+            result_commit=f"`{ROUND17_BASE_COMMIT}`",
+            evidence=evidence,
+            heading=CARD_VERIFICATION_HEADING,
+        )
+        self.assertEqual(card_result_reading_errors(fixture), [])
+
+        foreign_only = fixture.replace(f"; independent check at `{own_span}`", "")
+        errors = card_result_reading_errors(foreign_only)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(ROUND16_REPORT_ADD_COMMIT, errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_cell_with_no_mapping_literal_is_unchecked(self) -> None:
         fixture = _card_result_fixture(
             result_commit=f"`{'a' * 40}`",
@@ -10340,6 +10362,51 @@ class CardResultReadingTests(unittest.TestCase):
             self.assertIn("'gamma'", wrong_errors[0])
             full = partial.replace("{'alpha': True}", "{'alpha': True, 'beta': False}")
             self.assertEqual(card_result_reading_errors(full, root=root), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_extra_mappings_after_the_guides_readings_are_unflagged(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            guide = root / "docs/impl-guides/g.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text(
+                "\n".join(
+                    [
+                        "### IMPL-1: fixture",
+                        "",
+                        "#### Reading at guide time",
+                        "",
+                        "- **Read how:** `python3 -c \"print({'alpha': True})\"`",
+                        "",
+                        "#### What to do",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            named = f"`{'a' * 7}`"
+            result_commit = f"`{'a' * 40}`"
+            fixture = _card_result_fixture(
+                result_commit=result_commit,
+                evidence=(
+                    f"reading re-run: {named} — "
+                    "{'alpha': True}, {'extra': 1}, {'more': 2}"
+                ),
+                heading=CARD_VERIFICATION_HEADING,
+            )
+            self.assertEqual(card_result_reading_errors(fixture, root=root), [])
+
+            reordered = fixture.replace(
+                "{'alpha': True}, {'extra': 1}, {'more': 2}",
+                "{'extra': 1}, {'alpha': True}, {'more': 2}",
+            )
+            errors = card_result_reading_errors(reordered, root=root)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertTrue(
+                errors[0]
+                .split(": ", maxsplit=1)[1]
+                .startswith("mapping output 1 disagrees"),
+                errors[0],
+            )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_multiple_guide_commands_compare_with_their_corresponding_outputs(
