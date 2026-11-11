@@ -1358,6 +1358,14 @@ def draft_errors(
     pre_admission = role == "verification" and selects_pre_admission_blocked_form(text)
     if pre_admission:
         errors.extend(pre_admission_blocked_report_errors(text))
+    if role == "verification" and root is not None:
+        from tools import round_close
+
+        errors.extend(
+            round_close.verification_measurement_errors(
+                root, text, artifact_path=artifact_path
+            )
+        )
     if role == "verification" and not pre_admission:
         if getattr(artifact, "finding_carries", None):
             errors.append(

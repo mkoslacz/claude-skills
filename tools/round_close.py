@@ -2806,6 +2806,51 @@ def attempt_measurement_corrections(
     return tuple(contract.RepairMeasurementCorrection(**row) for row in rows)
 
 
+def verification_measurement_errors(
+    root: Path, text: str, *, artifact_path: str
+) -> list[str]:
+    """Apply resume's measurement-check rule to one verification draft."""
+    standalone = report_preflight.standalone_sources(text)
+    try:
+        sources = report_preflight._tuple(standalone[0]) if len(standalone) == 1 else []
+    except report_preflight.DraftError:
+        return []
+    if len(sources) != 3:
+        return []
+    guide, implementation, previous = sources
+    contract = _phase_contract()
+    try:
+        if _verification_global_checks(contract, text).missing:
+            return []
+    except RoundCloseError:
+        return []
+    try:
+        _attempt_path, implementation_text = _attempt_report(
+            root,
+            implementation,
+            guide_id=canonical_ref(guide),
+            previous=previous,
+        )
+        corrections = attempt_measurement_corrections(
+            root, guide, previous or "none", implementation_text
+        )
+    except (RoundCloseError, OSError, ValueError):
+        return []
+    artifact, _ = report_preflight._guard()._artifact_from_text(artifact_path, text)
+    try:
+        checked = _measurement_corrections_checked(text)
+        dependencies_checked = checked_dependencies(text, corrections)
+    except (RoundCloseError, ValueError) as error:
+        return [str(error)]
+    violation = contract.measurement_check_violation(
+        corrections,
+        artifact.verifications,
+        checked,
+        dependencies_checked,
+    )
+    return [violation] if violation is not None else []
+
+
 def _metadata_region(text: str) -> str:
     """Reader-visible package metadata in the header, Summary and Verification moment."""
     lines = report_preflight._visible(text)

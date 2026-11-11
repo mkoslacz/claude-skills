@@ -11,6 +11,7 @@ from unittest.mock import patch
 from tests import test_protected_runtime_record as protected_fixtures
 from tools import round_evidence as evidence
 from tools import round_close
+from tools import report_preflight
 from tools.protected_runtime_record import produce_record
 
 
@@ -459,6 +460,183 @@ class AttemptMeasurementCorrectionReaderTests(unittest.TestCase):
         )
         self.assertEqual(1, len(corrections))
         self.assertEqual(f"{fixture.ADJUDICATION}#IV-04", corrections[0].adjudication)
+
+
+class VerificationDraftMeasurementCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fixture = DirtyRepairMeasurementTests(
+            "test_adjudication_admits_dirty_reader_without_a_verified_correction_card"
+        )
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.implementation = "docs/impl-guides/alpha-impl-report-20260921-0800.md"
+        self.artifact_path = "docs/impl-guides/alpha-verify-report-20260921-0900.md"
+        self.fixture.write(
+            self.implementation,
+            f"**Source:** `{self.fixture.ORIGINAL}`, `{self.fixture.ADJUDICATION}`\n\n"
+            f"- **Measurement repair supplement:** {self.fixture.SUPPLEMENT}\n",
+        )
+        self.fixture.commit()
+
+    def verification(self, outcome: str, check: str = "") -> str:
+        fixture = self.fixture
+        return (
+            f"# Verification report\n\n**Source:** `{fixture.ORIGINAL}`, "
+            f"`{self.implementation}`, `{fixture.ADJUDICATION}`\n\n"
+            "## Verification moment\n"
+            f"- **Previous verification-chain head:** `{fixture.ADJUDICATION}`\n\n"
+            "## Card verification\n\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{fixture.ORIGINAL}#IMPL-78` | {outcome} | independent read |\n" + check
+        )
+
+    def check_table(self, adjudication: str) -> str:
+        return (
+            "\n## Repair measurement verification\n\n"
+            "| Adjudication | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{adjudication}` | checked | reader diff |\n"
+        )
+
+    def test_a_verified_corrected_card_needs_the_table_a_partial_one_does_not(
+        self,
+    ) -> None:
+        checks = round_close._phase_contract().GlobalChecks(True, True, True)
+        with patch.object(
+            round_close, "_verification_global_checks", return_value=checks
+        ):
+            self.assertEqual(
+                [],
+                round_close.verification_measurement_errors(
+                    self.fixture.root,
+                    self.verification("partial"),
+                    artifact_path=self.artifact_path,
+                ),
+            )
+            errors = round_close.verification_measurement_errors(
+                self.fixture.root,
+                self.verification("verified"),
+                artifact_path=self.artifact_path,
+            )
+            self.assertEqual(1, len(errors))
+            self.assertIn("## Repair measurement verification", errors[0])
+            self.assertIn(f"{self.fixture.ADJUDICATION}#IV-04", errors[0])
+            self.assertEqual(
+                [],
+                round_close.verification_measurement_errors(
+                    self.fixture.root,
+                    self.verification(
+                        "verified",
+                        self.check_table(f"{self.fixture.ADJUDICATION}#IV-04"),
+                    ),
+                    artifact_path=self.artifact_path,
+                ),
+            )
+            foreign = round_close.verification_measurement_errors(
+                self.fixture.root,
+                self.verification(
+                    "verified",
+                    self.check_table(f"{self.fixture.ADJUDICATION}#IV-99"),
+                ),
+                artifact_path=self.artifact_path,
+            )
+            self.assertEqual(1, len(foreign))
+            self.assertIn("## Repair measurement verification", foreign[0])
+            self.assertIn(f"{self.fixture.ADJUDICATION}#IV-99", foreign[0])
+            malformed = round_close.verification_measurement_errors(
+                self.fixture.root,
+                self.verification(
+                    "verified",
+                    "\n## Repair measurement verification\n\n"
+                    "| Wrong | Columns |\n|---|---|\n",
+                ),
+                artifact_path=self.artifact_path,
+            )
+            self.assertEqual(
+                [
+                    "resume: Repair measurement verification needs "
+                    "Adjudication / Outcome / Evidence columns"
+                ],
+                malformed,
+            )
+
+        missing = round_close._phase_contract().GlobalChecks(False, True, True)
+        with patch.object(
+            round_close, "_verification_global_checks", return_value=missing
+        ):
+            self.assertEqual(
+                [],
+                round_close.verification_measurement_errors(
+                    self.fixture.root,
+                    self.verification("verified"),
+                    artifact_path=self.artifact_path,
+                ),
+            )
+
+    def test_verification_draft_preflight_runs_the_shared_rule(self) -> None:
+        with patch.object(
+            round_close,
+            "verification_measurement_errors",
+            return_value=["shared measurement error"],
+        ) as check:
+            errors = report_preflight.draft_errors(
+                self.verification("verified"),
+                artifact_path=self.artifact_path,
+                role="verification",
+                root=self.fixture.root,
+            )
+            self.assertIn("shared measurement error", errors)
+            check.assert_called_once_with(
+                self.fixture.root,
+                self.verification("verified"),
+                artifact_path=self.artifact_path,
+            )
+            report_preflight.draft_errors(
+                self.verification("verified"),
+                artifact_path=self.artifact_path,
+                role="outcome",
+                root=self.fixture.root,
+            )
+            check.assert_called_once()
+
+    def test_preflight_and_resume_read_the_measurement_check_alike(self) -> None:
+        import ast
+        import inspect
+        import textwrap
+
+        resume = "\n".join(
+            (
+                inspect.getsource(round_close.resume_machine),
+                inspect.getsource(round_close._guide_links),
+            )
+        )
+        verification_errors = inspect.getsource(
+            round_close.verification_measurement_errors
+        )
+        accept_verification = inspect.getsource(
+            round_close._phase_contract().DeliveryPhaseMachine._accept_verification
+        )
+        draft_errors = inspect.getsource(report_preflight.draft_errors)
+
+        def calls(source: str) -> set[str]:
+            tree = ast.parse(textwrap.dedent(source))
+            return {
+                node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, (ast.Attribute, ast.Name))
+            }
+
+        self.assertIn("measurement_check_violation", calls(accept_verification))
+        self.assertIn("measurement_check_violation", calls(verification_errors))
+        resume_readers = {
+            "_attempt_report",
+            "attempt_measurement_corrections",
+            "_measurement_corrections_checked",
+            "checked_dependencies",
+        }
+        self.assertTrue(resume_readers <= calls(resume))
+        self.assertTrue(resume_readers <= calls(verification_errors))
+        self.assertIn("verification_measurement_errors", calls(draft_errors))
 
 
 if __name__ == "__main__":
