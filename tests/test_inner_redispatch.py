@@ -998,6 +998,21 @@ class InnerRedispatchTests(RedispatchFixture):
             self.admit(self.request(abandons=self.abandons(original, run)))
         self.assertEqual(self.ledger.read_bytes(), before)
 
+    def test_a_repeated_planned_request_names_its_free_relaunch_route(self) -> None:
+        original = self.request()
+        self.admit(original)
+        before = self.ledger.read_bytes()
+
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            self.admit(self.request())
+
+        self.assertEqual(
+            str(caught.exception),
+            "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle, "
+            f"or a relaunch whose abandons names {original['dispatch']} if it never launched",
+        )
+        self.assertEqual(self.ledger.read_bytes(), before)
+
     def test_a_launched_planned_reservation_cannot_be_relaunched_for_free(self) -> None:
         original = self.request()
         self.admit(original)

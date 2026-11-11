@@ -1384,7 +1384,8 @@ def admit(
             ]
             if conflicts and claim is None:
                 raise InnerRedispatchError(
-                    "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
+                    "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle, "
+                    f"or a relaunch whose abandons names {conflicts[0][7]} if it never launched"
                 )
             if claim is not None:
                 if [row[7] for row in conflicts] != [claim["dispatch"]]:
