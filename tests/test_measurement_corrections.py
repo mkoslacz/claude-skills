@@ -639,5 +639,56 @@ class VerificationDraftMeasurementCheckTests(unittest.TestCase):
         self.assertIn("verification_measurement_errors", calls(draft_errors))
 
 
+class VerificationMeasurementErrorEarlyExitTests(unittest.TestCase):
+    def test_source_tuple_that_is_not_three_returns_no_error(self) -> None:
+        self.assertEqual(
+            [],
+            round_close.verification_measurement_errors(
+                Path("."),
+                "**Source:** `guide.md`, `implementation.md`\n",
+                artifact_path="docs/impl-guides/verification.md",
+            ),
+        )
+
+    def test_unreadable_attempt_is_left_to_other_readers(self) -> None:
+        checks = round_close._phase_contract().GlobalChecks(True, True, True)
+        text = "**Source:** `guide.md`, `implementation.md`, `previous.md`\n"
+        with (
+            patch.object(
+                round_close, "_verification_global_checks", return_value=checks
+            ),
+            patch.object(
+                round_close,
+                "_attempt_report",
+                side_effect=round_close.RoundCloseError("attempt unavailable"),
+            ) as read_attempt,
+        ):
+            self.assertEqual(
+                [],
+                round_close.verification_measurement_errors(
+                    Path("."),
+                    text,
+                    artifact_path="docs/impl-guides/verification.md",
+                ),
+            )
+        read_attempt.assert_called_once()
+
+    def test_read_step_preserves_step_and_failure_detail(self) -> None:
+        failed = round_close.subprocess.CompletedProcess(
+            ["git"], 1, "", "permission denied"
+        )
+        with (
+            patch.object(round_close.subprocess, "run", return_value=failed) as run,
+            self.assertRaisesRegex(
+                round_close.RoundCloseError,
+                "reader/command: exit 1: permission denied",
+            ),
+        ):
+            round_close._read_step("reader/command", ["git"])
+        run.assert_called_once_with(
+            ["git"], capture_output=True, text=True, check=False
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

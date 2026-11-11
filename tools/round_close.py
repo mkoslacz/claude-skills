@@ -154,6 +154,19 @@ def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
     return result.stdout
 
 
+def _read_step(step: str, argv: Sequence[str], *, strip: bool = True) -> str:
+    """Read Git evidence without starting a round workflow step."""
+    result = subprocess.run(list(argv), capture_output=True, text=True, check=False)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise RoundCloseError(f"{step}: exit {result.returncode}: {detail}")
+    return result.stdout.strip() if strip else result.stdout
+
+
+def _read_git(root: Path, step: str, *arguments: str) -> str:
+    return _read_step(step, ["git", "-C", str(root), *arguments])
+
+
 def git(root: Path, step: str, *arguments: str) -> str:
     return run_step(step, ["git", "-C", str(root), *arguments]).strip()
 
@@ -2685,11 +2698,10 @@ def ledger_init(
 def _committed_text(root: Path, value: str) -> tuple[str, str]:
     path = artifact_file(root, value)
     physical = path.relative_to(root.resolve()).as_posix()
-    head = git(root, "resume/head", "rev-parse", "HEAD")
+    head = _read_git(root, "resume/head", "rev-parse", "HEAD")
     blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
-    if blob != path.read_bytes() or git(
-        root, "resume/status", "status", "--porcelain", "--", physical
-    ):
+    status = _read_git(root, "resume/status", "status", "--porcelain", "--", physical)
+    if blob != path.read_bytes() or status:
         raise RoundCloseError(f"resume: {physical} has uncommitted changes")
     return physical, blob.decode("utf-8")
 
@@ -4537,7 +4549,7 @@ def _history(root: Path, head: str, path: str) -> list[tuple[str, str]]:
     in against its first parent, and paths stay unquoted.
     """
     entries = []
-    for chunk in git(
+    for chunk in _read_git(
         root,
         "resume/decision-order",
         "-c",
@@ -4571,7 +4583,7 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
     commit, name = history[0]
     moved = [
         line.split("\t")[1]
-        for line in git(
+        for line in _read_git(
             root,
             "resume/decision-order",
             "-c",
@@ -5158,7 +5170,7 @@ def _head_texts(
         raise RoundCloseError(f"preflight: {root} has no readable Git history")
     head = probe.stdout.strip()
     folders = sorted({pattern.rpartition("/")[0] for pattern in patterns})
-    listed = run_step(
+    listed = _read_step(
         "resume/head-tree",
         [
             "git",
@@ -5172,6 +5184,7 @@ def _head_texts(
             "--",
             *folders,
         ],
+        strip=False,
     )
     paths = sorted(
         path
@@ -7389,7 +7402,7 @@ def _continued_initial_attempt(
             f"progress/supersession: {path} continuation refused: {error}"
         ) from error
     try:
-        head = git(root, "supersession/head", "rev-parse", "HEAD")
+        head = _read_git(root, "supersession/head", "rev-parse", "HEAD")
         committed = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS, at=head)
         cutoff = head
         if path in committed:
@@ -7411,7 +7424,7 @@ def _continued_initial_attempt(
                 f"continuation cutoff {cutoff} needs one live ledger; found {len(ledgers)}"
             )
         ledger = ledgers[0]
-        cutoff_text = git(
+        cutoff_text = _read_git(
             root, "supersession/cutoff-ledger", "show", f"{cutoff}:{ledger}"
         )
         grants = [
@@ -7442,7 +7455,9 @@ def _continued_initial_attempt(
             "blocked",
         }:
             raise RoundCloseError("continuation requires a failed initial report")
-        guide_text = git(root, "supersession/guide", "show", f"{original_head}:{guide}")
+        guide_text = _read_git(
+            root, "supersession/guide", "show", f"{original_head}:{guide}"
+        )
         if package != _resume_package_tuple(guide_text):
             raise RoundCloseError("continuation report differs from its guide package")
         bound = budget.limit_from_plan(guide_text)
@@ -7463,7 +7478,7 @@ def _continued_initial_attempt(
         previous_rows: list[tuple[str, ...]] = []
         previous_grants: list[tuple[str, ...]] = []
         for commit, physical in history:
-            snapshot = git(
+            snapshot = _read_git(
                 root, "supersession/ledger-history", "show", f"{commit}:{physical}"
             )
             rows, amendments = budget._rows(snapshot), budget._amendments(snapshot)
@@ -7516,7 +7531,7 @@ def _continued_initial_attempt(
                 (original_head, grant_head),
                 (grant_head, results[1]),
             ):
-                git(
+                _read_git(
                     root,
                     "supersession/continuation-ancestry",
                     "merge-base",
@@ -7525,7 +7540,7 @@ def _continued_initial_attempt(
                     descendant,
                 )
         for ancestor, descendant in ((results[0], results[1]), (results[1], cutoff)):
-            git(
+            _read_git(
                 root,
                 "supersession/continuation-ancestry",
                 "merge-base",
@@ -7540,7 +7555,7 @@ def _continued_initial_attempt(
             raise RoundCloseError(
                 f"continuation result {results[1]} needs one live ledger; found {len(result_ledgers)}"
             )
-        result_ledger = git(
+        result_ledger = _read_git(
             root,
             "supersession/result-ledger",
             "show",
@@ -7555,7 +7570,7 @@ def _continued_initial_attempt(
         )
         cutoff_rows = budget._rows(cutoff_text)
         cutoff_grants = budget._amendments(cutoff_text)
-        head_text = git(
+        head_text = _read_git(
             root,
             "supersession/head-ledger",
             "show",
