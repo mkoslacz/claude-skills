@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.10] - 2026-11-11
+
+Evidence: pragmatic reviews [v75](docs/audits/pragmatic-review-report-v75.md),
+[v76](docs/audits/pragmatic-review-report-v76.md) and [v77](docs/audits/pragmatic-review-report-v77.md), delivered by
+one guide in one round ([guide](docs/impl-guides/pragmatic-review-report-v75-impl-guide-20261111-0838.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v75-impl-guide-20261111-0838-verify-report-20261111-1722.md): 5 of 5
+cards verified). Admitted by G-207 to G-215; one integration repair of IMPL-2's tests by G-216.
+
+### Fixed
+- Verification draft preflight asks the measurement-check question `resume` asks, through the one shared
+  `measurement_check_violation`, so a verification that omits an admitted measurement correction is refused before
+  publication instead of passing preflight and then blocking `observe` (v75 CR-01).
+- A dirty card's own-reader measurement correction is owed only by the verification that verifies that card;
+  dependency and historical corrections are still owed by the next verification (v75 CR-02).
+- The staged Evidence-cell reader dates a mapping cell by any span equal to the report's own commit and admits mappings
+  beyond the guide's readings, so a protected verifier's report is committed byte for byte, with no transport edit
+  (v76 CR-01).
+- `resume` replays the closing reports of one verification head in root order, whatever order they were committed in
+  (v77 CR-01), and an unnamed rerun of a named root that emits no finding may stay out of the explicit replay (v77
+  CR-02).
+
 ## [16.12.9] - 2026-11-11
 
 Evidence: pragmatic review [v74](docs/audits/pragmatic-review-report-v74.md) `CR-01`, repaired inline and closed
