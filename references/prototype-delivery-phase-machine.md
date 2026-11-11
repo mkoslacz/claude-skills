@@ -269,7 +269,7 @@ The supplement gives the existing card owner only the IV's exact reader-file own
 The new implementation report names `Measurement repair supplement`; the subsequent protected
 verification must independently check every admitted correction and supply the exact IV set in
 `VerificationEvidence.measurement_corrections_checked`, backed by its
-`## Repair measurement verification` table. Missing checks refuse the transition. Reader permission
+`## Repair measurement verification` table. A verified card's unmet check blocks. Reader permission
 never closes a finding: a corrected OP-54 work census with `recalc=exit4` is still off target, and
 all product acceptance and the ordinary target-IV carry rule continue to apply. Existing inherited
 corrections retain their already-verified route. Neither route edits an immutable guide or report.

@@ -1592,6 +1592,47 @@ def _normalise_measurement_corrections(
     return rows
 
 
+def measurement_check_violation(
+    corrections: tuple[RepairMeasurementCorrection, ...],
+    outcomes: Mapping[str, CardOutcome | str],
+    checked: frozenset[str],
+    dependencies_checked: frozenset[str],
+) -> str | None:
+    """Share resume and verification draft preflight's measurement-check rule.
+
+    Every dependency and historical correction is owed, as is an own-reader
+    correction when its card is verified. Each table must contain every owed
+    ref and no ref outside its admitted correction set.
+    """
+    admitted = frozenset(row.adjudication for row in corrections)
+    owed = frozenset(
+        row.adjudication
+        for row in corrections
+        if row.dependency_card is not None
+        or row.historical_closure is not None
+        or outcomes.get(row.card) == CardOutcome.VERIFIED
+    )
+    if not owed <= checked <= admitted:
+        return (
+            "independent verification must check measurement corrections in "
+            "## Repair measurement verification; "
+            f"owed={sorted(owed)}, admitted={sorted(admitted)}, "
+            f"checked={sorted(checked)}"
+        )
+    dependency_admitted = frozenset(
+        row.adjudication for row in corrections if row.dependency_card is not None
+    )
+    if not dependency_admitted <= dependencies_checked <= dependency_admitted:
+        return (
+            "independent verification must check affected reader dependencies in "
+            "## Reader dependency verification; "
+            f"owed={sorted(dependency_admitted)}, "
+            f"admitted={sorted(dependency_admitted)}, "
+            f"checked={sorted(dependencies_checked)}"
+        )
+    return None
+
+
 DECISION_ENTRY_ID = re.compile(r"D-\d+")
 
 
@@ -6540,27 +6581,15 @@ class DeliveryPhaseMachine:
             )
             self._remember_report_path(evidence.report)
             return handover
-        required_correction_checks = frozenset(
-            row.adjudication for row in self._active_measurement_corrections
-        )
-        if evidence.measurement_corrections_checked != required_correction_checks:
-            raise EvidenceViolation(
-                "independent verification must check exactly the admitted measurement corrections; "
-                f"expected {sorted(required_correction_checks)}, "
-                f"got {sorted(evidence.measurement_corrections_checked)}"
-            )
-        required_dependency_checks = frozenset(
-            row.adjudication
-            for row in self._active_measurement_corrections
-            if row.dependency_card is not None
-        )
-        if evidence.measurement_dependencies_checked != required_dependency_checks:
-            raise EvidenceViolation(
-                "independent verification must check exactly the affected reader dependencies; "
-                f"expected {sorted(required_dependency_checks)}, "
-                f"got {sorted(evidence.measurement_dependencies_checked)}"
-            )
         outcomes = _normalise_outcomes(evidence.outcomes)
+        check_violation = measurement_check_violation(
+            self._active_measurement_corrections,
+            outcomes,
+            evidence.measurement_corrections_checked,
+            evidence.measurement_dependencies_checked,
+        )
+        if check_violation is not None:
+            raise EvidenceViolation(check_violation)
         target_open_ivs = _normalise_iv_cards(
             evidence.target_open_ivs, evidence.holistic_ivs
         )

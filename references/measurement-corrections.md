@@ -103,9 +103,9 @@ the unchanged product requirement. Record every admitted IV under the exact head
 |---|---|---|
 | exact adjudicating IV ref | checked | result commit, reader-diff check, remaining acceptance readings and negative-control evidence |
 
-`checked` means independently measured, not necessarily repaired or verified. Pass exactly these
-IV refs as `VerificationEvidence.measurement_corrections_checked`; omission or extra refs refuses
-the verification transition. Card outcomes still reflect **all** original acceptance conditions,
+`checked` means independently measured, not necessarily repaired or verified. Pass IV refs as
+`VerificationEvidence.measurement_corrections_checked`; missing verified-card, dependency or
+historical ones, and extras, refuse. Card outcomes still reflect **all** original acceptance conditions,
 and the ordinary rule carries every target IV forward until its lifecycle work is independently
 closed. Neither permission nor a corrected probe imports a verified card or closes an OP.
 

@@ -2194,10 +2194,15 @@ class DirtyMeasurementRepairTests(unittest.TestCase):
             outcomes={CARD_A: "not checked", CARD_B: "partial"},
             target_ivs={f"{VERIFY_1}#IV-02": frozenset({CARD_B})},
         )
+        unadmitted_check = replace(
+            next_report,
+            measurement_corrections_checked=frozenset({f"{VERIFY_1}#IV-99"}),
+        )
         with self.assertRaisesRegex(
-            CONTRACT.EvidenceViolation, "independent verification must check"
+            CONTRACT.EvidenceViolation,
+            "independent verification must check.*Repair measurement verification",
         ):
-            subject.accept_verification(next_report)
+            subject.accept_verification(unadmitted_check)
         subject.accept_verification(
             replace(
                 next_report,
@@ -2208,6 +2213,59 @@ class DirtyMeasurementRepairTests(unittest.TestCase):
         self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
         self.assertEqual(subject.pointers.delivery_round, 2)
         self.assertIn(f"{VERIFY_1}#IV-02", subject.open_target_ivs)
+
+    def test_the_check_is_owed_by_the_verification_that_verifies_the_card(self):
+        partial_subject = self.subject()
+        partial_subject.begin_implementation_attempt(
+            guide=GUIDE,
+            attempted_cards=frozenset({CARD_B}),
+            measurement_corrections=(self.correction(),),
+        )
+        partial_subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), feedback=VERIFY_1)
+        )
+        partial_subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "not checked", CARD_B: "partial"},
+                target_ivs={f"{VERIFY_1}#IV-02": frozenset({CARD_B})},
+            )
+        )
+        self.assertEqual(partial_subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(
+            partial_subject.required_implementation_cards(), frozenset({CARD_B})
+        )
+
+        verified_subject = self.subject()
+        verified_subject.begin_implementation_attempt(
+            guide=GUIDE,
+            attempted_cards=frozenset({CARD_B}),
+            measurement_corrections=(self.correction(),),
+        )
+        verified_subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), feedback=VERIFY_1)
+        )
+        verified = verification(
+            report=VERIFY_2,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous=VERIFY_1,
+            outcomes={CARD_A: "not checked", CARD_B: "verified"},
+            target_ivs={f"{VERIFY_1}#IV-02": frozenset({CARD_B})},
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "## Repair measurement verification"
+        ):
+            verified_subject.accept_verification(verified)
+        verified_subject.accept_verification(
+            replace(
+                verified,
+                measurement_corrections_checked=frozenset({f"{VERIFY_1}#IV-02"}),
+            )
+        )
 
     def test_wrong_card_source_head_or_self_weakening_is_refused_before_spending(self):
         for change, diagnostic in (
