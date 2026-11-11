@@ -3897,14 +3897,32 @@ def _replay_outcome_group(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
         )
     named = history.named
-    for path, text in _committed_closing_outcomes(
+    committed_closing = _committed_closing_outcomes(
         root, machine.pointers.verification_chain_head
-    ).items():
+    )
+    closing_sources = {
+        canonical_ref(path): canonical_ref(
+            _unquoted(_field(text, "Source report")) or ""
+        )
+        for path, text in committed_closing.items()
+    }
+    named_sources = {
+        source for path, source in closing_sources.items() if path in named
+    }
+    pending_sources = set(machine.outcomes.root_pending) | {
+        item.source_report for item in machine.outcomes.effect_pending
+    }
+    guard = report_preflight._guard()
+    for path, text in committed_closing.items():
+        path_id = canonical_ref(path)
+        source = closing_sources[path_id]
         if (
-            canonical_ref(_unquoted(_field(text, "Source report")) or "")
-            in set(machine.outcomes.root_pending)
-            | {item.source_report for item in machine.outcomes.effect_pending}
-            and canonical_ref(path) not in named
+            source in pending_sources
+            and path_id not in named
+            and (
+                source not in named_sources
+                or guard._artifact_from_text(path, text)[0].findings
+            )
         ):
             raise RoundCloseError(
                 f"resume/outcome: committed closing report omitted from explicit replay: {path}"
@@ -3926,7 +3944,6 @@ def _replay_outcome_group(
     used_owners = history.used_owners
     consumed, done = history.consumed, history.done
     previous_commit = history.previous_commit
-    guard = report_preflight._guard()
     for path in outcomes:
         physical, text = _committed_text(root, path)
         added = _adding_commit(root, head, physical)
@@ -3973,13 +3990,18 @@ def _replay_outcome_group(
             scope_changes=scope_changes,
         )
         artifact, _ = guard._artifact_from_text(physical, text)
+        source_report = closing_sources.get(canonical_ref(physical))
+        if source_report is None:
+            source_report = canonical_ref(
+                _unquoted(_package_field(text, "Source report")) or ""
+            )
         fields = {
             key: _unquoted(_package_field(text, key))
-            for key in ("Source report", "Closing report", "Mode")
+            for key in ("Closing report", "Mode")
         }
         if (
             fields["Mode"] != "closing"
-            or canonical_ref(fields["Source report"] or "") != source
+            or source_report != source
             or canonical_ref(fields["Closing report"] or "")
             != machine.pointers.verification_chain_head
             or artifact.errors

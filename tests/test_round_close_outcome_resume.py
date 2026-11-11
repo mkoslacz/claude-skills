@@ -1220,6 +1220,43 @@ class ClosingOutcomeCommitOrderTests(unittest.TestCase):
             error,
         )
 
+    def test_an_omitted_rerun_of_a_named_root_must_emit_no_effect(self):
+        extra = "docs/audits/outcome-review-source-20260101-1210.md"
+        for achieved, expected_status in ((True, 0), (False, 1)):
+            with (
+                self.subTest(achieved=achieved),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                fixture = OutcomeResumeFixture(Path(directory), with_closing=False)
+                fixture.write(
+                    fixture.outcome,
+                    fixture.closing_outcome_text(achieved=True),
+                )
+                fixture.write(
+                    fixture.second_outcome,
+                    fixture.closing_outcome_text(second=True),
+                )
+                extra_text = fixture.closing_outcome_text(achieved=achieved)
+                if not achieved:
+                    extra_text = extra_text.replace(fixture.effect, f"{extra}#EFF-01")
+                fixture.write(extra, extra_text)
+                fixture.commit("publish named outcomes and an unnamed rerun")
+
+                status, out, error = fixture.cli(
+                    outcomes=[fixture.outcome, fixture.second_outcome],
+                    accounting=False,
+                )
+                self.assertEqual(expected_status, status)
+                if achieved:
+                    self.assertEqual("", error)
+                    self.assertIs(json.loads(out)["cycle_complete"], True)
+                else:
+                    self.assertIn(
+                        "round close blocked: resume/outcome: committed closing report omitted "
+                        f"from explicit replay: {extra}",
+                        error,
+                    )
+
 
 class CycleScopedReconcileTests(unittest.TestCase):
     """Resume reconciles the cycle's own refs; any other open finding is reported."""
