@@ -3948,7 +3948,6 @@ def _replay_outcome_group(
                 f"resume/outcome: no queued root or effect source is left for {path}; "
                 "omit it from --outcome"
             )
-        previous_commit = added
         history.previous_commit = added
         next_source = (
             machine.outcomes.root_pending[0]

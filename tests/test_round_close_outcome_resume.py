@@ -1162,6 +1162,65 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertIn("current canonical open set", error)
 
 
+class ClosingOutcomeCommitOrderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = OutcomeResumeFixture(Path(temporary.name), with_closing=False)
+
+    def test_outcomes_committed_out_of_root_order_replay_in_root_order(self):
+        fixture = self.fixture
+        fixture.write(
+            fixture.second_outcome,
+            fixture.closing_outcome_text(second=True),
+        )
+        fixture.commit("publish the second root first")
+        fixture.write(
+            fixture.outcome,
+            fixture.closing_outcome_text(achieved=True),
+        )
+        fixture.commit("publish the first root second")
+
+        status, out, error = fixture.cli(second=True, accounting=False)
+        self.assertEqual((0, ""), (status, error))
+        result = json.loads(out)
+        self.assertIs(result["cycle_complete"], True)
+        self.assertEqual(
+            [fixture.outcome, fixture.second_outcome], result["replayed_outcomes"]
+        )
+
+    def test_outcomes_committed_together_replay_in_root_order(self):
+        fixture = self.fixture
+        fixture.write(
+            fixture.outcome,
+            fixture.closing_outcome_text(achieved=True),
+        )
+        fixture.write(
+            fixture.second_outcome,
+            fixture.closing_outcome_text(second=True),
+        )
+        fixture.commit("publish both closing outcomes")
+
+        status, out, error = fixture.cli(
+            outcomes=[fixture.outcome, fixture.second_outcome], accounting=False
+        )
+        self.assertEqual((0, ""), (status, error))
+        result = json.loads(out)
+        self.assertIs(result["cycle_complete"], True)
+        self.assertEqual(
+            [fixture.outcome, fixture.second_outcome], result["replayed_outcomes"]
+        )
+
+        status, _, error = fixture.cli(
+            outcomes=[fixture.second_outcome, fixture.outcome], accounting=False
+        )
+        self.assertEqual(1, status)
+        self.assertIn(
+            "round close blocked: resume/outcome: closing source, head, mode or findings differ",
+            error,
+        )
+
+
 class CycleScopedReconcileTests(unittest.TestCase):
     """Resume reconciles the cycle's own refs; any other open finding is reported."""
 
