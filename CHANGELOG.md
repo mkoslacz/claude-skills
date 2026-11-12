@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.11] - 2026-11-12
+
+Evidence: pragmatic reviews [v78](docs/audits/pragmatic-review-report-v78.md) and
+[v79](docs/audits/pragmatic-review-report-v79.md), delivered by one guide in one round
+([guide](docs/impl-guides/pragmatic-review-report-v78-impl-guide-20261111-2010.md); verification
+[report](docs/impl-guides/pragmatic-review-report-v78-impl-guide-20261111-2010-verify-report-20261111-2323.md): 4 of 4
+cards verified). Admitted by G-217 to G-220. Pragmatic review [v80](docs/audits/pragmatic-review-report-v80.md) `CR-01`,
+repaired inline and closed `landed` (G-221).
+
+### Fixed
+- `wave_driver.py prepare` asks `declare`'s writer budget-scope question through the one shared
+  `round_evidence.writer_budget_scope` before it commits a planned reservation, so a verification feedback passed
+  without `--verification` is refused with no reservation left behind, and the refusal names `--verification` (v78
+  CR-01).
+- A planned relaunch whose `abandons` names a reservation a refused `prepare` left without a run directory is admitted
+  at no cost when the records root holds no calls carrying that dispatch and no Claude Workflow transcript since the
+  reservation launched its briefs; a native Codex launch whose run was deleted by hand stays unseen, as for the
+  existing retry (v78 CR-02, G-217).
+- The repeated planned-work refusal names the free `abandons` relaunch beside the repair cycle (v78 CR-03).
+- `close-round` no longer imports the test package into its own process: `context_rerecord_targets` reads the
+  re-record tool's `OUTPUTS` from its source, so the final gate records the real `git` and runs under the host gate
+  lock, and a verifier's `gate-reuse` admits the close-round run instead of re-running the whole tree (v79 CR-01).
+- `protected_runtime_record.py` binds the dispatch calls its `--launch-context` names when `--dispatch-calls` is
+  not given, so a verifier running `impl-verify`'s documented admission command writes the
+  `direct-protected-admission-v2` record the staged reader requires (v80 CR-01, inline).
+
 ## [16.12.10] - 2026-11-11
 
 Evidence: pragmatic reviews [v75](docs/audits/pragmatic-review-report-v75.md),
