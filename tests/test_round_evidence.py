@@ -4891,6 +4891,51 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(evidence.plan_admission(disjoint, 1)["refusals"], [])
 
+    def test_the_dry_run_refuses_an_agent_line_prepare_cannot_read(self) -> None:
+        from tools import wave_driver
+
+        # Measured on a consumer guide (spa-24, 2026-11-13): `IMPL-4, IMPL-5
+        # (in this order) —` read no cards through `tier.read_plan`, plan-admission
+        # returned no refusal, and the committed guide's prepare refused the wave.
+        readable = self.carded_guide(
+            ("Agent 1", "IMPL-1", "a.py", "a.py"),
+            ("Agent 2", "IMPL-2", "b.py", "b.py"),
+        )
+        self.assertEqual(evidence.plan_admission(readable, 1)["refusals"], [])
+        noted = readable.replace("— IMPL-2 —", "— IMPL-2 (in this order) —")
+        ranged = readable.replace(
+            "reasoning: high\n- **Agent 2", "reasoning: standard or high\n- **Agent 2"
+        )
+        for text, agent, cards, tier_read in (
+            (noted, "Agent 2", [], "'high'"),
+            (ranged, "Agent 1", ["IMPL-1"], "None"),
+        ):
+            with self.subTest(agent=agent):
+                with self.assertRaises(evidence.RoundEvidenceError) as refused:
+                    evidence.plan_admission(text, 1)
+                self.assertTrue(
+                    str(refused.exception).startswith(
+                        f"wave 1: {agent}'s plan line reads cards {cards} and tier {tier_read}, which prepare and declare refuse;"
+                    ),
+                    str(refused.exception),
+                )
+                with self.assertRaises(wave_driver.WaveDriverError):
+                    wave_driver.read_wave_agents(text, 1)
+        plan = Path(self.directory.name) / "noted-guide.md"
+        plan.write_text(noted)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = evidence.main(
+                ["plan-admission", "--guide", str(plan), "--wave", "1"]
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertTrue(
+            err.getvalue().startswith(
+                "round evidence blocked: wave 1: Agent 2's plan line"
+            )
+        )
+
     def test_the_cli_and_declare_refuse_an_overlapping_wave_before_launch(
         self,
     ) -> None:

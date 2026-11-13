@@ -1990,6 +1990,9 @@ def plan_admission(
     bodies = card_sections(guide)
     refusals = []
     for agent in planned:
+        if not agent.cards or agent.assigned_tier is None:
+            reason = f"wave {wave}: {agent.name}'s plan line reads cards {list(agent.cards)} and tier {agent.assigned_tier!r}, which prepare and declare refuse; name only `IMPL-a, IMPL-b` between the bold name's `** — ` and the next ` — ` (nothing after the last card) and one tier outside parentheses after `reasoning:` while the guide is editable"
+            raise RoundEvidenceError(reason)
         required: list[str] = []
         for card in agent.cards:
             for path in card_scope_paths(bodies.get(tier.normalise_card(card), "")):
