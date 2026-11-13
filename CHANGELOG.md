@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.12] - 2026-11-13
+
+Evidence: pragmatic reviews [v81](docs/audits/pragmatic-review-report-v81.md) `CR-01` and
+[v82](docs/audits/pragmatic-review-report-v82.md) `CR-01`, each repaired inline and closed `landed` (G-226, G-227).
+
+### Fixed
+- `round_evidence.py plan-admission` refuses an agent line of the wave whose cards read empty or whose tier is not
+  single, naming the accepted line shape, so a guide that `prepare` and `declare` would refuse is caught while it is
+  still editable instead of after its commit (v81 CR-01, inline; reported by consumer session spa-24).
+- `round_close.py terminal --collect` reads a terminal owner's reply that is exactly one `json` fence as its JSON,
+  so a valid `review-cycle-terminal-result-v1` result wrapped in a fence is collected instead of refused as non-JSON;
+  prose outside the fence, two fences or another info string still refuse (v82 CR-01, inline; reported by consumer
+  session "Flutter app UI finalization").
+
 ## [16.12.11] - 2026-11-12
 
 Evidence: pragmatic reviews [v78](docs/audits/pragmatic-review-report-v78.md) and

@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.11`.
+- Version: `16.12.12`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -547,7 +547,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   measurement-check question, the Evidence-cell reader dates a cell by its own commit, and closing reports replay in
   root order. 16.12.11 (v78, v79; v80 inline): prepare asks the writer budget-scope question before reserving, an
   orphaned planned reservation is relaunched free, close-round's gate no longer inherits the test package's
-  environment, and the admission CLI binds the dispatch calls its launch context names.
+  environment, and the admission CLI binds the dispatch calls its launch context names. 16.12.12 (v81,
+  v82 inline): plan admission refuses an agent line whose cards read empty or whose tier is not single, and
+  terminal collect reads a reply that is exactly one json fence.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).
