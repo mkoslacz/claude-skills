@@ -765,6 +765,9 @@ def _native_result(
 
 
 def _returned_result(text: str) -> dict[str, Any]:
+    tokens = markdown_it.MarkdownIt().parse(text)  # one ```json fence, nothing else
+    if len(tokens) == 1 and tokens[0].type == "fence" and tokens[0].info == "json":
+        text = tokens[0].content
     try:
         result = json.loads(text)
     except json.JSONDecodeError as error:

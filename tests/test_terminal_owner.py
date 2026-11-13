@@ -642,6 +642,50 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertFalse(self.output.exists())
         self.assertEqual(self.head, git(self.root, "rev-parse", "HEAD"))
 
+    def test_claude_result_in_one_json_fence_is_collected_and_no_other_wrapping_is(
+        self,
+    ):
+        # `docs/audits/pragmatic-review-report-v82.md#CR-01`: a Claude owner wrapped
+        # its whole result in one ```json fence and `--collect` refused it as non-JSON.
+        raw = json.dumps(self.result, indent=2)
+        fenced = "```json\n" + raw + "\n```"
+        self.claude_fixture(delay=0.25)
+        (self.records / "returned.json").write_text(fenced)
+        with self.assertRaisesRegex(ValueError, "wait timed out"):
+            subject.launch(self.context, timeout=0.01)
+        calls = (self.records / "calls.json").read_bytes()
+        deadline = time.monotonic() + 5
+        while not self.context.with_suffix(".log.jsonl").stat().st_size:
+            if time.monotonic() > deadline:
+                self.fail("fixture CLI did not complete")
+            time.sleep(0.02)
+        self.real_step = round_close.run_step
+        with patch.object(round_close, "run_step", side_effect=self.fixture_gate):
+            result = subject.collect(self.context)
+        self.assertEqual(calls, (self.records / "calls.json").read_bytes())
+        self.assertEqual(
+            json.loads(calls)[0]["launcher"]["session_id"], result["owner"]
+        )
+        self.assertEqual(result, subject.collect(self.context))
+        self.assertEqual(
+            subject._returned_result(raw), subject._returned_result(fenced)
+        )
+        for label, reply in (
+            ("prose before the fence", "Result:\n" + fenced),
+            ("prose after the fence", fenced + "\nDone."),
+            ("two fences", fenced + "\n" + fenced),
+            ("another info string", fenced.replace("```json", "```python", 1)),
+            ("a bare fence", fenced.replace("```json", "```", 1)),
+            ("a fenced refusal", "```json\nBLOCKED: cannot recompute.\n```"),
+        ):
+            with (
+                self.subTest(reply=label),
+                self.assertRaisesRegex(
+                    ValueError, "independent owner refused or returned non-JSON: "
+                ),
+            ):
+                subject._returned_result(reply)
+
     def test_claude_missing_independent_hash_execution_cannot_publish(self):
         self.claude_fixture(bootstrap=False)
         with self.assertRaisesRegex(
