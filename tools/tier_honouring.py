@@ -52,6 +52,7 @@ changes no lifecycle state.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -130,6 +131,19 @@ AGENT_ENTRY = re.compile(r"^- \*\*Agent\b")
 AGENT_NAME = re.compile(r"^- \*\*(Agent\s+[0-9A-Za-z.]+)")
 AGENT_CARD_LIST = re.compile(r"\*\*\s+—\s*(IMPL-\d+(?:\s*,\s*IMPL-\d+)*)\s+—")
 PARENTHETICAL = re.compile(r"\([^()]*\)")
+#: G-228 in docs/audits/operator-decisions-20261113-2216-v83-scope-and-v81-v82-outcomes.md#G-228 and CR-01 in
+#: docs/audits/pragmatic-review-report-v83.md#CR-01 bind one exact entry:
+#: spacz_web_corp ff85a2605f, the operator-findings-20261113-1553-mr1-review-fixes
+#: guide, Agent 3. The key is the digest alone; add an entry only by a new
+#: operator decision.
+BOUND_AGENT_LINES = {
+    "b0f53c66d7ef87a76cac4c9570d81f71118766cc7e40131fc72dbcb005424880": (
+        "IMPL-4",
+        "IMPL-5",
+        "IMPL-3",
+        "IMPL-6",
+    ),
+}
 REASONING_FIELD = re.compile(r"reasoning:\s*(.*)$", re.IGNORECASE)
 STARTING_PROFILE_FIELD = re.compile(r"starting profile:\s*(.*)$", re.IGNORECASE)
 GUIDE_START_PROFILE_FIELD = re.compile(
@@ -394,7 +408,7 @@ def read_plan(guide: str) -> list[PlanAgent]:
                 for part in card_list.group(1).replace(" ", "").split(",")
             )
             if card_list is not None
-            else ()
+            else BOUND_AGENT_LINES.get(hashlib.sha256(entry.encode()).hexdigest(), ())
         )
 
         reasoning = REASONING_FIELD.search(entry)

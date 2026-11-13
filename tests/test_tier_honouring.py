@@ -1678,6 +1678,37 @@ class PlanReadingTests(TierHonouringFixture):
         )
         self.assertEqual(agents[0].start_profile, "promoted")
 
+    def test_only_an_exactly_bound_unreadable_line_reads_its_bound_cards(self) -> None:
+        """v83 CR-01: an immutable consumer line, bound by digest, never by grammar."""
+
+        bound = (
+            "- **Agent 3 — Workstream B: catalogue** — IMPL-4, IMPL-5, IMPL-3, IMPL"
+            "-6 (in this order) — files: `app/models/Mobile/`, `tests/unit/Mobile/`"
+            ", `app/models/Reservation/Spa.php`, `app/models/FreeCapacity/Get.php`,"
+            " `app/models/FreeCapacity.php` — complexity: L — reasoning: high (reso"
+            "lved from standard+high; IMPL-4 and IMPL-6 pay the uplift, which keeps"
+            " the shared `CompanyRows`/`CheckAvailability` edits in one ordered seq"
+            "uence)"
+        )
+        digest = hashlib.sha256(bound.encode()).hexdigest()
+        self.assertEqual(
+            TIER.BOUND_AGENT_LINES,
+            {digest: ("IMPL-4", "IMPL-5", "IMPL-3", "IMPL-6")},
+        )
+        self.assertEqual(
+            TIER.read_plan(guide_text(wave(2, bound)))[0].cards,
+            ("IMPL-4", "IMPL-5", "IMPL-3", "IMPL-6"),
+        )
+        # Negative control: one byte away from the bound line reads no cards.
+        unbound = bound.replace("(in this order)", "(in this order!)")
+        self.assertEqual(TIER.read_plan(guide_text(wave(2, unbound)))[0].cards, ())
+        # A readable line is never replaced, even when its digest is bound.
+        readable = agent_line("Agent 1", "IMPL-1", "high")
+        digest = hashlib.sha256(readable.encode()).hexdigest()
+        with patch.dict(TIER.BOUND_AGENT_LINES, {digest: ("IMPL-9",)}):
+            agents = TIER.read_plan(guide_text(wave(1, readable)))
+        self.assertEqual(agents[0].cards, ("IMPL-1",))
+
     def test_the_real_guide_plan_reads_every_agent_with_its_tier(self) -> None:
         agents = TIER.read_plan(REAL_GUIDE.read_text(encoding="utf-8"))
         self.assertEqual(
