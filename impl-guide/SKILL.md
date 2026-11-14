@@ -480,7 +480,7 @@ itself a printed dict key.
 Direction, not a diff:
 1. [What to change/add/remove and in which module]
 2. [...]
-Follow the pattern in: [existing code that does something similar, if any]
+Reuse: [existing symbol each new value/helper uses; `search` → hit/none]
 
 #### Scope
 - Files: `src/middleware/`, `src/api/`
