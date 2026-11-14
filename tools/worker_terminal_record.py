@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -618,8 +619,21 @@ class CommittedReport:
 
 def _identity_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
     # Replacement objects are local configuration no clone carries, and a report
-    # path is a literal path, never a pattern.
-    return _git_bytes(root, "--no-replace-objects", "--literal-pathspecs", *arguments)
+    # path is a literal path, never a pattern. Every fact here is an object ID,
+    # so a missing object fails the call instead of downloading it.
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "--no-replace-objects",
+            "--literal-pathspecs",
+            *arguments,
+        ],
+        capture_output=True,
+        check=False,
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+    )
 
 
 def _regular_blob(root: Path, commit: str, path: str) -> str | None:
@@ -644,6 +658,69 @@ def _commit_list(root: Path, *arguments: str) -> list[str] | None:
     if result.returncode:
         return None
     return result.stdout.decode("ascii", errors="replace").split()
+
+
+def _blob_commits(root: Path, commit: str, blob: str) -> list[str] | None:
+    """List commits whose raw object-ID changes include ``blob``."""
+    result = _identity_git(
+        root,
+        "log",
+        "--root",
+        "--no-show-signature",
+        "--no-color",
+        "--no-renames",
+        "--diff-merges=combined",
+        "--raw",
+        "--no-abbrev",
+        "-z",
+        "--format=%x01%H",
+        commit,
+    )
+    if result.returncode:
+        return None
+    target = blob.encode("ascii")
+    commits = []
+    seen = set()
+    current: str | None = None
+    tokens = result.stdout.split(b"\0")
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token.startswith(b"\n"):
+            token = token[1:]
+        if not token:
+            continue
+        if token.startswith(b"\x01"):
+            current = token[1:].decode("ascii", errors="replace")
+            if not FULL_SHA.fullmatch(current):
+                return None
+        elif token.startswith(b":"):
+            parents = len(token) - len(token.lstrip(b":"))
+            fields = token[parents:].split()
+            if current is None or len(fields) != 2 * parents + 3:
+                return None
+            if index >= len(tokens):
+                return None
+            path = tokens[index]
+            index += 1
+            if path.startswith(b"\n"):
+                path = path[1:]
+            if not path:
+                return None
+            object_ids = fields[parents + 1 : 2 * parents + 2]
+            if parents == 1:
+                carries = target in object_ids
+            else:
+                carries = object_ids[-1] == target or all(
+                    parent == target for parent in object_ids[:-1]
+                )
+            if carries and current not in seen:
+                commits.append(current)
+                seen.add(current)
+        else:
+            return None
+    return commits
 
 
 def _local_history_state(root: Path) -> str | None:
@@ -731,18 +808,13 @@ def committed_report_errors(
         return None, [f"{path} was not added exactly once in the history of {commit}"]
     if _regular_blob(root, added[0], path) != blob:
         return None, [f"{path} changed after the commit that added it"]
-    # ``remerge`` shows what a merge itself introduced beyond its automatic
-    # result, so a blob first created by a merge commit is seen there too.
-    if (
-        _commit_list(
-            root,
-            "--diff-merges=remerge",
-            "--no-patch",
-            f"--find-object={blob}",
-            commit,
-        )
-        != added
-    ):
+    # A blob a merge commit itself created is seen here too.
+    carrying = _blob_commits(root, commit, blob)
+    if carrying is None:
+        return None, [
+            f"{path}: the history of {commit} is not readable here without fetching"
+        ]
+    if carrying != added:
         return None, [
             f"{path}: its blob occurs outside the commit that added it "
             "(a rewrite, copy or move)"

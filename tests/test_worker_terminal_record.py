@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1017,6 +1018,153 @@ class CommittedReportIdentityTests(unittest.TestCase):
                 [
                     f"{copy}: its blob occurs outside the commit that added "
                     "it (a rewrite, copy or move)"
+                ],
+            ),
+        )
+
+    def test_a_blob_none_partial_clone_proves_the_claim_without_fetching(
+        self,
+    ) -> None:
+        """The copy check reads object IDs only, so a partial clone never fetches.
+
+        Measured on a consumer's blob:none clone: the ``--find-object`` walk
+        prefetched every blob in history (pack 1.2 -> 10 GiB, disk full twice).
+        """
+        history = self.history
+        history.git("checkout", "-q", "-b", "evil")
+        (history.root / "side.txt").write_text("side work\n")
+        history.commit("side work")
+        history.git("checkout", "-q", "main")
+        history.git("merge", "-q", "--no-ff", "--no-commit", "evil")
+        data = b"# a report no parent of the merge carries\n"
+        original = "docs/audits/merge-created-verify-report-20260101-0300.md"
+        (history.root / original).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / original).write_bytes(data)
+        history.commit("merge evil, creating a report in the merge itself")
+        copy = "docs/audits/merge-copy-verify-report-20260101-0400.md"
+        (history.root / copy).write_bytes(data)
+        history.commit("copy the merge-created report")
+        history.git("config", "uploadpack.allowFilter", "true")
+        partial = history.root.parent / "partial"
+        history.git(
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            f"file://{history.root}",
+            str(partial),
+        )
+
+        def missing() -> int:
+            listed = subprocess.run(
+                ["git", "-C", str(partial), "rev-list", "--objects", "--all"]
+                + ["--missing=print"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            ).stdout.splitlines()
+            return sum(line.startswith("?") for line in listed)
+
+        before = missing()
+        self.assertGreater(before, 0)
+        claims = (history.report, CommittedReport(copy, data))
+        expected = [self.refusal(claim) for claim in claims]
+        self.assertEqual(expected[0], (history.git("rev-parse", "HEAD"), []))
+        self.assertIsNone(expected[1][0])
+        lazy = {k: v for k, v in os.environ.items() if k != "GIT_NO_LAZY_FETCH"}
+        with mock.patch.dict(os.environ, lazy, clear=True):
+            read = [committed_report_errors(partial, claim) for claim in claims]
+        self.assertEqual(read, expected)
+        self.assertEqual(missing(), before)
+
+    def test_a_treeless_partial_clone_is_refused_without_fetching(self) -> None:
+        history = self.history
+        history.git("config", "uploadpack.allowFilter", "true")
+        treeless = history.root.parent / "treeless"
+        history.git(
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=tree:0",
+            f"file://{history.root}",
+            str(treeless),
+        )
+
+        def missing() -> int:
+            listed = subprocess.run(
+                ["git", "-C", str(treeless), "rev-list", "--objects", "--all"]
+                + ["--missing=print"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            ).stdout.splitlines()
+            return sum(line.startswith("?") for line in listed)
+
+        before = missing()
+        self.assertGreater(before, 0)
+        lazy = {k: v for k, v in os.environ.items() if k != "GIT_NO_LAZY_FETCH"}
+        with mock.patch.dict(os.environ, lazy, clear=True):
+            result = committed_report_errors(treeless, history.report)
+        self.assertIsNone(result[0])
+        self.assertEqual(len(result[1]), 1)
+        self.assertEqual(missing(), before)
+
+    def test_a_history_git_cannot_read_here_is_refused_by_name(self) -> None:
+        history = self.history
+        directory = "unreadable-history"
+        (history.root / directory).mkdir()
+        (history.root / directory / "other.txt").write_text("unrelated tree\n")
+        head = history.commit("add an unrelated directory")
+        self.assertEqual(self.refusal(history.report), (head, []))
+
+        tree = history.git("rev-parse", f"{head}:{directory}")
+        loose_tree = history.root / ".git" / "objects" / tree[:2] / tree[2:]
+        self.assertTrue(loose_tree.is_file())
+        loose_tree.unlink()
+        self.assertEqual(
+            self.refusal(history.report),
+            (
+                None,
+                [
+                    f"{history.REPORT}: the history of {head} is not readable here "
+                    "without fetching"
+                ],
+            ),
+        )
+
+    def test_an_octopus_merge_counts_a_blob_it_creates_and_none_it_carries(
+        self,
+    ) -> None:
+        history = self.history
+        branches = []
+        for number in range(3):
+            branch = f"octopus-{number}"
+            history.git("checkout", "-q", "-b", branch, history.report_commit)
+            (history.root / f"{branch}.txt").write_text(f"{branch}\n")
+            history.commit(f"commit {branch}")
+            history.git("checkout", "-q", "main")
+            branches.append(branch)
+        history.git("merge", "-q", "--no-commit", *branches)
+        data = b"# an octopus-created report\n"
+        original = "docs/audits/octopus-created-verify-report-20260101-0300.md"
+        (history.root / original).parent.mkdir(parents=True, exist_ok=True)
+        (history.root / original).write_bytes(data)
+        merge = history.commit("octopus merge creates a report")
+        self.assertEqual(len(history.git("rev-parse", f"{merge}^@").split()), 3)
+
+        copy = "docs/audits/octopus-copy-verify-report-20260101-0400.md"
+        (history.root / copy).write_bytes(data)
+        copied_at = history.commit("copy the octopus-created report")
+        self.assertEqual(self.refusal(history.report), (copied_at, []))
+        self.assertEqual(
+            self.refusal(CommittedReport(copy, data)),
+            (
+                None,
+                [
+                    f"{copy}: its blob occurs outside the commit that added it "
+                    "(a rewrite, copy or move)"
                 ],
             ),
         )
