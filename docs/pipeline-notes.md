@@ -259,6 +259,15 @@ checkout. They remain recoverable from Git history.
   demands the finding be planned by an active guide. A reclamation, a `./install.sh`, or a host
   setting fits none of them. Two such cases in one session. Naming an unrelated commit to fill the
   cell is exactly what that contract exists to prevent — leave the finding open and say why.
+- **Two cycles bundled into one release pin each closing outcome at its own cycle's head.**
+  `launch-outcome` refuses a lifecycle gap that holds another cycle's code commit
+  (`WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths`). Measured in 16.12.13: v83's
+  outcome refused at the pre-release head 8f4acd08 because v84's IMPL-1 sat in its gap, and
+  launched at v83's own `O(2)` commit 207f4d94; v84's launched at its `O(1)` 8f4acd08. Both commit
+  after the release commit, the earlier cycle first.
+- **`evidence_retention.py close --resume` takes the closing `resume` JSON output, not the run's
+  `RESUME.md`** (the Markdown log fails with `unreadable resume record: Expecting value`). Move the
+  frozen Asystent clone (`ASYSTENT_REPRO_ROOT`) into the next run before closing the old one.
 
 ## Shared AI memory
 
