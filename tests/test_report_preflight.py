@@ -2,6 +2,7 @@
 
 import copy
 import ast
+import hashlib
 import inspect
 import json
 import os
@@ -15,6 +16,7 @@ from unittest.mock import patch
 
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
+from tools import tier_honouring
 
 
 class SourceIdentityTests(unittest.TestCase):
@@ -171,6 +173,43 @@ class WaveGateStatusTests(unittest.TestCase):
             integration=True,
         )
         self.assertIn("wave 3: a cardless integration wave", "; ".join(cardless))
+
+    def test_a_bound_unreadable_agent_line_reads_its_bound_cards(self) -> None:
+        guide = self.guide().replace(
+            "— IMPL-2 — files:", "— IMPL-2 (in this order) — files:"
+        )
+        entry = next(
+            line.strip()
+            for line in guide.splitlines()
+            if line.startswith("- **Agent 2 —")
+        )
+        self.assertIsNone(tier_honouring.AGENT_CARD_LIST.search(entry))
+
+        statuses = "wave 1: 0 (marker present, log 12B); wave 2: not attempted"
+
+        def errors_for(cards: tuple[str, ...]) -> list[str]:
+            return subject.wave_gate_status_errors(
+                self.report(statuses, cards),
+                root=self.root,
+                artifact_path="docs/impl-guides/impl-report.md",
+                guide=guide,
+            )
+
+        self.assertEqual(
+            ["wave 2: a cardless integration wave cannot be `not attempted`"],
+            errors_for(("IMPL-1",)),
+        )
+
+        digest = hashlib.sha256(entry.encode()).hexdigest()
+        with patch.dict(tier_honouring.BOUND_AGENT_LINES, {digest: ("IMPL-2",)}):
+            self.assertEqual([], errors_for(("IMPL-1",)))
+            self.assertEqual(
+                ["wave 2: `not attempted` includes attempted cards IMPL-2"],
+                errors_for(("IMPL-2",)),
+            )
+        self.assertEqual((), tier_honouring.entry_cards("\ud800"))
+        oversized = f"- **Agent 1** — IMPL-{'1' * 5000} — files: `a.py`"
+        self.assertEqual((), tier_honouring.entry_cards(oversized))
 
     def test_each_declared_wave_has_one_completion_record(self) -> None:
         report = self.errors(

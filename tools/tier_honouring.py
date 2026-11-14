@@ -375,6 +375,25 @@ def _agent_entries_by_wave(plan: str) -> list[tuple[int, str]]:
     return entries
 
 
+def entry_cards(entry: str) -> tuple[str, ...]:
+    """Return the one reading of an entry's cards, in plan order."""
+
+    card_list = AGENT_CARD_LIST.search(entry)
+    if card_list is not None:
+        try:
+            return tuple(
+                normalise_card(part)
+                for part in card_list.group(1).replace(" ", "").split(",")
+            )
+        except ValueError:
+            return ()
+    try:
+        digest = hashlib.sha256(entry.encode()).hexdigest()
+    except UnicodeEncodeError:
+        return ()
+    return BOUND_AGENT_LINES.get(digest, ())
+
+
 def read_plan(guide: str) -> list[PlanAgent]:
     """Read every agent one guide's execution plan launches.
 
@@ -401,15 +420,7 @@ def read_plan(guide: str) -> list[PlanAgent]:
             raise TierHonouringError(f"execution plan names {name} more than once")
         seen.add(name)
 
-        card_list = AGENT_CARD_LIST.search(entry)
-        cards = (
-            tuple(
-                normalise_card(part)
-                for part in card_list.group(1).replace(" ", "").split(",")
-            )
-            if card_list is not None
-            else BOUND_AGENT_LINES.get(hashlib.sha256(entry.encode()).hexdigest(), ())
-        )
+        cards = entry_cards(entry)
 
         reasoning = REASONING_FIELD.search(entry)
         stated = reasoning.group(1).strip() if reasoning is not None else ""

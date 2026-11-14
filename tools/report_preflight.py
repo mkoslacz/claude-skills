@@ -1034,12 +1034,7 @@ def wave_gate_status_errors(
         return []
     by_wave: dict[int, set[str]] = {wave: set() for wave in waves}
     for wave, entry in tier_honouring._agent_entries_by_wave(plan):
-        card_list = tier_honouring.AGENT_CARD_LIST.search(entry)
-        if card_list is not None:
-            by_wave.setdefault(wave, set()).update(
-                tier_honouring.normalise_card(card.strip())
-                for card in card_list.group(1).split(",")
-            )
+        by_wave.setdefault(wave, set()).update(tier_honouring.entry_cards(entry))
     guard = _guard()
     artifact, _ = guard._artifact_from_text(artifact_path, text)
     history = guard._committed_history(root, artifact_path)
