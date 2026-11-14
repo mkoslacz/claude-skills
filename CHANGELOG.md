@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.13] - 2026-11-14
+
+Evidence: pragmatic review [v83](docs/audits/pragmatic-review-report-v83.md) `CR-01` with its round-2 repair of
+`IV-01` (guides `…-v83-impl-guide-20261113-2219.md` and `…-v83-impl-guide-20261114-0732.md`, both verify clean), and
+pragmatic review [v84](docs/audits/pragmatic-review-report-v84.md) `CR-01` (guide `…-v84-impl-guide-20261114-0951.md`,
+verify clean). Released as one version on the operator's decisions G-228, G-230 and G-231.
+
+### Fixed
+- `tier.read_plan` reads one operator-bound agent entry of an immutable consumer guide, keyed by the SHA-256 of its exact
+  bytes, as the cards it names when the line itself yields no card list, so the spa-24 round whose Agent 3 line reads
+  `(in this order)` reaches a protected verification instead of refusing in `launch-verify` (v83 CR-01; reported by
+  consumer session spa-24).
+- The implementation report's wave-gate reader reads every agent entry's cards through the plan reader's one shared
+  entry reading, so the bound entry is not cardless at preflight (v83 IV-01, round 2).
+- The committed-report copy check reads which commits carry a report's blob from object IDs alone and runs every identity
+  read under `GIT_NO_LAZY_FETCH=1`, so `round_close.py observe` on a `blob:none` partial clone fetches no blob instead of
+  downloading the whole history; an unreadable history is refused by name (v84 CR-01; reported by consumer session
+  "SPA mobile API — recenzja MR2–MR4"). A merge whose clean auto-merge produces exactly the report's bytes on a path
+  neither parent held now counts as an occurrence of the blob (stricter, G-232).
+
 ## [16.12.12] - 2026-11-13
 
 Evidence: pragmatic reviews [v81](docs/audits/pragmatic-review-report-v81.md) `CR-01` and
