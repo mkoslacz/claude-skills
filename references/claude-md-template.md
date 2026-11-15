@@ -80,7 +80,7 @@ For projects with >15 modules, keep the top 10-15 here and overflow the rest to 
 ## When Writing New Code
 
 ### Before implementing
-- [ ] Read existing code in the module you're modifying
+- [ ] Read existing code in the module you're modifying and how the rest of the repository solves the same thing
 - [ ] Identify existing patterns — mimic them, don't invent new ones
 
 ### During implementation
@@ -91,7 +91,7 @@ For projects with >15 modules, keep the top 10-15 here and overflow the rest to 
 - [ ] Nesting: extract or early return to stay shallow
 - [ ] Loops/retry: explicit iteration limit and timeout
 - [ ] Async operations: timeout, error handling, cleanup
-- [ ] No magic values — named constants
+- [ ] No magic values — the existing enum or constant first, else a named one
 - [ ] Names reveal intent — not `data`, `item`, `temp`
 
 ### After implementing
