@@ -45,6 +45,8 @@ If the user provided an argument (brief) — parse it as context for discovery:
 
 Use this brief throughout Phase 1 to prioritize discovery. If no brief — proceed with pure discovery as before.
 
+When invoked with `--inventory` for the Review Cycle's one-time repository inventory, follow `references/repo-inventory.md`: run Phases 1b and 1e only and write the results to `docs/plumbrule/repo-conventions.md`, never to `CLAUDE.md`.
+
 ### Phase 1: Project Discovery
 
 Read and analyze EVERYTHING below. Do not skip any step.
@@ -70,7 +72,7 @@ The slice-agent HEAD checks below are base preconditions; they never refresh or 
 
 #### 1b. Project Identification
 - README.md — purpose, description, quickstart
-- package.json / pyproject.toml / Cargo.toml / go.mod / Gemfile / pom.xml — stack, dependencies, scripts
+- Every dependency manifest (composer.json, package.json, pubspec.yaml, pyproject.toml, Cargo.toml, go.mod, Gemfile, pom.xml, …) — stack, scripts, and each declared dependency with the capability it already provides
 - License
 - .gitignore — what's ignored (hints at what's generated)
 - If a user brief exists — compare with README. The brief has priority for intent and purpose (user knows better than the README what the project is for). Note discrepancies for CLAUDE.md.
@@ -169,6 +171,11 @@ Identify EXISTING patterns based on code:
 - File convention (camelCase, kebab-case, PascalCase)
 - Variable / function / class convention
 - Test convention (*.test.ts, *.spec.ts, __tests__/)
+
+**Repository-wide inventory:**
+- Framework components and libraries in use — list each and the capability it provides.
+- Role-suffix census — for each kind, count each role suffix across the repository; record a module that diverges as a divergence, never as the rule.
+- Shared helpers, enums, and value sets — where they live, with example symbols.
 
 **Architecture:**
 - What pattern? (MVC, Clean Architecture, hexagonal, flat, monolith, modular?)
