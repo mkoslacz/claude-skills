@@ -906,7 +906,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   the delegated-launch round (`IMPL-1`/`IMPL-2`/`IMPL-3` of
   `docs/impl-guides/operator-findings-20260905-1040-delegated-launch-impl-guide-20260905-1040.md`) last
   re-recorded the maxima from a live re-derivation, so `review` is 193,298 B against
-  a 214,000 B ceiling and `delivery` is 239,607 B against a 264,000 B ceiling. Every figure in that
+  a 214,000 B ceiling and `delivery` is 239,832 B against a 264,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
   raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a
