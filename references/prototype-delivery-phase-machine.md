@@ -245,7 +245,8 @@ empty card binding, exact original ref, still open even when all cards verify (s
 normalised `critical`, `medium`, or `low` classification; the oracle, never the caller, derives the
 target IVs as all rows at or above the stored `SeverityFloor`, plus every IV naming a card the same
 verification downgrades. A below-floor IV remains visible as global legacy: it owes no replan or
-carry, keeps its classification when carried, and an observation must leave it out of the target subset.
+carry and keeps its classification when carried, until an observation names it in the target subset,
+which promotes it to target work from that observation on.
 
 One finite direct-origin route lets that first target-IV guide retain the OP needed for direct
 Markdown closure without adding a second guide root. Its frozen evidence names exactly the current

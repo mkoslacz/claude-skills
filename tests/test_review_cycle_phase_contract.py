@@ -15298,44 +15298,69 @@ class BelowFloorIvTests(unittest.TestCase):
             (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
         )
 
-    def test_an_observation_neither_requires_nor_admits_a_below_floor_iv(
+    def test_an_observation_omitting_a_below_floor_iv_fires_no_scope_gate(
+        self,
+    ) -> None:
+        subject = self.subject()
+        self.verify(subject, CONTRACT.FindingSeverity.LOW)
+
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=frozenset({self.IV}),
+                    target_subset=frozenset(),
+                ),
+                entering_ref_accounting=entering_accounting(self.IV),
+            )
+        )
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_CLEAN, None, frozenset(), frozenset({self.IV})),
+            (
+                subject.phase,
+                subject.terminal_reason,
+                subject.pointers.target_open_refs,
+                subject.below_floor_ivs,
+            ),
+        )
+
+    def test_an_observation_naming_a_below_floor_iv_promotes_it_to_target_work(
         self,
     ) -> None:
         subject = self.subject()
         self.verify(subject, CONTRACT.FindingSeverity.LOW)
         current = frozenset({self.IV})
 
-        def snapshot(target: frozenset[str]) -> object:
-            return CONTRACT.IterationSnapshot.derive(
-                iteration=1,
-                previous_open=subject.pointers.global_open_set,
-                current_open=current,
-                target_subset=target,
-            )
-
-        with self.assertRaises(CONTRACT.ScopeViolation) as caught:
-            subject.record_iteration(
-                snapshot(current), entering_ref_accounting=entering_accounting(self.IV)
-            )
-        self.assertEqual(
-            "a target subset cannot name an IV held below the package severity "
-            f"floor (medium): {self.IV}",
-            str(caught.exception),
-        )
         self.assertIsNone(
             subject.record_iteration(
-                snapshot(frozenset()),
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=current,
+                    target_subset=current,
+                ),
                 entering_ref_accounting=entering_accounting(self.IV),
             )
         )
         self.assertEqual(
-            (CONTRACT.Phase.VERIFY_CLEAN, None, frozenset()),
+            (
+                CONTRACT.Phase.VERIFY_DIRTY,
+                None,
+                {self.IV: frozenset()},
+                frozenset(),
+                current,
+            ),
             (
                 subject.phase,
                 subject.terminal_reason,
+                subject.open_target_ivs,
+                subject.below_floor_ivs,
                 subject.pointers.target_open_refs,
             ),
         )
+        self.assertTrue(subject._target_iv_replan_due())
+        self.assertIn(self.IV, subject.terminal_target_lineage)
 
     def test_without_a_stored_floor_a_low_iv_stays_target_work(self) -> None:
         subject = self.subject(floor=None)

@@ -4524,8 +4524,9 @@ class DeliveryPhaseMachine:
         self.cumulative_outcomes: dict[str, CardOutcome] = {}
         self.open_target_ivs: dict[str, frozenset[str]] = {}
         # IVs a verification emitted below the stored severity floor. They stay
-        # in the global open set but owe no replan or carry, never enter the
-        # target lineage and keep the phase out of `verify dirty`.
+        # in the global open set but owe no replan or carry and keep the phase
+        # out of `verify dirty` until an observation's target subset names one,
+        # which promotes it to target work.
         self._below_floor_ivs: dict[str, frozenset[str]] = {}
         # Held target IVs a committed operator decision closed at the first
         # observation, verification or replan that omitted them. They stay closed
@@ -5572,13 +5573,10 @@ class DeliveryPhaseMachine:
         snapshot = self._require_next_snapshot(
             snapshot, decision_closed=decision_closed
         )
-        below_floor = frozenset(self._below_floor_ivs)
-        if snapshot.target_subset & below_floor:
-            raise ScopeViolation(
-                "a target subset cannot name an IV held below the package severity "
-                f"floor ({self.pointers.severity_floor}): "
-                + ", ".join(sorted(snapshot.target_subset & below_floor))
-            )
+        # A target subset that names a held below-floor IV promotes it to target
+        # work from this observation on; only an IV nobody targets stays held.
+        promoted = snapshot.target_subset & frozenset(self._below_floor_ivs)
+        below_floor = frozenset(self._below_floor_ivs) - promoted
         if exact_outside_refs - snapshot.entered:
             raise EvidenceViolation(
                 "outside-cycle refs must be entering refs in this iteration"
@@ -5637,6 +5635,11 @@ class DeliveryPhaseMachine:
             outside_entered=exact_outside_refs,
         )
         self._last_ledger_iteration = snapshot.iteration
+        for ref in promoted:
+            self.open_target_ivs[ref] = self._below_floor_ivs.pop(ref)
+        self._cycle_target_lineage = frozenset(self._cycle_target_lineage | promoted)
+        if promoted and self.phase is Phase.VERIFY_CLEAN:
+            self.phase = Phase.VERIFY_DIRTY
         self._record_decision_closures(exact_decision_closures)
         self._record_card_closures(exact_card_closures)
         # An observed historical adjudication IV is cycle target lineage from the
