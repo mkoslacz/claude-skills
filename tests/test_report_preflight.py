@@ -1780,3 +1780,40 @@ class LegacySupersessionDraftTests(unittest.TestCase):
             "Superseded report section needs exactly one This report supersedes <path> sentence",
             errors,
         )
+
+
+class VerificationIVSeverityPreflightTests(unittest.TestCase):
+    """v86 IV-01: preflight refuses the IV Severity cell resume later refuses."""
+
+    def draft(self, severity):
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        facts = MechanicalReportDraftTests().facts()
+        path = MechanicalReportDraftTests.REPORT_PATH
+        facts["sections"] = {
+            **facts["sections"],
+            "Findings": (
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                f"| IV-01 | Fixture drift | {severity} | holistic | `fixture.txt` | "
+                "The fixture output is stale. Reach: pipeline; trigger: fixture "
+                "reading; evidence: fixture | Refresh the fixture output. |\n"
+            ),
+            "Expected effects": (
+                "| Finding | Observable | Read how | Value at emission |\n"
+                "|---|---|---|---|\n"
+                f"| `{path}#IV-01` | fixture output | "
+                "`python3 -c \"print('fixture')\"` | stale |\n"
+            ),
+        }
+        return subject.render_draft(facts, artifact_path=path)
+
+    def test_an_unclassifiable_iv_severity_cell_is_refused_before_publication(self):
+        self.assertIn("| IV-01 | Fixture drift | 💡 low |", self.draft("💡 low"))
+        with self.assertRaises(subject.DraftError) as raised:
+            self.draft("⚠️ high")
+        self.assertEqual(
+            "resume: docs/impl-guides/fixture-verify-report.md#IV-01 Severity cell "
+            "'⚠️ high' is not critical, medium or low",
+            str(raised.exception),
+        )

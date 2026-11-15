@@ -1362,6 +1362,15 @@ def draft_errors(
             )
         )
     if role == "verification" and not pre_admission:
+        from tools import round_close
+
+        try:
+            contract = round_close._phase_contract()
+            round_close._verification_iv_severities(
+                contract, _guard(), text, artifact_path
+            )
+        except round_close.RoundCloseError as error:
+            errors.append(str(error))
         if getattr(artifact, "finding_carries", None):
             errors.append(
                 "new reports must use ## Carried target IVs with original refs; do not re-emit old findings"
