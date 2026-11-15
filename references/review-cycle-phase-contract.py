@@ -1363,6 +1363,52 @@ class FreshCRSeverity:
             )
 
 
+@dataclass(frozen=True)
+class VerificationIVSeverity:
+    """One exact ``IV-nn`` row a verification emits and its normalised severity."""
+
+    ref: str
+    severity: FindingSeverity
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.ref, prefix="IV-")
+        if type(self.severity) is not FindingSeverity:
+            raise EvidenceViolation(
+                "verification IV severity must be an exact FindingSeverity value"
+            )
+
+
+def _normalise_verification_iv_severities(
+    rows: object, *, report: str, iv_refs: frozenset[str]
+) -> tuple[VerificationIVSeverity, ...]:
+    """Rebuild typed IV severity rows and check they cover the report's own rows.
+
+    No rows is the legacy form: every IV then stays target work. Rows that are
+    given cover exactly the IV rows the report emits, and may also classify a
+    copied row the reader aliased to an earlier identity.
+    """
+
+    if type(rows) is not tuple:
+        raise EvidenceViolation("verification IV severities must be an exact tuple")
+    normalised: list[VerificationIVSeverity] = []
+    for row in rows:
+        if type(row) is not VerificationIVSeverity:
+            raise EvidenceViolation(
+                "verification IV severities must contain exact VerificationIVSeverity rows"
+            )
+        normalised.append(VerificationIVSeverity(ref=row.ref, severity=row.severity))
+    refs = frozenset(row.ref for row in normalised)
+    if len(refs) != len(normalised):
+        raise EvidenceViolation("verification IV severity rows must be unique")
+    own = frozenset(ref for ref in iv_refs if ref.rpartition("#")[0] == report)
+    if normalised and (not refs <= iv_refs or not own <= refs):
+        raise EvidenceViolation(
+            "verification IV severity rows must exactly cover the report's IV rows; "
+            f"unclassified {sorted(own - refs)}, foreign {sorted(refs - iv_refs)}"
+        )
+    return tuple(normalised)
+
+
 def _normalise_entering_ref_accounting(
     rows: tuple[EnteringRefAccounting, ...], *, boundary: str
 ) -> tuple[EnteringRefAccounting, ...]:
@@ -2718,6 +2764,7 @@ class VerificationEvidence:
     measurement_dependencies_checked: frozenset[str] = frozenset()
     remeasured_cards: frozenset[str] = frozenset()
     holistic_ivs: frozenset[str] = frozenset()
+    iv_severities: tuple[VerificationIVSeverity, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -2776,6 +2823,15 @@ class VerificationEvidence:
         object.__setattr__(self, "holistic_ivs", frozenset(self.holistic_ivs))
         object.__setattr__(
             self,
+            "iv_severities",
+            _normalise_verification_iv_severities(
+                self.iv_severities,
+                report=self.report,
+                iv_refs=frozenset(self.target_open_ivs),
+            ),
+        )
+        object.__setattr__(
+            self,
             "global_checks",
             _normalise_global_checks(
                 self.global_checks,
@@ -2804,6 +2860,7 @@ def _normalise_verification_evidence(
         measurement_dependencies_checked=value.measurement_dependencies_checked,
         remeasured_cards=value.remeasured_cards,
         holistic_ivs=value.holistic_ivs,
+        iv_severities=value.iv_severities,
     )
 
 
@@ -4466,6 +4523,10 @@ class DeliveryPhaseMachine:
         self.latest_measured_outcomes: dict[str, CardOutcome] = {}
         self.cumulative_outcomes: dict[str, CardOutcome] = {}
         self.open_target_ivs: dict[str, frozenset[str]] = {}
+        # IVs a verification emitted below the stored severity floor. They stay
+        # in the global open set but owe no replan or carry, never enter the
+        # target lineage and keep the phase out of `verify dirty`.
+        self._below_floor_ivs: dict[str, frozenset[str]] = {}
         # Held target IVs a committed operator decision closed at the first
         # observation, verification or replan that omitted them. They stay closed
         # for this cycle: a carry row still naming one is history written before
@@ -5409,6 +5470,7 @@ class DeliveryPhaseMachine:
 
         saved = (
             dict(self.open_target_ivs),
+            dict(self._below_floor_ivs),
             dict(self._decision_closures),
             self._pointers,
             set(self._terminal_report_paths),
@@ -5423,6 +5485,7 @@ class DeliveryPhaseMachine:
         except BaseException:
             (
                 self.open_target_ivs,
+                self._below_floor_ivs,
                 self._decision_closures,
                 self._pointers,
                 self._terminal_report_paths,
@@ -5509,6 +5572,13 @@ class DeliveryPhaseMachine:
         snapshot = self._require_next_snapshot(
             snapshot, decision_closed=decision_closed
         )
+        below_floor = frozenset(self._below_floor_ivs)
+        if snapshot.target_subset & below_floor:
+            raise ScopeViolation(
+                "a target subset cannot name an IV held below the package severity "
+                f"floor ({self.pointers.severity_floor}): "
+                + ", ".join(sorted(snapshot.target_subset & below_floor))
+            )
         if exact_outside_refs - snapshot.entered:
             raise EvidenceViolation(
                 "outside-cycle refs must be entering refs in this iteration"
@@ -5588,7 +5658,9 @@ class DeliveryPhaseMachine:
             and self._cards_settled()
         ):
             self.phase = Phase.VERIFY_CLEAN
-        entered_legacy = snapshot.entered - snapshot.target_subset - exact_outside_refs
+        entered_legacy = (
+            snapshot.entered - snapshot.target_subset - exact_outside_refs - below_floor
+        )
         if entered_legacy:
             return self.stop(
                 StopReason.SCOPE_GATE,
@@ -6642,16 +6714,22 @@ class DeliveryPhaseMachine:
                 f"abstained selected={sorted(selected_abstentions)}, "
                 f"measured unselected={sorted(measured_outside_selection)}"
             )
+        # A carried IV keeps the classification of its original row, so one
+        # held below the floor is checked where it was emitted, not again here.
+        held_below_floor = frozenset(self._below_floor_ivs)
         for finding, cards in target_open_ivs.items():
             outsiders = cards - self.target_cards
-            if outsiders:
+            if outsiders and finding not in held_below_floor:
                 raise ScopeViolation(
                     f"target IV {finding} names non-target cards: {sorted(outsiders)}"
                 )
         entry_target_ivs = frozenset(self.open_target_ivs)
         if any(
             ref.rpartition("#")[0] != evidence.report
-            for ref in evidence.holistic_ivs - entry_target_ivs - decision_closed
+            for ref in evidence.holistic_ivs
+            - entry_target_ivs
+            - decision_closed
+            - held_below_floor
         ):
             raise ScopeViolation(
                 "new holistic IVs must belong to the exact verification report"
@@ -6689,6 +6767,23 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "a downgrade of a cumulatively verified card requires a target IV naming it"
             )
+        below_floor = {
+            ref: target_open_ivs[ref]
+            for ref in self._below_floor_iv_refs(
+                evidence,
+                target_open_ivs,
+                downgraded,
+                held_below_floor,
+                entry_target_ivs,
+            )
+        }
+        target_open_ivs = MappingProxyType(
+            {
+                ref: cards
+                for ref, cards in target_open_ivs.items()
+                if ref not in below_floor
+            }
+        )
         if any(
             row.verification_report != evidence.report
             or outcomes.get(row.card) is not CardOutcome.NOT_CHECKED
@@ -6711,6 +6806,7 @@ class DeliveryPhaseMachine:
             else:
                 self.cumulative_outcomes[card] = outcome
         self.open_target_ivs = dict(target_open_ivs)
+        self._below_floor_ivs.update(below_floor)
         self._cycle_target_lineage = frozenset(
             self._cycle_target_lineage | frozenset(target_open_ivs)
         )
@@ -6729,6 +6825,47 @@ class DeliveryPhaseMachine:
         )
         self._remember_report_path(evidence.report)
         return None
+
+    def _below_floor_iv_refs(
+        self,
+        evidence: VerificationEvidence,
+        iv_cards: Mapping[str, frozenset[str]],
+        downgraded: set[str],
+        held_below_floor: frozenset[str],
+        entry_target_ivs: frozenset[str],
+    ) -> frozenset[str]:
+        """The verification's IVs below the stored floor, as fresh CRs are filtered.
+
+        The oracle, never the caller, derives the target subset: every IV at or
+        above ``PhasePointers.severity_floor`` plus every IV naming a card this
+        verification downgrades, whose regression only that IV carries. A carried
+        IV keeps its original classification. With no stored floor, or with no
+        typed severity rows, every IV stays target work.
+        """
+
+        floor = self.pointers.severity_floor
+        if floor is None:
+            return frozenset()
+        severities = {row.ref: row.severity for row in evidence.iv_severities}
+        return frozenset(
+            ref
+            for ref, cards in iv_cards.items()
+            if not cards & downgraded
+            and (
+                ref in held_below_floor
+                or (
+                    ref not in entry_target_ivs
+                    and ref in severities
+                    and SEVERITY_RANK[severities[ref]] > SEVERITY_FLOOR_RANK[floor]
+                )
+            )
+        )
+
+    @property
+    def below_floor_ivs(self) -> frozenset[str]:
+        """IVs held below the severity floor: globally open, never target work."""
+
+        return frozenset(self._below_floor_ivs)
 
     @property
     def unchanged_scope_cards(self) -> frozenset[str]:

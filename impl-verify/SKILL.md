@@ -327,7 +327,7 @@ in-run fallback. Use
 
 #### 2d. Layer and architecture
 - Did the changes land in the correct directories/modules (per "Scope of changes" in the card)
-- Does the new code respect project patterns documented in CLAUDE.md (architecture, conventions, module template)
+- Does the new code respect project patterns documented in CLAUDE.md or AGENTS.md and the files they import (architecture, conventions, module template)
 - Are there no abstraction leaks (business logic in controllers, I/O in domain, etc.)
 
 #### 2e. Endpoints and contracts (if applicable)
@@ -336,12 +336,15 @@ in-run fallback. Use
 - Is input validation in place
 - Are error responses consistent with the rest of the API
 
+#### 2f. Convention fit
+- When an attempted card adds code: conventions, existing code and declared libraries, per `references/convention-fit.md`; each miss an `IV-nn` naming the card.
+
 ### Step 3: Holistic consistency audit
 
 After individual cards, evaluate the WHOLE; a remeasurement never narrows any subsection below.
 
 #### 3a. Consistency across cards
-- Check cross-workstream conflicts, shared code, and duplication.
+- Conflict or duplication, across cards or of repo code: `IV-nn`.
 
 #### 3b. Regressions
 - Check tests, features, and warning-free build. When the target declares a whole-set acceptance

@@ -241,7 +241,11 @@ replaces the guide, target cards and local verification chain, but spends no rou
 `begin_implementation_attempt` admits that guide's `/start-impl`. Open IVs then block further
 same-guide implementation; the ordering never drops their required replan. Explicit holistic IVs follow the same path:
 empty card binding, exact original ref, still open even when all cards verify (see
-`review-lifecycle.md`).
+`review-lifecycle.md`). Each `IV-nn` row carries one typed `VerificationIVSeverity` with its
+normalised `critical`, `medium`, or `low` classification; the oracle, never the caller, derives the
+target IVs as all rows at or above the stored `SeverityFloor`, plus every IV naming a card the same
+verification downgrades. A below-floor IV remains visible as global legacy: it owes no replan or
+carry, keeps its classification when carried, and an observation must leave it out of the target subset.
 
 One finite direct-origin route lets that first target-IV guide retain the OP needed for direct
 Markdown closure without adding a second guide root. Its frozen evidence names exactly the current

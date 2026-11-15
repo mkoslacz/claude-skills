@@ -15184,5 +15184,221 @@ class ExactRefTests(unittest.TestCase):
         self.assertIn(value, str(caught.exception))
 
 
+class BelowFloorIvTests(unittest.TestCase):
+    """G-242: an IV below the stored severity floor stays open and visible only."""
+
+    IV = f"{VERIFY_1}#IV-01"
+
+    def subject(self, floor: object = CONTRACT.SeverityFloor.MEDIUM) -> object:
+        return CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=None,
+                root_sources=(SOURCE,),
+                work_source=SOURCE,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(SOURCE,),
+                invocation_interface_cards=CARDS,
+                severity_floor=floor,
+                target_open_refs=frozenset({SOURCE_OP_01}),
+                global_open_set=frozenset({SOURCE_OP_01}),
+                target_subset=frozenset({SOURCE_OP_01}),
+                round_bound=5,
+            ),
+            target_cards=CARDS,
+            target_findings=frozenset({SOURCE_OP_01}),
+            terminal_context=terminal_package_context(CONTRACT),
+        )
+
+    def verify(
+        self,
+        subject: object,
+        severity: object,
+        *,
+        outcomes: dict[str, str] | None = None,
+        cards: frozenset[str] = frozenset(),
+    ) -> None:
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=VERIFY_1,
+                guide=GUIDE,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous_verification_report=None,
+                outcomes=outcomes or {CARD_A: "verified", CARD_B: "verified"},
+                target_open_ivs={self.IV: cards},
+                holistic_ivs=frozenset() if cards else frozenset({self.IV}),
+                global_checks=CHECKS,
+                iv_severities=(
+                    CONTRACT.VerificationIVSeverity(ref=self.IV, severity=severity),
+                ),
+            )
+        )
+
+    def test_a_low_iv_under_a_medium_floor_leaves_the_chain_clean(self) -> None:
+        subject = self.subject()
+        self.verify(subject, CONTRACT.FindingSeverity.LOW)
+
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_CLEAN, {}, frozenset({self.IV})),
+            (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+        )
+        self.assertFalse(subject._target_iv_replan_due())
+        self.assertNotIn(self.IV, subject.terminal_target_lineage)
+
+    def test_a_medium_iv_under_a_medium_floor_stays_target_work(self) -> None:
+        subject = self.subject()
+        self.verify(subject, CONTRACT.FindingSeverity.MEDIUM)
+
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_DIRTY, {self.IV: frozenset()}, frozenset()),
+            (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+        )
+        self.assertTrue(subject._target_iv_replan_due())
+
+    def test_a_low_iv_naming_a_downgraded_card_stays_target_work(self) -> None:
+        subject = self.subject()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+            )
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        iv = f"{VERIFY_2}#IV-01"
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=VERIFY_2,
+                guide=GUIDE,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous_verification_report=VERIFY_1,
+                outcomes={CARD_A: "partial", CARD_B: "verified"},
+                target_open_ivs={iv: frozenset({CARD_A})},
+                global_checks=CHECKS,
+                remeasured_cards=frozenset({CARD_A}),
+                iv_severities=(
+                    CONTRACT.VerificationIVSeverity(
+                        ref=iv, severity=CONTRACT.FindingSeverity.LOW
+                    ),
+                ),
+            )
+        )
+
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_DIRTY, {iv: frozenset({CARD_A})}, frozenset()),
+            (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+        )
+
+    def test_an_observation_neither_requires_nor_admits_a_below_floor_iv(
+        self,
+    ) -> None:
+        subject = self.subject()
+        self.verify(subject, CONTRACT.FindingSeverity.LOW)
+        current = frozenset({self.IV})
+
+        def snapshot(target: frozenset[str]) -> object:
+            return CONTRACT.IterationSnapshot.derive(
+                iteration=1,
+                previous_open=subject.pointers.global_open_set,
+                current_open=current,
+                target_subset=target,
+            )
+
+        with self.assertRaises(CONTRACT.ScopeViolation) as caught:
+            subject.record_iteration(
+                snapshot(current), entering_ref_accounting=entering_accounting(self.IV)
+            )
+        self.assertEqual(
+            "a target subset cannot name an IV held below the package severity "
+            f"floor (medium): {self.IV}",
+            str(caught.exception),
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                snapshot(frozenset()),
+                entering_ref_accounting=entering_accounting(self.IV),
+            )
+        )
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_CLEAN, None, frozenset()),
+            (
+                subject.phase,
+                subject.terminal_reason,
+                subject.pointers.target_open_refs,
+            ),
+        )
+
+    def test_without_a_stored_floor_a_low_iv_stays_target_work(self) -> None:
+        subject = self.subject(floor=None)
+        self.verify(subject, CONTRACT.FindingSeverity.LOW)
+
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_DIRTY, {self.IV: frozenset()}, frozenset()),
+            (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+        )
+
+    def test_a_carried_below_floor_iv_stays_below_floor(self) -> None:
+        subject = self.subject()
+        self.verify(
+            subject,
+            CONTRACT.FindingSeverity.LOW,
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+            cards=frozenset({CARD_B}),
+        )
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_DIRTY, {}, frozenset({self.IV})),
+            (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                target_ivs={self.IV: frozenset({CARD_B})},
+            )
+        )
+
+        self.assertEqual(
+            (CONTRACT.Phase.VERIFY_CLEAN, {}, frozenset({self.IV})),
+            (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+        )
+        self.assertNotIn(self.IV, subject.terminal_target_lineage)
+
+    def test_given_severity_rows_must_cover_every_emitted_iv(self) -> None:
+        other = f"{VERIFY_1}#IV-02"
+        with self.assertRaises(CONTRACT.EvidenceViolation) as caught:
+            CONTRACT.VerificationEvidence(
+                report=VERIFY_1,
+                guide=GUIDE,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous_verification_report=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                target_open_ivs={self.IV: frozenset(), other: frozenset()},
+                holistic_ivs=frozenset({self.IV, other}),
+                global_checks=CHECKS,
+                iv_severities=(
+                    CONTRACT.VerificationIVSeverity(
+                        ref=self.IV, severity=CONTRACT.FindingSeverity.LOW
+                    ),
+                ),
+            )
+        self.assertIn(f"unclassified ['{other}']", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -635,6 +635,45 @@ class MidCycleEntryFixture(OutcomeResumeFixture):
         super().observation(number, delivery, opened, left)
 
 
+class BelowFloorIvFixture(OutcomeResumeFixture):
+    """The clean verification also emits one holistic `💡 low` IV under the `medium` floor.
+
+    The IV enters O(1) outside its target subset: it is open and visible, never
+    target work.
+    """
+
+    iv = OutcomeResumeFixture.verification + "#IV-01"
+
+    def write(self, path: str, text: str) -> None:
+        if path == self.verification:
+            text = text.replace(
+                "\n## Card verification\n",
+                "\n## Findings\n"
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | Duplication | 💡 low | holistic | `src/product.py` | Two "
+                "helpers repeat one parse. Reach: none; trigger: none; evidence: "
+                "fixture | Share one helper |\n"
+                "\n## Card verification\n",
+                1,
+            ).replace("\n- Scope: ", "\n- Scope: IV-01, ", 1)
+        super().write(path, text)
+
+    def observation(
+        self,
+        number: int,
+        delivery: int,
+        opened: set[str],
+        left: set[str],
+        *,
+        target_subset: set[str] | None = None,
+    ) -> None:
+        if number == 1:
+            target_subset = set(opened) if target_subset is None else target_subset
+            opened = set(opened) | {self.iv}
+        super().observation(number, delivery, opened, left, target_subset=target_subset)
+
+
 class ScopedOutcomeReplayTests(unittest.TestCase):
     def fixture(self, *, scoped: str, with_closing: bool = False):
         temporary = tempfile.TemporaryDirectory()
@@ -1350,6 +1389,63 @@ class CycleScopedReconcileTests(unittest.TestCase):
         status, _, error = fixture.cli(second=True, accounting=False)
         self.assertEqual(status, 1)
         self.assertIn("current canonical open set", error)
+
+    def test_an_open_below_floor_iv_of_the_cycle_does_not_block_cycle_complete(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = BelowFloorIvFixture(Path(directory))
+            fixture.write(fixture.outcome, fixture.closing_outcome_text(achieved=True))
+            fixture.write(
+                fixture.second_outcome, fixture.closing_outcome_text(second=True)
+            )
+            fixture.commit()
+            status, out, err = fixture.cli(second=True, accounting=False)
+        self.assertEqual((status, err), (0, ""))
+        result = json.loads(out)
+        self.assertEqual(
+            (
+                result["open_target_ivs"],
+                result["open_below_floor_ivs"],
+                result["open_outside_cycle"],
+                result["cycle_complete"],
+            ),
+            ([], [fixture.iv], [], True),
+        )
+        self.assertTrue(result["next_action"].startswith("cycle complete:"))
+
+    def test_an_iv_severity_cell_outside_the_three_classes_refuses_by_name(self):
+        report = BelowFloorIvFixture.verification
+        guard = report_preflight._guard()
+        contract = subject._phase_contract()
+        table = (
+            "# Verification\n\n## Findings\n"
+            "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| IV-01 | Duplication | {} | holistic | `a.py` | p | r |\n"
+        )
+        self.assertEqual(
+            (contract.FindingSeverity.MEDIUM,),
+            tuple(
+                row.severity
+                for row in subject._verification_iv_severities(
+                    contract, guard, table.format("⚠️ med."), report
+                )
+            ),
+        )
+        for cell in ("ℹ️ answered", "⚠️ high", ""):
+            with (
+                self.subTest(cell=cell),
+                self.assertRaises(subject.RoundCloseError) as caught,
+            ):
+                subject._verification_iv_severities(
+                    contract, guard, table.format(cell), report
+                )
+            self.assertEqual(
+                f"resume: {report}#IV-01 Severity cell {cell!r} is not critical, "
+                "medium or low",
+                str(caught.exception),
+            )
 
     def test_a_backlog_ref_closed_after_the_last_observation_does_not_block_resume(
         self,

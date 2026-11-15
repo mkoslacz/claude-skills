@@ -44,6 +44,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, implementation_authorship, report_preflight
+from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
 from tools.worker_terminal_record import CommittedReport
@@ -2745,6 +2746,38 @@ def _verification_ivs(
         result[(aliases or {}).get(raw, raw)] = frozenset(cards)
     result.update(artifact.carried_ivs)
     return result
+
+
+def _verification_iv_severities(
+    contract: Any,
+    guard: Any,
+    text: str,
+    report: str,
+    aliases: Mapping[str, str] | None = None,
+) -> tuple[Any, ...]:
+    """Type each emitted `IV-nn` row's Severity cell; no default is assumed."""
+    artifact, _ = guard._artifact_from_text(report, text)
+    rows = []
+    for line in guard._finding_sections(report_preflight._visible(text)):
+        cells = guard._cells(line)
+        if not cells or not re.fullmatch(r"IV-\d+", cells[0]):
+            continue
+        raw = f"{canonical_ref(report)}#{cells[0]}"
+        cell = artifact.severities.get(cells[0], "")
+        match = SEVERITY_CELL_RE.fullmatch(cell)
+        word = match.group("word").lower() if match else ""
+        word = SEVERITY_ABBREVIATIONS.get(word, word)
+        if word not in {"critical", "medium", "low"}:
+            raise RoundCloseError(
+                f"resume: {raw} Severity cell {cell!r} is not critical, medium or low"
+            )
+        rows.append(
+            contract.VerificationIVSeverity(
+                ref=(aliases or {}).get(raw, raw),
+                severity=contract.FindingSeverity(word),
+            )
+        )
+    return tuple(rows)
 
 
 def _measurement_corrections_checked(text: str) -> frozenset[str]:
@@ -6915,6 +6948,9 @@ def resume_machine(
                     holistic_ivs=frozenset(
                         ref for ref, cards in target_ivs.items() if not cards
                     ),
+                    iv_severities=_verification_iv_severities(
+                        contract, guard, verify_text, report, aliases
+                    ),
                     global_checks=_verification_global_checks(contract, verify_text),
                     measurement_corrections_checked=_measurement_corrections_checked(
                         verify_text
@@ -7132,6 +7168,7 @@ def resume_machine(
         "repair_selection": selection,
         "repair_invocation": repair_invocation,
         "open_target_ivs": sorted(machine.open_target_ivs),
+        "open_below_floor_ivs": sorted(machine.below_floor_ivs & opened),
         "open_historical_ivs": sorted(machine._open_historical_ivs()),
         "historical_iv_copies": dict(sorted(aliases.items())),
         "ledger_iteration": machine._last_ledger_iteration,
