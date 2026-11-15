@@ -28,6 +28,7 @@ from tests.test_codex_wave import CYCLE_A, CYCLE_B, EXECUTOR_ACT, toolkit_fixtur
 from tools import (
     claude_models,
     codex_wave,
+    evidence_retention,
     launch_preconditions,
     round_evidence,
     wave_driver,
@@ -112,7 +113,8 @@ class DelegatedRunFixture(fixtures.GitFixture):
     def setUp(self):
         super().setUp()
         durable = tempfile.TemporaryDirectory(
-            prefix=".workflow-fixture-", dir=fixtures.ROOT / "tests"
+            prefix=".workflow-fixture-",
+            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch"),
         )
         self.addCleanup(durable.cleanup)
         self.records_root = Path(durable.name)
