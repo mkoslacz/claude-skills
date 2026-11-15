@@ -225,8 +225,8 @@ planner always reopens original rows for intent, security, scope, tiers, depende
 Full reads are the route: a packet only ever accompanies them. Never persist the packet or treat it
 as lifecycle/routing authority.
 
-1. Read README, CLAUDE.md, directory structure.
-2. Understand patterns and conventions — new changes must respect them.
+1. Read README, CLAUDE.md, dependency manifest, structure.
+2. New code follows repo-wide conventions, not a module's own.
 3. Identify existing tests, CI/CD, linting — new code must pass through them.
 4. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (implementation preferences, scoping style, testing expectations) that shape how cards are written and grouped.
 
