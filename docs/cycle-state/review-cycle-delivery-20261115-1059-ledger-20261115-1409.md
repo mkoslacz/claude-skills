@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/pragmatic-review-report-v86-impl-guide-20261115-1059.md | initial | 1 | 0 | planned | 1 | Agent 2 | c28-v86-w1 | launch:4aa6bad75f2fdd569fe61ee1421ea8beec0a2190d49a81a68e5a5fdfb2d758fb |
 | docs/impl-guides/pragmatic-review-report-v86-impl-guide-20261115-1059.md | initial | 1 | 0 | planned | 1 | Agent 1 | c28-v86-w1-native | launch:2402ff19efdcd1b39d72b2b29e81a54d422fef781bbce052216e0bc1b0a95915 |
+| docs/impl-guides/pragmatic-review-report-v86-impl-guide-20261115-1059.md | initial | 1 | 1 | repair | 1 | Agent 1 | c28-v86-w1b-native | launch:576018515b6448ff7f0a233f49995aeb1ae5fc21ca771b512b110f028dea3def |
