@@ -1857,7 +1857,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                         [
                             "IV-01",
                             "Fixture drift",
-                            "💡 low",
+                            "⚠️ med.",
                             "IMPL-1",
                             "`fixture.txt`",
                             "The fixture output is stale. Reach: pipeline; trigger: fixture reading; evidence: fixture",
