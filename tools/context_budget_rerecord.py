@@ -368,7 +368,9 @@ def dirty_measurement_inputs(root: Path) -> list[str]:
     inputs. Other worktree state is outside that claim: in particular an operator's
     concurrent ``CLAUDE.md`` edit and a staged implementation guide remain admissible.
     """
-    tracked = git(root, "diff", "--name-only", "-z", "HEAD", "--").split(b"\0")
+    tracked = git(
+        root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"
+    ).split(b"\0")
     untracked = git(
         root, "ls-files", "--others", "--exclude-standard", "-z", "--"
     ).split(b"\0")

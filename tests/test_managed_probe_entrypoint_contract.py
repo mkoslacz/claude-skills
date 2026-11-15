@@ -2910,6 +2910,33 @@ with ScratchWorkspace(
         self.assertFalse(evidence["allocation_attempted"])
         self.assertTrue(evidence["owner_closeout"]["clean"])
 
+    def test_overlay_from_diff_names_a_moved_path_instead_of_dropping_it(
+        self,
+    ) -> None:
+        self._seed_committed_notes()
+        self._git("-C", self.repository, "mv", "notes.txt", "moved-notes.txt")
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:overlay-from-diff-moved",
+            specs=("probe.json",),
+            overlays=(),
+            overlay_from_diff=self.base_sha,
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            evidence["admission"]["refusal_reason"],
+            "validation-error:ScratchWorkspaceSafetyError:--overlay-from-diff derived overlay paths with no source leaf: notes.txt",
+        )
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
     def test_overlay_from_diff_refuses_a_path_the_caller_also_declared(self) -> None:
         """The union keeps the exactly-once rule instead of deduplicating silently."""
         notes = self._seed_committed_notes()

@@ -805,5 +805,29 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertIn(writer.HISTORY, "\n".join(result["defects"]))
 
 
+class DirtyMeasurementInputMoveTests(unittest.TestCase):
+    def test_a_measurement_input_moved_out_of_the_measured_set_is_dirty(self):
+        # v85 CR-01: rename pairing printed only the unmeasured destination.
+        directory = tempfile.TemporaryDirectory(prefix="context-budget-move-")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        writer.git(root, "init", "-q")
+        writer.git(root, "config", "user.email", "test@example.invalid")
+        writer.git(root, "config", "user.name", "fixture")
+        (root / "references/retired").mkdir(parents=True)
+        (root / "references/runtime-execution.md").write_text("# input\n")
+        writer.git(root, "add", "-A")
+        writer.git(root, "commit", "-qm", "inputs")
+        writer.git(
+            root,
+            "mv",
+            "references/runtime-execution.md",
+            "references/retired/runtime-execution.md",
+        )
+        self.assertEqual(
+            ["references/runtime-execution.md"], writer.dirty_measurement_inputs(root)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

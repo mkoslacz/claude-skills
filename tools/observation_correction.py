@@ -355,6 +355,7 @@ def derive(
         "observation-correction/delta",
         "diff",
         "--name-only",
+        "--no-renames",
         commit,
         duplicate_commit,
     ).splitlines()

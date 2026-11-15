@@ -913,7 +913,13 @@ class VerifierReadinessTests(unittest.TestCase):
     REPORT = "docs/impl-guides/guide-impl-report-20261009-1200.md"
 
     def skipped_attempt(
-        self, *, dispatched=False, collected=False, source=True, outcome="skipped"
+        self,
+        *,
+        dispatched=False,
+        collected=False,
+        source=True,
+        outcome="skipped",
+        moved=False,
     ):
         """IMPL-88 is implemented; IMPL-89 is receiptless in the report."""
         guide = self.root / "docs/impl-guides/guide.md"
@@ -924,7 +930,11 @@ class VerifierReadinessTests(unittest.TestCase):
         attempt = self.commit()
         captures, start = [], attempt
         if dispatched:
-            (self.root / "product.py").write_text("# the skipped card's bytes\n")
+            if moved:
+                (self.root / "docs/audits").mkdir(parents=True)
+                self.git("mv", "product.py", "docs/audits/product.md")
+            else:
+                (self.root / "product.py").write_text("# the skipped card's bytes\n")
             start = self.commit()
             if collected:
                 native = Path(self.directory.name) / "product-writer.jsonl"
@@ -1001,6 +1011,18 @@ class VerifierReadinessTests(unittest.TestCase):
     def test_a_skipped_card_cannot_hide_bytes_before_the_collections_origin(self):
         (error,) = self.skipped_attempt(dispatched=True)
         self.assertTrue(error.startswith("the collection starts at "), error)
+        self.assertTrue(
+            error.endswith(
+                ": product.py changed outside every collected writer, so a receiptless "
+                "label could hide them"
+            ),
+            error,
+        )
+
+    def test_a_product_file_moved_into_a_lifecycle_root_is_not_hidden(self):
+        # v85 CR-01: rename pairing printed only the lifecycle destination, so
+        # the product path that left the tree never reached the hidden set.
+        (error,) = self.skipped_attempt(dispatched=True, moved=True)
         self.assertTrue(
             error.endswith(
                 ": product.py changed outside every collected writer, so a receiptless "

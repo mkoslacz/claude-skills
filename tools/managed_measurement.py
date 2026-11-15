@@ -105,7 +105,8 @@ def run_measurement(
             path = workspace.checkout_path
             head = scratch._run_git(path, ["rev-parse", "HEAD"]).stdout.strip()
             changed = scratch._run_git(
-                path, ["diff", "--name-only", "--no-ext-diff", "HEAD", "--"]
+                path,
+                ["diff", "--name-only", "--no-renames", "--no-ext-diff", "HEAD", "--"],
             ).stdout.splitlines()
             integrity = {
                 "unchanged": head == expected_base and not changed,

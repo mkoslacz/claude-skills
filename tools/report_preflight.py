@@ -1779,7 +1779,13 @@ def _skipped_card_errors(
         hidden = [
             path
             for path in round_close.git(
-                root, "skipped/hidden", "diff", "--name-only", base, origin
+                root,
+                "skipped/hidden",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                base,
+                origin,
             ).splitlines()
             if not path.startswith(LIFECYCLE_ROOTS)
         ]

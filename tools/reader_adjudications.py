@@ -563,8 +563,14 @@ def validate_historical_attestation(
         )
     reader = re.match(r"`([^`]+?)(?:::|`)", subject["reader_scope"])
     assert reader is not None
-    changed = git(root, "diff", "--name-only", head, "HEAD").decode().splitlines()
-    changed += git(root, "diff", "--name-only", "HEAD").decode().splitlines()
+    changed = (
+        git(root, "diff", "--name-only", "--no-renames", head, "HEAD")
+        .decode()
+        .splitlines()
+    )
+    changed += (
+        git(root, "diff", "--name-only", "--no-renames", "HEAD").decode().splitlines()
+    )
     changed += (
         git(root, "ls-files", "--others", "--exclude-standard").decode().splitlines()
     )

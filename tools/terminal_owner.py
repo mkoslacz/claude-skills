@@ -2096,7 +2096,13 @@ def collect(context: Path) -> dict[str, Any]:
     current = round_close.git(root, "terminal/head", "rev-parse", "HEAD")
     if current != head:
         changed = round_close.git(
-            root, "terminal/changed", "diff", "--name-only", head, current
+            root,
+            "terminal/changed",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            head,
+            current,
         ).splitlines()
         if changed != [spec["output"]] or not round_close._is_ancestor(
             root, head, current
@@ -2108,7 +2114,13 @@ def collect(context: Path) -> dict[str, Any]:
     if dirty:
         changed_paths = set(
             round_close.git(
-                root, "terminal/dirty", "diff", "HEAD", "--name-only", "-z"
+                root,
+                "terminal/dirty",
+                "diff",
+                "HEAD",
+                "--name-only",
+                "--no-renames",
+                "-z",
             ).split("\0")
         )
         changed_paths.update(

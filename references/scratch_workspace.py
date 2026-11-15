@@ -6310,7 +6310,8 @@ def _derive_diff_overlay_paths(
     against a tree the caller never described.
     """
     changed = _run_git(
-        identity.source_root, ["diff", "--name-only", "-z", diff_ref, "--"]
+        identity.source_root,
+        ["diff", "--name-only", "--no-renames", "-z", diff_ref, "--"],
     ).stdout
     untracked = _run_git(
         identity.source_root, ["ls-files", "--others", "--exclude-standard", "-z"]

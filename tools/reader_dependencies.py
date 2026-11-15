@@ -540,7 +540,11 @@ def _reader_repairs_at(
     # harmless; a changed dependency or added fixture is not.
     try:
         git("merge-base", "--is-ancestor", commit[1], "HEAD")
-        changed = git("diff", "--name-only", "-z", commit[1], "--").decode().split("\0")
+        changed = (
+            git("diff", "--name-only", "--no-renames", "-z", commit[1], "--")
+            .decode()
+            .split("\0")
+        )
         changed += (
             git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
         )

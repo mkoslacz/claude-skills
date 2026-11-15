@@ -439,6 +439,7 @@ def _same_subject(old: dict[str, Any], new: dict[str, Any]) -> None:
         "terminal/recovery-diff",
         "diff",
         "--name-only",
+        "--no-renames",
         prior["expected_base"],
         spec["expected_base"],
     ).splitlines()

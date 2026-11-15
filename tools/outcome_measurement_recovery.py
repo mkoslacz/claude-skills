@@ -735,7 +735,13 @@ def _source_subject_uncached(
         re.findall(r"`(docs/(?:plumbrule/)?cycle-state/evidence/[^`]+)`", original)
     )
     changed = round_close.git(
-        root, "outcome recovery/product", "diff", "--name-only", measured_commit, commit
+        root,
+        "outcome recovery/product",
+        "diff",
+        "--name-only",
+        "--no-renames",
+        measured_commit,
+        commit,
     ).splitlines()
     _require(
         all(
@@ -1654,6 +1660,7 @@ def _validate_report(
             "outcome recovery/publication",
             "diff",
             "--name-only",
+            "--no-renames",
             spec["expected_base"],
             boundary,
         ).splitlines()
@@ -1669,6 +1676,7 @@ def _validate_report(
                 "outcome recovery/publication",
                 "diff",
                 "--name-only",
+                "--no-renames",
                 spec["expected_base"],
             ).splitlines()
         )

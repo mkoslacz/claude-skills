@@ -308,6 +308,7 @@ def _appended_registers(root: Path) -> list[str]:
         "integrate/registers",
         "diff",
         "--name-only",
+        "--no-renames",
         "--diff-filter=M",
         "HEAD",
         "--",
