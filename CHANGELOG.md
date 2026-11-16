@@ -5,6 +5,49 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.14] - 2026-11-16
+
+Evidence: pragmatic reviews [v85](docs/audits/pragmatic-review-report-v85.md) `CR-01` (guide `…-v85-impl-guide-20261114-1831.md`,
+verify clean), [v86](docs/audits/pragmatic-review-report-v86.md) `CR-01` (inline, G-243) and `CR-02`,
+[v87](docs/audits/pragmatic-review-report-v87.md) `CR-01` (inline, G-249), and the operator findings
+[convention fit](docs/audits/operator-findings-20261115-1059-convention-fit.md) `OP-01`..`OP-06` (guide
+`…-v86-impl-guide-20261115-1059.md`, five cards verified; its verification's `IV-01` repaired as an operator-confirmed
+fix), and [v88](docs/audits/pragmatic-review-report-v88.md) `CR-01` (inline, G-252). Released as one version on the
+operator's decisions G-235..G-252. Driven by reviewer comments on the SPA and
+Litoralul merge requests: delivered code reinvented logic outside the repository's conventions and libraries.
+
+### Added
+- A cycle that starts in a repository with no toolkit history first records a one-time repository inventory
+  (`learn-project --inventory`, `references/repo-inventory.md`) in the toolkit-owned `docs/plumbrule/repo-conventions.md`:
+  every dependency manifest with the capability each declared dependency already provides, framework components in use,
+  the role-suffix census and where shared helpers and enums live. It never writes the team's `CLAUDE.md`, and every
+  guide cites it (OP-03..OP-05).
+- `impl-verify` 2f checks each attempted card's new code for convention fit (`references/convention-fit.md`):
+  repository-wide conventions (naming with role suffixes, layering, framework configuration such as routes in
+  configuration and existing cache and log pools), no duplicate of an existing enum, constant, helper or service, and
+  nothing built from scratch that the repository or a declared library already provides (routing, rate limiting, clock,
+  cache, ORM, validation, HTTP client, API layer, security, logging, notifications); each miss is an `IV-nn` (OP-06).
+
+### Changed
+- The `impl-guide` card records the existing symbol each new value or helper reuses and the search that found it
+  (`Reuse:`, v86 CR-01), and the planner reads the dependency manifest and follows repo-wide conventions, never one
+  module's own (v87 CR-01).
+- `impl-verify` 3a turns a conflict or duplication, across cards or of repository code, into an `IV-nn` (v86 CR-02);
+  2d reads `CLAUDE.md` or `AGENTS.md` and the files they import (OP-01).
+- The shared `CLAUDE.md` template prefers the existing enum or constant before a new named one and reads how the rest
+  of the repository solves the same thing (OP-02).
+- A verification `IV-nn` below the package severity floor stays open and visible without blocking the floor terminator;
+  an observation that names it in its target subset promotes it to target work (G-242, G-250).
+
+### Fixed
+- The fifteen changed-path `git diff --name-only` readers pass `--no-renames`, so a moved path keeps its source in every
+  guard's set (it dropped out of the receiptless-card and context-budget guards) and a partial clone fetches no blobs
+  for rename pairing; `--overlay-from-diff` refuses a moved path by name (v85 CR-01, G-236).
+- Verification draft preflight refuses an `IV-nn` Severity cell outside critical, medium and low before publication,
+  instead of letting `resume` stop on it after the commit (v86 verification IV-01).
+- The delegated-run test fixture keeps its records root in the excluded work root instead of `tests/`, so a concurrent
+  delivery-flow teardown no longer reads it as a toolkit checkout change and fails the whole-tree gate (v88 CR-01, G-252).
+
 ## [16.12.13] - 2026-11-14
 
 Evidence: pragmatic review [v83](docs/audits/pragmatic-review-report-v83.md) `CR-01` with its round-2 repair of
