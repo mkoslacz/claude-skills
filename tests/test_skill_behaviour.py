@@ -7260,6 +7260,16 @@ class DetachedLaunchBoundaryTests(unittest.TestCase):
         text = read(ROOT / "start-impl" / "SKILL.md")
         self.assertEqual(len(re.findall(r"Background a command", text)), 1)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_protocol_blocks_in_the_foreground_and_keeps_the_turn(self) -> None:
+        """v90: an outcome owner put its `until` wait in the background and ended its turn."""
+        clause = (
+            "block on it exactly once with a foreground `until` wait; never end your "
+            "turn while it runs"
+        )
+        text = " ".join(read(REFERENCES / "worker-execution-protocol.md").split())
+        self.assertEqual(text.count(clause), 1)
+
 
 class AgentRecoveryBriefTests(unittest.TestCase):
     """B6: implementation and protected no-history launches share exact base handling."""

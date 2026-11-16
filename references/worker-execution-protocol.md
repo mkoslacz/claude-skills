@@ -254,8 +254,8 @@ If the pattern is absent, create it — that is the fix.
    suite, the full quality-gate block, and the holistic regression audit cover the whole tree, every
    time. Claiming a gate that was not run is a reporting defect.
 
-Background a command that would exceed your foreground bound as a child of your own session — a
-plain `&` job or a marker-file `until` wait — and block on it exactly once. Never detach it: a
+Background a command that would exceed your foreground bound as a plain `&` job and block on it
+exactly once with a foreground `until` wait; never end your turn while it runs. Never detach it: a
 `nohup`, `setsid`, `disown`, or `start_new_session` launch, or any process left to reparent to
 pid 1, is forbidden for build and gate work, because a detached process survives a stop that
 reaches you and leaves the most expensive work running with no consumer. A command that cannot
