@@ -265,6 +265,13 @@ checkout. They remain recoverable from Git history.
   outcome refused at the pre-release head 8f4acd08 because v84's IMPL-1 sat in its gap, and
   launched at v83's own `O(2)` commit 207f4d94; v84's launched at its `O(1)` 8f4acd08. Both commit
   after the release commit, the earlier cycle first.
+- **A decision-closed target ref needs a later ledger observation before launch.** When a committed
+  decision closes a target ref after `O(n)`, `resume` admits no closing outcome until an observation
+  omits the ref, so `launch-outcome` at a `--head` before that observation refuses. The coordinator
+  commits `O(n+1)` with `round_close.py observe` and passes its full SHA as `--observation <commit>`;
+  that commit must descend from `--head` and its ledger history must hold the `O(n+1)` row. A launch
+  at a `--head` that holds `O(n+1)` needs no flag. 16.12.14 paid two closing-outcome reruns for
+  this ordering (v90 `CR-01`).
 - **`evidence_retention.py close --resume` takes the closing `resume` JSON output, not the run's
   `RESUME.md`** (the Markdown log fails with `unreadable resume record: Expecting value`). Move the
   frozen Asystent clone (`ASYSTENT_REPRO_ROOT`) into the next run before closing the old one.

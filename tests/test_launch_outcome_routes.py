@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +45,29 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             "- Next: `none`\n",
             encoding="utf-8",
         )
+
+    def later_observation(self, fixture, *, row=True, base=None):
+        ledger = fixture.ledger.read_text(encoding="utf-8")
+        head = fixture.head
+        if base is not None:
+            wave_driver._git(fixture.root, "checkout", "--quiet", "--detach", base)
+        fixture.ledger.parent.mkdir(parents=True, exist_ok=True)
+        later_row = f"| 1 | none | `{'b' * 64}` · 0 |\n" if row else "\n"
+        fixture.ledger.write_text(
+            ledger.rstrip("\n") + "\n" + later_row, encoding="utf-8"
+        )
+        wave_driver._git(
+            fixture.root,
+            "add",
+            "--",
+            fixture.ledger.relative_to(fixture.root).as_posix(),
+        )
+        wave_driver._git(
+            fixture.root, "commit", "--quiet", "--message", "record later observation"
+        )
+        observation = wave_driver._git(fixture.root, "rev-parse", "HEAD")
+        wave_driver._git(fixture.root, "checkout", "--quiet", "--detach", head)
+        return observation
 
     def test_effect_pending_refs_and_resume_summary_share_the_replayed_queue(self):
         from tests.test_round_close_outcome_resume import OutcomeResumeFixture
@@ -395,6 +419,62 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         collect = next(call for call in fixture.calls() if call["argv"][0] == "collect")
         self.assertIn("--integration-only", collect["argv"])
 
+    def test_a_decision_closed_target_ref_needs_its_later_observation(self):
+        fixture = self.launch_fixture()
+        self.decided_source(fixture)
+        wave_driver._git(fixture.root, "add", "--", fixture.SOURCE)
+        wave_driver._git(
+            fixture.root, "commit", "--quiet", "--message", "decide source finding"
+        )
+        decision_commit = wave_driver._git(fixture.root, "rev-parse", "HEAD")
+        fixture.head = decision_commit
+        fixture.write_ledger(f"`{fixture.SOURCE}#OP-01`")
+        head = fixture.head
+        unobserved = self.later_observation(fixture, row=False)
+        observed = self.later_observation(fixture)
+        forked = self.later_observation(
+            fixture, base=wave_driver._git(fixture.root, "rev-parse", f"{head}^")
+        )
+
+        cases = (
+            (
+                "absent",
+                None,
+                "wave driver: WAVE_DRIVER_OUTCOME: O(0) still holds docs/audits/source.md#OP-01, "
+                "which a committed decision closed; resume admits no closing outcome before an "
+                "observation omits it: commit O(1) with round_close.py observe, then pass that "
+                "commit as --observation",
+            ),
+            (
+                "unobserved",
+                unobserved,
+                "wave driver: WAVE_DRIVER_OUTCOME: --observation: resume: O(1) has no committed "
+                "first write in docs/cycle-state/outcome-ledger.md",
+            ),
+            (
+                "abbreviated",
+                observed[:12],
+                "wave driver: WAVE_DRIVER_OUTCOME: --observation must be a full commit SHA",
+            ),
+            (
+                "forked",
+                forked,
+                "wave driver: WAVE_DRIVER_OUTCOME: --observation: resume: --head and "
+                "--observation contradicts committed history order",
+            ),
+        )
+        for name, observation, expected in cases:
+            with self.subTest(name=name):
+                shutil.rmtree(fixture.out, ignore_errors=True)
+                arguments = ["--ledger", str(fixture.ledger)]
+                if observation is not None:
+                    arguments.extend(("--observation", observation))
+                code, _result, err = fixture.launch_outcome(*arguments)
+                self.assertEqual(
+                    (2, [expected]), (code, [err.strip().splitlines()[-1]])
+                )
+                self.assertFalse(fixture.out.exists())
+
     def test_a_wave_the_supplied_collections_hold_runs_no_collect(self):
         # pragmatic-review v15 CR-01: `round_evidence.py collect` requires
         # `--capture`, so a per-wave collect with none exits 2 at argparse.
@@ -674,8 +754,11 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         )
         fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
         fixture.write_ledger(f"`{fixture.SOURCE}#OP-01`")
+        observation = self.later_observation(fixture)
 
-        code, result, err = fixture.launch_outcome("--ledger", str(fixture.ledger))
+        code, result, err = fixture.launch_outcome(
+            "--ledger", str(fixture.ledger), "--observation", observation
+        )
 
         self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
 
@@ -703,6 +786,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
         effect_ref = "docs/audits/outcome-review-source-20260101-1200.md#EFF-01"
         fixture.write_ledger(f"`{effect_ref}`, `{fixture.SOURCE}#OP-01`")
+        observation = self.later_observation(fixture)
         accounting_path = fixture.directory / "outcome-accounting.json"
         accounting_path.write_text(
             json.dumps({"schema": "outcome-entering-ref-accounting-v1", "rows": []}),
@@ -717,6 +801,8 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             code, result, err = fixture.launch_outcome(
                 "--ledger",
                 str(fixture.ledger),
+                "--observation",
+                observation,
                 "--outcome-accounting",
                 str(accounting_path),
             )

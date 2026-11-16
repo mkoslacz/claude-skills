@@ -6062,6 +6062,7 @@ class OutcomeLaunchInputs:
     collections: tuple[Path, ...] = ()
     records_root: Path | None = None
     ledger: Path | None = None
+    observation: str | None = None
     outcome_accounting: Path | None = None
     claude_catalogue: Path | None = None
     claude_probes: Path | None = None
@@ -6075,6 +6076,35 @@ def outcome_launch_plan() -> tuple[str, ...]:
     return OUTCOME_LAUNCH_STEPS
 
 
+def _require_later_observation(
+    root: Path,
+    head: str,
+    observation: str | None,
+    ledger: str,
+    iteration: int,
+    refs: str,
+) -> None:
+    from tools import round_close
+
+    if observation is None:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: O({iteration - 1}) still holds {refs}, which a committed decision closed; "
+            f"resume admits no closing outcome before an observation omits it: commit O({iteration}) "
+            "with round_close.py observe, then pass that commit as --observation"
+        )
+    if not FULL_SHA.fullmatch(observation):
+        raise WaveDriverError(
+            "WAVE_DRIVER_OUTCOME: --observation must be a full commit SHA"
+        )
+    try:
+        round_close._require_history_order(
+            root, head, observation, where="--head and --observation"
+        )
+        round_close._row_commit(root, observation, ledger=ledger, iteration=iteration)
+    except round_close.RoundCloseError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --observation: {error}") from error
+
+
 def _validate_outcome_observation(
     root: Path,
     head: str,
@@ -6083,6 +6113,7 @@ def _validate_outcome_observation(
     source: str,
     guide: str,
     verification: str,
+    observation: str | None = None,
     outcome_accounting: Any = None,
     outcome_accounting_supplied: bool = False,
 ) -> dict[str, Any]:
@@ -6136,6 +6167,14 @@ def _validate_outcome_observation(
                 )
             except round_close.RoundCloseError as error:
                 raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+            _require_later_observation(
+                root,
+                head,
+                observation,
+                relative,
+                iteration + 1,
+                ", ".join(sorted(decision_closed)),
+            )
             latest_refs = latest_refs - decision_closed
     try:
         first_commit = round_close._row_commit(
@@ -7657,6 +7696,7 @@ def launch_outcome(
             source=inputs.source,
             guide=inputs.guide,
             verification=inputs.verification,
+            observation=inputs.observation,
             outcome_accounting=outcome_accounting,
             outcome_accounting_supplied=inputs.outcome_accounting is not None,
         )
@@ -8428,6 +8468,7 @@ def _parser() -> argparse.ArgumentParser:
         "--runtime", choices=("claude-code", "codex"), default="claude-code"
     )
     outcome.add_argument("--ledger", type=Path)
+    outcome.add_argument("--observation")
     outcome.add_argument("--outcome-accounting", type=Path)
     outcome.add_argument("--capture", action="append", type=Path, default=[])
     outcome.add_argument("--records-root", type=Path)
@@ -8712,6 +8753,7 @@ def main(
                     collections=tuple(args.collection),
                     records_root=args.records_root,
                     ledger=args.ledger,
+                    observation=args.observation,
                     outcome_accounting=args.outcome_accounting,
                     claude_catalogue=args.claude_catalogue,
                     claude_probes=args.claude_probes,
