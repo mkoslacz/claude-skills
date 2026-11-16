@@ -7249,7 +7249,7 @@ def _outcome_collections_with_gaps(
             path for path in changed if path and not lifecycle_record(path)
         ]
         if non_lifecycle:
-            from tools import report_preflight
+            from tools import report_preflight, round_close
 
             commits = _git(
                 root,
@@ -7275,7 +7275,31 @@ def _outcome_collections_with_gaps(
             guard = report_preflight._guard()
             artifacts = guard.analyze(root).artifacts
             admitted = bool(non_lifecycle_commits)
-            if admitted:
+            landed_tokens = {
+                token
+                for artifact in artifacts
+                if artifact.active
+                for ref, token in artifact.landed.items()
+                if ref in artifact.decisions
+            }
+            landed_commits = [
+                commit
+                for commit in non_lifecycle_commits
+                if any(commit.startswith(token) for token in landed_tokens)
+            ]
+            if landed_commits:
+                try:
+                    round_close._require_committed_lifecycle_corpus(
+                        root, boundary="launch-outcome: a landed gap commit"
+                    )
+                except round_close.RoundCloseError as error:
+                    raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+                non_lifecycle_commits = [
+                    commit
+                    for commit in non_lifecycle_commits
+                    if commit not in landed_commits
+                ]
+            if admitted and non_lifecycle_commits:
                 trailer_output = _git(
                     root,
                     "log",

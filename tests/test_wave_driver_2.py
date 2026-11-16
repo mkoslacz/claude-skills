@@ -3952,6 +3952,207 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
     def test_launch_outcome_derives_a_gap_over_inline_repair_commits(self) -> None:
         from tools import round_evidence
 
+    def _landed_delivery_gap(
+        self,
+        label: str,
+        finding: str,
+        *,
+        inline_repair: bool = False,
+        handoff: bool = True,
+        commit_decision: bool = True,
+        mixed: bool = False,
+    ) -> tuple[Path, Path, str, Path]:
+        source_path = f"docs/audits/{label}-source.md"
+        source_text = (
+            f"# {label} source\n\n"
+            "## Findings\n"
+            "| ID | Severity | Problem |\n|---|---|---|\n"
+            f"| {finding} | low | {label} fixture finding |\n\n"
+            "## Handoff\n"
+            "- Source: `operator request`\n"
+            f"- Scope: `{finding}`\n"
+            "- State: `reviewed`\n"
+            "- Evidence: `fixture`\n"
+            "- Next: `none`\n"
+        )
+        source = self.root / source_path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(source_text, encoding="utf-8")
+        git(self.root, "add", "--", source_path)
+        git(self.root, "commit", "--quiet", "--message", f"{label} source")
+        source_head = git(self.root, "rev-parse", "HEAD")
+
+        def commit_lifecycle(path: str, body: str, message: str) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", message)
+            return git(self.root, "rev-parse", "HEAD")
+
+        def collection(base_head: str, owner: str, name: str) -> Path:
+            guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+            snapshot = round_evidence.capture(
+                self.root, base_head, integration_owner=owner
+            )
+            value = round_evidence.generate_round(
+                self.root,
+                guide_text,
+                1,
+                [snapshot],
+                snapshot["observed_head"],
+                integration_only=True,
+            )
+            path = self.directory / f"{name}-collect.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return path
+
+        commit_lifecycle(
+            f"docs/impl-guides/{label}-first.md", f"{label} first\n", label
+        )
+        first = collection(source_head, f"orchestrator:{label}-first", label + "-first")
+        module = self.root / "pkg" / "mod.py"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        value = int(finding.rsplit("-", 1)[1])
+        module.write_text(
+            f"VALUE = {value}\nEXTRA_A = {value}\n"
+            f"EXTRA_B = {value + 1}\nEXTRA_C = {value + 2}\n",
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", "pkg/mod.py")
+        code_args = ["commit", "--quiet", "--message", f"{label} fix"]
+        if inline_repair:
+            code_args.extend(("--trailer", f"Inline-repair: {source_path}#{finding}"))
+        git(self.root, *code_args)
+        fix_commit = git(self.root, "rev-parse", "HEAD")
+        if mixed:
+            unowned = self.root / "src" / "unowned.py"
+            unowned.parent.mkdir(parents=True, exist_ok=True)
+            unowned.write_text(f"UNOWNED = {value}\n", encoding="utf-8")
+            git(self.root, "add", "--", "src/unowned.py")
+            git(self.root, "commit", "--quiet", "--message", f"{label} unowned")
+
+        ref = f"{source_path}#{finding}"
+        decision_path = f"docs/audits/{label}-decision.md"
+        decision_text = (
+            f"# {label} decision\n\n"
+            "## Finding decisions\n"
+            "| Finding | Decision | Confirmed by | Reason | Revisit when | "
+            "Delivery commit | Read how | Value at decision |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| `{ref}` | landed | operator, fixture session | {label} fix landed | "
+            f'the reading changes | `{fix_commit}` | `python3 -c "print({value})"` '
+            f"| {value} |\n"
+        )
+        if handoff:
+            decision_text += (
+                "\n## Handoff\n"
+                f"- Source: `{source_path}`\n"
+                f"- Scope: `{ref}`\n"
+                "- State: `decided`\n"
+                f"- Evidence: `{fix_commit}`\n"
+                "- Next: `none`\n"
+            )
+        decision = self.root / decision_path
+        if commit_decision:
+            decision.write_text(decision_text, encoding="utf-8")
+            git(self.root, "add", "--", decision_path)
+            git(self.root, "commit", "--quiet", "--message", f"{label} decision")
+
+        second_base = commit_lifecycle(
+            f"docs/cycle-state/{label}-between.md", f"{label} between\n", label
+        )
+        second_head = commit_lifecycle(
+            f"docs/impl-guides/{label}-second.md", f"{label} second\n", label
+        )
+        second = collection(
+            second_base, f"orchestrator:{label}-second", label + "-second"
+        )
+        if not commit_decision:
+            decision.write_text(decision_text, encoding="utf-8")
+        self.head = second_head
+        return first, second, second_head, self.directory / f"{label}-outcome"
+
+    def test_launch_outcome_derives_a_gap_over_a_landed_delivery_commit(
+        self,
+    ) -> None:
+        first, second, head, out = self._landed_delivery_gap("landed", "CR-21")
+
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (second, first), head, GUIDE_PATH, 1, out
+        )
+
+        self.assertEqual(
+            [first, (out / "collection-outcome-gap-1.json").resolve(), second],
+            ordered,
+        )
+
+    def test_launch_outcome_refuses_a_gap_commit_no_admitted_landed_row_names(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "stripped",
+                "CR-22",
+                True,
+                True,
+                True,
+                False,
+                "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: pkg/mod.py",
+            ),
+            (
+                "handoffless",
+                "CR-23",
+                False,
+                False,
+                True,
+                False,
+                "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: pkg/mod.py",
+            ),
+            (
+                "mixed",
+                "CR-24",
+                False,
+                True,
+                True,
+                True,
+                "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: pkg/mod.py, src/unowned.py",
+            ),
+            (
+                "uncommitted",
+                "CR-25",
+                False,
+                True,
+                False,
+                False,
+                "WAVE_DRIVER_OUTCOME: launch-outcome: a landed gap commit is read only from a lifecycle corpus identical to HEAD; uncommitted: docs/audits/uncommitted-decision.md",
+            ),
+        )
+        for (
+            label,
+            finding,
+            inline_repair,
+            handoff,
+            commit_decision,
+            mixed,
+            refusal,
+        ) in cases:
+            with self.subTest(label=label):
+                first, second, head, out = self._landed_delivery_gap(
+                    label,
+                    finding,
+                    inline_repair=inline_repair,
+                    handoff=handoff,
+                    commit_decision=commit_decision,
+                    mixed=mixed,
+                )
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError, re.escape(refusal)
+                ):
+                    subject._outcome_collections_with_gaps(
+                        self.root, (second, first), head, GUIDE_PATH, 1, out
+                    )
+
         findings = ("CR-02", "CR-03", "CR-04", "CR-05")
         source = self.root / self.SOURCE
         source.write_text(
