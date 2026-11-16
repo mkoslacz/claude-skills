@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.15`.
+- Version: `16.12.16`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -556,7 +556,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `docs/plumbrule/repo-conventions.md`, `impl-verify` 2f checks convention fit and turns duplication into an IV, a
   below-floor IV stays visible without blocking, and changed-path diffs pass `--no-renames`. 16.12.15 (v88, v89):
   `launch-outcome` admits a P1 `landed` fix in its gap, the signer brief carries close-round's readings, and test
-  temporary directories live in the excluded work root.
+  temporary directories live in the excluded work root. 16.12.16 (v90): `launch-outcome`
+  refuses a decision-closed target ref until `--observation` names its committed `O(n+1)`, and a worker blocks on a
+  backgrounded command in the foreground.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

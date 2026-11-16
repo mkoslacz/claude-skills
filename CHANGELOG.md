@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.16] - 2026-11-16
+
+Evidence: pragmatic review [v90](docs/audits/pragmatic-review-report-v90.md) `CR-01` (guide
+`…-v90-impl-guide-20261116-0925.md`, one card verified in one round, closing outcome achieved) and `CR-02` (inline,
+G-254), on the coordinator's decisions G-254 and G-255.
+
+### Fixed
+- `launch-outcome` refuses a target ref that a committed decision closed after the latest `O(n)` until
+  `--observation <commit>` names its committed `O(n+1)`, read with `resume`'s own first-write reader, so a closing
+  outcome no longer launches, runs and is committed only for `resume` to refuse it as preceding its observation; a
+  pinned head keeps working because the observation commit is named, not discovered (v90 CR-01).
+- The worker protocol tells a worker to block on a backgrounded command with a foreground `until` wait and never end its
+  turn while it runs, so a protected owner no longer ends its turn waiting on a background reading (v90 CR-02, inline).
+
 ## [16.12.15] - 2026-11-16
 
 Evidence: pragmatic reviews [v88](docs/audits/pragmatic-review-report-v88.md) `CR-02` and
