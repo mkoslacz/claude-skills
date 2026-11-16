@@ -2643,6 +2643,81 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         self.assertEqual("ok", result["status"])
         self.assertEqual("src/adopted.py", adoptions[0]["path"])
 
+    def test_an_adopted_path_another_agent_owns_closes_the_wave(self) -> None:
+        # v91 (NOP Flutter parity, run fu2-w1): Agent 1 rewrote a row of a register
+        # Agent 2 owns, the integration owner adopted it, and collect refused the
+        # wave as an overlap of two named writers. An adopted path is the integration
+        # owner's claim, so the writer that produced it does not claim it again.
+        gaps = "docs/gaps.md"
+        guide = self.root / GUIDE
+        text = guide.read_text(encoding="utf-8").replace("**Wave:** 2", "**Wave:** 1")
+        text = text.replace(
+            "### Guide execution wave 2 (after wave 1)\n- **Agent 2 — Workstream B: fixture second** — IMPL-2 — files: `src/b.py`",
+            f"- **Agent 2 — Workstream B: fixture second** — IMPL-2 — files: `src/b.py`, `{gaps}`",
+        )
+        guide.write_text(
+            text.replace("- Files: `src/b.py`", f"- Files: `src/b.py`, `{gaps}`"),
+            encoding="utf-8",
+        )
+        _write(
+            self.root / gaps, "| G-27 | base |\n|---|---|\n| keep |\n| G-29 | base |\n"
+        )
+        git(self.root, "add", "--", GUIDE, gaps)
+        git(self.root, "commit", "--quiet", "--message", "fixture: Agent 2 owns gaps")
+        self.prepare("adopted_overlap", "adopted-overlap", cards="IMPL-1,IMPL-2")
+        launch = json.loads(
+            (self.records / "adopted-overlap" / "launch-input.json").read_text()
+        )
+        for agent, row in zip(launch["agents"], ("G-29", "G-27"), strict=True):
+            worktree = Path(agent["worktree"])
+            body = (worktree / gaps).read_text(encoding="utf-8")
+            new = body.replace(f"| {row} | base |", f"| {row} | {agent['name']} |")
+            (worktree / gaps).write_text(new, encoding="utf-8")
+            git(worktree, "commit", "--quiet", "--all", "--message", f"{row} row")
+            Path(agent["record"]).parent.mkdir(parents=True, exist_ok=True)
+            Path(agent["record"]).write_text(
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "agentId": f"{agent['name'].lower().replace(' ', '-')}/writer",
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "model": agent["model"],
+                        "effort": agent["effort"],
+                        "message": {
+                            "content": [{"type": "text", "text": "fixture writer"}],
+                            "stop_reason": "end_turn",
+                        },
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+        result = self.close_round(
+            "adopted_overlap",
+            "adopted-overlap",
+            1,
+            extra=(
+                "--integration-path",
+                gaps,
+                "--integration-repair",
+                f"{gaps}=IMPL-1 rewrites row G-29 of Agent 2's register",
+            ),
+        )
+        collected = json.loads(
+            (self.records / "adopted-overlap" / "collect.json").read_text()
+        )
+        self.assertEqual(
+            (
+                result["status"],
+                sorted(c for w in collected["manifest"]["workers"] for c in w["cards"]),
+                [
+                    (row["agent"], row["path"])
+                    for row in collected["integration_adoption"]
+                ],
+            ),
+            ("ok", ["IMPL-1", "IMPL-2"], [("Agent 1", gaps)]),
+        )
+
     def test_measure_only(self) -> None:
         self._rewrite_plan(measure_only=True)
         self.prepare("measure_only", "measure-only-run", cards="IMPL-1")

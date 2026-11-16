@@ -5101,10 +5101,12 @@ def generate_round(
     # dispatches, overlapping paths are legal only for a proven delivery chain;
     # distinct planned agents still cannot claim the same output. Keep the
     # existing two-owner writer/integrator allowance unchanged.
+    adopted_claims = {(row["writer"], row["path"]) for row in adoptions}
     claims: dict[str, list[int]] = {}
     for index, manifest in enumerate(manifests):
         for path in manifest["owned_paths"]:
-            claims.setdefault(path, []).append(index)
+            if (manifest["owner"], path) not in adopted_claims:
+                claims.setdefault(path, []).append(index)
     for path, claimants in claims.items():
         if len(claimants) < 2 or (
             len(claimants) == 2
