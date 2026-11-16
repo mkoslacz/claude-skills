@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.17] - 2026-11-16
+
+Evidence: pragmatic review [v91](docs/audits/pragmatic-review-report-v91.md) `CR-01`, repaired inline and closed
+`landed` (G-256); reported by the Flutter NOP parity orchestrator on 16.12.16.
+
+### Fixed
+- `collect` no longer counts a path the integration owner adopted (`--integration-path` with `--integration-repair`)
+  against the writer that produced it, so an adopted path that another agent of the wave owns closes the wave instead
+  of refusing as an ownership overlap with no recovery; overlapping owned paths still refuse (v91 CR-01, inline).
+
 ## [16.12.16] - 2026-11-16
 
 Evidence: pragmatic review [v90](docs/audits/pragmatic-review-report-v90.md) `CR-01` (guide
