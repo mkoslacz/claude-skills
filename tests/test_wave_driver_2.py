@@ -26,6 +26,7 @@ from itertools import pairwise
 from pathlib import Path
 from tools import (
     claude_models,
+    evidence_retention,
     round_close,
     round_evidence,
     tier_honouring,
@@ -1908,7 +1909,9 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
     READING = CloseRoundTests.READING
 
     def setUp(self) -> None:
-        durable = tempfile.TemporaryDirectory(dir=ROOT / "tests")
+        durable = tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        )
         self.addCleanup(durable.cleanup)
         self.durable_root = Path(durable.name)
         self._composed_prepare = False
@@ -3949,9 +3952,6 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 self.directory / "code-gap-outcome",
             )
 
-    def test_launch_outcome_derives_a_gap_over_inline_repair_commits(self) -> None:
-        from tools import round_evidence
-
     def _landed_delivery_gap(
         self,
         label: str,
@@ -4152,6 +4152,9 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                     subject._outcome_collections_with_gaps(
                         self.root, (second, first), head, GUIDE_PATH, 1, out
                     )
+
+    def test_launch_outcome_derives_a_gap_over_inline_repair_commits(self) -> None:
+        from tools import round_evidence
 
         findings = ("CR-02", "CR-03", "CR-04", "CR-05")
         source = self.root / self.SOURCE

@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from tests.claude_model_fixture import evidence as model_evidence
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import delegated_routing, tier_honouring, workflow_codex
+from tools import delegated_routing, evidence_retention, tier_honouring, workflow_codex
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -223,7 +223,9 @@ class ExecutorOutcomeTests(unittest.TestCase):
                 workflow_codex.completed(spec)
 
     def test_retry_reads_card_statuses_from_the_bound_executor_report(self) -> None:
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             root = Path(directory)
             record = root / "launch.jsonl"
             record.write_text(
@@ -731,7 +733,9 @@ def _close_fixture(
 
 class IntegrationTableAndCloseTests(unittest.TestCase):
     def test_close_admits_a_negative_control_measured_at_base(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nTerminal state: complete",
@@ -758,7 +762,9 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         self.assertEqual(rows[2][1], "reading")
 
     def test_close_admits_escaped_pipe_table_unchanged(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, table = _close_fixture(
                 Path(directory), "IMPL-8: OK\nTerminal state: complete"
             )
@@ -768,7 +774,9 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         self.assertEqual(closed[0]["remeasurement_table"], table)
 
     def test_shared_fixed_by_commit_keeps_all_named_cards(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
@@ -888,7 +896,9 @@ class StageBriefTests(unittest.TestCase):
         from tests.test_wave_driver import LAUNCHABLE_GUIDE
         from tools import wave_driver
 
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             run_dir = Path(directory)
             agent = wave_driver.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0]
             prefix = run_dir / "codex-A"

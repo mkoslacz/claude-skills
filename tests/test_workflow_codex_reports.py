@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import workflow_codex
+from tools import evidence_retention, workflow_codex
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -241,7 +241,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
     def test_a_measure_only_last_card_takes_the_corpus_row_at_the_last_committed_card(
         self,
     ):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, original_table = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK — measure-only\nTerminal state: complete",
@@ -317,7 +319,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
         )
 
     def test_final_corpus_sweep_rejects_failure_and_earlier_measurement(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, original_table = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
@@ -390,7 +394,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                         self.assertIn(final_commit, refused.refusals[0]["reason"])
 
     def test_malformed_table_off_base_row_and_shared_executor_commit_are_admitted(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
@@ -450,7 +456,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
         self.assertEqual(closed[0]["commits"][0]["cards"], ["IMPL-8", "IMPL-9"])
 
     def test_executor_failed_card_without_fixed_by_commit_is_admitted(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: FAILED\nTerminal state: complete",
@@ -465,7 +473,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
         )
 
     def test_no_delivery_all_measure_only_is_admitted_and_recorded(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, base = _no_delivery_fixture(
                 Path(directory),
                 "IMPL-8: OK — measure-only\nTerminal state: complete",
@@ -538,7 +548,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
         for name, final, cards, measure_only, expected in cases:
             with (
                 self.subTest(case=name),
-                tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory,
+                tempfile.TemporaryDirectory(
+                    dir=evidence_retention.provision_kind(ROOT, "scratch")
+                ) as directory,
             ):
                 agent, _ = _no_delivery_fixture(
                     Path(directory),
@@ -585,7 +597,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
     def test_no_delivery_measure_only_resume_reaches_the_integrator(self):
         from tools import wave_driver
 
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _no_delivery_fixture(
                 Path(directory),
                 "IMPL-8: OK — measure-only\nTerminal state: complete",
@@ -671,7 +685,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
     def test_no_test_owed_admits_documentation_card_and_requires_reason_and_reading(
         self,
     ):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, original_table = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
@@ -702,7 +718,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             self.assertEqual(closed.refusals, [])
 
     def test_test_and_no_test_owed_rows_admit_card_and_later_card(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, original_table = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
@@ -740,7 +758,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
         )
 
     def test_card_subjects_control_failed_card_fix_attribution_not_table_cells(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, original_table = _close_fixture(
                 Path(directory),
                 "IMPL-8: FAILED\nTerminal state: complete",
@@ -773,7 +793,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             self.assertEqual(split.refusals, [])
 
     def test_lightweight_corpus_row_is_required_for_test_path_delivery(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, original_table = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nTerminal state: complete",
@@ -863,7 +885,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 )
 
     def test_close_writes_complete_for_all_executor_statuses(self):
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
@@ -879,7 +903,9 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             {"IMPL-8", "IMPL-9"},
         )
 
-        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as directory:
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
             agent, _ = _close_fixture(
                 Path(directory),
                 "IMPL-8: FAILED\nIMPL-9: FAILED\nTerminal state: complete",
