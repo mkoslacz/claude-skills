@@ -408,6 +408,42 @@ def generate(
         raise round_close.RoundCloseError(
             "report-kit: generated brief has an unfilled placeholder"
         )
+    required_readings: list[dict[str, str]] = []
+    for run_path in run_paths:
+        readings_path = run_path / "close-round" / "required-readings.json"
+        if not readings_path.is_file():
+            continue
+        try:
+            required_readings.extend(
+                json.loads(readings_path.read_text(encoding="utf-8"))
+            )
+        except (OSError, json.JSONDecodeError) as error:
+            raise round_close.RoundCloseError(
+                f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
+            ) from error
+    if required_readings:
+        section = [
+            "",
+            "## Required readings",
+            "",
+            "Copy each command and result verbatim into its card's `### IMPL-n` section in Card results.",
+        ]
+        for reading in required_readings:
+            section.extend(
+                [
+                    "",
+                    f"### `{reading['card']}`",
+                    "",
+                    "```text",
+                    reading["command"],
+                    "```",
+                    "",
+                    "```text",
+                    reading["result"],
+                    "```",
+                ]
+            )
+        briefs["signer"] += "\n".join(section) + "\n"
     models = {
         role: (route["resolved"]["model"], route["resolved"]["effort"])
         for role, route in routes.items()

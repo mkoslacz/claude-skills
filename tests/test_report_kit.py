@@ -148,6 +148,7 @@ class ReportKitTests(unittest.TestCase):
         digest = hashlib.sha256(brief_path.read_bytes()).hexdigest()
         self.assertEqual(digest + "\n", digest_path.read_text(encoding="utf-8"))
         self.assertIn(digest, script)
+        self.assertNotIn("## Required readings", brief)
         self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
         self.assertIn(str(self.run_dir.relative_to(self.root)), brief)
         self.assertIn(str(self.collection.relative_to(self.root)), brief)
@@ -167,6 +168,58 @@ class ReportKitTests(unittest.TestCase):
         self.assertEqual(route["resolved"]["effort"], result["roles"][role]["effort"])
         self.assertIn(json.dumps(route["resolved"]["model"]), script)
         self.assertIn(json.dumps(route["resolved"]["effort"]), script)
+
+    def test_the_brief_carries_close_rounds_readings_verbatim(self) -> None:
+        readings = [
+            {
+                "card": f"{self.guide.relative_to(self.root)}#IMPL-1",
+                "command": "true",
+                "result": "(no stdout; exit 0)",
+            },
+            {
+                "card": f"{self.guide.relative_to(self.root)}#IMPL-2",
+                "command": "cat x",
+                "result": '{"ok": true,\n "count": 2}',
+            },
+            {
+                "card": f"{self.guide.relative_to(self.root)}#IMPL-3",
+                "command": "echo '{STEP}'",
+                "result": "{STEP} (exit 1)",
+            },
+        ]
+        readings_path = self.run_dir / "close-round" / "required-readings.json"
+        readings_path.parent.mkdir()
+        readings_path.write_text(json.dumps(readings), encoding="utf-8")
+
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root)],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.output,
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        brief_path = self.output / "signer-brief.md"
+        brief = brief_path.read_text(encoding="utf-8")
+        section = brief.split("## Required readings\n\n", 1)[1]
+        self.assertEqual(
+            [reading["card"] for reading in readings],
+            re.findall(r"^### `(.*)`$", section, re.MULTILINE),
+        )
+        self.assertEqual(
+            [
+                value
+                for reading in readings
+                for value in (reading["command"], reading["result"])
+            ],
+            re.findall(r"```text\n(.*?)\n```", section, re.DOTALL),
+        )
+        self.assertEqual(
+            hashlib.sha256(brief_path.read_bytes()).hexdigest() + "\n",
+            (self.output / "signer-brief.sha256").read_text(encoding="utf-8"),
+        )
 
     def test_the_signer_brief_keeps_the_drafter_record(self) -> None:
         draft = report_kit.implementation_authorship.embed(
