@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.15] - 2026-11-16
+
+Evidence: pragmatic reviews [v88](docs/audits/pragmatic-review-report-v88.md) `CR-02` and
+[v89](docs/audits/pragmatic-review-report-v89.md) `CR-01`, `CR-02` (guide `…-v88-impl-guide-20261116-0235.md`, three
+cards verified in one round, every closing outcome achieved), on the coordinator's decision G-253.
+
+### Fixed
+- `launch-outcome` admits a lifecycle-gap commit that a committed, admitted `landed` row names as its `Delivery commit`,
+  so an operator-confirmed fix committed the P1 way (`--commit-index --targeted-gate`, no inline bound, no trailer) no
+  longer leaves its cycle without a closing outcome; every other untrailered commit in the gap still refuses (v89 CR-01).
+- The report-kit signer brief carries `close-round`'s required readings verbatim, so the signer no longer paraphrases a
+  result such as `(no stdout; exit 0)` into one preflight refuses (v89 CR-02).
+- The remaining 19 test temporary directories under `tests/` take their place from the excluded work root, so no
+  concurrent test module can show up in another's checkout-status comparison (v88 CR-02).
+
 ## [16.12.14] - 2026-11-16
 
 Evidence: pragmatic reviews [v85](docs/audits/pragmatic-review-report-v85.md) `CR-01` (guide `…-v85-impl-guide-20261114-1831.md`,
