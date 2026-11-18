@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.17`.
+- Version: `16.12.18`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -559,7 +559,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   temporary directories live in the excluded work root. 16.12.16 (v90): `launch-outcome`
   refuses a decision-closed target ref until `--observation` names its committed `O(n+1)`, and a worker blocks on a
   backgrounded command in the foreground. 16.12.17 (v91 inline): collect no longer counts
-  an adopted path against its writer, so an adopted path another agent owns closes the wave.
+  an adopted path against its writer, so an adopted path another agent owns closes the wave. 16.12.18 (v92
+  inline): `close-round` runs no writer step for an agent whose capture the caller passes.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

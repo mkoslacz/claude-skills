@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.18] - 2026-11-18
+
+Evidence: pragmatic review [v92](docs/audits/pragmatic-review-report-v92.md) `CR-01`, repaired inline and closed
+`landed` (G-257); reported by the Flutter NOP orchestrator on 16.12.17.
+
+### Fixed
+- `close-round` plans no precommit, stage, commit or capture step for an agent whose capture the caller passes with
+  `--capture`, so a prepared agent that was never launched (an orchestrator-owned card recorded through
+  `round_evidence.py capture --unadmitted`) closes through `close-round --final` instead of failing at
+  `precommit-agent-N` with no skippable route (v92 CR-01, inline).
+
 ## [16.12.17] - 2026-11-16
 
 Evidence: pragmatic review [v91](docs/audits/pragmatic-review-report-v91.md) `CR-01`, repaired inline and closed
