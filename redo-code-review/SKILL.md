@@ -60,7 +60,7 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 
 1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
-3. Use the current conventions as evaluation criteria: does current code follow what CLAUDE.md prescribes?
+3. When code exists, C1's brief carries `references/convention-fit.md` with the whole tree as its subject.
 
 ### Step 3: Load the review areas checklist
 
