@@ -167,7 +167,7 @@ Beyond the area checklist, specifically look for:
 - **Debug leftovers** — console.log, print(), debugger, TODO without context
 - **Incomplete error handling** — new happy path without error path
 - **Missing tests** — new logic without tests (check project conventions for when tests are expected)
-- **Convention drift** — new code doesn't match existing patterns in the file
+- **Convention fit** — when the diff adds code, check that code per `references/convention-fit.md` against the whole repository, never the changed file alone
 - **CLAUDE.md pattern deviation** — if CLAUDE.md was read in Step 1, compare new code against documented conventions. Flag: "CLAUDE.md says X (section), but this code does Y"
 - **Security** — new inputs without validation, new endpoints without auth
 
