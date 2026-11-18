@@ -63,6 +63,9 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 source inventory within the selected areas, alongside the existing checks. Carry both paths
 and the adapter's scope/report boundaries to relevant reviewers; synthesis owns one findings set.
 
+**Convention fit:** when the project holds code, C1's brief also carries
+`references/convention-fit.md`, with the whole project as its subject.
+
 **Pragmatic pillar (optional, off by default):** Ponytail covers code simplification; the broader
 cost/justification review remains opt-in. When the operator asks the subtractive question — is
 the repository circling its own machinery, does
