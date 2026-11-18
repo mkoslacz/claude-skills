@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.19] - 2026-11-19
+
+Evidence: operator findings
+[`operator-findings-20261118-1704-convention-fit-in-reviews.md`](docs/audits/operator-findings-20261118-1704-convention-fit-in-reviews.md)
+`OP-01` to `OP-04`, delivered by guide
+`docs/impl-guides/operator-findings-20261118-1704-convention-fit-in-reviews-impl-guide-20261118-1704.md` in one round
+(4 of 4 cards verified, no IV). Also pragmatic review [v93](docs/audits/pragmatic-review-report-v93.md) `CR-01`,
+repaired inline and closed `landed` (G-260); reported by the Flutter NOP orchestrator on 16.12.18.
+
+### Changed
+- `references/convention-fit.md` is one shared, subject-neutral check (a card, a diff or a whole tree): code that
+  restates an existing symbol, rebuilds a declared dependency's mechanism or follows a convention other than the
+  repository's becomes a finding of the citing skill (`IV-nn`, `LCR-nn` or `CR-nn`) whose fix names the existing symbol
+  or dependency. `impl-verify` 2f keeps its per-card rules (OP-01).
+- `extended-code-review` applies the check to the whole project (OP-01); `latest-changes-review` Step 5 checks a diff's
+  added code for convention fit against the whole repository instead of against its own file (OP-02);
+  `redo-code-review`'s fresh audit applies it to the whole tree, byte-neutral (OP-03).
+- `pragmatic-review` area 6 names a value or mechanism restated beside existing code or a declared dependency as a
+  removal candidate (OP-04).
+
+### Fixed
+- `round_evidence.py capture --unadmitted` names the given and the derived round base when it refuses a wrong
+  `--expected-base`; the derived base is the commit that added the guide, not the reservation (v93 CR-01, inline).
+  `launch-verify`'s `missing card receipts` for an orchestrator-owned card admitted only through `--integration-repair`
+  is unchanged: integration writers do not fill card receipts, and the route is the unadmitted-writer act (v93).
+
 ## [16.12.18] - 2026-11-18
 
 Evidence: pragmatic review [v92](docs/audits/pragmatic-review-report-v92.md) `CR-01`, repaired inline and closed

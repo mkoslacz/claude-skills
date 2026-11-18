@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.18`.
+- Version: `16.12.19`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -560,7 +560,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   refuses a decision-closed target ref until `--observation` names its committed `O(n+1)`, and a worker blocks on a
   backgrounded command in the foreground. 16.12.17 (v91 inline): collect no longer counts
   an adopted path against its writer, so an adopted path another agent owns closes the wave. 16.12.18 (v92
-  inline): `close-round` runs no writer step for an agent whose capture the caller passes.
+  inline): `close-round` runs no writer step for an agent whose capture the caller passes. 16.12.19 (convention
+  fit): `extended-code-review`, `latest-changes-review` and `redo-code-review` run the shared
+  `references/convention-fit.md` check over the whole repository, and `pragmatic-review` area 6 reads a declared dependency;
+  `capture --unadmitted` names both bases when it refuses `--expected-base` (v93 inline).
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).
