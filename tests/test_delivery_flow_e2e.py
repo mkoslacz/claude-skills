@@ -2573,6 +2573,73 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             )
             self.assertEqual(0, unchanged.returncode)
 
+    def test_an_agent_the_caller_captured_runs_no_writer_step_in_close_round(
+        self,
+    ) -> None:
+        # v92 (NOP Flutter parity, run ac5-w1): the only card of a repair round is
+        # orchestrator-owned, so its prepared agent is never launched and close-round's
+        # writer capture refused for want of a native record. A capture the caller
+        # supplies, here the operator-approved unadmitted one, closes that agent.
+        self.prepare("supplied_capture", "supplied-run", cards="IMPL-1")
+        (self.root / "src" / "a.py").write_text("VALUE = 'orchestrator'\n")
+        git(self.root, "add", "--", "src/a.py")
+        git(self.root, "commit", "--quiet", "--message", "orchestrator evidence")
+        commit = git(self.root, "rev-parse", "HEAD")
+        decision = "docs/audits/operator-decisions-fixture-e2e.md#UW-01"
+        register = self.root / decision.partition("#")[0]
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text(
+            "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| UW-01 | {GUIDE} | IMPL-1 | {commit} | orchestrator-owned card | "
+            "Mateusz | approved |\n"
+        )
+        git(self.root, "add", "--", decision.partition("#")[0])
+        git(self.root, "commit", "--quiet", "--message", "approved recovery act")
+        recovered = self.auxiliary_step(
+            "supplied_capture",
+            "capture",
+            "round_evidence.py",
+            "capture",
+            "--root",
+            str(self.root),
+            "--expected-base",
+            git(self.root, "log", "--diff-filter=A", "--format=%H", "--", GUIDE),
+            "--agent",
+            "Agent 1",
+            "--runtime",
+            "claude-code",
+            "--unadmitted",
+            decision,
+        )
+        capture = self.directory / "supplied-capture.json"
+        capture.write_text(json.dumps(recovered), encoding="utf-8")
+        result = self.close_round(
+            "supplied_capture",
+            "supplied-run",
+            1,
+            final=True,
+            extra=(
+                *("--writer", commit, "--capture", str(capture)),
+                *("--skip", "honouring=no writer was launched"),
+            ),
+        )
+        collected = json.loads(
+            (self.records / "supplied-run" / "collect.json").read_text()
+        )
+        self.assertEqual(
+            ("ok", ["retain", "close", "clone", "target-gate", "readings"]),
+            (result["status"], [step["step"] for step in result["steps"]]),
+        )
+        self.assertEqual(
+            [[recovered["owner"], ["IMPL-1"]]],
+            [
+                [row["owner"], row["cards"]]
+                for row in collected["receipts"]
+                if row["cards"]
+            ],
+        )
+
     def test_skipped_card(self) -> None:
         self._rewrite_plan(both_in_wave_one=True)
         self.prepare("skipped_card", "skipped-run")

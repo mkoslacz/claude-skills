@@ -5257,6 +5257,9 @@ def close_round(
         raise WaveDriverError(str(error)) from error
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
+    got = {json.loads(p.read_text("utf-8")).get("agent") for p in inputs.captures}
+    kept = [a for a in declared.get("agents") or () if a.get("name") not in got]
+    declared = {**declared, "agents": kept}
     runs = _validate_sibling_runs(
         root, records_root, run_id, wave, declared, inputs.sibling_runs
     )
