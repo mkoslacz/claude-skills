@@ -77,6 +77,8 @@ name what the thing costs and what removing it would break is not a finding; dro
 - Parallel implementations of one behaviour, one of them the intended path
 - A shim, adapter, or compatibility wrapper whose other side is gone
 - A second source of truth kept in sync by hand
+- A value, helper or mechanism restated beside existing code or a declared dependency that does the job;
+  when checks 2 and 3 of `references/convention-fit.md` find one, the existing one is the survivor
 - **Removal shape:** name the survivor, migrate the callsites, delete the loser — in that order
 
 ### 7. Documents and artifacts nobody reads
