@@ -4416,7 +4416,9 @@ def _capture_unadmitted(
         if not FULL_SHA.fullmatch(expected_base):
             raise ValueError("--expected-base must be a full lowercase commit SHA")
         if expected_base != round_base:
-            raise ValueError("--expected-base differs from the derived round base")
+            raise ValueError(
+                f"--expected-base {expected_base} differs from the derived round base {round_base}"
+            )
         if not round_close._is_ancestor(root, round_base, head):
             raise ValueError("the derived round base is not an ancestor of HEAD")
         previous: str | None = None

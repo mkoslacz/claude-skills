@@ -2180,6 +2180,23 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(receipts["unadmitted-writer:D-A:Agent-1"]["cards"], ["IMPL-1"])
         self.assertEqual(receipts["unadmitted-writer:D-B:Agent-2"]["cards"], ["IMPL-2"])
 
+    def test_an_unadmitted_base_refusal_names_the_derived_round_base(self) -> None:
+        # v93 (NOP Flutter parity, act UW-02): the refusal named neither value, so
+        # the caller re-derived the round base from the verification chain by hand.
+        fixture = self._unadmitted_fixture(name="named-round-base")
+        arguments = list(self._unadmitted_capture_args(fixture))
+        arguments[arguments.index("--expected-base") + 1] = fixture["writer_commit"]
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round evidence blocked: UNADMITTED_WRITER_RANGE: --expected-base "
+                f"{fixture['writer_commit']} differs from the derived round base "
+                f"{fixture['round_base']}\n",
+            ),
+            self.cli(*arguments),
+        )
+
     def test_an_unadmitted_recovery_refuses_outside_its_decision_range_scope_and_role(
         self,
     ) -> None:
