@@ -603,6 +603,9 @@ def expected_effect_rows(text: str) -> list[tuple[str, str, str]]:
             finding = reading = None
             continue
         cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if "Value now" in cells:  # an outcome re-reads its source's rows: no emission
+            finding = reading = None
+            continue
         if "Read how" in cells and "Finding" in cells:
             finding = cells.index("Finding")
             reading = cells.index("Read how")
@@ -3960,6 +3963,32 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         ):
             with self.subTest(read_how=read_how):
                 self.assertEqual(proxy_reading_defects(self.table(read_how)), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_outcome_measurement_of_a_source_reading_is_not_an_emission(
+        self,
+    ) -> None:
+        """v95 CR-01: a closing outcome's `Value now` table re-runs its source's
+        `Read how` verbatim, so the source's emission owns its declaration; the
+        outcome's own `## Expected effects` rows are still read."""
+        grep = "`grep -n extends app/A.php`"
+        measured = "\n".join(
+            [
+                "## Measurements",
+                "| Finding | Class | Observable | Value at emission | Value now "
+                "| Read how |",
+                "|---|---|---|---|---|---|",
+                f"| `docs/audits/source.md#OP-01` | achieved | x | 1 | 2 | {grep} |",
+                "",
+            ]
+        )
+        self.assertEqual(
+            [
+                defect.split(":")[0]
+                for defect in proxy_reading_defects(measured + self.table(grep))
+            ],
+            ["`docs/audits/review.md#CR-01`"],
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_manual_observation_is_never_asked_for_a_control(self) -> None:
