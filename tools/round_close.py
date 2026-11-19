@@ -5679,7 +5679,7 @@ def _guide_links(
     """Walk one guide's committed verification chain back from ``head``.
 
     A report's ``Source reports`` is the Goal's roots, or, for an EFF replan
-    guide only, that guide's own Source (``effect_source``).
+    or target-IV replan guide, that guide's own Source (``effect_source``).
     """
     accepted = (roots, effect_source) if effect_source else (roots,)
     chain: list[tuple[str, str, str, str, int]] = []
@@ -5955,8 +5955,8 @@ def _guide_segments(
                     bound=bound,
                     effect_source=(
                         ()
-                        if predecessor is None or predecessor[3] is None
-                        else (canonical_ref(predecessor[3]),)
+                        if predecessor is None
+                        else (canonical_ref(predecessor[3] or predecessor[0]),)
                     ),
                 )
             else:

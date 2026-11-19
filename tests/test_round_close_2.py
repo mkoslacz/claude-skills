@@ -1297,6 +1297,40 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         # Replaying the same committed bytes changes nothing: no cost or effect twice.
         self.assertEqual((0, out, err), self.public(paths["g1"], paths["v6"]))
 
+    def test_a_target_iv_replan_report_may_name_its_guide_s_own_source(self) -> None:
+        """v94 CR-01: as an EFF replan's, a direct IV replan's reports name its Source."""
+        results = []
+        for declared in ("v5", "goal", "v4"):
+            helper = base.RoundCloseResumeTests()
+            helper.setUp()
+            self.addCleanup(helper.doCleanups)
+            self.helper, self.root = helper, helper.root
+            paths = build_replan_history(helper)
+            report = helper.root / paths["v6"]
+            named = helper.fixture.SOURCE if declared == "goal" else paths[declared]
+            report.write_text(
+                report.read_text().replace(
+                    "**Previous verification-chain head:** none",
+                    f"**Source reports:** `{named}`\n"
+                    "**Previous verification-chain head:** none",
+                )
+            )
+            helper.commit()
+            code, _, err = self.public(paths["g1"], paths["v6"])
+            results.append((declared, code, err))
+        self.assertEqual(
+            [
+                ("v5", 0, ""),
+                ("goal", 0, ""),
+                (
+                    "v4",
+                    1,
+                    "round close blocked: resume: report Source reports differ from Goal roots\n",
+                ),
+            ],
+            results,
+        )
+
     def test_the_bound_stop_is_reachable_and_admits_no_further_attempt(self) -> None:
         paths = build_replan_history(self.helper)
         machine, result = self.resume(paths["g1"], paths["v6"])
