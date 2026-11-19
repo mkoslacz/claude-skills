@@ -1259,6 +1259,22 @@ class ClosingOutcomeCommitOrderTests(unittest.TestCase):
             error,
         )
 
+    def test_resume_without_outcome_names_the_committed_closing_outcomes(self):
+        # Spa.cz on 16.12.21: with the closing outcome committed, a resume that
+        # named no --outcome still told the operator to launch another one.
+        fixture = self.fixture
+        fixture.write(fixture.outcome, fixture.closing_outcome_text(achieved=True))
+        fixture.write(fixture.second_outcome, fixture.closing_outcome_text(second=True))
+        fixture.commit("publish both closing outcomes")
+
+        status, out, error = fixture.cli(outcomes=[], accounting=False)
+        self.assertEqual((0, ""), (status, error))
+        self.assertEqual(
+            "closing outcome committed, launch none: rerun resume with --outcome for "
+            f"each, in root order: {fixture.second_outcome}, {fixture.outcome}",
+            json.loads(out)["next_action"],
+        )
+
     def test_an_omitted_rerun_of_a_named_root_must_emit_no_effect(self):
         extra = "docs/audits/outcome-review-source-20260101-1210.md"
         for achieved, expected_status in ((True, 0), (False, 1)):

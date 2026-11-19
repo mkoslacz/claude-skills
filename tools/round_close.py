@@ -7120,6 +7120,7 @@ def resume_machine(
         and not stopped
     )
     effect_refs = effect_pending_refs(machine)
+    found = [] if outcomes else sorted(_committed_closing_outcomes(root, head or ""))
     unadmitted_writer = _unadmitted_writer_deviation_records(
         [
             (implementation, impl_text)
@@ -7199,6 +7200,8 @@ def resume_machine(
             if admission_only and segments[-1].source_outcome is not None
             else "admitted target-IV replan: first attempt of the new guide"
             if admission_only
+            else f"closing outcome committed, launch none: rerun resume with --outcome for each, in root order: {', '.join(found)}"
+            if found and machine.outcomes.root_pending
             else "after the committed post-verification O(n) observation, launch "
             f"/outcome-review {machine.outcomes.root_pending[0]} {verification} "
             "with wave_driver.py launch-outcome --collection <each close-round collect.json of --guide's own waves> "
