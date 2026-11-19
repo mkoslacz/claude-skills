@@ -1877,6 +1877,28 @@ class CloseRoundTests(base.StubToolkitFixture):
             (repaired, "already reach --integration-base" in note),
         )
 
+    def test_a_deletion_the_writer_already_staged_does_not_fail_the_stage_step(
+        self,
+    ) -> None:
+        """v94 CR-02: `git add -A -- <path>` exits 128 on a path `git rm` staged."""
+        git(self.run_dir / "worktrees" / "A", "rm", "-qf", "--", "src/a.py")
+        code, result, _ = self.close_round()
+        self.assertEqual(
+            (0, "ok", None, "D  src/a.py"),
+            (
+                code,
+                result["status"],
+                result.get("failed_step"),
+                git(
+                    self.run_dir / "worktrees" / "A",
+                    "show",
+                    "--name-status",
+                    "--format=",
+                    "HEAD",
+                ).replace("\t", "  "),
+            ),
+        )
+
     def test_a_close_round_over_a_wave_without_a_writer_commit_ends_blocked(
         self,
     ) -> None:

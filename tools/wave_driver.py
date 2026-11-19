@@ -5694,7 +5694,17 @@ def close_round(
                 )
                 log.keep(StepResult(name, "ok", 0, f"done: {note}"))
             elif kind == "stage":
-                log.command(name, ["git", "add", "-A", "--", *paths], cwd=worktree)
+                # A deletion the writer already staged matches no pathspec (exit 128).
+                indexed = _git(worktree, "ls-files", "-z", "--", *paths).split("\0")
+                present = [
+                    p for p in paths if p in indexed or os.path.lexists(worktree / p)
+                ]
+                if present:
+                    log.command(
+                        name, ["git", "add", "-A", "--", *present], cwd=worktree
+                    )
+                else:
+                    log.keep(StepResult(name, "ok", 0, "done: every path is staged"))
             else:
                 message = log.directory / f"commit-{slug}-message.txt"
                 subject = f"wave {wave} writer {agent['name']}: {agent['label']} [{', '.join(agent['cards'])}]"
