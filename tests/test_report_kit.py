@@ -361,6 +361,38 @@ class ReportKitTests(unittest.TestCase):
         )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_a_repair_launch_s_cards_select_the_brief_s_cards(self) -> None:
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps(
+                {
+                    "attempt_context": None,
+                    "cards": ["IMPL-2"],
+                    "verification": "docs/impl-guides/fixture-verify-report.md",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root)],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.root / "repair-report",
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        brief = (self.root / "repair-report" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            ["docs/impl-guides/fixture.md#IMPL-2"],
+            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_attempt_context_selects_canonical_cards_for_plumbrule_guide(self) -> None:
         guide = self.root / "docs" / "plumbrule" / "impl-guides" / "fixture.md"
         guide.parent.mkdir(parents=True)

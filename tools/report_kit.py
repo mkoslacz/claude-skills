@@ -258,6 +258,7 @@ def generate(
     card_ids = [f"{guide_ref}#{name}" for name in card_names]
     run_paths = [_input_path(root, path, directory=True) for path in run_dirs]
     attempt_contexts: set[Path] = set()
+    launched: list[set[str] | None] = []
     for run_path in run_paths:
         launch_path = run_path / "launch-input.json"
         if not launch_path.is_file():
@@ -268,6 +269,12 @@ def generate(
             raise round_close.RoundCloseError(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
             ) from error
+        cards = launch.get("cards") if isinstance(launch, dict) else None
+        launched.append(
+            {str(card).rpartition("#")[2] for card in cards}
+            if isinstance(cards, list)
+            else None
+        )
         context = launch.get("attempt_context") if isinstance(launch, dict) else None
         if context is not None:
             if not isinstance(context, str) or not context:
@@ -275,6 +282,10 @@ def generate(
                     f"report-kit: launch input has an invalid attempt context: {launch_path}"
                 )
             attempt_contexts.add(_input_path(root, Path(context), directory=False))
+    named = [ids for ids in launched if ids is not None]
+    if run_paths and len(named) == len(run_paths):
+        launched_ids = set[str]().union(*named)
+        card_ids = [c for c in card_ids if c.rpartition("#")[2] in launched_ids]
     if len(attempt_contexts) > 1:
         raise round_close.RoundCloseError(
             "report-kit: run directories name different attempt contexts: "
