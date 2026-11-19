@@ -1642,6 +1642,37 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertFalse(second.exists())
         apply_plan.assert_not_called()
 
+    def test_a_directory_that_vanishes_mid_walk_does_not_end_the_sweep(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "live", state="active")
+        (run / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        doomed = run / "close-round" / "final-clone" / "www" / "gradient"
+        original = os.path.islink
+
+        def vanish(path: str) -> bool:
+            if Path(path) == doomed and doomed.exists():
+                shutil.rmtree(doomed)
+            return original(path)
+
+        readings: list[object] = []
+        stderr = io.StringIO()
+        with (
+            patch.object(subject.os.path, "islink", side_effect=vanish),
+            redirect_stderr(stderr),
+        ):
+            for walk in (subject.checkouts, subject._declared_repositories):
+                doomed.mkdir(parents=True, exist_ok=True)
+                try:
+                    readings.append(len(walk(run)))
+                except OSError as error:
+                    readings.append(type(error).__name__)
+            doomed.mkdir(parents=True, exist_ok=True)
+            status, _ = self.main("sweep", "--repo", source, "--root", self.root)
+
+        self.assertEqual((readings, status, stderr.getvalue()), ([0, 1], 0, ""))
+
     def test_a_run_cited_on_a_linked_worktree_s_branch_is_not_removed(self) -> None:
         source = repository(self.base / "source")
         run = make_run(self.root, "cited-on-branch")

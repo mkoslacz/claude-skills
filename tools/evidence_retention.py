@@ -259,7 +259,8 @@ def checkouts(run: Path) -> list[Path]:
     found: list[Path] = []
 
     def fail(error: OSError) -> None:
-        raise error
+        if not isinstance(error, FileNotFoundError):
+            raise error
 
     for directory, dirs, _ in os.walk(run, followlinks=False, onerror=fail):
         here = Path(directory)
@@ -830,7 +831,8 @@ def _declared_repositories(run: Path) -> list[Path]:
     declared: list[Path] = []
 
     def fail(error: OSError) -> None:
-        raise error
+        if not isinstance(error, FileNotFoundError):
+            raise error
 
     for directory, dirs, files in os.walk(run, followlinks=False, onerror=fail):
         here = Path(directory)
