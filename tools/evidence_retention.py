@@ -215,7 +215,8 @@ def _repository_citations(
     working: set[str] = set()
     head = _git(repo, "rev-parse", "--verify", "HEAD")
     if head.returncode == 0:
-        result = _git(repo, "grep", "-I", "-h", "-F", *needles, "HEAD", "--")
+        heads = {e["HEAD"] for e in _worktree_entries(repo) or () if "HEAD" in e}
+        result = _git(repo, "grep", "-I", "-h", "-F", *needles, "HEAD", *heads, "--")
         if result.returncode not in (0, 1):
             raise RuntimeError(
                 f"cannot read committed citations in {repo}: {result.stderr.strip()}"

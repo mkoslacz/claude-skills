@@ -1642,6 +1642,29 @@ class EvidenceRetentionTests(unittest.TestCase):
         self.assertFalse(second.exists())
         apply_plan.assert_not_called()
 
+    def test_a_run_cited_on_a_linked_worktree_s_branch_is_not_removed(self) -> None:
+        source = repository(self.base / "source")
+        run = make_run(self.root, "cited-on-branch")
+        (run / "launch-input.json").write_text(
+            json.dumps({"root": str(source)}) + "\n", encoding="utf-8"
+        )
+        linked = worktree(source, self.base / "linked-review")
+        git(linked, "switch", "--quiet", "-c", "review")
+        (linked / "report.md").write_text(
+            f"Evidence: {run}/STATE.md\n", encoding="utf-8"
+        )
+        git(linked, "add", "report.md")
+        git(linked, "commit", "--quiet", "-m", "cite the run on the review branch")
+
+        entry = self.entry(self.classified(source), "cited-on-branch")
+        status, output = self.main("sweep", "--repo", source, "--root", self.root)
+        removed = [item["path"] for item in json.loads(output)["steps"][0]["removed"]]
+
+        self.assertEqual(
+            (entry["status"], entry["reasons"], status, removed),
+            ("keep", ["cited"], 0, []),
+        )
+
     def test_sweep_cli_runs_dry_with_filtered_repository_pythonpath(self) -> None:
         source = repository(self.base / "source")
         pythonpath = os.pathsep.join(
