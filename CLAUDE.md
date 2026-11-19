@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.20`.
+- Version: `16.12.21`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -565,7 +565,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `references/convention-fit.md` check over the whole repository, and `pragmatic-review` area 6 reads a declared dependency;
   `capture --unadmitted` names both bases when it refuses `--expected-base` (v93 inline). 16.12.20 (v94):
   an IV replan's verification may name its guide's own Source, as an EFF replan's may, and `close-round`'s stage
-  step skips a deletion the writer already staged.
+  step skips a deletion the writer already staged. 16.12.21 (v95 inline): the proxy reader
+  skips a `Value now` table, so a closing outcome is not charged for its source's undeclared readings.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

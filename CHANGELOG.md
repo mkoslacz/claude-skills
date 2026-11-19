@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.21] - 2026-11-19
+
+Evidence: pragmatic review [v95](docs/audits/pragmatic-review-report-v95.md) `CR-01`, repaired inline and closed
+`landed` (G-265); reported by the Spa.cz mobile API session while closing its MR2 cycle on 16.12.20.
+
+### Fixed
+- The staged proxy-declaration reader no longer charges a closing outcome report for its source's undeclared
+  `Read how` proxies: a table with a `Value now` column (an outcome's re-reading of its source, which outcome-review
+  runs verbatim) is not an emission, while the outcome's own expected-effect rows are still read (v95 CR-01, inline).
+
 ## [16.12.20] - 2026-11-19
 
 Evidence: pragmatic review [v94](docs/audits/pragmatic-review-report-v94.md) `CR-01` (repaired inline) and `CR-02`
