@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.20] - 2026-11-19
+
+Evidence: pragmatic review [v94](docs/audits/pragmatic-review-report-v94.md) `CR-01` (repaired inline) and `CR-02`
+(an operator-confirmed `landed` fix through the targeted gate), closed `landed` by G-263 and G-264; reported by the
+Spa.cz mobile API session (cycles MR1 to MR4) on 16.12.18 and 16.12.19.
+
+### Fixed
+- `observe` and `resume` admit an IV replan guide's verification whose `**Source reports:**` names the guide's own
+  Source (the previous verification report), as they already did for an EFF replan, so a cycle whose IV replan is
+  verified clean reaches its closing outcome and `cycle_complete` instead of refusing `report Source reports differ
+  from Goal roots` (v94 CR-01, inline).
+- `close-round`'s per-agent stage step no longer fails with `git add` exit 128 when the writer already staged a
+  deletion with `git rm`; paths neither indexed nor on disk leave the `git add` (v94 CR-02).
+
 ## [16.12.19] - 2026-11-19
 
 Evidence: operator findings
