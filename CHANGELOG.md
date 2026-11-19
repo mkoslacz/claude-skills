@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.22] - 2026-11-19
+
+Evidence: pragmatic review [v96](docs/audits/pragmatic-review-report-v96.md) `CR-01`, repaired inline and closed
+`landed` (G-266); reported by the Spa.cz mobile API session after closing its MR2 cycle on 16.12.21.
+
+### Fixed
+- `round_close.py resume` without `--outcome` no longer tells the operator to launch a closing outcome that is already
+  committed: its `next_action` names the committed closing outcome reports and the `--outcome` rerun, so following it
+  reaches `cycle_complete` instead of paying for a duplicate protected outcome session. Identity still comes only from
+  explicit `--outcome` paths (v96 CR-01, inline).
+
 ## [16.12.21] - 2026-11-19
 
 Evidence: pragmatic review [v95](docs/audits/pragmatic-review-report-v95.md) `CR-01`, repaired inline and closed
