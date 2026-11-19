@@ -1574,7 +1574,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [f"{paths['v4']}#IV-01", f"{paths['v5']}#IV-02"], result["open_target_ivs"]
         )
         self.assertEqual(
-            "target-IV replan required: admit a new guide sourcing this verification head",
+            "target-IV replan required: commit a new guide sourcing this verification head, then prepare its first wave (resume with --guide <it> and this --verification reads its admission); package-preflight is new-package intake only",
             result["next_action"],
         )
 
@@ -1677,7 +1677,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [f"{paths['adjudication']}#IV-01"], result["open_historical_ivs"]
         )
         self.assertEqual(
-            "target-IV replan required: admit a new guide sourcing this verification head",
+            "target-IV replan required: commit a new guide sourcing this verification head, then prepare its first wave (resume with --guide <it> and this --verification reads its admission); package-preflight is new-package intake only",
             result["next_action"],
         )
 

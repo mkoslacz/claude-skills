@@ -7222,7 +7222,8 @@ def resume_machine(
             if outcomes and machine.outcomes.empty
             else "BOUND: no further attempt without an operator-approved budget"
             if spent >= bound
-            else "target-IV replan required: admit a new guide sourcing this verification head"
+            else "target-IV replan required: commit a new guide sourcing this verification head, then prepare its first "
+            "wave (resume with --guide <it> and this --verification reads its admission); package-preflight is new-package intake only"
             if replan_due
             else "same-guide selective repair; validate any measurement-correction supplement before admitting the attempt"
         ),

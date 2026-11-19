@@ -239,7 +239,7 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
                 "verify dirty",
                 [iv],
                 [],
-                "target-IV replan required: admit a new guide sourcing this verification head",
+                "target-IV replan required: commit a new guide sourcing this verification head, then prepare its first wave (resume with --guide <it> and this --verification reads its admission); package-preflight is new-package intake only",
             ),
             (
                 resumed["phase"],
