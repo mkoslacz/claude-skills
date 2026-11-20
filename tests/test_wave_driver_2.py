@@ -2582,16 +2582,36 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 and call["argv"][:1] == ["collect"]
             )
             self.assertEqual(physical_guide, collect[collect.index("--guide") + 1])
-            context = json.loads((self.out / "launch-context.json").read_text())[
-                "protected_dispatch"
-            ]
-            self.assertEqual(
-                f"/impl-verify {canonical_guide} {canonical_report}",
-                context["instruction"],
-            )
-            self.assertEqual(
-                [canonical_guide, canonical_report], context["source_paths"][:2]
-            )
+
+    def test_launch_verify_names_committed_paths_under_docs_plumbrule(self) -> None:
+        # The verifier opens every source_tuple path exactly at expected_base, so a
+        # docs/plumbrule/ launch names the committed path, never its absent twin.
+        guide, report = (
+            path.replace("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+            for path in (GUIDE_PATH, self.REPORT)
+        )
+        (self.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        code, result, err = self.launch_verify(guide=GUIDE_PATH, report=self.REPORT)
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        context = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        absent = [
+            path
+            for path in context["source_paths"]
+            if subprocess.run(
+                ["git", "-C", str(self.root), "cat-file", "-e", f"{self.head}:{path}"],
+                check=False,
+                capture_output=True,
+            ).returncode
+        ]
+        self.assertEqual(
+            (f"/impl-verify {guide} {report}", [guide, report], []),
+            (context["instruction"], context["source_paths"][:2], absent),
+        )
 
     def test_launch_verify_writes_every_launch_input_and_the_dispatch_call(
         self,

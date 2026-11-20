@@ -6677,9 +6677,9 @@ def launch_verify(
         }
     log = StepLog(out)
     sources = [
-        canonical_guide,
-        canonical_report,
-        *guide_source_paths(guide_text, exclude=(canonical_guide, canonical_report)),
+        physical_guide,
+        physical_report,
+        *guide_source_paths(guide_text, exclude=(physical_guide, physical_report)),
     ]
 
     cards = ",".join(selected_cards)
@@ -6995,7 +6995,7 @@ def launch_verify(
                 toolkit=toolkit,
                 expected_base=inputs.head,
                 source_paths=sources,
-                instruction=f"/impl-verify {canonical_guide} {canonical_report}",
+                instruction=f"/impl-verify {physical_guide} {physical_report}",
                 inventory_context={
                     "execution_runtime": "claude-code",
                     "start_profile": "promoted",
