@@ -1547,6 +1547,87 @@ class SingleAuthorReportTests(unittest.TestCase):
         self.assertEqual(record, subject.payload(report))
         self.assertEqual(subject.errors(report, recheck_native=True), [])
 
+    def test_report_author_names_a_facts_file_passed_as_the_signer_draft(self):
+        # v101 CR-01: the facts JSON given as --draft was refused as a signer below
+        # its floor; the refusal names the --draft input instead.
+        from tests.test_round_close import RoundCloseReportCommandTests
+
+        fixture = RoundCloseReportCommandTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        facts = fixture.facts()
+        draft = self.root / "draft.md"
+        draft.write_text(
+            round_close.render_report(fixture.template, fixture.guide, facts)
+        )
+        facts_path = self.root / "facts.json"
+        facts_path.write_text(json.dumps(facts))
+        cache = write_cache(self.root / "catalogue.json")
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(
+                0,
+                round_close.main(
+                    [
+                        "report-route",
+                        "--role",
+                        "signer",
+                        "--runtime",
+                        "claude-code",
+                        "--catalogue",
+                        str(cache),
+                        "--report",
+                        str(draft),
+                    ]
+                ),
+            )
+        route = self.root / "route.json"
+        route.write_text(output.getvalue())
+        native = self.root / "signer.jsonl"
+        native.write_text(
+            json.dumps(
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "agentId": "report-signer",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    **json.loads(output.getvalue())["arguments"],
+                }
+            )
+            + "\n"
+        )
+        errors = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            code = round_close.main(
+                [
+                    "report-author",
+                    "--role",
+                    "signer",
+                    "--resolution",
+                    str(route),
+                    "--native",
+                    str(native),
+                    "--root",
+                    str(fixture.root),
+                    "--draft",
+                    str(facts_path),
+                    "--artifact-path",
+                    fixture.output.relative_to(fixture.root).as_posix(),
+                    "--decisions",
+                    str(self.root / "decisions.json"),
+                    "--required-readings",
+                    str(self.root / "readings.json"),
+                ]
+            )
+        self.assertEqual(
+            (code, errors.getvalue()),
+            (
+                1,
+                f"round close blocked: report/preflight: {facts_path}: "
+                "REPORT_SIGNER_DECISIONS: report needs valid, nonempty card outcomes\n",
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

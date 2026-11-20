@@ -1043,14 +1043,14 @@ def report_author(
     (`OP-26`), the check readiness would otherwise first run on immutable bytes.
     """
     # A signer's floor follows its draft's own card outcomes (the single-author class);
-    # an unreadable outcome map keeps the strict floor, and preflight names it below.
+    # an unreadable outcome map is refused here, naming the --draft it read.
     floor_report: str | None = None
     if role == "signer" and draft is not None:
         floor_report = draft.read_text(encoding="utf-8")
         try:
             implementation_authorship.card_outcomes(floor_report)
-        except implementation_authorship.AuthorshipError:
-            floor_report = None
+        except implementation_authorship.AuthorshipError as error:
+            raise RoundCloseError(f"report/preflight: {draft}: {error}") from error
     resolution_data = json.loads(resolution.read_text())
     if (
         isinstance(resolution_data, Mapping)
