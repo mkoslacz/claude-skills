@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.24] - 2026-11-20
+
+Evidence: pragmatic review [v100](docs/audits/pragmatic-review-report-v100.md) `CR-01` (operator-confirmed `landed`,
+targeted gate, G-271); reported by the Spa.cz mobile API session closing its MR4 third review on 16.12.23.
+
+### Fixed
+- `launch-outcome` names the committed physical paths of a `docs/plumbrule/` repository in the protected outcome
+  owner's sources and `/outcome-review` instruction instead of folding them to `docs/audits/` and `docs/impl-guides/`,
+  which do not exist there and made the owner refuse before reading anything (v100 CR-01; the same fold v99 CR-01
+  removed from `launch-verify`).
+
 ## [16.12.23] - 2026-11-19
 
 Evidence: pragmatic review [v97](docs/audits/pragmatic-review-report-v97.md) `CR-02` (repaired inline, G-267), `CR-01`
