@@ -7471,7 +7471,7 @@ def launch_outcome(
     physical_source, physical_verification, physical_guide = (
         _physical(root, inputs.head, path) for path in identities
     )
-    sources = identities
+    sources = [physical_source, physical_verification, physical_guide]
     try:
         _git(root, "show", f"{inputs.head}:{physical_source}")
         verification_text = _git(root, "show", f"{inputs.head}:{physical_verification}")
@@ -8160,7 +8160,7 @@ def launch_outcome(
                 toolkit=toolkit,
                 expected_base=inputs.head,
                 source_paths=sources,
-                instruction=f"/outcome-review {identities[0]} {identities[1]}",
+                instruction=f"/outcome-review {physical_source} {physical_verification}",
                 inventory_context={
                     "execution_runtime": inventory_runtime,
                     "start_profile": "promoted",

@@ -3826,17 +3826,41 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 and call["argv"][:1] == ["collect"]
             )
             self.assertEqual(physical_guide, collect[collect.index("--guide") + 1])
-            context = json.loads((self.out / "launch-context.json").read_text())[
-                "protected_dispatch"
-            ]
-            self.assertEqual(
-                f"/outcome-review {self.SOURCE} {self.VERIFICATION}",
-                context["instruction"],
-            )
-            self.assertEqual(
-                [self.SOURCE, self.VERIFICATION, GUIDE_PATH],
-                context["source_paths"],
-            )
+
+    def test_launch_outcome_names_committed_paths_under_docs_plumbrule(self) -> None:
+        # The outcome owner opens every source_tuple path exactly at expected_base,
+        # so a docs/plumbrule/ launch names the committed path, never its absent twin.
+        source, verification, guide = (
+            path.replace("docs/", "docs/plumbrule/", 1)
+            for path in (self.SOURCE, self.VERIFICATION, GUIDE_PATH)
+        )
+        (self.root / "docs" / "plumbrule").mkdir(parents=True)
+        git(self.root, "mv", "docs/audits", "docs/plumbrule/audits")
+        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        code, result, err = self.launch_outcome()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        context = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        absent = [
+            path
+            for path in context["source_paths"]
+            if subprocess.run(
+                ["git", "-C", str(self.root), "cat-file", "-e", f"{self.head}:{path}"],
+                check=False,
+                capture_output=True,
+            ).returncode
+        ]
+        self.assertEqual(
+            (
+                f"/outcome-review {source} {verification}",
+                [source, verification, guide],
+                [],
+            ),
+            (context["instruction"], context["source_paths"], absent),
+        )
 
     def test_launch_outcome_binds_a_bare_impl_guide_field(self) -> None:
         verification = self.root / self.VERIFICATION
