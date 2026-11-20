@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.24`.
+- Version: `16.12.25`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -571,7 +571,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   sweep reads citations on every worktree's branch, survives a path vanishing mid-walk, and a repair's signer brief
   lists only its cards; the IV replan next_action names
   its route (v98); launch-verify names a docs/plumbrule repository's physical paths (v99). 16.12.24 (v100): launch-outcome
-  names them too.
+  names them too. 16.12.25 (v101 inline): `report-author` names a draft with no card outcomes.
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

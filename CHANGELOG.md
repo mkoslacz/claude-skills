@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.25] - 2026-11-20
+
+Evidence: pragmatic review [v101](docs/audits/pragmatic-review-report-v101.md) `CR-01`, repaired inline and closed
+`landed` (G-272); reported by the Spa.cz mobile API session (MR4 third review).
+
+### Fixed
+- `round_close.py report-author` refuses a `--draft` that holds no readable card outcomes (for example the facts JSON
+  instead of the rendered draft) by naming that draft and its preflight error, instead of `REPORT_SIGNER_BELOW_FLOOR`,
+  which said nothing about the input (v101 CR-01, inline). An interrupted protected verifier needs no new route: it is
+  retried fresh against the same implementation report with a new nonce (`references/full-measurements.md`).
+
 ## [16.12.24] - 2026-11-20
 
 Evidence: pragmatic review [v100](docs/audits/pragmatic-review-report-v100.md) `CR-01` (operator-confirmed `landed`,
