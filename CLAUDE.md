@@ -511,7 +511,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.22`.
+- Version: `16.12.23`.
 - **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
   (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
   pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
@@ -567,7 +567,10 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   an IV replan's verification may name its guide's own Source, as an EFF replan's may, and `close-round`'s stage
   step skips a deletion the writer already staged. 16.12.21 (v95 inline): the proxy reader
   skips a `Value now` table, so a closing outcome is not charged for its source's undeclared readings. 16.12.22 (v96
-  inline): `resume` without `--outcome` names the committed closing outcomes instead of asking to launch one.
+  inline): `resume` without `--outcome` names the committed closing outcomes instead of asking to launch one. 16.12.23 (v97): the
+  sweep reads citations on every worktree's branch, survives a path vanishing mid-walk, and a repair's signer brief
+  lists only its cards; the IV replan next_action names
+  its route (v98); launch-verify names a docs/plumbrule repository's physical paths (v99).
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
   (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).

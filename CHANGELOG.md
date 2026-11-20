@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.23] - 2026-11-19
+
+Evidence: pragmatic review [v97](docs/audits/pragmatic-review-report-v97.md) `CR-02` (repaired inline, G-267), `CR-01`
+and `CR-03` (operator-confirmed `landed` fixes through the targeted gate, G-268); reported by the Spa.cz mobile API
+session after its MR3 cycle on 16.12.22 and by the coordinator's own sweep. Also pragmatic review
+[v98](docs/audits/pragmatic-review-report-v98.md) `CR-01` (operator-confirmed `landed`, targeted gate, G-269), reported
+from the Spa.cz MR4 third review, and [v99](docs/audits/pragmatic-review-report-v99.md) `CR-01` (operator-confirmed `landed`,
+targeted gate, G-270).
+
+### Fixed
+- `evidence_retention.py sweep` reads committed citations on every worktree's branch of the repository, not only the
+  `--repo` checkout's own `HEAD`, so a closed run cited by reports on another linked worktree's branch is no longer
+  removed whole as uncited (v97 CR-02). Until 16.12.23, a repository with one worktree per review branch could lose
+  cited evidence to a sweep run from another checkout.
+- A path that vanishes while the sweep classifies a live run no longer stops the sweep with exit 1; every other walk
+  error still refuses (v97 CR-01).
+- `report-kit`'s signer brief for a `--cards` repair lists only the cards its runs carry (v97 CR-03).
+- `resume`'s target-IV replan `next_action` names the route: commit the new guide, then `prepare` its first wave;
+  `package-preflight` is new-package intake only and is not owed on an IV replan (v98 CR-01).
+- `launch-verify` names the committed physical paths of a `docs/plumbrule/` repository in the verifier's source tuple
+  and `/impl-verify` instruction instead of folding them to `docs/impl-guides/`, which does not exist there and made a
+  protected verifier refuse on exact-path identity (v99 CR-01).
+
 ## [16.12.22] - 2026-11-19
 
 Evidence: pragmatic review [v96](docs/audits/pragmatic-review-report-v96.md) `CR-01`, repaired inline and closed
