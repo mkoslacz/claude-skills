@@ -109,6 +109,7 @@ from tools import (
     lifecycle_gate_dispatch,
     probe_runner,
     protected_runtime_record,
+    round_close,
     round_evidence,
     worker_terminal_record,
 )
@@ -7160,6 +7161,29 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 f"{record}: {defect}"
                 for defect in card_required_new_path_defects(text, target_root=target)
             )
+        self.assertEqual(defects, [], "\n".join(defects))
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_staged_replan_guide_passes_resumes_own_admission(self) -> None:
+        target = artifact_target_root()
+        additions = tracked_guide_additions(target)
+        if additions is None:
+            self.skipTest("no Git work tree")
+        staged = narrowed_records(
+            sorted(path for path, commit in additions.items() if commit is None)
+        )
+        if not staged:
+            if staged_subject_paths() is None:
+                self.skipTest(
+                    "no guide is staged as new; this sweep reads only a guide before its commit, "
+                    "because resume itself reads every committed one"
+                )
+            self.skipTest(empty_staged_subject_reason("guide staged as new"))
+        defects = [
+            f"{guide}: {error}"
+            for guide in staged
+            for error in round_close.prospective_replan_errors(target, guide)
+        ]
         self.assertEqual(defects, [], "\n".join(defects))
 
     @gate_scope(WHOLE_TREE_SCOPE)

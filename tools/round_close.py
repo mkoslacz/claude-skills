@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextvars
 import fnmatch
 import hashlib
 import importlib.util
@@ -60,6 +61,9 @@ STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
 # narrative Progress cell may contain the same numbers but cannot satisfy this shape.
 PROGRESS_STATUS_LINE = re.compile(r"\*\*ELI5:\*\* \S.*")
 CYCLE_PLAN_LINE = re.compile(r"^\*\*Cycle plan:\*\* `([^`]+)`$", re.MULTILINE)
+_PROSPECTIVE_GUIDE: contextvars.ContextVar[tuple[str, str] | None] = (
+    contextvars.ContextVar("round_close_prospective_guide", default=None)
+)
 #: The evidence retention admits the round's own small generated inputs and
 #: nothing else: a rollout transcript is `.jsonl`, a worktree is a directory,
 #: and neither is a generated round input.
@@ -2700,6 +2704,9 @@ def ledger_init(
 def _committed_text(root: Path, value: str) -> tuple[str, str]:
     path = artifact_file(root, value)
     physical = path.relative_to(root.resolve()).as_posix()
+    staged = _PROSPECTIVE_GUIDE.get()
+    if staged is not None and staged[0] == physical:
+        return staged
     head = _read_git(root, "resume/head", "rev-parse", "HEAD")
     blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
     status = _read_git(root, "resume/status", "status", "--porcelain", "--", physical)
@@ -4641,6 +4648,9 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
 
 def _adding_commit(root: Path, head: str, path: str) -> str:
     """The commit that first wrote ``path``, following exact moves."""
+    staged = _PROSPECTIVE_GUIDE.get()
+    if staged is not None and staged[0] == path:
+        return head
     return _first_write(root, head, path)[0][0]
 
 
@@ -4749,6 +4759,9 @@ def _require_committed_lifecycle_corpus(root: Path, *, boundary: str) -> None:
         ).splitlines()
         if line[:1] == "S" or line[:1].islower()
     ]
+    staged = _PROSPECTIVE_GUIDE.get()
+    if staged is not None:
+        uncommitted = [path for path in uncommitted if path != staged[0]]
     if uncommitted:
         raise RoundCloseError(
             f"{boundary} is read only from a lifecycle corpus identical to HEAD; "
@@ -5828,6 +5841,46 @@ def _replan_predecessor(
             f"resume: replan source {head_physical} belongs to another Goal package"
         )
     return canonical_ref(head_physical), head_physical, predecessor, source_outcome
+
+
+def prospective_replan_errors(
+    root: Path, guide: str, *, ledger: Path | None = None
+) -> list[str]:
+    """Return resume's admission refusal for a staged target-IV replan, if any."""
+    from tools import inner_redispatch
+
+    root = root.resolve()
+    token: contextvars.Token[tuple[str, str] | None] | None = None
+    try:
+        text = _committed_blob(root, "", guide, label="staged replan").decode("utf-8")
+        if _package_field(text, "Goal doc") is None:
+            return []
+        physical = artifact_file(root, guide).relative_to(root).as_posix()
+        token = _PROSPECTIVE_GUIDE.set((physical, text))
+        package = _resume_package_tuple(text)
+        predecessor = _replan_predecessor(root, canonical_ref(physical), text, package)
+        if predecessor is None or predecessor[3] is not None:
+            return []
+        if ledger is None:
+            parent = package["Parent cycle"]
+            if parent.casefold() in inner_redispatch.STANDALONE_PARENTS:
+                return []
+            ledgers = inner_redispatch.cycle_ledgers(root, parent)
+            if len(ledgers) != 1:
+                return []
+            ledger = root / ledgers[0]
+        resume_machine(
+            root=root,
+            guide=physical,
+            verification=predecessor[1],
+            ledger=ledger,
+        )
+    except RoundCloseError as error:
+        return [str(error)]
+    finally:
+        if token is not None:
+            _PROSPECTIVE_GUIDE.reset(token)
+    return []
 
 
 def _refuse_replan_forks(

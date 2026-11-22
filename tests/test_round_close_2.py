@@ -34,7 +34,7 @@ from tests.test_round_close import (
     git,
     succeeds,
 )
-from tools import context_packet, report_preflight
+from tools import context_packet, inner_redispatch, report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
@@ -1099,6 +1099,281 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 "--ledger",
                 str(self.helper.ledger),
             )
+
+    def staged_replan_text(
+        self, helper: base.RoundCloseResumeTests, paths: dict[str, str]
+    ) -> str:
+        package = "\n".join(
+            line
+            for line in (helper.root / paths["g0"]).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        iv2 = f"{paths['v5']}#IV-02"
+        return f"""# Implementation guide — target-IV replan
+
+**Source:** `{paths["v5"]}`
+{package}
+
+## Cards
+
+### IMPL-3: Restore the regressed observable
+
+**Source:** `{iv2}`
+
+#### Scope
+- Files: `src/path.py`
+
+## Execution plan
+
+### Guide execution wave 1
+
+- **Agent 1 — Workstream A: Product** — IMPL-3 — files: `src/path.py` — complexity: M — reasoning: high
+
+## Handoff
+- Source: `{paths["v5"]}`
+- Scope: `{iv2}`
+- State: `planned`
+- Evidence: `fixture`
+- Next: `none`
+"""
+
+    def test_a_staged_replan_guide_is_read_by_resume_before_its_commit(self) -> None:
+        """v102 CR-01: refuse before the commit that would fork the head."""
+        paths = build_replan_history(self.helper, through_round_six=False)
+        git(self.root, "reset", "--soft", "HEAD^")
+        guide = self.root / paths["g1"]
+        text = guide.read_text()
+
+        def staged() -> list[str]:
+            with patch.object(subject, "validate_record_bytes", return_value=[]):
+                return subject.prospective_replan_errors(
+                    self.root, paths["g1"], ledger=self.helper.ledger
+                )
+
+        git(self.root, "add", "--", paths["g1"])
+        self.assertEqual(staged(), [])
+        self.assertIsNone(subject._PROSPECTIVE_GUIDE.get())
+        guide.write_text(
+            (text[: text.index("### IMPL-4")] + text[text.index("## Execution plan") :])
+            .replace(f", `{paths['v4']}#IV-01`", "")
+            .replace("IMPL-3, IMPL-4", "IMPL-3")
+        )
+        git(self.root, "add", "--", paths["g1"])
+        self.assertEqual(
+            staged(),
+            [
+                f"resume: target-IV replan {paths['g1']} from {paths['v5']}: target IV "
+                "replan target-card sources must cover every emitted target IV"
+            ],
+        )
+        self.assertIsNone(subject._PROSPECTIVE_GUIDE.get())
+
+    def test_a_staged_replan_reads_as_resume_reads_it_once_committed(self) -> None:
+        cases = (
+            "omits",
+            "covers",
+            "fork",
+            "decision before observation",
+            "decision then observation with replaced guide",
+            "decision then observation with replan guide",
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                helper = base.RoundCloseResumeTests()
+                helper.setUp()
+                self.addCleanup(helper.doCleanups)
+                root = helper.root
+
+                if case in {"omits", "covers"}:
+                    paths = build_replan_history(helper, through_round_six=False)
+                    guide = paths["g1"]
+                    git(root, "reset", "--soft", "HEAD^")
+                    if case == "omits":
+                        path = root / guide
+                        text = path.read_text()
+                        path.write_text(
+                            (
+                                text[: text.index("### IMPL-4")]
+                                + text[text.index("## Execution plan") :]
+                            )
+                            .replace(f", `{paths['v4']}#IV-01`", "")
+                            .replace("IMPL-3, IMPL-4", "IMPL-3")
+                        )
+                        expected = [
+                            f"resume: target-IV replan {guide} from {paths['v5']}: "
+                            "target IV replan target-card sources must cover every emitted target IV"
+                        ]
+                    else:
+                        expected = []
+                    git(root, "add", "--", guide)
+                elif case == "fork":
+                    paths = build_replan_history(helper, through_round_six=False)
+                    guide = "docs/impl-guides/replan-impl-guide-20260101-1401.md"
+                    (root / guide).write_text((root / paths["g1"]).read_text())
+                    git(root, "add", "--", guide)
+                    expected = [
+                        f"resume: replan source {paths['v5']} starts more than one guide: "
+                        f"{paths['g1']}"
+                    ]
+                else:
+                    paths = build_replan_history(helper, with_replan_guide=False)
+                    iv1 = f"{paths['v4']}#IV-01"
+                    iv2 = f"{paths['v5']}#IV-02"
+                    decision = root / "docs/audits/operator-decisions-20260101-1350.md"
+                    decision.write_text(
+                        decision_report(
+                            iv1, git(root, "rev-parse", "HEAD"), word="rejected"
+                        )
+                    )
+                    helper.commit()
+                    guide = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
+                    if case == "decision before observation":
+                        expected = [
+                            "resume: O(4) cardinality/digest does not bind the reconstructed "
+                            "canonical set; the open set changed since O(4); write O(5) "
+                            "with round_close.py observe first"
+                        ]
+                    else:
+                        current_guide = (
+                            paths["g0"]
+                            if case == "decision then observation with replaced guide"
+                            else guide
+                        )
+                        row = _ledger_row(
+                            5,
+                            5,
+                            "replan — IV-01 decided",
+                            {iv2},
+                            {iv1},
+                            set(),
+                            current_guide,
+                        )
+                        helper.ledger.write_text(
+                            helper.ledger.read_text().replace(
+                                "\n\n## A prose section",
+                                "\n" + row + "\n\n## A prose section",
+                            )
+                        )
+                        helper.commit()
+                        expected = []
+                    (root / guide).write_text(self.staged_replan_text(helper, paths))
+                    git(root, "add", "--", guide)
+
+                with patch.object(subject, "validate_record_bytes", return_value=[]):
+                    staged = subject.prospective_replan_errors(
+                        root, guide, ledger=helper.ledger
+                    )
+                helper.commit()
+                try:
+                    with patch.object(
+                        subject, "validate_record_bytes", return_value=[]
+                    ):
+                        subject.resume_machine(
+                            root=root,
+                            guide=guide,
+                            verification=paths["v5"],
+                            ledger=helper.ledger,
+                        )
+                except subject.RoundCloseError as error:
+                    committed = [str(error)]
+                else:
+                    committed = []
+                self.assertEqual(staged, committed)
+                self.assertEqual(staged, expected)
+
+    def test_a_staged_guide_that_is_no_target_iv_replan_reads_no_ledger(self) -> None:
+        paths = build_replan_history(self.helper, through_round_six=False)
+        git(self.root, "reset", "--soft", "HEAD^")
+        guide = self.root / paths["g1"]
+        text = guide.read_text()
+        guide.write_text(
+            (text[: text.index("### IMPL-4")] + text[text.index("## Execution plan") :])
+            .replace(f", `{paths['v4']}#IV-01`", "")
+            .replace("IMPL-3, IMPL-4", "IMPL-3")
+        )
+        plain = "docs/impl-guides/plain-impl-guide-20260101-1410.md"
+        (self.root / plain).write_text(
+            f"# Plain guide\n\n**Source:** `{paths['v5']}`\n\n## Cards\n"
+        )
+        for staged_guide in (plain, paths["g0"], paths["g1"]):
+            git(self.root, "add", "--", staged_guide)
+            with (
+                self.subTest(guide=staged_guide),
+                patch.object(subject, "validate_record_bytes", return_value=[]),
+                patch.object(
+                    inner_redispatch,
+                    "cycle_ledgers",
+                    side_effect=AssertionError("ledger lookup must be skipped"),
+                ),
+            ):
+                self.assertEqual(
+                    [], subject.prospective_replan_errors(self.root, staged_guide)
+                )
+
+    def test_a_staged_replan_finds_its_one_ledger_through_its_parent_cycle(
+        self,
+    ) -> None:
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        paths = build_replan_history(helper, with_replan_guide=False)
+        root = helper.root
+        parent = "docs/impl-guides/cycle.md"
+        old_parent = "**Parent cycle:** `none — standalone goal`"
+        new_parent = f"**Parent cycle:** `{parent}`"
+        for path in root.rglob("*.md"):
+            text = path.read_text()
+            if old_parent in text:
+                path.write_text(text.replace(old_parent, new_parent))
+        package = "\n".join(
+            line
+            for line in (root / "docs/impl-guides/first-guide-goal.md")
+            .read_text()
+            .splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        (root / parent).write_text(f"# Cycle plan\n\n{package}\n")
+        helper.ledger.write_text(
+            helper.ledger.read_text().replace(
+                "**Cycle plan:** `none — standalone goal`",
+                f"**Cycle plan:** `{parent}`",
+            )
+        )
+        helper.commit()
+
+        guide = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
+        (root / guide).write_text(self.staged_replan_text(helper, paths))
+        git(root, "add", "--", guide)
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            explicit = subject.prospective_replan_errors(
+                root, guide, ledger=helper.ledger
+            )
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            discovered = subject.prospective_replan_errors(root, guide)
+        self.assertEqual(discovered, explicit)
+        self.assertEqual(
+            [
+                f"resume: target-IV replan {guide} from {paths['v5']}: "
+                "target IV replan target-card sources must cover every emitted target IV"
+            ],
+            discovered,
+        )
+
+        second = root / "docs/cycle-state/duplicate-ledger.md"
+        second.parent.mkdir(parents=True, exist_ok=True)
+        second.write_bytes(helper.ledger.read_bytes())
+        git(root, "add", "--", second.relative_to(root).as_posix())
+        git(
+            root,
+            "commit",
+            "-qm",
+            "add duplicate cycle ledger",
+            "--only",
+            "--",
+            second.relative_to(root).as_posix(),
+        )
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            self.assertEqual([], subject.prospective_replan_errors(root, guide))
 
     def replayed_stall_history(
         self,
