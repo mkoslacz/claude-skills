@@ -365,7 +365,7 @@ everything that does not depend on the entry (`R5`). A gate without one still en
 
 | Gate | Continuous mode | The conservative default it holds unanswered | Reason |
 |---|---|---|---|
-| proposed decision row | defers | the row is not written and the finding stays open | Open is a state the loop already handles, and an unwritten row changes no file. Only an operator-confirmed row closes a finding, so holding the default cannot close one by accident. |
+| proposed decision row | defers | the row is not written and the finding stays open; a target-IV replan cards it instead | Open is a state the loop already handles, and an unwritten row changes no file. A target-IV replan is the exception: resume admits it only when its cards source every target IV of its head that no committed decision closed. Only an operator-confirmed row closes a finding, so holding the default cannot close one by accident. |
 | version bump | defers | `version.txt` and `CHANGELOG.md` are left exactly as they are | The release act is outside every card's scope, so no card can need it to proceed. Not bumping costs the run nothing and touches nothing. |
 | scope change | defers | the entered ref stays outside the target lineage and is carded by nothing | The default is also the conservative direction: it never widens scope without the operator. The ref stays visible in `entered(n)` and in the register, so deferring hides nothing. |
 | decision-needed card | defers | the card is parked, unimplemented, and every sibling card in its guide proceeds | This gate is `R6` exactly. The card's own question is recorded with its re-test command and re-read each round under `R8`. |

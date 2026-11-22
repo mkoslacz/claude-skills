@@ -163,8 +163,9 @@ reading already returns its target changes no byte, and one that does not is rep
    the operator explicitly confirms right here. Save confirmed rows in a new
    `{audit-directory}/operator-decisions-YYYYMMDD-HHMM.md` report with a complete Handoff, and cite
    that report's path from the guide's own triage notes. An unconfirmed proposal gets no row and no
-   card: it stays open and the guide reports it as open, same as a finding nobody triaged. This
-   merit judgment is not a second filter: rows the filter excludes stay open and unproposed.
+   card (a target-IV replan cards it instead): it stays open and the guide reports it as open, same
+   as a finding nobody triaged. This merit judgment is not a second filter: rows the filter excludes
+   stay open and unproposed.
 7. **Count the cycles this finding's subject spent on an attempt that did not land, before it
    becomes a card.** A finding carries an identity; a subject does not — so a subject that has
    already eaten three rounds under three different IDs arrives looking like three first attempts,
