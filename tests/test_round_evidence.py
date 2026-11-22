@@ -2591,6 +2591,55 @@ class RoundEvidenceTests(unittest.TestCase):
             ["before-verifier writer provenance: " + readiness_error],
         )
 
+    def test_a_delegating_codex_writer_is_one_terminal_writer_with_child_provenance(
+        self,
+    ) -> None:
+        # cpto_playbook 2026-11-22: three completed writers with 0, 3 and 2 bound
+        # subAgent children; the 3- and 2-child captures were refused.
+        from tests.test_protected_runtime_record import ProtectedRuntimeRecordTests
+
+        fixture = ProtectedRuntimeRecordTests()
+        directory = Path(self.directory.name)
+        (self.root / "alpha.txt").write_text("alpha delegated\n")
+        for count in (0, 3, 2):
+            with self.subTest(children=count):
+                ids = [f"child-{count}-{n}" for n in range(count)]
+                root_records = fixture.codex_native_records()
+                if ids:
+                    root_records.insert(-1, fixture.codex_spawn_event(*ids))
+                children = [
+                    (
+                        child,
+                        fixture.write(
+                            directory,
+                            child,
+                            fixture.codex_child_records(
+                                child, model="child-model", effort="medium"
+                            ),
+                        ),
+                    )
+                    for child in ids
+                ]
+                manifest = fixture.write(
+                    directory,
+                    f"result-{count}",
+                    fixture.codex_child_manifest(
+                        fixture.write(directory, f"root-{count}", root_records),
+                        children,
+                    ),
+                )
+                snapshot = evidence.capture(
+                    self.root,
+                    self.base,
+                    agent="Agent 1",
+                    runtime="codex",
+                    record=manifest,
+                )
+                self.assertEqual(
+                    (fixture.CODEX_SESSION_ID, "complete"),
+                    (snapshot["owner"], snapshot["terminal_state"]),
+                )
+
     def test_a_killed_codex_writer_is_captured_as_a_declared_loss(self) -> None:
         # Killed by ENOSPC (Litoralul #10): its rollout opened and never ended.
         rollout = self.native("codex:H", terminal=False)

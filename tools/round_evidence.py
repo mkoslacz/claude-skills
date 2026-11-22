@@ -4701,6 +4701,9 @@ def capture(
                         "retain the original native capture"
                     )
         writers = adapter.read_writers(record)["writers"]
+        if runtime == "codex" and len(writers) > 1:  # bound children: provenance
+            root_owner = adapter.launch_coordinates(record)["no_history_run_id"]
+            writers = [row for row in writers if row["owner"] == root_owner]
         if len(writers) != 1:
             raise RoundEvidenceError(
                 "native return must identify exactly one terminal writer"
