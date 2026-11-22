@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_round_close import LEDGER, REPORT, decision_report, drive, git
 from tools import report_preflight
 from tools import round_close as subject
@@ -1972,6 +1973,81 @@ class InlineLandedReReadTests(unittest.TestCase):
                 "round close blocked: resume/outcome: no queued root or effect source "
                 f"is left for {third}; omit it from --outcome\n",
             ),
+        )
+
+
+class LandedBeforeCycleFixture(OutcomeResumeFixture):
+    """The first root also holds OP-02, landed by an operator row before the cycle."""
+
+    def write(self, path: str, text: str) -> None:
+        if path == self.goal:
+            git(self.root, "commit", "--allow-empty", "-qm", "direct delivery of OP-02")
+            delivery = git(self.root, "rev-parse", "HEAD")
+            super().write(
+                "docs/audits/operator-decisions-20251231-1200.md",
+                decision_report(f"{self.sources[0]}#OP-02", delivery),
+            )
+        if path == self.sources[0]:
+            text = text.replace(
+                "| OP-01 | medium | src/a.py | a defect | fix it |\n",
+                "| OP-01 | medium | src/a.py | a defect | fix it |\n"
+                "| OP-02 | medium | src/b.py | a defect | fix it |\n",
+            ).replace("- Scope: `OP-01`", "- Scope: `OP-01`, `OP-02`")
+            text = text.replace(
+                f'| `{path}#OP-01` | a marker | `python3 -c "print(1)"` | absent |\n',
+                f'| `{path}#OP-01` | a marker | `python3 -c "print(1)"` | absent |\n'
+                f'| `{path}#OP-02` | a marker | `python3 -c "print(1)"` | absent |\n',
+            )
+        super().write(path, text)
+
+
+class LandedOutsideLineageClosingTests(unittest.TestCase):
+    """A `landed` row closed outside the cycle is excluded at closing, not re-read (v103)."""
+
+    def test_a_landed_row_outside_the_target_lineage_is_not_admitted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = LandedBeforeCycleFixture(Path(directory), with_closing=False)
+            landed = f"{fixture.sources[0]}#OP-02"
+            first_row = (
+                f"| `{fixture.sources[0]}#OP-01` | achieved | product marker | absent | "
+                "present | independent fixture read |"
+            )
+            extra_row = (
+                f"| `{landed}` | achieved | product marker | absent | "
+                "present | independent fixture read |"
+            )
+            fixture.write(
+                fixture.outcome,
+                fixture.closing_outcome_text(achieved=True).replace(
+                    first_row, f"{first_row}\n{extra_row}", 1
+                ),
+            )
+            fixture.commit("publish closing outcome re-reading the landed row")
+            fixture.write(
+                fixture.second_outcome, fixture.closing_outcome_text(second=True)
+            )
+            fixture.commit("publish second achieved closing outcome")
+            status, _, err = fixture.cli(second=True, accounting=False)
+        self.assertEqual(
+            (status, err),
+            (
+                1,
+                "round close blocked: resume/outcome: measurements must cover exactly "
+                "the source findings\n",
+            ),
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_skill_excludes_that_row_at_closing(self):
+        skill = Path(__file__).resolve().parents[1] / "outcome-review" / "SKILL.md"
+        bullet = next(
+            block
+            for block in skill.read_text().split("\n- ")
+            if block.startswith("**A finding closed by an operator `rejected`")
+        )
+        self.assertIn(
+            "exclude any other `landed` row as outside this cycle's lineage.",
+            " ".join(bullet.split()),
         )
 
 

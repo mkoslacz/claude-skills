@@ -435,9 +435,9 @@ like a measurement.
   there is no claimed effect to measure. Measuring it anyway would re-litigate a rejection, which is
   precisely the degeneration this skill must not become. A `landed` row is **not** excluded: it
   closes work that was done and carries its own reading, so its `Read how` and `Value at decision`
-  cells are re-read here exactly like an `## Expected effects` row. That consumer is what makes
-  those cells structural rather than a claim nobody checks — the same job `Value at emission` does.
-  When the row closes an inline repair (`references/inline-repair.md`), it is re-read the same way.
+  cells are re-read here exactly like an `## Expected effects` row, and that makes them structural.
+  At closing, re-read only the row of a target-lineage finding or of this root's own inline repair
+  (`references/inline-repair.md`); exclude any other `landed` row as outside this cycle's lineage.
 - **A card the scoped verification marks `not checked`** that `## Scoped admission` does not
   admit. At closing, abstention preserves an earlier verified result in the
   exact cumulative chain; it does not by itself exclude that finding.
