@@ -15,7 +15,8 @@ The embedded section is report content, not a separate state store.
 ### Draft and sign
 
 One standard/default author on either runtime gathers the evidence from durable wave/workstream
-records, integrator readings, gate logs, and Git; decides identities, outcomes, deviations,
+records, close-round's recorded readings (the `required-readings.json` the signer already
+receives), gate logs, and Git; decides identities, outcomes, deviations,
 warnings, and Handoff State; and signs the report. The author follows the standard/default route,
 then passes `round_close.py preflight` and `finding_guard.py check`.
 For each attempted card, record its literal `Read how` command and full literal result measured at
@@ -69,7 +70,7 @@ For a Claude Workflow delegated workstream, retain these four report fields:
 1. The mechanical launcher's ID and observed model/effort.
 2. The executor model and effort from its `.out` record.
 3. Both `CODEX-EXIT` and `WRAPPER-EXIT`, with the executor's token usage.
-4. The integrator table with its fresh per-card readings and resulting commit.
+4. The integrator table with its fresh per-card tests and resulting commit.
 
 ## Claude Workflow delegated pipeline
 
@@ -175,20 +176,23 @@ including a resume that crosses a Claude model release, is refused as `DELEGATED
 a successor run. `tools/tier_honouring.py check` refuses an unkept stage record as
 `STAGE_RECORD_MISSING` unless the kept, readable delegated run shows that the stage never ran.
 
-The fresh integrator re-measures every card's tests and readings and commits the executor's bytes
-per card, splitting a shared file by hunk. Its table is
-`| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |`. `Measured at` is
-the full commit inside `base..HEAD` where that test or reading was taken; it may be shared. `Commit`
-names the card's own commit carrying its bytes (its executor commit, or a stage's fix commit for that
-card), or `none — record-only` for an explicit measure-only card. The executor's card commits carry
+The fresh integrator runs every card's targeted tests and commits the executor's bytes per card,
+splitting a shared file by hunk. Its table is
+`| Card | Kind | Command / reason | Exit | Observed | Commit | Measured at |`. `Measured at` is
+the full commit inside `base..HEAD` where that test was taken; it may be shared. `Commit` names the
+card's own commit carrying its bytes (its executor commit, or a stage's fix commit for that card),
+or `none — record-only` for an explicit measure-only card. The executor's card commits carry
 `Executed-by: codex <model> <effort> (delegated)`; a commit holding only a stage's own bytes carries
 that generated stage's `Fixed-by: <model> <effort> (delegated <stage> stage)` line, never both.
-Every card needs its own test and reading rows. A `control` row records a negative control
-as `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it satisfies neither row requirement and never makes remeasurement fail. An unchanged worktree result is
+Every card needs its own `test` or `no-test-owed` row. Card readings belong to `close-round --final`,
+which records each card's guide-time readings in `required-readings.json`, and to the independent
+verifier, which re-measures every card. Only the fix stage's own rows may use a `control` row, in
+the form `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it satisfies neither row requirement and never makes remeasurement fail. An unchanged worktree result is
 `DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
 integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with
-an explicit effort and ends its return with `REMEASUREMENT=PASS` or `REMEASUREMENT=FAIL`. The fix
-stage, at that same pair, starts after an exact `REMEASUREMENT=FAIL` line or an executor-declared
+an explicit effort and ends its return with `REMEASUREMENT=FAIL` when any re-run test exited non-zero
+or missed its card's expectation, or `REMEASUREMENT=PASS` otherwise. The fix stage, at that same
+pair, starts after an exact `REMEASUREMENT=FAIL` line or an executor-declared
 `FAILED` card or `blocked` state; a passing re-measurement with no executor failure ends the
 pipeline without it. `impl-verify` is the one review, and independent
 verification owns closure.

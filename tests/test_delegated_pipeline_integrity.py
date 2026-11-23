@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -794,6 +795,80 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
         self.assertEqual(fix_commit["cards"], ["IMPL-8", "IMPL-9"])
 
 
+class SeededReadingDefectTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_close_round_records_a_seeded_reading_defect(self):
+        from tools import wave_driver
+
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            (run_dir / "guide.md").write_text(
+                "### IMPL-1: Seeded reading\n\n"
+                "#### Reading at guide time\n"
+                '`guide.md` — From the repository root run `python3 -c "from pathlib import Path; '
+                "value=Path('delivered.txt').read_text().strip(); print(value); "
+                "raise SystemExit(7 if value == 'seeded defect' else 0)\"`\n",
+                encoding="utf-8",
+            )
+            delivered = run_dir / "delivered.txt"
+            delivered.write_text("seeded defect\n", encoding="utf-8")
+            agent = SimpleNamespace(
+                label="Agent 1 — Workstream A",
+                workstream="A",
+                files=("tools/workflow_codex.py",),
+                plan=SimpleNamespace(
+                    name="Agent 1",
+                    assigned_tier="standard",
+                    start_profile="default",
+                    cards=("IMPL-1",),
+                ),
+            )
+            spec = {
+                "prefix": str(run_dir / "codex-A"),
+                "stdin": str(run_dir / "codex-A.brief.txt"),
+                "brief_source": str(run_dir / "codex-A.generated.txt"),
+                "worktree": str(run_dir / "worktree"),
+                "base": "b" * 40,
+                "guide": str(run_dir / "guide.md"),
+                "cards": ["IMPL-1"],
+                "interpreter": sys.executable,
+                "model": "gpt-6-luna",
+                "effort": "max",
+                "install_command": "none",
+            }
+            stages = workflow_codex.stages(
+                agent=agent,
+                spec=spec,
+                spec_path=run_dir / "codex-A.launch.json",
+                model_evidence=model_evidence(),
+                toolkit=ROOT,
+                write=True,
+            )
+            integrator_brief = Path(
+                next(
+                    stage["brief"] for stage in stages if stage["role"] == "integrator"
+                )
+            ).read_text(encoding="utf-8")
+            self.assertEqual(
+                [],
+                [
+                    sentence
+                    for sentence in re.split(r"(?<=[.!?])\s+", integrator_brief)
+                    if "`reading`" in sentence
+                ],
+            )
+            rows, _transcript = wave_driver.final_readings(
+                run_dir, "guide.md", ("IMPL-1",)
+            )
+            self.assertEqual("seeded defect (exit 7)", rows[0]["result"])
+
+            delivered.write_text("expected value\n", encoding="utf-8")
+            rows, _transcript = wave_driver.final_readings(
+                run_dir, "guide.md", ("IMPL-1",)
+            )
+            self.assertEqual("expected value", rows[0]["result"])
+
+
 class StageBriefTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_integrator_and_fix_briefs_bind_every_command_to_worktree(self):
@@ -845,20 +920,39 @@ class StageBriefTests(unittest.TestCase):
                     for rule in rules:
                         self.assertIn(rule, text)
                     self.assertIn(pipe_rule, text)
-                    self.assertIn("| Card | control | <exact command>", text)
-                    self.assertIn("never fails remeasurement", text)
                     self.assertEqual(text.count(owned), 1)
                     if stage["role"] == "integrator":
                         self.assertNotIn("writer_checks.py", text)
+                        self.assertNotIn("| Card | control | <exact command>", text)
                         self.assertIn(
-                            "Re-run each check the executor return lists under "
-                            "`Pending integration checks` at its card's commit",
+                            "Re-run each test the executor return lists under "
+                            "`Pending integration checks` at its card's commit as a `test` row",
                             text,
+                        )
+                        self.assertIn(
+                            "`close-round --final` runs each card's guide-time readings, "
+                            "and the independent verifier re-measures every card.",
+                            text,
+                        )
+                        self.assertEqual(
+                            [],
+                            [
+                                sentence
+                                for sentence in re.split(r"(?<=[.!?])\s+", text)
+                                if "`reading`" in sentence
+                            ],
                         )
                         self.assertIn(
                             "executor-declared `FAILED` card or `blocked` state", text
                         )
+                        self.assertIn(
+                            "if any re-run test exited non-zero or missed its card's expectation, "
+                            "else `REMEASUREMENT=PASS`",
+                            text,
+                        )
                     else:
+                        self.assertIn("| Card | control | <exact command>", text)
+                        self.assertIn("never fails remeasurement", text)
                         self.assertIn("You run when the executor declared", text)
                 else:
                     for rule in rules:

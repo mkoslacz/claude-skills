@@ -11,7 +11,7 @@ from tests.test_workflow_codex import DelegatedRunFixture
 
 NO_TEST_SENTENCE = (
     "A card with no test of its own (a documentation or configuration card) gets a `no-test-owed` row "
-    "whose Command / reading cell names the card DoD's reason; its `reading` row stays required."
+    "whose Command / reason cell names the card DoD's reason."
 )
 
 
