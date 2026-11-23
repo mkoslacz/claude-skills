@@ -208,7 +208,8 @@ if code == 0 and tool == "round_close.py" and sys.argv[1:2] == ["integrate"]:
 rerecorded = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PATH")
 if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
     (root / rerecorded).write_text("{}\\n")
-    git("add", "--", rerecorded)
+    if os.environ.get("WAVE_DRIVER_STUB_RERECORD_UNSTAGED") != "1":
+        git("add", "--", rerecorded)
 if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_DRIVER_STUB_COMMIT_INDEX") == "1":
     git("commit", "--quiet", "-m", "final wave commit")
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
@@ -4977,6 +4978,43 @@ class CloseRetestSubjectTests(StubToolkitFixture):
 
 class CloseSinglePassTests(StubToolkitFixture):
     """IMPL-9: collect and gate every artifact produced by one integrated close."""
+
+    def test_a_final_close_commits_the_re_record_the_context_step_wrote(self) -> None:
+        tracked = self.root / "CLAUDE.md"
+        tracked.write_text("original context figure\n", encoding="utf-8")
+        git(self.root, "add", "--", "CLAUDE.md")
+        git(self.root, "commit", "--quiet", "--message", "fixture context output")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        launch_input = self.records_root / "run-1" / "launch-input.json"
+        launch = json.loads(launch_input.read_text(encoding="utf-8"))
+        launch["base"] = self.base
+        launch_input.write_text(json.dumps(launch), encoding="utf-8")
+
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_RERECORD_PATH": "CLAUDE.md",
+                "WAVE_DRIVER_STUB_RERECORD_UNSTAGED": "1",
+                "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
+            },
+        ):
+            code, result = self.close(
+                "--final", omit_default_skips=("context", "commit")
+            )
+
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        self.assertEqual("", git(self.root, "status", "--porcelain=v1"))
+        dispatcher = next(
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "lifecycle_gate_dispatch.py"
+        )
+        message_file = Path(dispatcher[dispatcher.index("--message-file") + 1])
+        self.assertEqual(self.records_root / "run-1", message_file.parent)
+        self.assertEqual(
+            "chore(context): re-record the context figures wave 1 moved\n",
+            message_file.read_text(encoding="utf-8"),
+        )
 
     def test_refused_collect_publishes_nothing_and_a_later_success_publishes(
         self,

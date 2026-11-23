@@ -3429,6 +3429,8 @@ def close(
     integration_head: str | None = None
     collected = False
     reclamation: dict[str, Any] | None = None
+    context_staged_paths: set[str] = set()
+    context_message_file: Path | None = None
     all_agents = [
         agent
         for _sibling_id, sibling_declared in runs
@@ -3770,6 +3772,22 @@ def close(
                 if inputs.final
                 else deferred(name, "not the final wave; pass --final")
             )
+            if step.status == "ok":
+                from tools.round_evidence import context_rerecord_targets
+
+                targets = set(context_rerecord_targets())
+                context_staged_paths = {
+                    path
+                    for path in _git(root, "diff", "--name-only").splitlines()
+                    if path in targets
+                }
+                if context_staged_paths:
+                    _git(root, "add", "--", *sorted(context_staged_paths))
+                    context_message_file = run_dir / "context-commit-message.txt"
+                    context_message_file.write_text(
+                        f"chore(context): re-record the context figures wave {wave} moved\n",
+                        encoding="utf-8",
+                    )
         elif name == "commit":
             if not inputs.final:
                 step = deferred(name, "not the final wave; pass --final")
@@ -3784,15 +3802,29 @@ def close(
                 )
             elif inputs.message_file is None:
                 staged = _git(root, "diff", "--cached", "--name-only").splitlines()
-                step = StepResult(
-                    name,
-                    "failed",
-                    exit_code=1,
-                    detail=(
-                        "a message file is required for staged paths: "
-                        + ", ".join(staged)
-                    ),
-                )
+                if (
+                    context_message_file is not None
+                    and set(staged) == context_staged_paths
+                ):
+                    step = python_tool(
+                        name,
+                        "lifecycle_gate_dispatch.py",
+                        "--root",
+                        str(root),
+                        "--commit-index",
+                        "--message-file",
+                        str(context_message_file),
+                    )
+                else:
+                    step = StepResult(
+                        name,
+                        "failed",
+                        exit_code=1,
+                        detail=(
+                            "a message file is required for staged paths: "
+                            + ", ".join(staged)
+                        ),
+                    )
             else:
                 step = python_tool(
                     name,
