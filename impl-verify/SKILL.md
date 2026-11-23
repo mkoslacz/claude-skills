@@ -46,6 +46,7 @@ Resolve the launch under `references/runtime-execution.md` → `## Delegated rou
 call carries explicit model and effort selectors that call accepts and retains the launch receipt;
 an inline top-level session cannot satisfy this requirement. Standalone, warn about same-session
 bias; an active Review Cycle `run` refuses it because independence is required.
+`wave_driver.py launch-verify` assembles it; bare `Agent(prompt)` lacks explicit `model`/`effort`; preflight stops on `missing_admission_coordinate: accepted_model`.
 
 Before reading implementation meaning, report `references/runtime-execution.md` →
 `## Protected independent admission`; any missing fact is `BLOCKED`.
