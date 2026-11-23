@@ -2441,5 +2441,107 @@ class ToolchainRulesCommandTests(unittest.TestCase):
             )
 
 
+class WorkflowStatusTests(unittest.TestCase):
+    @staticmethod
+    def _workstream(run_dir: Path, name: str) -> Path:
+        prefix = run_dir / name
+        Path(str(prefix) + subject.SPEC_SUFFIX).write_text("{}\n", encoding="utf-8")
+        return prefix
+
+    @staticmethod
+    def _publish(prefix: Path, data: bytes = b"complete\n", digest: str | None = None):
+        Path(str(prefix) + ".out").write_bytes(data)
+        value = digest or hashlib.sha256(data).hexdigest()
+        Path(str(prefix) + ".done").write_text(value + "\n", encoding="utf-8")
+
+    def test_marker_states_and_read_only_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            done = self._workstream(run_dir, "codex-a-done")
+            self._publish(done)
+            mismatch = self._workstream(run_dir, "codex-b-mismatch")
+            self._publish(mismatch, digest="0" * 64)
+            live = self._workstream(run_dir, "codex-c-live")
+            Path(str(live) + ".started").write_text(str(os.getpid()), encoding="utf-8")
+            stopped = self._workstream(run_dir, "codex-d-stopped")
+            child = subprocess.Popen([sys.executable, "-c", "pass"])
+            stopped_pid = child.pid
+            self.assertEqual(0, child.wait(timeout=10))
+            Path(str(stopped) + ".started").write_text(
+                str(stopped_pid), encoding="utf-8"
+            )
+            self._workstream(run_dir, "codex-e-unstarted")
+            before = sorted(path.name for path in run_dir.iterdir())
+            output = io.StringIO()
+            with (
+                patch.object(
+                    subject.subprocess,
+                    "Popen",
+                    side_effect=AssertionError("status started a process"),
+                ) as process_start,
+                redirect_stdout(output),
+            ):
+                code = subject.status(Path(str(done) + subject.SPEC_SUFFIX))
+            process_start.assert_not_called()
+            self.assertEqual(0, code)
+            self.assertEqual(
+                "\n".join(
+                    (
+                        "codex-a-done: result ready",
+                        "codex-b-mismatch: state cannot be established: "
+                        "DELEGATED_RETURN_INCOMPLETE: completion digest differs",
+                        "codex-c-live: Luna still running",
+                        "codex-d-stopped: executor stopped before publishing: "
+                        f"wrapper process {stopped_pid} ended without publishing {stopped}.done",
+                        "codex-e-unstarted: state cannot be established: no .started marker",
+                    )
+                )
+                + "\n",
+                output.getvalue(),
+            )
+            self.assertEqual(before, sorted(path.name for path in run_dir.iterdir()))
+
+    def test_status_reads_all_workstreams_in_name_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            first = self._workstream(run_dir, "codex-A")
+            second = self._workstream(run_dir, "codex-B")
+            self._publish(first)
+            self._publish(second)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = subject.status(Path(str(second) + subject.SPEC_SUFFIX))
+        self.assertEqual(
+            (0, "codex-A: result ready\ncodex-B: result ready\n"),
+            (code, output.getvalue()),
+        )
+
+    def test_status_cli_reads_all_workstreams_in_name_order(self):
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            first = self._workstream(run_dir, "codex-A")
+            second = self._workstream(run_dir, "codex-B")
+            self._publish(first)
+            self._publish(second)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(repository / "tools/workflow_codex.py"),
+                    "status",
+                    "--spec",
+                    str(second) + subject.SPEC_SUFFIX,
+                ],
+                cwd=repository,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(
+            (0, "codex-A: result ready\ncodex-B: result ready\n", ""),
+            (result.returncode, result.stdout, result.stderr),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

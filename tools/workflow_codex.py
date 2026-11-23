@@ -1985,6 +1985,37 @@ def wait(spec_path: Path, seconds: float, rounds: int = 1) -> int:
     return 75
 
 
+def status(spec_path: Path) -> int:
+    """Print marker-derived state for every workstream in the run."""
+    run_dir = Path(completion_prefix(spec_path)).parent
+    for launch in sorted(run_dir.glob(f"*{SPEC_SUFFIX}"), key=lambda path: path.name):
+        prefix = completion_prefix(launch)
+        done = Path(prefix + ".done")
+        started = Path(prefix + ".started")
+        if done.exists():
+            try:
+                _published(prefix)
+            except (OSError, ValueError) as error:
+                state = f"state cannot be established: {error}"
+            else:
+                state = "result ready"
+        elif not started.exists():
+            state = "state cannot be established: no .started marker"
+        else:
+            try:
+                reason = _wrapper_gone(prefix)
+            except OSError as error:
+                state = f"state cannot be established: {error}"
+            else:
+                state = (
+                    "Luna still running"
+                    if reason is None
+                    else f"executor stopped before publishing: {reason}"
+                )
+        print(f"{Path(prefix).name}: {state}")
+    return 0
+
+
 def threads(spec_path: Path) -> int:
     """Print each worker thread link or its pending state from retained events."""
     run_dir = Path(completion_prefix(spec_path)).parent
@@ -2051,7 +2082,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("run", "wait", "collect", "launch", "rebind", "resume", "threads"),
+        choices=(
+            "run",
+            "wait",
+            "collect",
+            "launch",
+            "rebind",
+            "resume",
+            "status",
+            "threads",
+        ),
     )
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=50)
@@ -2073,6 +2113,8 @@ def main() -> int:
         return 0
     if args.command == "threads":
         return threads(args.spec)
+    if args.command == "status":
+        return status(args.spec)
     if args.command == "rebind":
         print(rebind(args.spec), end="")
         return 0

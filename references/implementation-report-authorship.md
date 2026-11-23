@@ -163,6 +163,12 @@ command's complete stdout verbatim. If its turn ends before `CODEX-EXIT`, the ge
 reattaches to that same run and brief, bounded by its retry limit, and refuses when no complete
 return is published; it does not start a second execution.
 
+An interrupted delegated run, whether a Claude stage stopped while its executor runs or after it
+published, is recovered by rerunning the same prepared `launch.workflow.js`; the `.started` and
+`.done` markers make each launcher re-attach to its executor instead of starting a second one.
+`workflow_codex.py status --spec <spec>` names each workstream's state first. `workflow_codex.py
+resume` keeps its own purpose, re-rendering stages from fresh model evidence.
+
 The wrapper pins `codex exec` model/effort, `workspace-write`, network/shared roots, workstream
 worktree, stdin brief, `--json`, and last-message output. It retains the native rollout and writes
 `.out` with `CODEX-EXIT`, `WRAPPER-EXIT`, observed model/effort, sandbox, usage, and final message,
