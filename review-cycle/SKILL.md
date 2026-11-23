@@ -447,6 +447,7 @@ Every shipped tool needs a step.
 | commit writer/integrator/final-wave verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
 | retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
 | render eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
+| read a run's per-role Claude and Codex token usage | `<resolved-toolkit>/tools/delegation_usage.py` |
 | re-record integration context measurements | `<resolved-toolkit>/tools/context_budget_rerecord.py` |
 | check invocation-size budget after editing `SKILL.md` | `<resolved-toolkit>/tools/skill_payload_budget.py` |
 | confirm a proposed decision row | operator act — only an operator-confirmed row closes a finding |
