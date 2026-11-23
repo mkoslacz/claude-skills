@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.26] - 2026-11-23
+
+Evidence: pragmatic reviews [v102](docs/audits/pragmatic-review-report-v102.md) (guide
+`docs/impl-guides/pragmatic-review-report-v102-impl-guide-20261121-1200.md`, 2 of 2 cards verified, closing outcome
+achieved), [v103](docs/audits/pragmatic-review-report-v103.md) `CR-01` and [v104](docs/audits/pragmatic-review-report-v104.md)
+`CR-01` (inline, G-278, G-279), and operator findings
+[`operator-findings-20261122-1953-delegation-claude-cost.md`](docs/audits/operator-findings-20261122-1953-delegation-claude-cost.md)
+`OP-01` to `OP-05` with v104 `CR-02` (guide
+`docs/impl-guides/operator-findings-20261122-1953-delegation-claude-cost-impl-guide-20261122-2304.md`). Reported by the
+Flutter NOP, Szallas review-fixes and cpto_playbook orchestrators, and by Mateusz's delegation audit.
+
+### Fixed
+- The staged gate reads a target-IV replan guide through `resume`'s own admission before its commit, so a replan that
+  leaves an emitted target IV uncarded, or a second replan of one head, is refused at commit time instead of forking the
+  cycle's ledger after a full round (v102 CR-01). `impl-guide` Step 1 item 6 and the continuous-mode gate table say a
+  target-IV replan cards an undecided IV instead of holding it (v102 CR-02).
+- A closing outcome re-reads only the `landed` row of a target-lineage finding or of its root's own inline repair, so
+  `resume` no longer refuses "measurements must cover exactly the source findings" over an older landed row (v103 CR-01).
+- Capture counts a native Codex writer that spawned sub-agents as one terminal writer (the root's row); its child
+  rollouts stay provenance (v104 CR-01).
+- `close-round`'s `context` step stages its re-record and the commit step lands it, so a wave whose cards move context
+  figures closes in one run (v104 CR-02).
+
+### Changed
+- `CLAUDE.md` moves its release history into `docs/current-state-history.md`, cutting the context every subagent loads
+  by about a quarter (OP-01).
+- The delegated integrator commits each card and runs its targeted tests only; card readings stay with `close-round
+  --final` and the verifier keeps the verdict (OP-02).
+- `workflow_codex.py status` names each workstream's state ("Luna still running", "result ready", "executor stopped
+  before publishing", "state cannot be established"), and `references/implementation-report-authorship.md` documents
+  rerunning the prepared `launch.workflow.js` as the recovery route (OP-03).
+- A delegation usage reader counts each Workflow transcript message once and adds each run's Codex usage (OP-04).
+- `impl-verify` names `wave_driver.py launch-verify` and says a bare `Agent(prompt)` ends
+  `missing_admission_coordinate: accepted_model` (OP-05).
+
 ## [16.12.25] - 2026-11-20
 
 Evidence: pragmatic review [v101](docs/audits/pragmatic-review-report-v101.md) `CR-01`, repaired inline and closed

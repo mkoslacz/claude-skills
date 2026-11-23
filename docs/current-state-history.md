@@ -61,7 +61,10 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   sweep reads citations on every worktree's branch, survives a path vanishing mid-walk, and a repair's signer brief
   lists only its cards; the IV replan next_action names
   its route (v98); launch-verify names a docs/plumbrule repository's physical paths (v99). 16.12.24 (v100): launch-outcome
-  names them too. 16.12.25 (v101 inline): `report-author` names a draft with no card outcomes.
+  names them too. 16.12.25 (v101 inline): `report-author` names a draft with no card outcomes. 16.12.26 (v102 to v104,
+  delegation cost): a target-IV replan is admitted at the staged gate, a closing outcome re-reads only lineage landed
+  rows, a delegating Codex writer is one terminal writer, close-round commits its context re-record, and the delegated
+  integrator stops re-measuring card readings.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
