@@ -512,235 +512,12 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `16.12.25`.
-- **16.12.0: an operator-decided recovery for an unadmitted writer, a single tier reader, and seven consumer texts**
-  (operator-approved 2026-11-03; `docs/audits/operator-findings-20261103-1143-unadmitted-writer-recovery.md` and
-  pragmatic reviews v43 to v46 in guide `…-unadmitted-writer-recovery-impl-guide-20261103-1155.md` (two rounds), v48 in
-  guide `…-v48-impl-guide-20261103-1910.md` (one round), both verify clean; v47 repaired inline, `landed` by G-158;
-  released before the closing outcomes, which stay owed under G-161). `round_evidence.py capture --unadmitted
-  <decision path#row>` captures a card whose bytes are committed and gated but whose writer left no record, only
-  behind a committed operator decision row naming the cards and commits (optional `Adopted paths`, G-157); the round
-  base must reach the first parent of the act's first commit (G-159). The report carries an `unadmitted-writer`
-  deviation, a recovery spends no round, and the recovered card closes by the ordinary verdict. `missing card receipts`
-  names the ordinary routes first. `launch-verify` reads a card's judged tier from the execution plan's agent line
-  (`judgment_tier_fields` through `tier.read_plan`), never from the card's `**Reasoning tier:**` line (v48). 16.12.1 (v49, G-162):
-  for a report committed before its act, the missing-deviation refusal names the same-attempt successor route
-  (`round_close.py draft` with a canonical `## Superseded report` section). A launched writer brief tells the writer, which has no conversation, to quote ask-and-wait
-  text under `Deviations` and continue (v51 CR-01, inline, G-165). Every 16.12.0 closing outcome reads `achieved`. 16.12.2 (v50, v51 CR-02, G-164):
-  report-kit's signer brief pins `mechanical-report-v1` facts, parking refusals name the register column they read, and
-  the no-delivery relaunch hint says when inner redispatch admits it and what to do at the cap. 16.12.3 (v52, G-166):
-  a delegated Codex writer runs a toolchain program the host file `~/.codex/rules/plumbrule-toolchain.rules` allows
-  directly as the whole command, outside its seatbelt, and a refused generating command fails its card. 16.12.4 (v53 to
-  v62, one guide, 17 cards verified): a closing outcome re-reads its root's inline-landed refs, the sweep frees
-  committed-cited clean clones and their control chains, only a `--final` zero-byte wave stops, plan admission refuses
-  two agents claiming one path, and `workflow_codex.py toolchain-rules` writes the Codex rules file. 16.12.5 (v63,
-  v64): `resume` reads a declared `**Stall window:**` (Goal = parent plan, integer >= 2), `launch-verify` drops
-  receiptless cards from an explicit `--cards`, `observe`'s contradiction refusal names its refs, and the e2e module
-  has a `_2` shard. 16.12.6 (v65, v66): `prepare` re-prepares a never-launched native run at its
-  reservation, `retain` reads a same-directory Workflow resume from its journal, and `claude_models.py refresh` names
-  its wait before sleeping. 16.12.7 (v67, v68; v69, v70 inline): `launch-outcome` drops a target ref a
-  committed decision closed, the delegated integrator and fix briefs name the `--commit-index` route, tier honouring
-  reads `CODEX-EXIT` one token per line as the pipeline does, and the staged report readers sweep the bound target. 16.12.8
-  (v71, v72; v73 integration repair): a directory-only Scope is no file owner for the `--final` no-writer-commit
-  stop, a verifier re-measures outside the attempted set only a previously verified card whose scope changed, and five
-  slow gate modules have `_2`/`_3` shards. 16.12.9 (v74 inline): a global-gate resumption act continues a stop on any
-  verification of a guide, not only its first. 16.12.10 (v75 to v77): verification preflight asks resume's
-  measurement-check question, the Evidence-cell reader dates a cell by its own commit, and closing reports replay in
-  root order. 16.12.11 (v78, v79; v80 inline): prepare asks the writer budget-scope question before reserving, an
-  orphaned planned reservation is relaunched free, close-round's gate no longer inherits the test package's
-  environment, and the admission CLI binds the dispatch calls its launch context names. 16.12.12 (v81,
-  v82 inline): plan admission refuses an agent line whose cards read empty or whose tier is not single, and
-  terminal collect reads a reply that is exactly one json fence. 16.12.13 (v83 with its IV-01 repair, v84):
-  the plan reader reads one operator-bound agent entry of an immutable guide by its digest, and the committed-report
-  copy check reads object IDs only and never lazily fetches on a partial clone. 16.12.14 (v85, v86, v87 and
-  the convention-fit findings): a first cycle in a repository with no toolkit history records a one-time inventory in
-  `docs/plumbrule/repo-conventions.md`, `impl-verify` 2f checks convention fit and turns duplication into an IV, a
-  below-floor IV stays visible without blocking, and changed-path diffs pass `--no-renames`. 16.12.15 (v88, v89):
-  `launch-outcome` admits a P1 `landed` fix in its gap, the signer brief carries close-round's readings, and test
-  temporary directories live in the excluded work root. 16.12.16 (v90): `launch-outcome`
-  refuses a decision-closed target ref until `--observation` names its committed `O(n+1)`, and a worker blocks on a
-  backgrounded command in the foreground. 16.12.17 (v91 inline): collect no longer counts
-  an adopted path against its writer, so an adopted path another agent owns closes the wave. 16.12.18 (v92
-  inline): `close-round` runs no writer step for an agent whose capture the caller passes. 16.12.19 (convention
-  fit): `extended-code-review`, `latest-changes-review` and `redo-code-review` run the shared
-  `references/convention-fit.md` check over the whole repository, and `pragmatic-review` area 6 reads a declared dependency;
-  `capture --unadmitted` names both bases when it refuses `--expected-base` (v93 inline). 16.12.20 (v94):
-  an IV replan's verification may name its guide's own Source, as an EFF replan's may, and `close-round`'s stage
-  step skips a deletion the writer already staged. 16.12.21 (v95 inline): the proxy reader
-  skips a `Value now` table, so a closing outcome is not charged for its source's undeclared readings. 16.12.22 (v96
-  inline): `resume` without `--outcome` names the committed closing outcomes instead of asking to launch one. 16.12.23 (v97): the
-  sweep reads citations on every worktree's branch, survives a path vanishing mid-walk, and a repair's signer brief
-  lists only its cards; the IV replan next_action names
-  its route (v98); launch-verify names a docs/plumbrule repository's physical paths (v99). 16.12.24 (v100): launch-outcome
-  names them too. 16.12.25 (v101 inline): `report-author` names a draft with no card outcomes.
-- **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
-  pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
-  (two rounds) and `…-v40-impl-guide-20261102-0915.md` (one round), both verify clean, every closing outcome achieved).
-  Every persistent worktree, clone, scratch directory, records root and new evidence run lands under
-  `<primary checkout>/.plumbrule/tmp.noindex/`, resolved by `evidence_retention.py root` and excluded through the
-  repository's `info/exclude`; the legacy `~/.local/share/plumbrule` roots are only read and pruned. Every cycle's
-  terminator report ends with one yes/no `/session-wrap-up` question, and `/session-wrap-up` runs
-  `evidence_retention.py sweep` dry, then applied; it keeps foreign, unattributed, held, dirty and borrowed-from
-  checkouts, never touches another repository or branch pattern, and classifies in about a minute (a real dry sweep
-  read 69.85 s, 52 min 29 s before). An executor act survives a context continuation; `launch-outcome` derives
-  inline-repair gaps and reads a bare `Impl guide` field; `resume` replays a pre-verification observation by commit
-  order and admits an observation on a replaced head's guide until the ledger names the replan guide (v41).
-  The closing outcomes G-124 and G-128 left owed are closed by operator decision G-152. 16.11.1
-  (`docs/audits/pragmatic-review-report-v42.md`, closed `landed` by G-154): the final `close-round` handover of a later
-  wave's first attempt closed without `--collection` names the earlier waves whose `collect.json` to add and hands no
-  `--cards`, so pass `close-round --final` the earlier collections with `--collection`, or add them to the handed
-  `launch-verify` (CR-01); `launch-outcome` and `resume` ask only for `--guide`'s own waves' collections, since an IV
-  replan's predecessor rounds are refused (CR-02).
-- **16.10.0: inline repair and a lower effort rung outside planning** (operator-approved 2026-10-30;
-  `docs/audits/operator-findings-20261030-1233-…` plus pragmatic review v33; guide `…-impl-guide-20261030-1315.md`,
-  verify clean in two rounds, every closing outcome achieved). `references/inline-repair.md` owns the rule: the
-  orchestrator commits a one-hunk IV/EFF fix or one missing test through `--commit-index --inline-repair` and closes
-  it with a `landed` row. It never marks a card `verified`, and the closing outcome re-reads every inline row. The
-  targeted gate follows file-path loaders, and the inline form refuses a staged Python file no test reaches.
-  `resume`'s closing replay requires naming only a queued root or effect source, so the closing passes over inline
-  rows no longer block `cycle_complete` (v36). Every route outside the two planning owners runs at `high` effort, the
-  planning owners at `max`; `references/runtime-execution.md` `## Advisory calibration` owns the values.
-- **16.9.0: consumer gaps, then subtraction** (pragmatic reviews v22 to v32; guides
-  `docs/impl-guides/pragmatic-review-report-v22-impl-guide-20261027-1111.md`, `…-v23-impl-guide-20261028-0830.md` and
-  `…-v31-impl-guide-20261028-2120.md`; every guide verify clean, the last closed by hand under G-125 to G-127). Part 1
-  closed the consumer queue (G-105/G-106, SPA, asystent-2, szallasappsource). Part 2 cut per-wave overhead. A non-final
-  `close-round` ends after `close`, with no per-wave clone and no integration lane. One standard/default author drafts
-  and signs every implementation report. `launch-outcome` derives the lifecycle gaps between rounds, and each
-  launch-verify final capture owner carries its head. Part 3 was subtraction only. Wave relation 1 is gone (four
-  relations remain). A delegated workstream is admitted whole or refused whole, with its corpus-sweep row judged once
-  at its final commit. The executor-FAILED refusal, `--remeasured-failure`, the per-card table-shape refusals and the
-  pre-integration capture are deleted, and a partial admission no longer stops `--final`. Wave machinery is frozen
-  after 16.9.0 unless a consumer reports a real failure (Q-05). The closing outcomes of part 2 (eight roots) and
-  part 3 (v31, v32) were not run (G-124, G-128) and are closed by operator decision G-152, not claimed achieved. `inner_redispatch.protected_hunt` reads its
-  source tuple through `committed_artifact_path`, so a `docs/plumbrule/` closing outcome launches (Litoralul).
-- **Effort calibration** (operator-approved 2026-10-14;
-  `docs/audits/operator-findings-20261014-0752-standard-writer-and-signer-effort.md` and its guide).
-  The `standard` tier's default rung and a multi-card report signer's effort were lowered;
-  `references/runtime-execution.md` → `## Advisory calibration` owns both values. The signer's
-  effort is a note on the promoted rung that only `tools/implementation_authorship.py` reads, so the
-  promoted rung, every judgment floor and the protected verifier keep their effort.
-  `wave_driver.py prepare` reads only `CLAUDE_CODE_EFFORT_LEVEL` as a session effort override;
-  `CLAUDE_EFFORT`, the session's own exported effort, is not read (16.1.1).
+- The release notes and delivery history this section carried until 16.12.26 are in
+  `docs/current-state-history.md`; `CHANGELOG.md` records every release.
+
 - Workflow transcripts may end with harness `attachment` rows (`prompt_snapshot`) after the final
   reply; retain and the delegated launcher readers take the final reply through
   `wave_driver._workflow_final_reply` (16.1.2), never the last row.
-- **Consumer delivery gaps** (operator-approved 2026-10-14;
-  `docs/audits/operator-findings-20261014-1827-consumer-delivery-gaps.md` and its guide).
-  `wave_driver.py close` integrates every commit a delegated admission records, oldest first,
-  not only the declared `--writer` heads; a close reruns after reclaim and after HEAD moved; a
-  repeatable `--with-run RUN_ID` closes a mixed native-plus-delegated wave in one pass; and
-  `launch-verify` refuses an `--integration-base` the last collection does not reach. Every new
-  `IV-nn` row ends its Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`
-  (`iv_reach_defects` in `tests/test_falsifiable_card_contract.py`, staged and prospective), and
-  `impl-guide` triage proposes `rejected` for a `synthetic` or `none` IV no active card plans. A
-  delegated run prepared before 16.2.0 cannot `resume` after it.
-- **Delivery speed and quality** (16.3.0;
-  `docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md` and its guide).
-  `wave_driver.py launch-outcome` assembles a closing outcome owner's protected launch after
-  the committed `O(n)` observation, and `launch-verify` writes the strongest judged tier into
-  the protected envelope. `close-round --final --gate-command <argv> --no-context-budget`
-  closes a consumer repository's final wave on its own gate. `collect` lets the
-  integration owner adopt a named writer's declared out-of-ownership path, recorded under
-  `integration_adoption` (operator decision D9-A). The delegated pipeline reads executor
-  statuses from the wrapper's `.out`: an executor-declared failure starts the fix stage (its
-  `Fixed-by` requirement was deleted in 16.9.0). Close a delegated run prepared before 16.3.0 with the toolkit
-  that prepared it.
-- **Delivery close and Codex parity** (16.3.0;
-  `docs/audits/operator-findings-20261015-1428-delivery-close-and-codex-parity.md` and its guide).
-  `launch-verify` and `launch-outcome` share `build_protected_launch_bundle`, the Workflow
-  `agent()` launch-call entry and the bound dispatch step; `launch-outcome`
-  collects once per wave of the verified cards, writes `authority: final`, and with
-  `--runtime codex --codex-catalogue <file>` writes a protected app-server outcome dispatch.
-  `close-round` reports `partial` for a partial delegated admission, runs final readings through
-  `/bin/sh -c`, and ran an `integration-lane` of the readers a wave can break before
-  `full-gate` until 16.9.0. `codex_wave.py close` keeps a close journal and takes `--final --gate-command`. Writer
-  briefs list the owned files, and a
-  launcher waits `--seconds 50 --rounds 5` per call (16.6.0). A protected Codex verification refuses a
-  missing or mismatched judged tier.
-- **SPA consumer delivery gaps** (16.3.1;
-  `docs/audits/operator-findings-20261016-0502-spa-consumer-delivery-gaps.md` and its guide). The managed probe
-  runner admits PHPUnit and declared project scripts (`scenario_identity`/`scenario_count`), and a declared overlay
-  may be a dependency directory (`dependency_overlays` on the protected bridge). The Codex judgment floor is
-  `high/default` (`references/runtime-execution.md`). A retry may name a strict subset of its predecessor's failed cards, native runs included.
-  `review_evidence.py` reads Git once per measurement and ignores comment markers in strings.
-- **Codex rollout compression and recovery** (16.3.2;
-  `docs/audits/operator-findings-20261019-1404-codex-rollout-compression-recovery.md` and its guide). Native
-  Codex rollout readers fall back to the `.jsonl.zst` sibling, and a committed not-read recovery re-validates its
-  launch against its retained toolkit.
-- **Delegation, readiness and cost** (16.4.0;
-  `docs/audits/operator-findings-20261019-0412-delegation-readiness-and-cost.md` and its guide; 23 of 29 cards
-  verified, released without a repair round by operator decision G-09). Collection and protected launches derive
-  provenance and coverage once, the wave gate admits a proven sequential re-delivery, a delegated relay that is
-  unreadable or failing starts the fix stage, capacity is measured before any owner turn, and one consumer-derived
-  readiness check runs before a paid verifier. Partial, carried to the next round: `IMPL-13`, `IMPL-14`, `IMPL-29`
-  (defective source readings), `IMPL-20`, `IMPL-21` (a repository-wide successor scan) and `IMPL-28` (the v2
-  same-head descriptor's documentation).
-- **Self-closing delivery and consumer routes** (16.5.0;
-  `docs/audits/operator-findings-20261020-1434-self-closing-delivery-and-consumer-routes.md` and its guide; 26 of
-  28 cards verified, released during repair attempt 2 by operator decision G-26). A delegated wave closes itself:
-  admission was per card and an integration lane ran after every wave until 16.9.0, and
-  `close` no longer installs, prepares the next wave or re-tests (`--no-install`, `--next`, `--retest` and
-  `--after-close` are gone). `round_close.py report-kit` writes both report roles' briefs and launch scripts,
-  `launch-outcome`/`launch-verify` read Git through physical paths for a `docs/plumbrule/` root, a committed not-read
-  recovery survives its pruned rollout, and a finding outside a running cycle is reported at its next observation,
-  never refused (G-22). `finding_guard.py` reads a guide's legacy `### IMPL-01 — Title` / `- Source:` card grammar
-  exactly or refuses it. Open: `IMPL-13` (repaired, unverified) and `IMPL-27`; a `GLOBAL_GATE` stop on a real
-  failed gate still has no continuation, and `resume` binds `O(0)` to the current open set.
-- **EFF decision closure and refused workstream** (16.8.0;
-  `docs/audits/operator-findings-20261025-2217-eff-decision-closure-and-refused-workstream.md` and its guide; 3 of 3
-  cards verified in round 1 of 5, every effect achieved, `cycle_complete: true`). A committed `rejected`, `discharged`
-  or `landed` row closes a queued `EFF-nn` at the first observation that omits it, through the held target-IV
-  decision-closure reader (`TargetIVDecisionClosure` admits `EFF-` refs). `close`/`close-round` without `--cards`
-  drops a wholly refused delegated workstream's capture and admits the rest (`partial`). `receiptless_cards` exempts an
-  uncollected `blocked` card as it does a `failed` one. Queued for 16.9.0: `launch-outcome` without `--collection`
-  does not carry an integration-owner adoption (G-105), and the closing `observe --outcome` refuses while the outcome
-  review is the HEAD commit (G-106). 16.8.1 (`docs/audits/pragmatic-review-report-v19.md`, closed `landed` by G-108):
-  `assert_verifier_readiness` and `context_packet._blob_at` read the canonical protected source tuple through
-  `context_packet.committed_artifact_path` (the exact path when committed, else its `docs/plumbrule/` twin), so a
-  `docs/plumbrule/` repository passes `launch-verify`'s `preflight` and `payload`. 16.8.2
-  (`docs/audits/pragmatic-review-report-v20.md`, closed `landed` by G-110): `READING_LEAD` also reads the committed
-  `` `ref` — From the checkout root run `cmd` `` lead, so `final_readings` derives a consumer guide's required
-  readings without a colon after the lead. 16.8.3 (`docs/audits/pragmatic-review-report-v21.md`, closed `landed` by
-  G-112): an observation after a closing outcome admits that report's EFFs as entering refs under the scoped EFF's
-  checks (the pre-observation closing replay is skipped only for a scoped report's EFF), and
-  `_dispatch_binding_errors` reads the bound source tuple through `committed_artifact_path`. Queued for 16.9.0: an
-  effect-replan guide rooted in a scoped outcome needs its predecessor head stated, and `scoped_scope_changes` must
-  read each card's scope from its own guide.
-- **End-to-end delivery-flow gate and evidence retention** (16.7.0;
-  `docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md`, `…-1908-evidence-retention-cleanup.md`,
-  `docs/audits/pragmatic-review-report-v10.md`, `…-2127-evidence-cleanup-marker-and-waves-root.md` and their guide; 13 of 13
-  cards verified at repair attempt 2, released by G-97). `tests/test_delivery_flow_e2e.py` drives a fixture repository
-  through the real `wave_driver.py`/`round_close.py` flow and its rare paths and runs in the published gate (`full`). A
-  card whose sole Source is discharged leaves the dirty set; a `not checked` card verified over an unchanged scope is
-  scoped-eligible; `launch-outcome` derives captures from close-round records on every route, `--ledger` included.
-  `tools/evidence_retention.py list|prune|close` keeps every run a cycle still needs (state files without
-  `Evidence status: closed`, open handles, citations, unregenerable checkouts) for both the delivery-evidence and waves
-  roots; use it instead of deleting an evidence root by hand. Mid-delivery defects v11..v17 closed `landed`; the Codex
-  launcher/server identity compares whole SemVer, prereleases included (v16). The `EFF-nn` decision closure it lacked
-  landed in 16.8.0.
-- **Consumer routes and pipeline cuts** (16.6.0; `docs/audits/operator-findings-20261022-0930-consumer-routes-and-pipeline-cuts.md` and its guide; 31 of 32 cards
-  verified, `IMPL-8` partial with OP-17 discharged by G-66, released by G-67 without a closing outcome). One
-  `global-gate-resumption-v1` act continues a `GLOBAL_GATE` stop through `observe`, `resume` and `repair-preflight`.
-  `prepare` commits the ledger reservation, so a wave closes in one `close-round` run with no hand commit; the last
-  wave's lane is skipped. Delegated close attributes cards from the commit subject's `[IMPL-n]` list and admitted only
-  the prefix before a refused card until 16.9.0, which admits a workstream whole or refuses it whole. `launch-verify` derives its inputs and exempts receiptless skipped/failed cards (and `blocked` ones since 16.8.0).
-  Writers test only their cards and owned modules; the final gate measures the whole tree. Pipeline defects found
-  mid-delivery go through `pragmatic-review` into the version being built (v6..v9, closed `landed` by G-65). Open:
-  `resume` keeps a card dirty after its sole finding is discharged, and `launch-outcome` needs a capture per wave of a
-  multi-run round; 16.7.0 starts with an end-to-end delivery-flow test as its release gate.
-- **Delivery overhead cuts** (operator-approved 2026-10-13;
-  `docs/audits/operator-findings-20261013-0618-delivery-overhead-cuts.md` and its guide). A Review
-  Cycle ends at a clean verification chain plus achieved closing outcomes: `resume_machine`
-  reconciles only the cycle's own refs (an open finding outside the cycle is reported, never
-  refused) and owes no terminal; the protected terminal is an operator-requested attestation.
-  `wave_driver.py close-round` closes a wave — retain, each writer's captures and `--commit-index`
-  commit, the `close` steps, and with `--final` the official gates in a clean shared clone plus the
-  cards' readings — and writes `close-round/handover.md` for the next round's fresh orchestrator
-  session; `wave_driver.py launch-verify` assembles a protected verifier launch. A `--final` wave
-  whose file-owning writers committed nothing ends `wave N: blocked — no writer commit` (exit 3). A writer
-  walks only a card whose DoD names a probe. A one- or two-card report whose outcomes are all
-  `implemented` admits a standard-tier signer (`report-route --report`). The delegated Codex
-  pipeline is launcher, integrator and a fix stage that runs only on the integrator's
-  `REMEASUREMENT=FAIL`.
 - Ordinary measurement capture survives process-group and workspace cleanup failures. The broker
   retains bounded streams, exact native argv, observed status and primary/cleanup failures separately;
   unproved cleanup or an unperformed snapshot check still makes the reading invalid. Available
@@ -889,12 +666,6 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   uses). Base-free `open`, `cards` and `closed` stay lenient derivations. The helper's docstring
   enumerates every reader, and `test_every_reader_of_the_attempted_contract_is_enumerated` fails on
   an unlisted one.
-- The asystent-2 repair aligns dirty-card-first instructions with the unchanged oracle, checks
-  package/ownership admission early, carries independent measurement adjudications, and admits
-  attributed evidence-only repair. Metadata successors retain exact predecessors and spent attempts
-  without verdict import. See the [controlled proof](docs/diagnostics/20260920-1728-asystent-cycle-repair.md)
-  and `references/package-intake.md`. The actual asystent-2 draft still requires a finite approved
-  budget, finalized metadata and a committed package before stock replay; simulation is not admission.
 - Delivery-flow repairs from the operator's 2026-09-09 answers are executable:
   `resolve_head` compares HEAD without moving it, and durable cost projection accepts
   the template's Cost vector bullet only beside a valid digest-matched receipt.
@@ -1035,10 +806,6 @@ guard.
   report's own minute stamp — no clock, no mtime, no Git call — so the same tree prints the same
   table on any day. It closes and expires nothing: an age- or severity-based auto-close still needs
   its own measured failure, and this is the display that would make one visible.
-- A `rejected`/`landed` row conflicting with a planned card is now **stripped** from
-  `artifact.decisions`, not merely errored. The comment on the discharge path below it already
-  stated that rule ("a refusal never doubles as the closure it refuses"); the plain conflict path
-  did not apply it. Latent rather than live — both CLI paths fail closed on the error — but fixed.
 - Open review work is derived by `finding_guard.py open`, never stored as a second lifecycle state.
   The [release wrap-up snapshot](docs/context/session-wrap-up-20260920-2111.md) preserves this
   session's exact refs; derive them again before acting. `/open-threads` gives the prioritized view.
@@ -1055,31 +822,6 @@ guard.
 - `test_ci_runs_the_lossless_guard` derives the named workflow step and fail-closed extracts each
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
-- **CI is red on every push and has been since at least 2026-08-07** (v7.1.1, v7.2.0, v7.3.0,
-  v8.0.0, v9.0.0, v11.0.0). Re-measured 2026-08-25 (`docs/audits/code-review-report-v15.md#CR-01`):
-  0 of the newest 20 runs succeeded, latest `2026-08-25T17:32:48Z`. The workflow **file** is
-  eliminated as the cause — it parses cleanly under `yaml.safe_load` (`name: tests`, 2 jobs) and its
-  record is `state: active`. Every recorded `tests.yml` run concludes `failure` in the same second it
-  started, with jobs `total_count: 0` and the check suite's `latest_check_runs_count: 0`;
-  check-runs for HEAD is 0. Workflow-scoped, 0 of the newest 40 `tests.yml` runs concluded
-  success. **The operator confirmed on 2026-09-09 that Actions billing on this private repository
-  is unpaid** (`D-61` in the cycle decision register). This is operator-confirmed cause, not an
-  independently measured billing response. The published local gate block is the permanent release
-  gate; the operator settled the Python-matrix and force-push-exemption questions on the same fact
-  that no CI runs them. No authentication refresh, payment or visibility change is required or
-  proposed. Re-read workflow state with the workflow-scoped `gh api
-  repos/:owner/:repo/actions/workflows/tests.yml/runs`, never the whole-account `gh run list
-  --limit 40 --json conclusion` — that command counts `Dependabot Updates` successes alongside
-  `tests.yml` failures and reads 6 successes when `tests.yml` itself has 0. **Green local gates
-  therefore do not imply green CI**; run the documented block locally before trusting a merge.
-- The retention boundary is **removed** from `references/finding_guard.py`, not documented:
-  `RETENTION_PART`, `_admit_deferred`, `_outbound_refs` and `_discover`'s deferred split are gone,
-  because the boundary's own operator instruction — move a closed cohort under `archive/` — is
-  refused by the module's own immutability guard and could never be carried out. There is no
-  retained-out side. Reader:
-  `test_the_retention_boundary_is_gone_and_nothing_is_deferred` in `tests/test_finding_guard.py`,
-  which asserts the first two names are gone from the module and then that an artifact under
-  `archive/` is parsed like any other and its findings reach `open`.
 - A context receipt's `previous_ceiling_bytes` is read from the base commit's **own** fixture through
   `git show`, never copied from the predecessor's copy of it, so one wrong link can no longer be
   carried forward for ever behind a green suite. Reader: the `successor_ceiling_commit` argument of
@@ -1091,14 +833,6 @@ guard.
   `test_the_whole_tree_run_never_inherits_a_gate_scope_selector` in
   `tests/test_concurrent_test_run.py`, which asserts both directions in one test — the selector
   absent, and `COVERAGE_FILE` still pointing at this module's own shard.
-- `tests/test_report_content_contract.py` and `tests/test_gate_reader_scope_contract.py` are
-  **prospective** (`D5-A`, round 10 `IMPL-3`): both readers stopped checking the 12 already-committed,
-  immutable artifacts that predated the staged-role gate and now bind only new material — no
-  baseline file, no rule widened. The whole tree went green with both readers passing at the round's
-  result commit `5774972` (`Ran 3023 tests in 297.4s across 59 modules (0 failed)`). A new
-  post-rule violation is not a future open decision: the staged-role gate (`### Staged role gate` in
-  `references/review-lifecycle.md`) catches it over the report's own staged bytes before commit.
-
 ## Gotchas
 
 Detailed operational gotchas are preserved in [`docs/pipeline-notes.md`](docs/pipeline-notes.md).
