@@ -316,6 +316,7 @@ target-lineage and drained-queue rules.
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
 
 No terminator ends silently.
+Each terminator report also prints the `**Commit:**` of the last `code-review-report-vN.md` across both declared audit roots naming one, then `git diff --shortstat <it> HEAD` (`not an ancestor of HEAD` if `git merge-base --is-ancestor <it> HEAD` exits 1), or `none`.
 End each terminator report with "Run `/session-wrap-up`? (yes/no)"; yes runs it, no does nothing; BLOCKED walkthrough first; no new state or auto-run.
 **`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and
 each of the three ends the driven turn by **producing the `guide-me` walkthrough in the reply**: the
