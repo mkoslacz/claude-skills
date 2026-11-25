@@ -61,6 +61,7 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
 3. When code exists, C1's brief carries `references/convention-fit.md` with the whole tree as its subject.
+4. Audit the head of the branch that receives this report; committed onto another head, the report records `git diff --shortstat <audited commit> <that head>` as **Unreviewed range**.
 
 ### Step 3: Load the review areas checklist
 
