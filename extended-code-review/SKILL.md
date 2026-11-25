@@ -39,6 +39,7 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml / Cargo.toml / go.mod or equivalent.
 2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review style preferences, areas to skip or emphasize).
 3. **Collect audit metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
+   Audit the head of the branch that receives this report; committed onto another head, the report records `git diff --shortstat <audited commit> <that head>` as **Unreviewed range**.
 4. **Determine the audit version** — discover `code-review-report-v*.md` across both roots through
    the lifecycle reader authority. Save `v(N+1)` in `{audit-directory}`, or `v1` when none exist.
 5. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
