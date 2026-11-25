@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.27] - 2026-11-25
+
+Evidence: pragmatic review [v105](docs/audits/pragmatic-review-report-v105.md) `CR-01` to `CR-03` (inline, G-280 to
+G-282), operator findings
+[`operator-findings-20261125-1405-review-staleness.md`](docs/audits/operator-findings-20261125-1405-review-staleness.md)
+`OP-01` and `OP-02` (guide `docs/impl-guides/operator-findings-20261125-1405-review-staleness-impl-guide-20261125-1444.md`,
+2 of 2 cards verified, closing outcome achieved; Mateusz's D1-B and D2-B, G-283 and G-284), and pragmatic review
+[v106](docs/audits/pragmatic-review-report-v106.md) `CR-01` (P1, G-285). Reported by the Flutter NOP session at
+Mateusz's request: no code review ever flagged multi-thousand-line screens or inline spacing and font literals.
+
+### Fixed
+- `extended-code-review` and `redo-code-review` audit the head of the branch that receives their report; a report
+  committed onto another head records `git diff --shortstat <audited commit> <that head>` as **Unreviewed range**
+  (v105 CR-01, OP-01).
+- Review area 16 sweeps `wc -l` over every source and puts every source over 1,000 LOC in one finding, instead of
+  leaving a measured red flag as prose (v105 CR-02).
+- Convention fit also checks every inline literal (a spacing, size, font size or colour) whose value a token or
+  constant holds, in reviews and in `impl-verify` (v105 CR-03).
+
+### Added
+- Every `review-cycle` terminator report prints the newest code review's audited commit and `git diff --shortstat`
+  from it to HEAD, marked `not an ancestor of HEAD` when it is off the line, or `none` (OP-02).
+
+### Removed
+- The prospective source-finding scope-floor sweep, which captured backticked Source refs with their backticks and had
+  judged no guide since 2026-10-05; the reader and its round-17/18 tests stay (v106 CR-01).
+
 ## [16.12.26] - 2026-11-23
 
 Evidence: pragmatic reviews [v102](docs/audits/pragmatic-review-report-v102.md) (guide
