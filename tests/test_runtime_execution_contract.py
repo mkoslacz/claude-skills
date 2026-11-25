@@ -997,8 +997,8 @@ GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT = (
 # round 18's own guide, and `boundary_skipped_guide_defects` below is what makes that
 # admissible: the three defects that guide carries under the new reader are pinned by
 # `BoundarySkippedGuideTests`, so the artifact this boundary can never sweep is recorded
-# rather than invisible. Guides added after it, a staged-new guide included, must satisfy
-# `card_source_finding_path_defects`.
+# rather than invisible. No prospective sweep reads guides after it: pragmatic review
+# v106 CR-01 deleted that sweep, which matched no backticked `**Source:**` ref.
 GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT = "27d449607cfd8d476a31c88c10edfa41792df442"
 # The producing base of the guide-time-reading ownership rule. Round 25's guide is
 # the clean boundary fixture: earlier guides carrying the measured defect are immutable,
@@ -12567,10 +12567,6 @@ class SourceFindingScopeFloorTests(unittest.TestCase):
         "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
         "impl-guide-20260908-0241.md"
     )
-    BOUNDARY_GUIDE = (
-        "docs/impl-guides/operator-findings-20260908-0419-round-18-package-"
-        "impl-guide-20260908-0438.md"
-    )
     SOURCE = "docs/audits/operator-findings-20260908-0419-round-18-package.md#OP-01"
     AREA_PATHS = (
         "impl-guide/SKILL.md",
@@ -12648,39 +12644,6 @@ class SourceFindingScopeFloorTests(unittest.TestCase):
                 defects,
             )
         self.assertEqual(len(defects), 6, defects)
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_guide_after_the_rule_satisfies_the_source_finding_reader(
-        self,
-    ) -> None:
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT, additions
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the source-finding boundary is unavailable"
-            )
-        subjects = narrowed_records(guides)
-        if staged_subject_paths() is not None and not subjects:
-            self.skipTest(empty_staged_subject_reason("post-source-finding guide"))
-        defects = []
-        for record in subjects:
-            guide = (ROOT / record).read_text(encoding="utf-8")
-            defects.extend(
-                f"{record}: {defect}"
-                for defect in card_source_finding_path_defects(guide)
-            )
-        self.assertEqual(defects, [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_boundary_guide_is_outside_the_prospective_sweep(self) -> None:
-        """The boundary is round 18's own guide-adding commit, which is legal only
-        because `BoundarySkippedGuideTests` pins what that guide carries."""
-        guides = tracked_guides_added_after(GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT)
-        if guides is None:
-            self.skipTest("no Git work tree: the guide corpus cannot be partitioned")
-        self.assertNotIn(self.BOUNDARY_GUIDE, guides)
 
 
 READING_SCOPE_GUIDE_TEMPLATE = """### IMPL-1: A card with a guide-time reading
