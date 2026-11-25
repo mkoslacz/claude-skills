@@ -194,9 +194,9 @@ C5, never an omission.
 - Related changes in one transaction
 
 ### 16. File Size & Bloat
-- Files >500 LOC (excl. tests): assess split. >1000 LOC: red flag
-- God classes/modules (20+ exports = signal)
-- Functions >50 lines: flag and propose split
+- `wc -l` each source (no tests/generated): >500 LOC assess split; put all >1000 LOC in one finding
+- God classes (20+ exports)
+- Functions >50 lines: split
 - Repo bloat (binaries, node_modules, build artifacts)
 - Bundle size (full library imports vs tree-shakeable)
 - **Skill-driven repositories:** run `python3 <resolved-toolkit>/tools/skill_payload_budget.py`; use
