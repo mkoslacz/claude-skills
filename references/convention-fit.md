@@ -16,7 +16,8 @@ finding; this file owns the inputs, the three checks, the recording and the meas
 
 ## Checks
 
-Run each check over every type, constant, enum case, helper, service and module in the subject.
+Run each check over every type, constant, enum case, helper, service and module in the subject,
+and every inline literal (a spacing, size, font size or colour) whose value a token or constant holds.
 Read the repository outside the subject's module first: a module that already diverges is never the
 rule, and the host code outside it is.
 
@@ -53,6 +54,7 @@ rule, and the host code outside it is.
 | Restated enum value | `CZK_CURRENCY_ID = 1` | the `\Model\Currency\ID` enum | IV-nn |
 | Rebuilt framework component | `MobileApiRateLimiter` | the declared `symfony/rate-limiter` | IV-nn |
 | Missing role suffix | an unsuffixed `enum PublicIdKind` | the host names enums `XyzEnum` and interfaces `XyzInterface` | IV-nn |
+| Inline UI literal | `EdgeInsets.all(16)` on a Flutter screen | the `AppSpacing.lg` step, `16` | IV-nn |
 | Reuse control | new code taking the enum, calling the declared limiter and carrying the suffix | the same three | none |
 
 In a review, `IV-nn` stands for that review's own finding. A custom `MobileApiClock` is a second
