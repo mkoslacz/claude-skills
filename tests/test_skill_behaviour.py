@@ -834,11 +834,11 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 193_298,
-        "delta_bytes": 77_470,
+        "current_measured_max_bytes": 193_482,
+        "delta_bytes": 77_654,
         "trim_action": "none",
         "component_deltas": {
-            "redo-code-review/SKILL.md": 702,
+            "redo-code-review/SKILL.md": 886,
             "references/memory-schema.md": 3_404,
             "references/review-areas.md": 1_785,
             "references/review-lifecycle.md": 20_214,
