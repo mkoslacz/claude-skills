@@ -8,6 +8,20 @@ The workflow keeps its state in ordinary versioned documents. A checker reading 
 the finding graph in memory and rejects lost rows or broken links; no graph, ledger, sidecar, or
 generated receipt is persisted.
 
+## About this repository
+
+My personal set of development skills for AI coding agents (Claude Code and Codex), MIT-licensed,
+grown as I used it rather than designed in advance. Every skill is a Markdown procedure the agent
+loads on demand; `tools/` and `references/` hold the Python checkers that keep the documents a
+run writes consistent with each other.
+
+Its main proving ground is the Szallas Group mobile app playground, `szallas-app-flutter`: it
+started there as a training project, a Flutter reimplementation of the NOP app, then carried a
+proof of concept for SPA and Litoralul, and became a playground for one master app covering NOP,
+SPA and Litoralul. That repository's `docs/impl-guides/`, `docs/audits/` and `docs/cycle-state/`
+are the lifecycle record these skills wrote there. This repository's own `docs/` is the same
+record for the toolkit itself, which is developed with its own skills.
+
 ## Skills
 
 One row per skill — which one to reach for, not just what order to run them in. The same
