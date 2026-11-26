@@ -163,6 +163,8 @@ Measure your own model, effort, permission mode, Remote Control state, owner cas
 
 ### 7. The Codex acceptance reading
 
+`docs/audits/operator-findings-20261126-1719-guardian-unattended.md#OP-03` defines an unattended round trip as one where neither thread recorded a `require_escalated` call; the reading below counts only those completed round trips.
+
 Run it from the toolkit root after the live exchange. It counts completed round trips that Codex itself recorded:
 - a `question` header inside a user message of a thread that Codex's own index names `plumbrule-guardian-codex`;
 - then an `answer` header, `re=` that question, inside a user message of the thread the question's `from=` names.
