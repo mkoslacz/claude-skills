@@ -66,7 +66,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   rows, a delegating Codex writer is one terminal writer, close-round commits its context re-record, and the delegated
   integrator stops re-measuring card readings. 16.12.27 (v105, review staleness, v106): a code
   review names its unreviewed range and the review-cycle terminator its staleness, area 16 puts every source over
-  1,000 LOC in one finding, convention fit checks inline literals a token holds, and a vacuous scope-floor sweep goes.
+  1,000 LOC in one finding, convention fit checks inline literals a token holds, and a vacuous scope-floor sweep goes. 16.12.28 (v107
+  hotfix): an in-round implement observation no longer spends a guide's initial attempt in `inner_redispatch`.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
