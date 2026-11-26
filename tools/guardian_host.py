@@ -43,9 +43,10 @@ def _root(value: str) -> str:
     root = Path(value)
     if not root.is_dir():
         _refuse("root is not an existing directory")
-    if not (root / "version.txt").is_file() or not (
-        root / "references" / "finding_guard.py"
-    ).is_file():
+    if (
+        not (root / "version.txt").is_file()
+        or not (root / "references" / "finding_guard.py").is_file()
+    ):
         _refuse("root is not a toolkit root")
     return value
 

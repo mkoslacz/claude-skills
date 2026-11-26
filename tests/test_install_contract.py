@@ -231,9 +231,7 @@ class InstallContractTests(unittest.TestCase):
         claude = json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))
         codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
         codex = tomllib.loads(codex_file.read_text(encoding="utf-8"))
-        self.assertEqual(
-            claude["projects"][str(repo)]["hasTrustDialogAccepted"], True
-        )
+        self.assertEqual(claude["projects"][str(repo)]["hasTrustDialogAccepted"], True)
         self.assertEqual(codex["projects"][str(repo)]["trust_level"], "trusted")
         installed = Path(environment["XDG_DATA_HOME"]) / "plumbrule" / "bin"
         for name in ("guardian_host.py", "codex"):
@@ -246,17 +244,16 @@ class InstallContractTests(unittest.TestCase):
 
         self.assert_ok(second)
         self.assert_links_into(repo)
-        self.assertIn(f"claude trust {repo}: unchanged", second.stdout)
-        self.assertIn(f"codex trust {repo}: unchanged", second.stdout)
+        lines = second.stdout.splitlines()
+        self.assertEqual(lines.count(f"claude trust {repo}: unchanged"), 1)
+        self.assertEqual(lines.count(f"codex trust {repo}: unchanged"), 1)
 
     def test_skip_codex_leaves_codex_configuration_and_copy_unchanged(self) -> None:
         repo, environment = self.make_guardian_repo("guardian-skip-codex")
         codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
         original = codex_file.read_bytes()
 
-        result = self.run_guardian_install(
-            repo, {**environment, "SKIP_CODEX": "1"}
-        )
+        result = self.run_guardian_install(repo, {**environment, "SKIP_CODEX": "1"})
 
         self.assert_ok(result)
         self.assert_links_into(repo)

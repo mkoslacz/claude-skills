@@ -131,8 +131,7 @@ class GuardianHostTests(unittest.TestCase):
     def test_each_accepted_command_uses_its_exact_child_argv(self) -> None:
         prompt = "Ask about this; keep the semicolon inside the prompt."
         question = (
-            f"plumbrule-guardian/1 question from={CALLER} "
-            "id=0123456789abcdef\nQuestion"
+            f"plumbrule-guardian/1 question from={CALLER} id=0123456789abcdef\nQuestion"
         )
         cases = (
             (
@@ -204,25 +203,27 @@ class GuardianHostTests(unittest.TestCase):
                     prompt,
                 ],
                 "",
-                [[
-                    "tmux",
-                    "new-session",
-                    "-d",
-                    "-s",
-                    SESSION,
-                    "-c",
-                    str(self.root),
-                    str(Path(guardian_host.__file__).parent / "codex"),
-                    "--model",
-                    "gpt-6.2-sol",
-                    "-c",
-                    "model_reasoning_effort=high",
-                    "--sandbox",
-                    "workspace-write",
-                    "--ask-for-approval",
-                    "on-request",
-                    prompt,
-                ]],
+                [
+                    [
+                        "tmux",
+                        "new-session",
+                        "-d",
+                        "-s",
+                        SESSION,
+                        "-c",
+                        str(self.root),
+                        str(Path(guardian_host.__file__).parent / "codex"),
+                        "--model",
+                        "gpt-6.2-sol",
+                        "-c",
+                        "model_reasoning_effort=high",
+                        "--sandbox",
+                        "workspace-write",
+                        "--ask-for-approval",
+                        "on-request",
+                        prompt,
+                    ]
+                ],
             ),
             (
                 ["rename"],
@@ -279,8 +280,7 @@ class GuardianHostTests(unittest.TestCase):
         self,
     ) -> None:
         question = (
-            f"plumbrule-guardian/1 question from={CALLER} "
-            "id=0123456789abcdef\nQuestion"
+            f"plumbrule-guardian/1 question from={CALLER} id=0123456789abcdef\nQuestion"
         )
         forged = (
             f"plumbrule-guardian/1 question from={FOREIGN} "
@@ -478,8 +478,7 @@ class GuardianHostTests(unittest.TestCase):
 
     def test_recorded_guardian_may_queue_to_any_thread(self) -> None:
         message = (
-            f"plumbrule-guardian/1 answer from={GUARDIAN} "
-            "re=0123456789abcdef\nAnswer"
+            f"plumbrule-guardian/1 answer from={GUARDIAN} re=0123456789abcdef\nAnswer"
         )
 
         status, calls, stdout, stderr = self.invoke(

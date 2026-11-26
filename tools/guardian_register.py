@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -57,10 +58,8 @@ def _atomic_replace(path: Path, payload: bytes, mode: int) -> None:
             os.fsync(handle.fileno())
         os.replace(temporary, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.close(descriptor)
-        except OSError:
-            pass
         temporary.unlink(missing_ok=True)
         raise
 
@@ -97,7 +96,7 @@ def _register_claude(root: str) -> str:
         except FileExistsError:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise RegistrationError(f"timed out waiting for {lock}")
+                raise RegistrationError(f"timed out waiting for {lock}") from None
             time.sleep(min(0.1, remaining))
 
     try:
@@ -159,10 +158,8 @@ def _register_claude(root: str) -> str:
         return "written"
     finally:
         if owns_lock:
-            try:
+            with contextlib.suppress(OSError):
                 lock.rmdir()
-            except OSError:
-                pass
 
 
 def _codex_path() -> Path:
@@ -274,9 +271,11 @@ def _inside(path: Path, root: Path) -> bool:
 
 
 def _toolkit_candidate(root: Path) -> bool:
-    return (root / "version.txt").is_file() and (
-        root / "references" / "finding_guard.py"
-    ).is_file() and (root / "tools" / "codex").is_file()
+    return (
+        (root / "version.txt").is_file()
+        and (root / "references" / "finding_guard.py").is_file()
+        and (root / "tools" / "codex").is_file()
+    )
 
 
 def _copy_bin_directory(root: str) -> Path:
@@ -308,12 +307,13 @@ def _mkdir_mode_755(path: Path) -> None:
 
 
 def _install_copy(source: Path, target: Path) -> bool:
-    if target.is_file() and not target.is_symlink():
-        if (
-            stat.S_IMODE(target.stat().st_mode) == 0o555
-            and target.read_bytes() == source.read_bytes()
-        ):
-            return False
+    if (
+        target.is_file()
+        and not target.is_symlink()
+        and stat.S_IMODE(target.stat().st_mode) == 0o555
+        and target.read_bytes() == source.read_bytes()
+    ):
+        return False
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
     )
@@ -329,10 +329,8 @@ def _install_copy(source: Path, target: Path) -> bool:
             os.fsync(target_file.fileno())
         os.replace(temporary, target)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.close(descriptor)
-        except OSError:
-            pass
         temporary.unlink(missing_ok=True)
         raise
     return True
