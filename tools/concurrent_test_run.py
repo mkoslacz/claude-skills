@@ -19,8 +19,9 @@ indistinguishable from a real regression. `missing_shards` names the module
 instead.
 
 What this module does not do: it selects no tests, skips nothing, retries
-nothing, and keeps no state between runs. It is the serial command's replacement
-and nothing else.
+nothing, and decides no result from a previous run: the timing log it appends
+only orders submission, longest recorded module first, so the long pole starts
+first. It is the serial command's replacement and nothing else.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import argparse
 import contextlib
 import importlib
 import json
+import math
 import os
 import re
 import resource
@@ -432,6 +434,17 @@ def run_modules(
             raise
 
 
+def recorded_seconds(path: Path) -> dict[str, float]:
+    """Each module's last logged duration: submission order only, never a result."""
+
+    seconds: dict[str, float] = {}
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            record = json.loads(line)
+            seconds[record["module"]] = float(record["seconds"])
+    return seconds
+
+
 def missing_shards(root: Path, modules: list[str]) -> list[str]:
     """Modules that produced no coverage data — the lost-worker check."""
 
@@ -640,8 +653,8 @@ def main(argv: list[str] | None = None) -> int:
         default=str(DEFAULT_TIMING_LOG),
         help=(
             "Where to append one JSON Lines timing record per module. Pass an "
-            "empty string to turn logging off. Data only — never read back to "
-            "decide anything."
+            "empty string to turn logging off. Read back only to submit the "
+            "longest recorded module first; never to decide a result."
         ),
     )
     args = parser.parse_args(argv)
@@ -702,6 +715,9 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
 
     clear_shards(root)
     run_coverage(root, "erase")
+    # Longest recorded module first; an unrecorded one counts as longest.
+    recorded = recorded_seconds(Path(args.timing_log)) if args.timing_log else {}
+    modules = sorted(modules, key=lambda module: -recorded.get(module, math.inf))
 
     started = time.monotonic()
     results = run_modules(root, modules, jobs=args.jobs, timeout=args.timeout)
