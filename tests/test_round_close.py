@@ -7562,6 +7562,27 @@ class VirtualEnvironmentChildTests(unittest.TestCase):
         }
         return len({pid for pid, _ in starts}), len({prefix for _, prefix in starts})
 
+    def test_a_codex_wave_gate_runs_in_the_venv_interpreter(self) -> None:
+        directory, python, probe, env = self.environment()
+        result = subprocess.run(
+            [
+                str(python),
+                "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from tools import codex_wave; "
+                "sys.exit(codex_wave._run_tool('round_evidence.py', ('--help',)).returncode)",
+                str(ROOT),
+            ],
+            cwd=directory,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        # the caller itself, then the round_evidence gate `_run_tool` starts.
+        self.assertEqual(self.venv_starts(probe), (2, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

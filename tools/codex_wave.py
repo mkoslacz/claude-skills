@@ -561,7 +561,7 @@ def prepare_wave(
         log = records / f"{label}-events.jsonl"
         model, effort = pair
         argv = (
-            str(Path(sys.executable).resolve()),
+            sys.executable,
             str(CLIENT),
             "--cd",
             str(worktree),
@@ -1164,7 +1164,7 @@ def _run_tool(
 
     return subprocess.run(
         [
-            str(Path(sys.executable).resolve()),
+            sys.executable,
             str(TOOLKIT_ROOT / "tools" / module),
             *arguments,
         ],
