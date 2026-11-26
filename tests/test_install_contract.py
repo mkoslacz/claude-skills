@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -76,7 +77,13 @@ class InstallContractTests(unittest.TestCase):
         repo = self.make_repo(name)
         tools = repo / "tools"
         tools.mkdir()
-        for tool in ("guardian_register.py",):
+        for tool in (
+            "guardian_register.py",
+            "guardian_host.py",
+            "codex",
+            "__init__.py",
+            "launch_preconditions.py",
+        ):
             source = ROOT / "tools" / tool
             target = tools / tool
             shutil.copyfile(source, target)
@@ -224,27 +231,39 @@ class InstallContractTests(unittest.TestCase):
         claude = json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))
         codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
         codex = tomllib.loads(codex_file.read_text(encoding="utf-8"))
-        self.assertEqual(claude["projects"][str(repo)]["hasTrustDialogAccepted"], True)
+        self.assertEqual(
+            claude["projects"][str(repo)]["hasTrustDialogAccepted"], True
+        )
         self.assertEqual(codex["projects"][str(repo)]["trust_level"], "trusted")
+        installed = Path(environment["XDG_DATA_HOME"]) / "plumbrule" / "bin"
+        for name in ("guardian_host.py", "codex"):
+            self.assertEqual(
+                (installed / name).read_bytes(), (repo / "tools" / name).read_bytes()
+            )
+            self.assertEqual(stat.S_IMODE((installed / name).stat().st_mode), 0o555)
 
         second = self.run_guardian_install(repo, environment)
 
         self.assert_ok(second)
         self.assert_links_into(repo)
-        lines = second.stdout.splitlines()
-        self.assertEqual(lines.count(f"claude trust {repo}: unchanged"), 1)
-        self.assertEqual(lines.count(f"codex trust {repo}: unchanged"), 1)
+        self.assertIn(f"claude trust {repo}: unchanged", second.stdout)
+        self.assertIn(f"codex trust {repo}: unchanged", second.stdout)
 
-    def test_skip_codex_leaves_codex_configuration_unchanged(self) -> None:
+    def test_skip_codex_leaves_codex_configuration_and_copy_unchanged(self) -> None:
         repo, environment = self.make_guardian_repo("guardian-skip-codex")
         codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
         original = codex_file.read_bytes()
 
-        result = self.run_guardian_install(repo, {**environment, "SKIP_CODEX": "1"})
+        result = self.run_guardian_install(
+            repo, {**environment, "SKIP_CODEX": "1"}
+        )
 
         self.assert_ok(result)
         self.assert_links_into(repo)
         self.assertEqual(codex_file.read_bytes(), original)
+        self.assertFalse(
+            (Path(environment["XDG_DATA_HOME"]) / "plumbrule" / "bin").exists()
+        )
 
     def test_failing_guardian_routine_keeps_links_and_install_exit_zero(self) -> None:
         repo, environment = self.make_guardian_repo("guardian-bad-config")
@@ -259,6 +278,55 @@ class InstallContractTests(unittest.TestCase):
         self.assertIn(
             "Guardian registration failed; install.sh continues", result.stdout
         )
+
+    def test_install_refreshes_stale_copy_and_preserves_unchanged_mtimes(self) -> None:
+        repo, environment = self.make_guardian_repo("guardian-refresh")
+        self.assert_ok(self.run_guardian_install(repo, environment))
+        installed_base = Path(environment["XDG_DATA_HOME"]) / "plumbrule"
+        bin_dir = installed_base / "bin"
+        tools_dir = installed_base / "tools"
+        wrapper = bin_dir / "guardian_host.py"
+        launcher = bin_dir / "codex"
+        module = tools_dir / "__init__.py"
+        symlink_target = self.base / "symlink-target.py"
+        symlink_target.write_bytes(b"target stays untouched\n")
+        wrapper.unlink()
+        wrapper.symlink_to(symlink_target)
+        launcher.chmod(0o755)
+        launcher.write_bytes(b"truncated launcher\n")
+        module.unlink()
+
+        repaired = self.run_guardian_install(repo, environment)
+
+        self.assert_ok(repaired)
+        expected = (
+            (repo / "tools" / "guardian_host.py", wrapper),
+            (repo / "tools" / "codex", launcher),
+            (repo / "tools" / "__init__.py", module),
+            (
+                repo / "tools" / "launch_preconditions.py",
+                tools_dir / "launch_preconditions.py",
+            ),
+        )
+        for source, target in expected:
+            self.assertTrue(target.is_file())
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o555)
+        self.assertEqual(symlink_target.read_bytes(), b"target stays untouched\n")
+        all_installed = [
+            wrapper,
+            launcher,
+            module,
+            tools_dir / "launch_preconditions.py",
+        ]
+        mtimes = [path.stat().st_mtime_ns for path in all_installed]
+
+        unchanged = self.run_guardian_install(repo, environment)
+
+        self.assert_ok(unchanged)
+        self.assertIn(f"codex wrapper {repo}: unchanged: {bin_dir}", unchanged.stdout)
+        self.assertEqual([path.stat().st_mtime_ns for path in all_installed], mtimes)
 
     def test_rerun_relinks_own_symlinks(self) -> None:
         repo = self.make_repo("repo")

@@ -1,4 +1,4 @@
-"""Tests for trusted-root registration."""
+"""Tests for trusted-root registration and the installed Codex guardian copy."""
 
 from __future__ import annotations
 
@@ -19,6 +19,12 @@ from unittest import mock
 from tools import guardian_register
 
 ROOT = Path(__file__).resolve().parents[1]
+COPY_NAMES = (
+    "guardian_host.py",
+    "codex",
+    "__init__.py",
+    "launch_preconditions.py",
+)
 
 
 class GuardianRegisterTests(unittest.TestCase):
@@ -44,10 +50,16 @@ class GuardianRegisterTests(unittest.TestCase):
     def make_toolkit(self, name: str) -> Path:
         root = self.base / name
         (root / "references").mkdir(parents=True)
+        (root / "tools").mkdir()
         (root / "version.txt").write_text("1.0.0\n", encoding="utf-8")
         (root / "references" / "finding_guard.py").write_text(
             "VALUE = 1\n", encoding="utf-8"
         )
+        for path in COPY_NAMES:
+            source = ROOT / "tools" / path
+            target = root / "tools" / path
+            shutil.copyfile(source, target)
+            target.chmod(source.stat().st_mode & 0o777)
         return root.resolve()
 
     def environment(self) -> dict[str, str]:
@@ -73,7 +85,25 @@ class GuardianRegisterTests(unittest.TestCase):
             status = guardian_register.main(["--root", str(root)])
         return status, stdout.getvalue(), stderr.getvalue()
 
-    def test_two_toolkit_roots_get_two_trust_entries(self) -> None:
+    def copy_paths(self) -> list[Path]:
+        base = self.data_home / "plumbrule"
+        return [
+            base / "bin" / "guardian_host.py",
+            base / "bin" / "codex",
+            base / "tools" / "__init__.py",
+            base / "tools" / "launch_preconditions.py",
+        ]
+
+    def rule_paths(self) -> list[Path]:
+        return sorted((self.codex_home / "rules").glob("plumbrule-guardian-*.rules"))
+
+    @staticmethod
+    def read_rule_pattern(path: Path) -> list[str]:
+        line = path.read_text(encoding="utf-8").splitlines()[1]
+        encoded = line.partition("pattern=[")[2].partition("], decision=")[0]
+        return json.loads(f"[{encoded}]")
+
+    def test_two_toolkit_roots_get_two_trust_entries_and_rules(self) -> None:
         second = self.make_toolkit("second-toolkit")
 
         first_status, first_out, first_err = self.invoke(self.root)
@@ -95,11 +125,36 @@ class GuardianRegisterTests(unittest.TestCase):
             {path: value["trust_level"] for path, value in codex["projects"].items()},
             {str(self.root): "trusted", str(second): "trusted"},
         )
+        rules = self.rule_paths()
+        self.assertEqual(len(rules), 2)
+        patterns = [self.read_rule_pattern(path) for path in rules]
+        self.assertEqual(
+            {tuple(pattern) for pattern in patterns},
+            {
+                (
+                    str(self.data_home / "plumbrule" / "bin" / "guardian_host.py"),
+                    "--root",
+                    str(self.root),
+                ),
+                (
+                    str(self.data_home / "plumbrule" / "bin" / "guardian_host.py"),
+                    "--root",
+                    str(second),
+                ),
+            },
+        )
+        self.assertEqual(first_out.count("codex rules "), 1)
+        self.assertEqual(second_out.count("codex rules "), 1)
 
     def test_repeat_is_byte_and_mtime_identical_without_backup(self) -> None:
         status, _, _ = self.invoke(self.root)
         self.assertEqual(status, 0)
-        paths = [self.claude_file, self.codex_file]
+        paths = [
+            self.claude_file,
+            self.codex_file,
+            *self.copy_paths(),
+            *self.rule_paths(),
+        ]
         before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths}
         backups = (
             sorted(self.claude_dir.glob("*.plumbrule-backup-*")),
@@ -112,8 +167,12 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertEqual(error, "")
         self.assertIn(f"claude trust {self.root}: unchanged", output)
         self.assertIn(f"codex trust {self.root}: unchanged", output)
+        self.assertIn("codex wrapper", output)
         self.assertEqual(
-            {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths},
+            {
+                path: (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in paths
+            },
             before,
         )
         self.assertEqual(
@@ -169,7 +228,7 @@ class GuardianRegisterTests(unittest.TestCase):
 
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertEqual(output.splitlines()[0], f"claude trust {self.root}: written")
+        self.assertIn(f"claude trust {self.root}: written", output)
         entry = json.loads(self.claude_file.read_text(encoding="utf-8"))["projects"][
             str(self.root)
         ]
@@ -207,7 +266,7 @@ class GuardianRegisterTests(unittest.TestCase):
         new_without_key["projects"][str(self.root)].pop("hasTrustDialogAccepted")
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertEqual(output.splitlines()[0], f"claude trust {self.root}: written")
+        self.assertIn(f"claude trust {self.root}: written", output)
         self.assertEqual(old_document, new_without_key)
 
     def test_held_claude_lock_times_out_without_removing_lock_or_writing(self) -> None:
@@ -273,12 +332,13 @@ class GuardianRegisterTests(unittest.TestCase):
 
         expected = old.replace(
             f'[projects."{self.root}"] # header comment\n',
-            f'[projects."{self.root}"] # header comment\ntrust_level = "trusted"\n',
+            f'[projects."{self.root}"] # header comment\n'
+            'trust_level = "trusted"\n',
             1,
         )
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertEqual(output.splitlines()[1], f"codex trust {self.root}: written")
+        self.assertIn(f"codex trust {self.root}: written", output)
         self.assertEqual(self.codex_file.read_text(encoding="utf-8"), expected)
         self.assertEqual(
             tomllib.loads(expected)["projects"][str(self.root)]["trust_level"],
@@ -346,6 +406,8 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertIn(
             f"codex trust {self.root}: skipped — configuration file is absent", output
         )
+        self.assertEqual(self.rule_paths(), [])
+        self.assertFalse(self.copy_paths()[0].exists())
 
         missing_home = self.base / "missing-codex-home"
         status, output, error = self.invoke(
@@ -355,6 +417,7 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertEqual(error, "")
         self.assertIn("codex trust", output)
         self.assertFalse(missing_home.exists())
+        self.assertFalse(self.copy_paths()[0].exists())
 
     def test_explicit_untrusted_value_is_never_overwritten(self) -> None:
         original = f'[projects."{self.root}"]\ntrust_level = "untrusted"\n'
@@ -364,12 +427,14 @@ class GuardianRegisterTests(unittest.TestCase):
 
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertEqual(
-            output.splitlines()[1],
-            f'codex trust {self.root}: skipped — trust_level is "untrusted"; '
+        self.assertIn(
+            'skipped — trust_level is "untrusted"; '
             "an explicit value is never overwritten",
+            output,
         )
         self.assertEqual(self.codex_file.read_text(encoding="utf-8"), original)
+        self.assertEqual(self.rule_paths(), [])
+        self.assertFalse(self.copy_paths()[0].exists())
 
     def test_missing_tomllib_refuses_codex_registration_by_name(self) -> None:
         original = self.codex_file.read_bytes()
@@ -381,6 +446,132 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertEqual(error, "")
         self.assertIn("tomllib is unavailable", output)
         self.assertEqual(self.codex_file.read_bytes(), original)
+        self.assertEqual(self.rule_paths(), [])
+        self.assertFalse(self.copy_paths()[0].exists())
+
+    def test_consumer_root_gets_no_wrapper_or_rule(self) -> None:
+        consumer = (self.base / "consumer").resolve()
+        (consumer / "references").mkdir(parents=True)
+        (consumer / "version.txt").write_text("0.1\n", encoding="utf-8")
+        (consumer / "references" / "finding_guard.py").write_text(
+            "\n", encoding="utf-8"
+        )
+
+        status, output, error = self.invoke(consumer)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(f"codex wrapper {consumer}: skipped — not a toolkit root", output)
+        self.assertEqual(self.rule_paths(), [])
+        self.assertFalse((self.data_home / "plumbrule" / "bin").exists())
+
+    def test_xdg_data_home_inside_root_refuses_without_copy_or_rule(self) -> None:
+        status, output, error = self.invoke(
+            self.root, {"XDG_DATA_HOME": str(self.root / "data")}
+        )
+
+        self.assertEqual(status, 1)
+        self.assertEqual(error, "")
+        self.assertIn("codex wrapper", output)
+        self.assertIn("refused — copy destination is inside the toolkit root", output)
+        self.assertEqual(self.rule_paths(), [])
+        self.assertFalse((self.root / "data").exists())
+
+    def test_copy_is_read_only_and_equal_to_all_sources_and_rule_is_narrow(
+        self,
+    ) -> None:
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        copies = self.copy_paths()
+        sources = [
+            self.root / "tools" / "guardian_host.py",
+            self.root / "tools" / "codex",
+            self.root / "tools" / "__init__.py",
+            self.root / "tools" / "launch_preconditions.py",
+        ]
+        for source, target in zip(sources, copies, strict=True):
+            self.assertTrue(target.is_file())
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o555)
+        self.assertEqual(len(self.rule_paths()), 1)
+        pattern = self.read_rule_pattern(self.rule_paths()[0])
+        self.assertEqual(
+            pattern,
+            [str(copies[0]), "--root", str(self.root)],
+        )
+        self.assertFalse(any(token.startswith(f"{self.root}/") for token in pattern))
+        self.assertIn(
+            f"codex wrapper {self.root}: written: {self.data_home}/plumbrule/bin",
+            output,
+        )
+
+    def test_stale_copy_is_replaced_and_repeat_preserves_every_mtime(self) -> None:
+        status, _, _ = self.invoke(self.root)
+        self.assertEqual(status, 0)
+        copies = self.copy_paths()
+        wrapper = copies[0]
+        wrapper.chmod(0o755)
+        wrapper.write_bytes(wrapper.read_bytes() + b"# stale\n")
+        copies[1].chmod(0o755)
+        copies[1].write_bytes(b"truncated\n")
+        copies[2].unlink()
+
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn("codex wrapper", output)
+        for source, target in zip(
+            [self.root / "tools" / name for name in COPY_NAMES], copies, strict=True
+        ):
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o555)
+        before = [path.stat().st_mtime_ns for path in copies + self.rule_paths()]
+        status, repeat_output, error = self.invoke(self.root)
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn("codex wrapper", repeat_output)
+        self.assertEqual(
+            [path.stat().st_mtime_ns for path in copies + self.rule_paths()], before
+        )
+
+    def test_symlink_copy_is_replaced_without_touching_its_target(self) -> None:
+        status, _, _ = self.invoke(self.root)
+        self.assertEqual(status, 0)
+        wrapper = self.copy_paths()[0]
+        target = self.base / "symlink-target.py"
+        target.write_bytes(b"outside\n")
+        wrapper.unlink()
+        wrapper.symlink_to(target)
+
+        status, _, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertFalse(wrapper.is_symlink())
+        self.assertEqual(
+            wrapper.read_bytes(),
+            (self.root / "tools" / "guardian_host.py").read_bytes(),
+        )
+        self.assertEqual(target.read_bytes(), b"outside\n")
+
+    def test_default_and_toolchain_rules_are_untouched(self) -> None:
+        rules_dir = self.codex_home / "rules"
+        rules_dir.mkdir()
+        default = rules_dir / "default.rules"
+        toolchain = rules_dir / "plumbrule-toolchain.rules"
+        default.write_bytes(b"default bytes\n")
+        toolchain.write_bytes(b"toolchain bytes\n")
+
+        status, _, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertEqual(default.read_bytes(), b"default bytes\n")
+        self.assertEqual(toolchain.read_bytes(), b"toolchain bytes\n")
 
     def test_no_runtime_processes_are_started(self) -> None:
         calls = self.base / "calls.jsonl"
@@ -435,6 +626,97 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertIn(f"claude trust {self.root}: written", result.stdout)
         self.assertIn(f"codex trust {self.root}: written", result.stdout)
+
+    def test_installed_launcher_runs_the_stub_from_its_own_tree(self) -> None:
+        status, _, error = self.invoke(self.root)
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        stub_dir = self.base / "stub-bin"
+        stub_dir.mkdir()
+        calls = self.base / "codex-calls.jsonl"
+        binary = stub_dir / "codex"
+        binary.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            f"open({str(calls)!r}, 'a', encoding='utf-8').write("
+            "json.dumps(sys.argv[1:]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        binary.chmod(0o755)
+        launcher = self.copy_paths()[1]
+        python_dir = self.base / "launcher-interpreter"
+        python_dir.mkdir()
+        (python_dir / "python3").symlink_to(sys.executable)
+        environment = {
+            "HOME": str(self.home),
+            "CODEX_HOME": str(self.codex_home),
+            "PATH": f"{stub_dir}{os.pathsep}{python_dir}",
+            "PLUMBRULE_CODEX_BINARY": str(binary),
+        }
+        result = subprocess.run(
+            [str(launcher), "--version"],
+            cwd=self.base,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            calls.read_text(encoding="utf-8").splitlines(), ['["--version"]']
+        )
+
+    def test_execpolicy_allows_only_the_installed_wrapper_prefix(self) -> None:
+        codex = shutil.which("codex")
+        if codex is None:
+            self.skipTest("codex is not available for execpolicy check")
+        status, _, error = self.invoke(self.root)
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        rule = self.rule_paths()[0]
+        wrapper = self.copy_paths()[0]
+        environment = {"CODEX_HOME": str(self.codex_home), "HOME": str(self.home)}
+        cases = (
+            ([str(wrapper), "--root", str(self.root), "has-session"], "allow"),
+            (
+                [
+                    str(self.root / "tools" / "guardian_host.py"),
+                    "--root",
+                    str(self.root),
+                    "has-session",
+                ],
+                "no-match",
+            ),
+            ([str(wrapper), "has-session"], "no-match"),
+            (["tmux", "has-session", "-t", "=plumbrule-guardian-codex"], "no-match"),
+            (["codex", "queue", "--thread", "id", "--message", "m"], "no-match"),
+            (["gh", "api", "user", "--jq", ".login"], "no-match"),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [
+                        codex,
+                        "execpolicy",
+                        "check",
+                        "--rules",
+                        str(rule),
+                        "--",
+                        *command,
+                    ],
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertIn("matchedRules", payload)
+                if expected == "allow":
+                    self.assertTrue(payload["matchedRules"])
+                else:
+                    self.assertEqual(payload["matchedRules"], [])
 
 
 if __name__ == "__main__":

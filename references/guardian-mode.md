@@ -51,27 +51,50 @@ Unless the request opts out (`## Opt-out`), and before procedure step 1:
 
 ### 4. Spawn or attach — Codex
 
-- **Detect.** Run `tmux has-session -t '=plumbrule-guardian-codex'`.
-  - Its pane must run the Codex CLI in `{root}`.
-  - The guardian's thread id is the session's tmux user option: `tmux show-options -v -t '=plumbrule-guardian-codex' @plumbrule-thread`.
-- **Attach** when detection passes: queue the hello (§6) to that id and create nothing. D6-A's both-configurations rule applies as in §3.
-- **Spawn** otherwise:
-  - The command is `tmux new-session -d -s plumbrule-guardian-codex -c {root} {root}/tools/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval} "{prompt}"`.
-  - **The wrapper.** The toolkit's own `tools/codex` wrapper runs the newest installed CLI (`resolved_codex_path` in `{root}/tools/launch_preconditions.py`), as every toolkit Codex launch does.
-  - **The selectors.** `--model` and `-c model_reasoning_effort=` are the selectors `references/runtime-execution.md` `## Delegated execution` names for a Codex launch.
-  - **The shared daemon.** No `--no-daemon`, because the queue lives on the shared app-server daemon.
+- **The installed host wrapper.** `{bin}` is `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin`, outside every Codex workspace. `install.sh` installs the wrapper there and the toolkit's launcher beside it as `{bin}/codex`. The routine writes `${CODEX_HOME:-~/.codex}/rules/plumbrule-guardian-<first 12 hex of SHA-256 of {root}>.rules`. Before writing commands, read `XDG_DATA_HOME` with `printenv`; if it is unset, empty or non-absolute, read `HOME` with `printenv` and use its `.local/share` directory. Read the cycle's own id with `printenv CODEX_THREAD_ID`. Write the resulting absolute paths and id literally in each command; do not use shell expansion.
+- **No escalation.** Run each guardian action as one plain command beginning `{bin}/guardian_host.py --root {root}`. Both paths are absolute, and arguments that contain spaces are single-quoted words. Do not prepend `cd`, use a pipe or semicolon, or expand `$` variables. If the sandbox refuses a command, report the refusal and continue; never request escalation.
+- **Detect.** Run `{bin}/guardian_host.py --root {root} has-session`.
+  - The wrapper runs `tmux has-session -t '=plumbrule-guardian-codex'`.
+  - Its pane must run the Codex CLI in `{root}`. Check it with `{bin}/guardian_host.py --root {root} list-panes`.
+  - Read the guardian's thread id with `{bin}/guardian_host.py --root {root} show-thread`; this reads the session's `@plumbrule-thread` option.
+- **Attach** when detection passes: queue the hello (§6) to that id with `{bin}/guardian_host.py --root {root} queue --thread {guardian id} --message '{message}'` and create nothing. D6-A's both-configurations rule applies as in §3.
+- **Spawn** otherwise with `{bin}/guardian_host.py --root {root} spawn --model {model} --effort {effort} --sandbox {sandbox} --approval {approval} '{prompt}'`.
+  - The wrapper starts `{bin}/codex` with `-c {root}` as its working directory and applies the same selectors `--model` and `-c model_reasoning_effort=` named in `references/runtime-execution.md` `## Delegated execution`.
+  - The installed `{bin}/codex` is a copy of the toolkit's `tools/codex` launcher; it runs the newest installed CLI through `resolved_codex_path` in `launch_preconditions.py`.
+  - No `--no-daemon`: the queue uses the shared app-server daemon. A cycle running `danger-full-access` prints `guardian: unavailable — danger-full-access` and does not spawn a guardian.
+  - **Capture.** Read the pane with `{bin}/guardian_host.py --root {root} capture`.
+- **Wrapper command table.** Each row is the exact child command for the corresponding wrapper call:
+
+  | Wrapper call | Child command |
+  |---|---|
+  | `has-session` | `tmux has-session -t '=plumbrule-guardian-codex'` |
+  | `list-panes` | `tmux list-panes -t '=plumbrule-guardian-codex:' -F '#{pane_current_command} #{pane_current_path}'` |
+  | `show-thread` | `tmux show-options -v -t '=plumbrule-guardian-codex:' @plumbrule-thread` |
+  | `set-thread ID` | `tmux set-option -t '=plumbrule-guardian-codex:' @plumbrule-thread ID` |
+  | `spawn` | `tmux new-session -d -s plumbrule-guardian-codex -c {root} {bin}/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval} '{prompt}'` |
+  | `rename` | `tmux send-keys -t '=plumbrule-guardian-codex:' '/rename plumbrule-guardian-codex' Enter` |
+  | `capture` | `tmux capture-pane -p -t '=plumbrule-guardian-codex:'` |
+  | `queue` | `codex queue --thread ID --message TEXT` |
+  | `gh-login` | `gh api user --jq .login` |
+  | `gh-owner` | `gh api repos/mkoslacz/claude-skills --jq .owner.login` |
+
 - **The guardian's first acts:**
-  1. it sets `tmux set-option -t '=plumbrule-guardian-codex' @plumbrule-thread "$CODEX_THREAD_ID"`, so a later cycle can attach;
+  1. it runs `{bin}/guardian_host.py --root {root} set-thread {its CODEX_THREAD_ID}`, so a later cycle can attach;
   2. it names its own thread `plumbrule-guardian-codex`;
   3. it queues its ready reply (§6) to the starting cycle's thread id, which its prompt carries.
 - **Naming routes.** No launch flag or `config.toml` key names a thread (measured). Two routes exist, and the acceptance run keeps the first one it shows working:
   1. the app-server method `thread/name/set`, which the TUI's own `/rename` calls. The guardian calls it for its own `CODEX_THREAD_ID` through the existing `AppServer` client in `{root}/tools/codex_thread.py`. No new tool is needed.
-  2. `/rename plumbrule-guardian-codex`, typed into the guardian's composer by `tmux send-keys` once the ready reply has arrived.
+  2. the cycle calls `{bin}/guardian_host.py --root {root} rename` after the ready reply; the wrapper types `/rename plumbrule-guardian-codex` into the guardian's composer.
 - **The address of record is the id.** Codex thread names are not unique: 17 names recur in this host's index, one of them 75 times. The id from `@plumbrule-thread` or the ready reply therefore decides the address, and the name is a label for the operator and for the acceptance reading.
 - **Remote Control.**
   - `codex remote-control start` starts the app-server daemon with remote control enabled (experimental).
   - The guardian runs it only when no daemon is running. It never runs `codex remote-control stop`, because other sessions share the daemon.
   - A daemon already running without remote control is reported as `remote control: unavailable — shared daemon` (`docs/audits/operator-decisions-20261126-0043-guardian-defaults.md#G-296`).
+
+- **Codex rule and safety boundary** (`docs/audits/operator-decisions-20261126-1741-guardian-unattended.md#G-302`; `docs/audits/operator-decisions-20261126-1948-guardian-wrapper-location.md#G-306`). Registration writes one `prefix_rule` per toolkit root. Its only pattern is `{bin}/guardian_host.py`, `--root`, and that canonical `{root}`; no pattern token names a path under `{root}`. Every Codex session on the host, delegated writers included, reads the rule and may run this copy for that root outside its sandbox without asking. The rule does not admit bare `tmux`, `codex` or `gh` commands.
+  - The wrapper accepts only the ten calls in the table. It refuses any missing or non-canonical root, a root without `version.txt` and `references/finding_guard.py`, a `;` token or token ending in `;`, extra arguments including `--input`, unknown subcommands, malformed option order, an invalid model/effort/sandbox/approval/prompt, a `set-thread` id other than the caller's UUID, a second writer to the recorded thread option, an invalid queue UUID or sender header, and a queue target that is neither the recorded guardian nor the caller when the caller is the recorded guardian. Under G-307, the recorded guardian may queue to any UUID. The two state checks read only `show-thread`; every syntactic refusal starts no child.
+  - The in-tree spawn `tmux new-session -d -s plumbrule-guardian-codex -c {root} {root}/tools/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval}` is not admitted. The rule also does not admit direct registration: the toolkit-root routine is `{root}/tools/guardian_register.py`.
+  - The wrapper resolves `tmux`, `codex` and `gh` through the caller's `PATH`. The rule names the copy's path, not its bytes; a Codex session whose writable workspace holds `{bin}` could replace it until the next `./install.sh`. The copy lives outside Codex workspaces, and `default.rules` remains the operator's amendment file.
 
 ### 5. Observing the cycle's own coordinates
 
@@ -109,14 +132,20 @@ Standing authorization: docs/audits/operator-decisions-20261125-2326-guardian-mo
 Measure your own model, effort, permission mode, Remote Control state, owner case, toolkit version and HEAD, send them to the starting session as your ready reply, then wait.
 ```
 
-- **Under Codex**, line 4 reads `Started by review-cycle thread {cycle CODEX_THREAD_ID} working in {consumer repository}.` One line is added: `Set the tmux option @plumbrule-thread of session plumbrule-guardian-codex to your own CODEX_THREAD_ID and name your thread plumbrule-guardian-codex.`
+- **Under Codex**, line 4 reads `Started by review-cycle thread {cycle CODEX_THREAD_ID} working in {consumer repository}.` Add: `Set the tmux option @plumbrule-thread of session plumbrule-guardian-codex to your own CODEX_THREAD_ID and name your thread plumbrule-guardian-codex.` The prompt also names `{bin}/guardian_host.py --root {root}` as the call prefix, with both absolute paths written literally.
 - **Authorization.** The prompt names a standing authorization only by its committed ref, as `references/inline-repair.md` does, and asserts none itself.
 - **Inheritance.** A launched session inherits nothing the cycle has read, which is why the prompt names `references/untrusted-content.md` explicitly (that file says so).
 - **Channel under Claude Code.** The cycle uses `SendMessage` to the guardian's address, and replies go to the inbound `from`. This is the measured precedent:
   - the coordinating session's transcript holds 81 inbound `origin.kind: peer` rows, each with `from`, beside 69 `human` rows;
   - it made 316 `SendMessage` calls and 38 `ListAgents` calls;
   - this host's `crossSessionInbound` is `accept`.
-- **Channel under Codex.** The cycle runs `codex queue --thread {guardian id} --message {text}`, and the guardian answers with `codex queue --thread {cycle id} --message {text}`.
+- **Channel under Codex.** The cycle and guardian call `{bin}/guardian_host.py --root {root} queue --thread {id} --message '{text}'`; the wrapper runs `codex queue --thread ID --message TEXT`. `TEXT` is one single-quoted argument with a literal newline after its header, for example:
+
+  ```sh
+  {bin}/guardian_host.py --root {root} queue --thread {guardian id} --message 'plumbrule-guardian/1 hello from={cycle id} id={16 lowercase hex}
+  Hello from the cycle.'
+  ```
+
   - `codex queue` carries no sender identity (its options name no sender), so every message opens with one header line naming its own sender:
     - `plumbrule-guardian/1 {kind} from={sender CODEX_THREAD_ID} id={16 lowercase hex}`, where `{kind}` is `hello`, `ready`, `question`, `report` or `notice`;
     - `plumbrule-guardian/1 answer from={sender CODEX_THREAD_ID} re={question id}`.
@@ -163,7 +192,7 @@ With no recorded round trip it prints `0`. `docs/audits/operator-findings-202611
 
 ### 9. The owner case — push and release
 
-- **Identity check (D3-A).** `gh api user --jq .login` must equal `gh api repos/mkoslacz/claude-skills --jq .owner.login`.
+- **Identity check (D3-A).** Read `{bin}/guardian_host.py --root {root} gh-login` and `{bin}/guardian_host.py --root {root} gh-owner`; the first result must equal the second. The wrapper runs `gh api user --jq .login` and `gh api repos/mkoslacz/claude-skills --jq .owner.login`.
   - It is read again immediately before each push, tag, release or pull request.
   - It compares against the canonical repository, never against `origin`, because a non-owner's `origin` may be their own fork.
   - An unreadable value means "unknown" and blocks every outward act.
@@ -209,6 +238,7 @@ With no recorded round trip it prints `0`. `docs/audits/operator-findings-202611
   - The guardian never stops, restarts or reconfigures the shared Codex app-server daemon.
   - It never kills or reuses a tmux session it did not create.
   - The tmux user option `@plumbrule-thread` lives and dies with its session. It is the guardian's own address, not a store of traffic.
+- **Codex host rule** (`docs/audits/operator-decisions-20261126-1741-guardian-unattended.md#G-302`; `docs/audits/operator-decisions-20261126-1948-guardian-wrapper-location.md#G-306`; `#G-307`). Each registered toolkit root has one `prefix_rule` naming only `{bin}/guardian_host.py`, `--root` and its canonical `{root}`; no token names a path under that root. Every Codex session, delegated writers included, can run that copy for the named root outside its sandbox without asking. The rule admits none of the bare `tmux`, `codex` or `gh` commands, nor the in-tree spawn `tmux new-session -d -s plumbrule-guardian-codex -c {root} {root}/tools/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval}`. The wrapper refuses non-canonical or unmarked roots, `;` command tokens, malformed or extra arguments, unsupported subcommands, out-of-shape spawn values, a `set-thread` id other than the caller's UUID, a write over another recorded thread, a queue with an invalid UUID or sender header, and a queue to another thread unless the caller is the recorded guardian. The two state checks read only `show-thread`; syntactic refusals start no child. Registration remains the toolkit-root file `{root}/tools/guardian_register.py`, which no rule admits. The rule names the copy path, not its bytes; a Codex session whose writable workspace holds `{bin}` could replace it until the next `./install.sh`. The copy is outside every Codex workspace, its child programs come from the caller's `PATH`, and `default.rules` remains the operator's amendment file.
 - **Credentials and consumer data.**
   - No token, credential, `CLAUDE_CODE_MESSAGING_TOKEN`, Remote Control link or pairing code goes into a prompt, message, report or commit.
   - A committed toolkit report quotes only the toolkit-relevant excerpt, and a non-owner's pull request carries no consumer content.
@@ -249,6 +279,7 @@ With no recorded round trip it prints `0`. `docs/audits/operator-findings-202611
 | name collision | `={guardian}` exists, but its pane is not the runtime's CLI in `{root}` | report it; never kill or reuse a session this cycle did not create; continue without a guardian |
 | concurrent start | `duplicate session: {guardian}` | attach |
 | startup dialog (folder trust, bypass confirmation) | no ready reply by the next stage boundary | run `./install.sh` in `{root}` to register its folder trust; if needed, run `python3 {root}/tools/guardian_register.py --root {folder}` before `tmux attach -t '={guardian}'`. If neither registration route is available, print `tmux attach -t '={guardian}'` as the operator fallback; continue |
+| Codex guardian approval request | the wrapper copy or its rule is missing or names another path or root | run `./install.sh` to refresh them; never answer an approval request for the operator; continue |
 | Remote Control unavailable (Claude Code) | unmeasured | retry once without it; say so in the ready reply and in the cycle output |
 | guardian busy | `ListAgents` shows `busy`, or a Codex turn is in flight | the message waits; the cycle continues and looks again at its next stage boundary |
 | guardian offline or exited | `ListAgents` shows `offline`, the tmux session is gone, or `SendMessage` fails | spawn-or-attach again at the next need |

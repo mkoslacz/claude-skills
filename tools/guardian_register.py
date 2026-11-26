@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Register folder trust for one toolkit root in Claude Code and Codex."""
+"""Register trusted toolkit roots and install the Codex guardian wrapper."""
 
 from __future__ import annotations
 
-import contextlib
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -31,6 +32,12 @@ CLAUDE_DEFAULTS: dict[str, Any] = {
     "hasClaudeMdExternalIncludesApproved": False,
     "hasClaudeMdExternalIncludesWarningShown": False,
 }
+COPY_FILES = (
+    ("guardian_host.py", "guardian_host.py"),
+    ("codex", "codex"),
+    ("__init__.py", "../tools/__init__.py"),
+    ("launch_preconditions.py", "../tools/launch_preconditions.py"),
+)
 
 
 class RegistrationError(Exception):
@@ -50,8 +57,10 @@ def _atomic_replace(path: Path, payload: bytes, mode: int) -> None:
             os.fsync(handle.fileno())
         os.replace(temporary, path)
     except BaseException:
-        with contextlib.suppress(OSError):
+        try:
             os.close(descriptor)
+        except OSError:
+            pass
         temporary.unlink(missing_ok=True)
         raise
 
@@ -88,7 +97,7 @@ def _register_claude(root: str) -> str:
         except FileExistsError:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise RegistrationError(f"timed out waiting for {lock}") from None
+                raise RegistrationError(f"timed out waiting for {lock}")
             time.sleep(min(0.1, remaining))
 
     try:
@@ -150,8 +159,10 @@ def _register_claude(root: str) -> str:
         return "written"
     finally:
         if owns_lock:
-            with contextlib.suppress(OSError):
+            try:
                 lock.rmdir()
+            except OSError:
+                pass
 
 
 def _codex_path() -> Path:
@@ -255,6 +266,125 @@ def _register_codex(root: str) -> str:
     return "written"
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        return os.path.commonpath((str(path), str(root))) == str(root)
+    except ValueError:
+        return False
+
+
+def _toolkit_candidate(root: Path) -> bool:
+    return (root / "version.txt").is_file() and (
+        root / "references" / "finding_guard.py"
+    ).is_file() and (root / "tools" / "codex").is_file()
+
+
+def _copy_bin_directory(root: str) -> Path:
+    xdg_data_home = os.environ.get("XDG_DATA_HOME")
+    if xdg_data_home and os.path.isabs(xdg_data_home):
+        data_home = Path(xdg_data_home)
+    else:
+        data_home = Path.home() / ".local" / "share"
+    bin_dir = data_home / "plumbrule" / "bin"
+    canonical_root = Path(root)
+    resolved_bin = Path(os.path.realpath(bin_dir))
+    resolved_parent = Path(os.path.realpath(bin_dir.parent))
+    if _inside(resolved_bin, canonical_root) or _inside(
+        resolved_parent, canonical_root
+    ):
+        raise RegistrationError("copy destination is inside the toolkit root")
+    return bin_dir
+
+
+def _mkdir_mode_755(path: Path) -> None:
+    missing: list[Path] = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o755)
+        directory.chmod(0o755)
+
+
+def _install_copy(source: Path, target: Path) -> bool:
+    if target.is_file() and not target.is_symlink():
+        if (
+            stat.S_IMODE(target.stat().st_mode) == 0o555
+            and target.read_bytes() == source.read_bytes()
+        ):
+            return False
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(descriptor, 0o555)
+        with (
+            source.open("rb") as source_file,
+            os.fdopen(descriptor, "wb") as target_file,
+        ):
+            shutil.copyfileobj(source_file, target_file)
+            target_file.flush()
+            os.fsync(target_file.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        temporary.unlink(missing_ok=True)
+        raise
+    return True
+
+
+def _install_wrapper(root: str) -> tuple[str, Path | None]:
+    root_path = Path(root)
+    if not _toolkit_candidate(root_path):
+        return "skipped — not a toolkit root", None
+    try:
+        bin_dir = _copy_bin_directory(root)
+        sources = [root_path / "tools" / source for source, _ in COPY_FILES]
+        missing = [str(source) for source in sources if not source.is_file()]
+        if missing:
+            raise RegistrationError(f"missing source: {missing[0]}")
+        _mkdir_mode_755(bin_dir)
+        _mkdir_mode_755(bin_dir.parent / "tools")
+        destinations = [bin_dir / target for _, target in COPY_FILES]
+        changed = False
+        for source, target in zip(sources, destinations, strict=True):
+            changed = _install_copy(source, target) or changed
+        return ("written" if changed else "unchanged"), bin_dir
+    except (OSError, RegistrationError) as error:
+        return f"refused — {error}", None
+
+
+def _rule_text(root: str, bin_dir: Path) -> str:
+    tokens = [str(bin_dir / "guardian_host.py"), "--root", root]
+    encoded = ", ".join(json.dumps(token, ensure_ascii=False) for token in tokens)
+    return (
+        "# Managed by plumbrule `tools/guardian_register.py`; "
+        "rerun `./install.sh` to refresh.\n"
+        f'prefix_rule(pattern=[{encoded}], decision="allow")\n'
+    )
+
+
+def _write_rules(root: str, bin_dir: Path) -> tuple[str, Path]:
+    codex_home = os.environ.get("CODEX_HOME")
+    home = Path(codex_home) if codex_home else Path.home() / ".codex"
+    digest = hashlib.sha256(root.encode("utf-8")).hexdigest()[:12]
+    target = home / "rules" / f"plumbrule-guardian-{digest}.rules"
+    payload = _rule_text(root, bin_dir).encode("utf-8")
+    try:
+        if target.is_file() and target.read_bytes() == payload:
+            return "unchanged", target
+        _mkdir_mode_755(target.parent)
+        _atomic_replace(target, payload, 0o600)
+    except OSError as error:
+        raise RegistrationError(f"cannot write rules file: {error}") from error
+    return "written", target
+
+
 def _status_line(runtime: str, root: str, status: str) -> None:
     print(f"{runtime} {root}: {status}")
 
@@ -267,6 +397,9 @@ def _register(root: str) -> int:
     ):
         if os.environ.get(skip_var):
             _status_line(runtime, root, "skipped — disabled by environment")
+            if runtime == "codex trust":
+                _status_line("codex wrapper", root, "skipped — Codex trust is disabled")
+                _status_line("codex rules", root, "skipped — Codex trust is disabled")
             continue
         try:
             result = register(root)
@@ -274,6 +407,31 @@ def _register(root: str) -> int:
             result = f"refused — {error}"
             refused = True
         _status_line(runtime, root, result)
+        if runtime != "codex trust":
+            continue
+        if result not in {"written", "unchanged"}:
+            _status_line(
+                "codex wrapper", root, "skipped — Codex trust is not registered"
+            )
+            _status_line("codex rules", root, "skipped — Codex trust is not registered")
+            continue
+
+        wrapper_status, bin_dir = _install_wrapper(root)
+        _status_line(
+            "codex wrapper",
+            root,
+            f"{wrapper_status}: {bin_dir}" if bin_dir else wrapper_status,
+        )
+        if bin_dir is None or wrapper_status.startswith("refused"):
+            _status_line("codex rules", root, "skipped — installed copy is unavailable")
+            refused = refused or wrapper_status.startswith("refused")
+            continue
+        try:
+            rules_status, rules_path = _write_rules(root, bin_dir)
+            _status_line("codex rules", root, f"{rules_status}: {rules_path}")
+        except RegistrationError as error:
+            _status_line("codex rules", root, f"refused — {error}")
+            refused = True
     return 1 if refused else 0
 
 
