@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261126-0005-guardian-mode-impl-guide-20261126-0049.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-gm-w1 | launch:48dc02ee8da85e792d96d630d89a54b60e9fad6b8286ab7bc295c16ebdce4f7c |
+| docs/impl-guides/operator-findings-20261126-0005-guardian-mode-impl-guide-20261126-0049.md | docs/impl-guides/operator-findings-20261126-0005-guardian-mode-impl-guide-20261126-0049-verify-report-20261126-0425.md | 1 | 0 | planned | 1 | Agent 1 | c30-gm-r2-w1 | launch:ccf51a78db1cd071d2125a458d1a9bb5a9153c71042acfb450fab92c213ba6be |
