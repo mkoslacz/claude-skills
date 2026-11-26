@@ -421,6 +421,10 @@ refusal has four clauses, each readable on its own:
 - **Continues.** The run continues past the refusal: work that does not depend on the failed step
   proceeds in the same round, the way `R5` already continues past an unanswered operator question.
 
+In guardian mode, **Reported** means sent to the guardian, and **Carded** is met by the guardian's
+toolkit-side `path#ID` recorded in this run's terminator report or failure register;
+`references/guardian-mode.md` owns both.
+
 Working around a defect never means suppressing it: a run that continues without carding the refusal
 is itself a defect of that run, exactly as `R14/P4`'s no-silencing rule already requires for a red
 gate. And a refusal that is the operator's own gate, not a toolkit defect, still stops the run under
