@@ -1692,6 +1692,7 @@ def run(spec_path: Path) -> int:
     try:
         from tools import launch_preconditions as pre
         from tools.codex_runtime import FreshAppServer
+        from tools.codex_thread import retain_writer_record  # noqa: F401  # binding deps fail before the exec
 
         spec = read_spec(spec_path)
         run_dir = spec_path.parent.resolve()

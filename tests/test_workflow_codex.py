@@ -730,6 +730,29 @@ class WorkflowCodexTests(DelegatedRunFixture):
         # Negative control for v111 CR-01: the class, not the message, admits.
         self.assert_rebind_refuses(KeyError("No module named 'markdown_it'"))
 
+    def test_a_missing_binding_dependency_refuses_before_the_exec(self):
+        # v111 CR-02: the binding's imports are read before the paid exec, so an
+        # interpreter without them spends no executor run.
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        Path(spec["prefix"] + ".started").write_text(f"{os.getpid()}\n")
+        previous_cwd = Path.cwd()
+        try:
+            os.chdir(spec_path.parent)
+            with (
+                patch.dict(sys.modules, {"tools.codex_thread": None}),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(subject.run(spec_path), 1)
+        finally:
+            os.chdir(previous_cwd)
+        out = Path(spec["prefix"] + ".out").read_text()
+        self.assertEqual(
+            (out.splitlines()[0], (self.directory / "exec-count").exists()),
+            ("CODEX-EXIT=NOT-LAUNCHED", False),
+        )
+
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_an_executor_that_changed_nothing_starts_no_later_stage(self):
         prepared = self.prepare()
