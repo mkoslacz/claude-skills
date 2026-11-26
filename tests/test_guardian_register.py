@@ -113,10 +113,7 @@ class GuardianRegisterTests(unittest.TestCase):
         self.assertIn(f"claude trust {self.root}: unchanged", output)
         self.assertIn(f"codex trust {self.root}: unchanged", output)
         self.assertEqual(
-            {
-                path: (path.read_bytes(), path.stat().st_mtime_ns)
-                for path in paths
-            },
+            {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths},
             before,
         )
         self.assertEqual(
@@ -172,7 +169,7 @@ class GuardianRegisterTests(unittest.TestCase):
 
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertIn(f"claude trust {self.root}: written", output)
+        self.assertEqual(output.splitlines()[0], f"claude trust {self.root}: written")
         entry = json.loads(self.claude_file.read_text(encoding="utf-8"))["projects"][
             str(self.root)
         ]
@@ -210,7 +207,7 @@ class GuardianRegisterTests(unittest.TestCase):
         new_without_key["projects"][str(self.root)].pop("hasTrustDialogAccepted")
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertIn(f"claude trust {self.root}: written", output)
+        self.assertEqual(output.splitlines()[0], f"claude trust {self.root}: written")
         self.assertEqual(old_document, new_without_key)
 
     def test_held_claude_lock_times_out_without_removing_lock_or_writing(self) -> None:
@@ -276,13 +273,12 @@ class GuardianRegisterTests(unittest.TestCase):
 
         expected = old.replace(
             f'[projects."{self.root}"] # header comment\n',
-            f'[projects."{self.root}"] # header comment\n'
-            'trust_level = "trusted"\n',
+            f'[projects."{self.root}"] # header comment\ntrust_level = "trusted"\n',
             1,
         )
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertIn(f"codex trust {self.root}: written", output)
+        self.assertEqual(output.splitlines()[1], f"codex trust {self.root}: written")
         self.assertEqual(self.codex_file.read_text(encoding="utf-8"), expected)
         self.assertEqual(
             tomllib.loads(expected)["projects"][str(self.root)]["trust_level"],
@@ -368,10 +364,10 @@ class GuardianRegisterTests(unittest.TestCase):
 
         self.assertEqual(status, 0)
         self.assertEqual(error, "")
-        self.assertIn(
-            'skipped — trust_level is "untrusted"; '
+        self.assertEqual(
+            output.splitlines()[1],
+            f'codex trust {self.root}: skipped — trust_level is "untrusted"; '
             "an explicit value is never overwritten",
-            output,
         )
         self.assertEqual(self.codex_file.read_text(encoding="utf-8"), original)
 

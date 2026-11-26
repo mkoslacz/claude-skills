@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -49,10 +50,8 @@ def _atomic_replace(path: Path, payload: bytes, mode: int) -> None:
             os.fsync(handle.fileno())
         os.replace(temporary, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.close(descriptor)
-        except OSError:
-            pass
         temporary.unlink(missing_ok=True)
         raise
 
@@ -89,7 +88,7 @@ def _register_claude(root: str) -> str:
         except FileExistsError:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise RegistrationError(f"timed out waiting for {lock}")
+                raise RegistrationError(f"timed out waiting for {lock}") from None
             time.sleep(min(0.1, remaining))
 
     try:
@@ -151,10 +150,8 @@ def _register_claude(root: str) -> str:
         return "written"
     finally:
         if owns_lock:
-            try:
+            with contextlib.suppress(OSError):
                 lock.rmdir()
-            except OSError:
-                pass
 
 
 def _codex_path() -> Path:
