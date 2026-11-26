@@ -14,6 +14,7 @@ import importlib.util
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -7466,6 +7467,100 @@ class LedgerInitInstructionTests(unittest.TestCase):
             "prompts or launch writers by hand around the refusal.",
             collapsed("references/execution-cost-controls.md"),
         )
+
+
+class VirtualEnvironmentChildTests(unittest.TestCase):
+    """A child the toolkit starts runs in the caller's virtual environment.
+
+    A venv is chosen by the path its interpreter is started through, never by
+    its real path: resolving `sys.executable` follows `bin/python3` to the base
+    interpreter, which reads none of the venv's site-packages (v110 CR-01,
+    CR-02). Each venv start appends its pid and `sys.prefix` to a probe log
+    through a `.pth` line, so a base-interpreter child is seen even where the
+    base interpreter could import every dependency itself.
+    """
+
+    def environment(self) -> tuple[Path, Path, Path, dict[str, str]]:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        venv = directory / "venv"
+        subprocess.run(
+            [sys.executable, "-m", "venv", "--without-pip", str(venv)],
+            check=True,
+            capture_output=True,
+        )
+        python = venv / "bin" / "python3"
+        purelib = subprocess.run(
+            [
+                str(python),
+                "-c",
+                "import sysconfig; print(sysconfig.get_path('purelib'))",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        dependencies = []
+        for name in ("markdown_it", "mdurl", "yaml"):
+            spec = importlib.util.find_spec(name)
+            if spec is not None and spec.submodule_search_locations:
+                dependencies.append(
+                    str(Path(spec.submodule_search_locations[0]).parent)
+                )
+        probe = directory / "probe.log"
+        (Path(purelib) / "plumbrule_venv_probe.pth").write_text(
+            "\n".join(dict.fromkeys(dependencies))
+            + "\nimport os, sys; p = os.environ.get('PLUMBRULE_VENV_PROBE'); "
+            "p and open(p, 'a').write(f'{os.getpid()} {sys.prefix}' + chr(10))\n",
+            encoding="utf-8",
+        )
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"}
+        }
+        env["PLUMBRULE_VENV_PROBE"] = str(probe)
+        return directory, python, probe, env
+
+    def test_integrate_captures_through_the_venv_interpreter(self) -> None:
+        directory, python, probe, env = self.environment()
+        target = directory / "target"
+        target.mkdir()
+        for argv in (
+            ["init", "--quiet"],
+            ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+            + ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--allow-empty"]
+            + ["-m", "base"],
+        ):
+            subprocess.run(
+                ["git", "-C", str(target), *argv], check=True, capture_output=True
+            )
+        head = subprocess.run(
+            ["git", "-C", str(target), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        result = subprocess.run(
+            [str(python), str(ROOT / "tools" / "round_close.py"), "integrate"]
+            + ["--root", str(target), "--base", head]
+            + ["--capture-output", str(directory / "capture.json")],
+            cwd=directory,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        # round_close itself, then the round_evidence capture it starts.
+        self.assertEqual(self.venv_starts(probe), (2, 1))
+
+    def venv_starts(self, probe: Path) -> tuple[int, int]:
+        """Distinct venv processes, and distinct venv prefixes, the probe saw."""
+        starts = {
+            tuple(line.split(" ", 1))
+            for line in probe.read_text(encoding="utf-8").splitlines()
+        }
+        return len({pid for pid, _ in starts}), len({prefix for _, prefix in starts})
 
 
 if __name__ == "__main__":

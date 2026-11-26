@@ -177,7 +177,7 @@ def git(root: Path, step: str, *arguments: str) -> str:
 
 
 def _python() -> str:
-    return str(Path(sys.executable).resolve())
+    return sys.executable
 
 
 def _require_sha(value: str, *, label: str) -> str:
