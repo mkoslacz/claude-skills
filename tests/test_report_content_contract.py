@@ -7068,6 +7068,7 @@ VERIFICATION_COMMIT_FIELD_LINE = re.compile(r"^- \*\*Commit:\*\*(?P<value>.*)$")
 
 
 MEASUREMENT_COMMIT_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
+TEMPLATE_PLACEHOLDER_SPAN = re.compile(r"\{[A-Za-z_][\w .,\-]*\}")
 
 
 NO_READING_VALUE = re.compile(r"(?i)\b(?:unavailable|not\s+measured|n/?a)\b")
@@ -9604,7 +9605,8 @@ def card_result_reading_errors(
     errors: list[str] = []
     for cell in cells:
         card, evidence = cell.reference, cell.evidence
-        open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
+        masked = TEMPLATE_PLACEHOLDER_SPAN.sub("", evidence)
+        open_brace, close_brace = masked.find("{"), masked.rfind("}")
         if open_brace == -1 or close_brace <= open_brace:
             continue
         mappings = _mapping_literals(evidence)

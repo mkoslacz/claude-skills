@@ -46,6 +46,7 @@ from tests.test_report_content_contract import (
 )
 from typing import Any
 
+from tests import test_report_content_contract as shard_1
 from tests import test_report_content_contract_2 as shard_2
 from tests.test_report_content_contract_2 import (
     CORPUS_SWEEP_SCOPE,
@@ -1614,3 +1615,51 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"
         )
+
+
+class CardResultPlaceholderTests(unittest.TestCase):
+    """v109 CR-01: a brace placeholder such as `{root}` is no copied reading.
+
+    Measured on the 1718 verification draft: its IMPL-4 cell's only braces were
+    `{root}`, and the reader refused it as an undated mapping literal (G-301).
+    The first module's names are read at call time: it imports this shard
+    before it defines them.
+    """
+
+    REFUSAL = (
+        "docs/impl-guides/g.md#IMPL-1: the Evidence cell quotes a mapping literal "
+        "but names no commit, so the reading it copies cannot be dated to any tree"
+    )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_placeholder_only_cell_names_no_commit_and_passes(self) -> None:
+        for evidence in (
+            "Uncovered: on this host the real `{root}` has no Codex trust entry",
+            "the recipe writes `{path}/x` for rows `{n}`",
+        ):
+            fixture = shard_1._card_result_fixture(
+                result_commit=f"`{'a' * 40}`",
+                evidence=evidence,
+                heading=shard_1.CARD_VERIFICATION_HEADING,
+            )
+            with self.subTest(evidence=evidence):
+                self.assertEqual(shard_1.card_result_reading_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_real_undated_reading_is_still_refused_beside_a_placeholder(
+        self,
+    ) -> None:
+        for evidence in (
+            "`{root}`; reading re-run: {'x': 1}",
+            'reading re-run: {"ok": true}',
+            "reading re-run: {'type': …}",
+        ):
+            fixture = shard_1._card_result_fixture(
+                result_commit=f"`{'a' * 40}`",
+                evidence=evidence,
+                heading=shard_1.CARD_VERIFICATION_HEADING,
+            )
+            with self.subTest(evidence=evidence):
+                self.assertEqual(
+                    shard_1.card_result_reading_errors(fixture), [self.REFUSAL]
+                )
