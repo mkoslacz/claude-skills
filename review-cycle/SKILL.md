@@ -51,6 +51,8 @@ Only explicit “tylko zaplanuj” / “bez implementacji” / “plan-only” /
 `plan-only`. Bare planning language still selects `run`. Meta-questions belong to `toolkit-help`
 and start no delivery. Both run intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
 
+Read `references/guardian-mode.md` before procedure step 1: **guardian mode** is on by default, and explicit `no guardian` wording turns it off for that invocation.
+
 In `run`, follow `references/goal-loop.md` and invoke every legal next skill. Only the six cycle-governance gates
 below ask for product/scope/lifecycle decisions; pre-package intake gates and runtime-resolution questions
 retain their cited owners. An unavailable independent executor ends `BLOCKED`. Review-to-re-audit needs
@@ -349,24 +351,13 @@ one question. Never invent consent.
 An unattended run happens only when the operator asks for one ("continuous", "uninterrupted", "run
 overnight", "tryb ciągły"); no run enters the mode because it has been going a long time, and no
 stage in it may gate on wall clock. When continuous mode is selected, read
-`references/continuous-mode.md` — it owns the whole contract, keyed `R1`–`R14` to the specification
-it was asked for in, and this section only names what is in it: the ordered per-lifecycle stage
-table that makes reporting completion illegal while `impl`, `impl-verify` or `outcome-review` is
-still owed; the durable run state kept in files rather than in the conversation, at minimum the
-iteration ledger, the **decision register** and that stage table; which of the six gates above
-defer into the decision register and which one still ends the run; and the end state — the floor met
-with the implementation finished, never "until nothing is open".
+`references/continuous-mode.md`: it owns the whole contract, its stage table, **decision register** and other durable records, its gate deferrals and its end state.
 
 Only in that mode, five of the six gates above defer instead of ending the run: a gate defers when
 its unanswered state has a conservative default the run can hold without touching the tree. The
 non-converging-subject gate has none; the paperwork-spinning gate holds the corrective default of
 writing nothing further about that subject while every other subject proceeds. The mode adds no
 terminator — the four in `## Termination` remain the only ones and it composes them.
-
-At the loop's own end, a continuous run performs the same durable-state check: it refuses to report
-completion while any named record is absent and names each missing record. An empty register is
-present state, not absence; a run with no failures writes an empty failure register and completes
-rather than refusing. Ordinary runs that were never continuous owe no such records.
 
 ## Cost — stated before implementation starts
 
