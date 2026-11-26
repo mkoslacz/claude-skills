@@ -746,6 +746,17 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment cycle has another execution ledger; retain its single ledger"
         )
+    bound = limit_from_plan(guide_text)
+    prior = _rows(committed)
+    effective = _effective_limit(committed, guide_path, "initial", bound)
+    same = [row for row in prior if row[:2] == (guide_path, "initial")]
+    used = max((int(row[3]) for row in same), default=0)
+    if not same or used != effective:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent; "
+            f"{used} of {effective} cycles are reserved, so reserve repair cycle "
+            f"{used + 1} first; no observation or amendment is owed"
+        )
     if not _pending_implementation(committed, guide_path):
         latest = _latest_ledger_row(committed) or {}
         raise InnerRedispatchError(
@@ -859,18 +870,10 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator quote is not safe visible Markdown"
         )
-    bound = limit_from_plan(guide_text)
-    prior = _rows(committed)
-    effective = _effective_limit(committed, guide_path, "initial", bound)
     extra = request["additional"]
     if not 1 <= extra <= 9 or effective + extra > 9:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator extension must remain within 0 through 9"
-        )
-    same = [row for row in prior if row[:2] == (guide_path, "initial")]
-    if not same or max(int(row[3]) for row in same) != effective:
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent"
         )
     message_hash = _digest(message_record)
     if any(row[10] == message_hash for row in _amendments(committed)):
@@ -1333,6 +1336,7 @@ def admit(
                         if len(cells) == len(columns) and cells[0].isdigit():
                             spent = cells[columns.index("Delivery round")]
                             current = cells[columns.index("Current guide")].strip("`")
+                            phase = dict(zip(columns, cells, strict=True)).get("Phase")
                             if baseline is None:
                                 baseline = spent
                                 if proven is not None and spent != str(inherited):
@@ -1354,6 +1358,7 @@ def admit(
                                 == round_close.canonical_ref(guide_path)
                                 and not continued
                                 and not planned_after_repair
+                                and phase not in {"implement", "implementation"}
                             ):
                                 raise InnerRedispatchError(
                                     "INNER_REDISPATCH: ledger already spent this guide's initial attempt; supply its exact verification"

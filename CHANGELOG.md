@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.28] - 2026-11-26
+
+Evidence: pragmatic review [v107](docs/audits/pragmatic-review-report-v107.md) `CR-01` and `CR-02` (P1, G-304), a
+hotfix from 16.12.27 shipped ahead of guardian mode at Mateusz's request. Reported by the consumer session
+`cr-v4-cycle` (NOP Flutter): a round deadlocked after the implement-phase observation its own amend refusal demanded.
+
+### Fixed
+- `tools/inner_redispatch.py` `admit` no longer counts an `implement` observation recorded inside the same delivery
+  round (costs unchanged) as a spent initial attempt, so a `feedback: initial` repair cycle and the next planned wave
+  are admitted at an unspent cap (v107 CR-01).
+- `amend` at an unspent cap names the next repair cycle instead of sending the operator to record an observation
+  (v107 CR-02).
+
 ## [16.12.27] - 2026-11-25
 
 Evidence: pragmatic review [v105](docs/audits/pragmatic-review-report-v105.md) `CR-01` to `CR-03` (inline, G-280 to

@@ -452,7 +452,7 @@ class InnerRedispatchTests(RedispatchFixture):
         request.pop("report")
         old_rows = budget._rows(self.ledger.read_text())
         old_guide = self.guide.read_bytes()
-        with self.assertRaisesRegex(budget.InnerRedispatchError, "already spent"):
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1 spent"):
             self.admit(self.request("repair", 2))
         request_file = Path(str(request["native"])).parent / "grant.json"
         request_file.write_text(json.dumps(request))
@@ -2959,4 +2959,123 @@ class HuntDispatchContractTests(unittest.TestCase):
         self.assertEqual(
             [label.rstrip(".") for label in labels],
             [label for label, _ in budget.HUNT_RULES],
+        )
+
+
+class InRoundImplementObservationTests(RedispatchFixture):
+    """`pragmatic-review-report-v107.md#CR-01`/`#CR-02`: the consumer shape.
+
+    Wave 1 is reserved and closed under limit 1, one writer is blocked, and an
+    `implement` O(1) in delivery round 1 persists the in-flight attempt with its
+    costs unchanged. That row changes no admission; a closed-round row does.
+    """
+
+    guide_ref = "docs/impl-guides/guide.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        directory = self.root / "docs/impl-guides"
+        directory.mkdir(parents=True)
+        self.guide = self.guide.rename(directory / "guide.md")
+        self.ledger.write_text(
+            self.ledger.read_text()
+            + "\n| Iter | Delivery round | Phase | Current guide |\n|---|---|---|---|\n"
+            + f"| 0 | 0 | package | `{self.guide_ref}` |\n"
+        )
+        self.commit()
+        self.admit(self.request())
+
+    def observe(self, phase: str) -> None:
+        row = f"| 0 | 0 | package | `{self.guide_ref}` |\n"
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                row, row + f"| 1 | 1 | {phase} | `{self.guide_ref}` |\n"
+            )
+        )
+        self.commit()
+
+    def dry_runs(self) -> tuple[object, object]:
+        repair = self.admit(self.request("repair", 1), reserve=False)
+        planned = self.admit(self.request(), wave=2, agents=("Agent 2",), reserve=False)
+        return (repair["used"], repair["limit"]), (planned["used"], planned["limit"])
+
+    def grant(self) -> dict[str, object]:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        native = Path(folder.name) / "parent.jsonl"
+        message = {
+            "id": "user-1",
+            "role": "user",
+            "type": "message",
+            "content": [{"type": "input_text", "text": "Add two repair cycles."}],
+        }
+        native.write_text(
+            json.dumps({"type": "session_meta", "payload": {"id": "parent"}})
+            + "\n"
+            + json.dumps(
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-11-26T10:00:00Z",
+                    "payload": message,
+                }
+            )
+            + "\n"
+        )
+        return {
+            "record": "ledger.md",
+            "feedback": "initial",
+            "additional": 2,
+            "native": str(native),
+            "message": "user-1",
+        }
+
+    def test_an_in_round_implement_observation_keeps_the_unspent_cap(self) -> None:
+        before = self.dry_runs()
+        self.assertEqual(((1, 1), (0, 1)), before)
+        self.observe("implement")
+        self.assertEqual(before, self.dry_runs())
+        self.admit(self.request("repair", 1))
+        granted = budget.amend(root=self.root, guide=self.guide, request=self.grant())
+        self.assertEqual(3, granted["effective_limit"])
+
+    def test_an_unspent_cap_amendment_names_the_next_repair_cycle(self) -> None:
+        for phase in (None, "implement"):
+            if phase is not None:
+                self.observe(phase)
+            with self.subTest(phase=phase):
+                with self.assertRaises(budget.InnerRedispatchError) as caught:
+                    budget.amend(root=self.root, guide=self.guide, request=self.grant())
+                self.assertEqual(
+                    "INNER_REDISPATCH: operator recovery requires the recorded cap "
+                    "to be spent; 0 of 1 cycles are reserved, so reserve repair "
+                    "cycle 1 first; no observation or amendment is owed",
+                    str(caught.exception),
+                )
+
+    def test_a_closed_round_observation_still_spends_the_initial_attempt(
+        self,
+    ) -> None:
+        self.observe("verify dirty")
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already spent"):
+            self.admit(self.request("repair", 1), reserve=False)
+
+    def test_verification_feedback_admits_the_next_round_over_the_implement_row(
+        self,
+    ) -> None:
+        self.observe("implement")
+        report = self.root / "docs/impl-guides/guide-verify-report-20261126-1300.md"
+        report.write_text(
+            f"**Source:** `{self.guide_ref}`, `docs/impl-guides/impl.md`, `none`\n\n"
+            "## Card verification\n\n| Card | Status |\n|---|---|\n"
+            f"| {self.guide_ref}#IMPL-1 | partial |\n"
+        )
+        self.commit()
+        feedback = report.relative_to(self.root).as_posix()
+        repair = self.admit(self.request("repair", 1, feedback=feedback), reserve=False)
+        planned = self.admit(
+            self.request(feedback=feedback), wave=2, agents=("Agent 2",), reserve=False
+        )
+        self.assertEqual(
+            ((1, 1), (0, 1)),
+            ((repair["used"], repair["limit"]), (planned["used"], planned["limit"])),
         )
