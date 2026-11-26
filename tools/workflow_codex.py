@@ -1615,7 +1615,7 @@ def rebind(spec_path: Path) -> str:
         or wrappers != ["1"]
         or final_match is None
         or re.search(
-            r"(?:^|\n)ValueError: CODEX_RUNTIME_(?:DISCONNECTED|TIMEOUT): [^\n]+\Z",
+            r"(?:^|\n)(?:ValueError: CODEX_RUNTIME_(?:DISCONNECTED|TIMEOUT): [^\n]+|ModuleNotFoundError: No module named '[^'\n]+')\Z",
             final_match.group(1),
         )
         is None
@@ -1649,7 +1649,7 @@ def rebind(spec_path: Path) -> str:
     finally:
         os.chdir(old_cwd)
     final_body = re.sub(
-        r"(?:^|\n)ValueError: CODEX_RUNTIME_(?:DISCONNECTED|TIMEOUT): [^\n]+\Z",
+        r"(?:^|\n)(?:ValueError: CODEX_RUNTIME_(?:DISCONNECTED|TIMEOUT): [^\n]+|ModuleNotFoundError: No module named '[^'\n]+')\Z",
         "",
         final_match.group(1),
     )

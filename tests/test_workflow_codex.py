@@ -658,6 +658,78 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(subject.completed(spec, rebound)["wrapper_exit"], 0)
         self.assertEqual(Path(str(out) + ".attempt1").read_text(), text)
 
+    def binding_raised(self, spec_path, spec, error):
+        """Run the executor once while its rollout binding raises *error*."""
+        shutil.copyfile(spec["brief_source"], spec["stdin"])
+        Path(spec["prefix"] + ".started").write_text(f"{os.getpid()}\n")
+        previous_cwd = Path.cwd()
+        try:
+            os.chdir(spec_path.parent)
+            with (
+                patch.object(subject, "_bind_rollout", side_effect=error),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(subject.run(spec_path), 1)
+        finally:
+            os.chdir(previous_cwd)
+
+    def test_rebind_admits_a_binding_stage_missing_module(self):
+        # v111 CR-01: the wrapper's interpreter could not import the binding's
+        # dependency after a successful exec; a fixed interpreter rebinds it.
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        self.binding_raised(
+            spec_path, spec, ModuleNotFoundError("No module named 'markdown_it'")
+        )
+        out, done = Path(spec["prefix"] + ".out"), Path(spec["prefix"] + ".done")
+        original_out, original_done = out.read_bytes(), done.read_bytes()
+        self.assertTrue(
+            original_out.endswith(
+                b"\nModuleNotFoundError: No module named 'markdown_it'\nCODEX-FINAL-END\n"
+            )
+        )
+        rebound = subject.rebind(spec_path)
+        receipt = subject.completed(spec, rebound)
+        self.assertEqual(
+            (receipt["model"], receipt["effort"], receipt["wrapper_exit"]),
+            ("gpt-6-luna", "max", 0),
+        )
+        final = rebound.split("CODEX-FINAL-BEGIN\n")[1].split("\nCODEX-FINAL-END")[0]
+        original_final = original_out.decode().split("CODEX-FINAL-BEGIN\n")[1]
+        self.assertEqual(
+            final,
+            original_final.split("\nCODEX-FINAL-END")[0].removesuffix(
+                "\nModuleNotFoundError: No module named 'markdown_it'"
+            ),
+        )
+        self.assertEqual(Path(str(out) + ".attempt1").read_bytes(), original_out)
+        self.assertEqual(Path(str(done) + ".attempt1").read_bytes(), original_done)
+        self.assertEqual((self.directory / "exec-count").read_text(), "1")
+
+    def assert_rebind_refuses(self, error):
+        spec_path = Path(self.prepare()["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        self.binding_raised(spec_path, spec, error)
+        out = Path(spec["prefix"] + ".out")
+        published = out.read_bytes()
+        # Eligible in every other field: only the final exception line differs.
+        self.assertIn(b"CODEX-EXIT=0\n", published)
+        self.assertIn(b"WRAPPER-EXIT=1\n", published)
+        with self.assertRaisesRegex(ValueError, "DELEGATED_REBIND_REFUSED"):
+            subject.rebind(spec_path)
+        self.assertEqual(out.read_bytes(), published)
+        self.assertFalse(Path(str(out) + ".attempt1").exists())
+
+    def test_rebind_refuses_a_near_miss_import_error(self):
+        # Negative control for v111 CR-01: a missing name is a code defect.
+        self.assert_rebind_refuses(
+            ImportError("cannot import name 'retain_writer_record'")
+        )
+
+    def test_rebind_refuses_another_exception_class(self):
+        # Negative control for v111 CR-01: the class, not the message, admits.
+        self.assert_rebind_refuses(KeyError("No module named 'markdown_it'"))
+
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_an_executor_that_changed_nothing_starts_no_later_stage(self):
         prepared = self.prepare()
