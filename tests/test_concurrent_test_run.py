@@ -489,7 +489,7 @@ class ChildRusageTests(unittest.TestCase):
     #: comfortably more CPU than the old bracketing ever reported (~0.003s for
     #: the audit's own 60,000,000-iteration reading) — a two-order-of-magnitude
     #: margin is enough to tell the fix from the defect on any host.
-    _BURN_SCRIPT = "sum(i * i for i in range(3_000_000))"
+    _BURN_SCRIPT = "import time\nwhile time.process_time() < 0.3: pass"
 
     @test_level(E2E_LEVEL)
     def test_a_cpu_bound_childs_own_cpu_time_is_reported(self) -> None:
