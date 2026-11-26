@@ -84,8 +84,10 @@ def git(root: Path, *arguments: str) -> str:
         ["git", "-C", str(root), *arguments],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    if result.returncode:
+        raise AssertionError(f"git {arguments} {result.returncode}: {result.stderr}")
     return result.stdout.strip()
 
 
