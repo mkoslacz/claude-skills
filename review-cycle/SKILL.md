@@ -413,6 +413,7 @@ Every shipped tool needs a step.
 |---|---|
 | read open set and parked branches | `references/finding_guard.py open` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
+| register guardian folder trust | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh` |
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | worker packets | `<resolved-toolkit>/tools/context_packet.py` |

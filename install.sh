@@ -135,3 +135,14 @@ if ! python3 -c "import markdown_it" >/dev/null 2>&1; then
   echo "         The skills are linked, but the lossless check will not run until you"
   echo "         install it:  python3 -m pip install markdown-it-py"
 fi
+
+GUARDIAN_REGISTER="$REPO_DIR/tools/guardian_register.py"
+PLUMBRULE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/plumbrule/config.json"
+if [ -f "$GUARDIAN_REGISTER" ] && [ -f "$PLUMBRULE_CONFIG" ]; then
+  python="${PLUMBRULE_PYTHON:-python3}"
+  if skills_root="$("$python" -c 'import json,sys; value=json.load(open(sys.argv[1], encoding="utf-8")).get("skills_root"); print(value if isinstance(value, str) else "")' "$PLUMBRULE_CONFIG" 2>/dev/null)" && [ -n "$skills_root" ]; then
+    if ! "$python" "$GUARDIAN_REGISTER" --root "$skills_root"; then
+      echo "Guardian registration failed; install.sh continues with linked skills."
+    fi
+  fi
+fi

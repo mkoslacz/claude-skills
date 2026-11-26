@@ -248,7 +248,7 @@ With no recorded round trip it prints `0`. `docs/audits/operator-findings-202611
 | toolkit target | the target's and `{root}`'s `git rev-parse --path-format=absolute --git-common-dir` outputs match | `guardian: off — toolkit target`; continue (P1) |
 | name collision | `={guardian}` exists, but its pane is not the runtime's CLI in `{root}` | report it; never kill or reuse a session this cycle did not create; continue without a guardian |
 | concurrent start | `duplicate session: {guardian}` | attach |
-| startup dialog (folder trust, bypass confirmation) | no ready reply by the next stage boundary | print `tmux attach -t '={guardian}'` for the operator; continue |
+| startup dialog (folder trust, bypass confirmation) | no ready reply by the next stage boundary | run `./install.sh` in `{root}` to register its folder trust; if needed, run `python3 {root}/tools/guardian_register.py --root {folder}` before `tmux attach -t '={guardian}'`. If neither registration route is available, print `tmux attach -t '={guardian}'` as the operator fallback; continue |
 | Remote Control unavailable (Claude Code) | unmeasured | retry once without it; say so in the ready reply and in the cycle output |
 | guardian busy | `ListAgents` shows `busy`, or a Codex turn is in flight | the message waits; the cycle continues and looks again at its next stage boundary |
 | guardian offline or exited | `ListAgents` shows `offline`, the tmux session is gone, or `SendMessage` fails | spawn-or-attach again at the next need |

@@ -23,10 +23,13 @@ write back.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -69,13 +72,48 @@ class InstallContractTests(unittest.TestCase):
         (repo / "uninstall.sh").symlink_to(UNINSTALL)
         return repo
 
+    def make_guardian_repo(self, name: str) -> tuple[Path, dict[str, str]]:
+        repo = self.make_repo(name)
+        tools = repo / "tools"
+        tools.mkdir()
+        for tool in ("guardian_register.py",):
+            source = ROOT / "tools" / tool
+            target = tools / tool
+            shutil.copyfile(source, target)
+            target.chmod(source.stat().st_mode & 0o777)
+        (repo / "version.txt").write_text("1.0.0\n", encoding="utf-8")
+        (repo / "references" / "finding_guard.py").write_text(
+            "VALUE = 1\n", encoding="utf-8"
+        )
+
+        claude_file = self.home / ".claude.json"
+        claude_file.write_text('{"projects": {}}\n', encoding="utf-8")
+        codex_home = self.base / "codex-home"
+        codex_home.mkdir()
+        (codex_home / "config.toml").write_text("", encoding="utf-8")
+        xdg_config = self.base / "xdg-config"
+        config_dir = xdg_config / "plumbrule"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.json").write_text(
+            json.dumps({"skills_root": str(repo)}), encoding="utf-8"
+        )
+        xdg_data = self.base / "xdg-data"
+        xdg_data.mkdir()
+        return repo.resolve(), {
+            "XDG_CONFIG_HOME": str(xdg_config),
+            "XDG_DATA_HOME": str(xdg_data),
+            "CODEX_HOME": str(codex_home),
+            "PLUMBRULE_PYTHON": sys.executable,
+            "SKIP_CODEX": "",
+        }
+
     def _run(
         self, script: Path, extra_env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         env = {
             key: value
             for key, value in os.environ.items()
-            if key not in {"SKIP_CLAUDE", "SKIP_CODEX"}
+            if key not in {"SKIP_CLAUDE", "SKIP_CODEX", "TMUX", "TMUX_PANE"}
         }
         env["HOME"] = str(self.home)
         env["SKIP_CODEX"] = "1"
@@ -104,6 +142,11 @@ class InstallContractTests(unittest.TestCase):
 
     def run_install(self, repo: Path) -> subprocess.CompletedProcess[str]:
         return self._run(repo / "install.sh")
+
+    def run_guardian_install(
+        self, repo: Path, environment: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        return self._run(repo / "install.sh", environment)
 
     def run_uninstall(self, repo: Path) -> subprocess.CompletedProcess[str]:
         return self._run(repo / "uninstall.sh")
@@ -170,6 +213,55 @@ class InstallContractTests(unittest.TestCase):
         self.assert_ok(result)
         self.assertNotIn("markdown-it-py", result.stdout)
         self.assertNotIn("WARNING", result.stdout)
+
+    def test_install_registers_both_roots_and_repeat_is_unchanged(self) -> None:
+        repo, environment = self.make_guardian_repo("guardian-repo")
+
+        first = self.run_guardian_install(repo, environment)
+
+        self.assert_ok(first)
+        self.assert_links_into(repo)
+        claude = json.loads((self.home / ".claude.json").read_text(encoding="utf-8"))
+        codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
+        codex = tomllib.loads(codex_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            claude["projects"][str(repo)]["hasTrustDialogAccepted"], True
+        )
+        self.assertEqual(codex["projects"][str(repo)]["trust_level"], "trusted")
+
+        second = self.run_guardian_install(repo, environment)
+
+        self.assert_ok(second)
+        self.assert_links_into(repo)
+        self.assertIn(f"claude trust {repo}: unchanged", second.stdout)
+        self.assertIn(f"codex trust {repo}: unchanged", second.stdout)
+
+    def test_skip_codex_leaves_codex_configuration_unchanged(self) -> None:
+        repo, environment = self.make_guardian_repo("guardian-skip-codex")
+        codex_file = Path(environment["CODEX_HOME"]) / "config.toml"
+        original = codex_file.read_bytes()
+
+        result = self.run_guardian_install(
+            repo, {**environment, "SKIP_CODEX": "1"}
+        )
+
+        self.assert_ok(result)
+        self.assert_links_into(repo)
+        self.assertEqual(codex_file.read_bytes(), original)
+
+    def test_failing_guardian_routine_keeps_links_and_install_exit_zero(self) -> None:
+        repo, environment = self.make_guardian_repo("guardian-bad-config")
+        claude_file = self.home / ".claude.json"
+        claude_file.write_text("{malformed\n", encoding="utf-8")
+
+        result = self.run_guardian_install(repo, environment)
+
+        self.assert_ok(result)
+        self.assert_links_into(repo)
+        self.assertIn(f"claude trust {repo}: refused", result.stdout)
+        self.assertIn(
+            "Guardian registration failed; install.sh continues", result.stdout
+        )
 
     def test_rerun_relinks_own_symlinks(self) -> None:
         repo = self.make_repo("repo")

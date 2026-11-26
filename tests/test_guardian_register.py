@@ -1,0 +1,445 @@
+"""Tests for trusted-root registration."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest import mock
+
+from tools import guardian_register
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class GuardianRegisterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.claude_dir = self.base / "claude"
+        self.claude_dir.mkdir()
+        self.codex_home = self.base / "codex"
+        self.codex_home.mkdir()
+        self.data_home = self.base / "data"
+        self.data_home.mkdir()
+        self.claude_file = self.claude_dir / ".claude.json"
+        self.claude_file.write_text('{"projects": {}}\n', encoding="utf-8")
+        self.claude_file.chmod(0o640)
+        self.codex_file = self.codex_home / "config.toml"
+        self.codex_file.write_text("# codex config\n", encoding="utf-8")
+        self.root = self.make_toolkit("toolkit")
+
+    def make_toolkit(self, name: str) -> Path:
+        root = self.base / name
+        (root / "references").mkdir(parents=True)
+        (root / "version.txt").write_text("1.0.0\n", encoding="utf-8")
+        (root / "references" / "finding_guard.py").write_text(
+            "VALUE = 1\n", encoding="utf-8"
+        )
+        return root.resolve()
+
+    def environment(self) -> dict[str, str]:
+        return {
+            "HOME": str(self.home),
+            "CLAUDE_CONFIG_DIR": str(self.claude_dir),
+            "CODEX_HOME": str(self.codex_home),
+            "XDG_DATA_HOME": str(self.data_home),
+        }
+
+    def invoke(
+        self, root: Path, extra_env: dict[str, str] | None = None
+    ) -> tuple[int, str, str]:
+        environment = self.environment()
+        environment.update(extra_env or {})
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, environment, clear=True),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            status = guardian_register.main(["--root", str(root)])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_two_toolkit_roots_get_two_trust_entries(self) -> None:
+        second = self.make_toolkit("second-toolkit")
+
+        first_status, first_out, first_err = self.invoke(self.root)
+        second_status, second_out, second_err = self.invoke(second)
+
+        self.assertEqual((first_status, second_status), (0, 0))
+        self.assertEqual(first_err, "")
+        self.assertEqual(second_err, "")
+        claude = json.loads(self.claude_file.read_text(encoding="utf-8"))
+        codex = tomllib.loads(self.codex_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            {
+                path: value["hasTrustDialogAccepted"]
+                for path, value in claude["projects"].items()
+            },
+            {str(self.root): True, str(second): True},
+        )
+        self.assertEqual(
+            {path: value["trust_level"] for path, value in codex["projects"].items()},
+            {str(self.root): "trusted", str(second): "trusted"},
+        )
+
+    def test_repeat_is_byte_and_mtime_identical_without_backup(self) -> None:
+        status, _, _ = self.invoke(self.root)
+        self.assertEqual(status, 0)
+        paths = [self.claude_file, self.codex_file]
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths}
+        backups = (
+            sorted(self.claude_dir.glob("*.plumbrule-backup-*")),
+            sorted(self.codex_home.glob("*.plumbrule-backup-*")),
+        )
+
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(f"claude trust {self.root}: unchanged", output)
+        self.assertIn(f"codex trust {self.root}: unchanged", output)
+        self.assertEqual(
+            {
+                path: (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in paths
+            },
+            before,
+        )
+        self.assertEqual(
+            (
+                sorted(self.claude_dir.glob("*.plumbrule-backup-*")),
+                sorted(self.codex_home.glob("*.plumbrule-backup-*")),
+            ),
+            backups,
+        )
+
+    def test_relative_missing_and_file_roots_leave_configuration_unchanged(
+        self,
+    ) -> None:
+        old_claude = self.claude_file.read_bytes()
+        old_codex = self.codex_file.read_bytes()
+        regular_file = self.base / "regular-file"
+        regular_file.write_text("file\n", encoding="utf-8")
+        for root in (Path("relative-root"), self.base / "missing", regular_file):
+            with self.subTest(root=root):
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, self.environment(), clear=True),
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    status = guardian_register.main(["--root", str(root)])
+                self.assertEqual(status, 2)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+                self.assertIn(str(root), stderr.getvalue())
+                self.assertEqual(self.claude_file.read_bytes(), old_claude)
+                self.assertEqual(self.codex_file.read_bytes(), old_codex)
+
+    def test_symlink_root_registers_and_prints_its_canonical_path(self) -> None:
+        alias = self.base / "toolkit-alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+
+        status, output, error = self.invoke(alias)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertTrue(all(str(self.root) in line for line in output.splitlines()))
+        self.assertEqual(
+            set(json.loads(self.claude_file.read_text(encoding="utf-8"))["projects"]),
+            {str(self.root)},
+        )
+
+    def test_new_claude_entry_uses_the_eight_field_default(self) -> None:
+        self.claude_file.write_text('{"projects": {}}\n', encoding="utf-8")
+
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(f"claude trust {self.root}: written", output)
+        entry = json.loads(self.claude_file.read_text(encoding="utf-8"))["projects"][
+            str(self.root)
+        ]
+        self.assertEqual(
+            entry,
+            {
+                "allowedTools": [],
+                "mcpContextUris": [],
+                "mcpServers": {},
+                "enabledMcpjsonServers": [],
+                "disabledMcpjsonServers": [],
+                "hasTrustDialogAccepted": True,
+                "hasClaudeMdExternalIncludesApproved": False,
+                "hasClaudeMdExternalIncludesWarningShown": False,
+            },
+        )
+
+    def test_false_claude_trust_changes_only_the_trust_key(self) -> None:
+        old_document = {
+            "projects": {
+                str(self.root): {
+                    "hasTrustDialogAccepted": False,
+                    "keep": {"value": 7},
+                }
+            },
+            "other": ["unchanged"],
+        }
+        self.claude_file.write_text(json.dumps(old_document), encoding="utf-8")
+
+        status, output, error = self.invoke(self.root)
+
+        new_document = json.loads(self.claude_file.read_text(encoding="utf-8"))
+        old_document["projects"][str(self.root)].pop("hasTrustDialogAccepted")
+        new_without_key = json.loads(json.dumps(new_document))
+        new_without_key["projects"][str(self.root)].pop("hasTrustDialogAccepted")
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(f"claude trust {self.root}: written", output)
+        self.assertEqual(old_document, new_without_key)
+
+    def test_held_claude_lock_times_out_without_removing_lock_or_writing(self) -> None:
+        lock = Path(f"{self.claude_file}.lock")
+        lock.mkdir()
+        original = self.claude_file.read_bytes()
+
+        with mock.patch.object(guardian_register, "LOCK_WAIT_SECONDS", 0.01):
+            status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 1)
+        self.assertEqual(error, "")
+        self.assertIn(
+            f"claude trust {self.root}: refused — timed out waiting for {lock}",
+            output,
+        )
+        self.assertTrue(lock.is_dir())
+        self.assertEqual(self.claude_file.read_bytes(), original)
+
+    def test_created_claude_lock_is_removed_after_registration(self) -> None:
+        status, _, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertFalse(Path(f"{self.claude_file}.lock").exists())
+
+    def test_malformed_claude_json_is_refused_without_a_file_write(self) -> None:
+        self.claude_file.write_text("{broken\n", encoding="utf-8")
+        original = self.claude_file.read_bytes()
+
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 1)
+        self.assertEqual(error, "")
+        self.assertTrue(output.startswith(f"claude trust {self.root}: refused"))
+        self.assertEqual(self.claude_file.read_bytes(), original)
+        self.assertEqual(list(self.claude_dir.glob("*.plumbrule-backup-*")), [])
+
+    def test_claude_backup_preserves_old_bytes_and_mode_and_new_mode_is_0600(
+        self,
+    ) -> None:
+        old_bytes = self.claude_file.read_bytes()
+        self.claude_file.chmod(0o644)
+
+        status, _, error = self.invoke(self.root)
+
+        backups = list(self.claude_dir.glob(".claude.json.plumbrule-backup-*"))
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), old_bytes)
+        self.assertEqual(stat.S_IMODE(backups[0].stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(self.claude_file.stat().st_mode), 0o600)
+
+    def test_existing_codex_table_gets_one_line_and_preserves_other_bytes(self) -> None:
+        old = (
+            f'# retained\n[projects."{self.root}"] # header comment\n'
+            "# comment retained\nother = 1\n"
+        )
+        self.codex_file.write_text(old, encoding="utf-8")
+
+        status, output, error = self.invoke(self.root)
+
+        expected = old.replace(
+            f'[projects."{self.root}"] # header comment\n',
+            f'[projects."{self.root}"] # header comment\n'
+            'trust_level = "trusted"\n',
+            1,
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(f"codex trust {self.root}: written", output)
+        self.assertEqual(self.codex_file.read_text(encoding="utf-8"), expected)
+        self.assertEqual(
+            tomllib.loads(expected)["projects"][str(self.root)]["trust_level"],
+            "trusted",
+        )
+
+    def test_absent_codex_table_is_appended_without_changing_existing_bytes(
+        self,
+    ) -> None:
+        old = "# no trailing newline"
+        self.codex_file.write_text(old, encoding="utf-8")
+
+        status, _, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertEqual(
+            self.codex_file.read_text(encoding="utf-8"),
+            f'{old}\n[projects."{self.root}"]\ntrust_level = "trusted"\n',
+        )
+
+    def test_empty_projects_table_is_preserved_when_root_table_is_appended(
+        self,
+    ) -> None:
+        old = "[projects]\n"
+        self.codex_file.write_text(old, encoding="utf-8")
+
+        status, _, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertEqual(
+            self.codex_file.read_text(encoding="utf-8"),
+            f'{old}[projects."{self.root}"]\ntrust_level = "trusted"\n',
+        )
+
+    def test_toml_readback_mismatch_is_refused_without_a_write(self) -> None:
+        original = self.codex_file.read_bytes()
+        parser = guardian_register._parse_toml
+
+        def mismatching_parser(text: str) -> dict[str, object]:
+            result = parser(text)
+            if 'trust_level = "trusted"' in text:
+                result["unexpected"] = True
+            return result
+
+        with mock.patch.object(
+            guardian_register, "_parse_toml", side_effect=mismatching_parser
+        ):
+            status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 1)
+        self.assertEqual(error, "")
+        self.assertIn("TOML document changed outside the trust key", output)
+        self.assertEqual(self.codex_file.read_bytes(), original)
+        self.assertEqual(list(self.codex_home.glob("*.plumbrule-backup-*")), [])
+
+    def test_absent_codex_configuration_or_home_is_skipped(self) -> None:
+        self.codex_file.unlink()
+
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(
+            f"codex trust {self.root}: skipped — configuration file is absent", output
+        )
+
+        missing_home = self.base / "missing-codex-home"
+        status, output, error = self.invoke(
+            self.root, {"CODEX_HOME": str(missing_home)}
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn("codex trust", output)
+        self.assertFalse(missing_home.exists())
+
+    def test_explicit_untrusted_value_is_never_overwritten(self) -> None:
+        original = f'[projects."{self.root}"]\ntrust_level = "untrusted"\n'
+        self.codex_file.write_text(original, encoding="utf-8")
+
+        status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertIn(
+            'skipped — trust_level is "untrusted"; '
+            "an explicit value is never overwritten",
+            output,
+        )
+        self.assertEqual(self.codex_file.read_text(encoding="utf-8"), original)
+
+    def test_missing_tomllib_refuses_codex_registration_by_name(self) -> None:
+        original = self.codex_file.read_bytes()
+
+        with mock.patch.object(guardian_register, "tomllib", None):
+            status, output, error = self.invoke(self.root)
+
+        self.assertEqual(status, 1)
+        self.assertEqual(error, "")
+        self.assertIn("tomllib is unavailable", output)
+        self.assertEqual(self.codex_file.read_bytes(), original)
+
+    def test_no_runtime_processes_are_started(self) -> None:
+        calls = self.base / "calls.jsonl"
+        stub_dir = self.base / "stubs"
+        stub_dir.mkdir()
+        for name in ("claude", "codex", "tmux", "gh"):
+            stub = stub_dir / name
+            stub.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                f"with open({str(calls)!r}, 'a', encoding='utf-8') as h:\n"
+                "    h.write("
+                "json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) "
+                "+ '\\n')\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+
+        path = f"{stub_dir}{os.pathsep}{Path(sys.executable).parent}"
+        status, _, error = self.invoke(self.root, {"PATH": path})
+
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "")
+        self.assertFalse(calls.exists())
+
+    def test_script_subprocess_registers_with_repository_removed_from_pythonpath(
+        self,
+    ) -> None:
+        environment = self.environment()
+        inherited_pythonpath = os.environ.get("PYTHONPATH", "")
+        environment["PYTHONPATH"] = os.pathsep.join(
+            entry
+            for entry in inherited_pythonpath.split(os.pathsep)
+            if entry and Path(entry).resolve() != ROOT
+        )
+        python = shutil.which("python3") or sys.executable
+        result = subprocess.run(
+            [
+                python,
+                str(ROOT / "tools" / "guardian_register.py"),
+                "--root",
+                str(self.root),
+            ],
+            cwd=self.base,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn(f"claude trust {self.root}: written", result.stdout)
+        self.assertIn(f"codex trust {self.root}: written", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
