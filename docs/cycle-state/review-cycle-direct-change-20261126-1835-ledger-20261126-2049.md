@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261126-1719-guardian-unattended-impl-guide-20261126-1835.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-gu-w1 | launch:e3ce2e6647a0099b52e70ea4a7bf8c221fc5a8817ed1533f72ec69096dcc70a4 |
+| docs/impl-guides/operator-findings-20261126-1719-guardian-unattended-impl-guide-20261126-1835.md | docs/impl-guides/operator-findings-20261126-1719-guardian-unattended-impl-guide-20261126-1835-verify-report-20261126-2335.md | 1 | 0 | planned | 1 | Agent 1 | c30-gu-r2-w1 | launch:36ab54a2b0f64d63963715bac80a329d3120775a42fe8a790fcdcfe8f37dd857 |
