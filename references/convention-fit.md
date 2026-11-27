@@ -12,7 +12,8 @@ finding; this file owns the inputs, the three checks, the recording and the meas
 - Every dependency manifest and lock file at that commit (`composer.json`,
   `composer.lock`, `package.json`, its lock file, `pubspec.yaml`, `pubspec.lock`, `pyproject.toml`,
   …).
-- For a card, its `Reuse:` line and the reason its Context gives for a new module, the path of a new file beside that module, and the layout rule and source per `references/canonical-layout.md`.
+- For a card, its `Reuse:` line and the reason its Context gives for a new module, and the path of a new file beside that module.
+- The layout rule and its source per `references/canonical-layout.md`.
 
 ## Checks
 
