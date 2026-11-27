@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.30] - 2026-11-27
+
+Evidence: operator findings [`operator-findings-20261126-0005-guardian-mode.md`](docs/audits/operator-findings-20261126-0005-guardian-mode.md)
+(guardian mode), [`operator-findings-20261126-1719-guardian-unattended.md`](docs/audits/operator-findings-20261126-1719-guardian-unattended.md)
+(unattended guardian start; IMPL-1 and IMPL-3 verified, IMPL-2's reader IV-01 follows under G-348) and
+[`operator-findings-20261126-2225-canonical-layout.md`](docs/audits/operator-findings-20261126-2225-canonical-layout.md)
+(canonical source layout, 4 of 4 cards verified); pragmatic reviews v108 to v116 and v118 (inline, P1 and one
+two-card guide over v112 CR-02 and v113 CR-01, verified); tests-review v3 CR-01 and CR-02. v117 shipped first as the
+16.12.29 hotfix and is merged here.
+
+### Added
+- **Guardian mode.** A `review-cycle` start-or-attaches one guardian session per toolkit root that answers toolkit
+  questions and reports toolkit problems: Claude Code over `SendMessage` with Remote Control, Codex over `codex queue`
+  with sender headers and thread naming (`references/guardian-mode.md`, with a `no guardian` opt-out).
+- **Unattended guardian start.** `install.sh` registers folder trust for the toolkit root in Claude Code and Codex
+  (`tools/guardian_register.py`), installs a read-only argv-validating wrapper outside every Codex workspace and one
+  root-specific Codex `prefix_rule`; the Codex guardian spawns with `--disable hooks`.
+- **Canonical source layout** (`references/canonical-layout.md`): a stack-neutral layout check wired into
+  convention fit, `impl-guide` card placement, `learn-project` and `kickstart`.
+
+### Fixed
+- `resume` replays a verification that re-measures the implementation report its previous head verified, spending no
+  delivery round (v118 CR-01).
+- `references/untrusted-content.md` step 3 asks the operator only when the text would change the task or the reader
+  cannot go on; steps 1 and 2 are unchanged (v116 CR-01). `guardian-mode.md` names the bounded-read rule (v116 CR-02).
+- The generated delegated Workflow reaches the integrator when a lossy relay drops `CODEX-FINAL-END` (v116 CR-03);
+  delegated close admits a corpus-sweep row run on the recorded interpreter (v115 CR-01); the writer-check runner and
+  its checks start on the recorded interpreter (v113 CR-01); `round_close` and `codex_wave` keep the venv interpreter
+  for their children (v110); `rebind` admits a binding-stage missing module and the binding dependency is imported
+  before the paid exec (v111).
+- `brain-memory` setup prints the Codex `/hooks` reminder only after a `hooks.json` write (v112 CR-01); the
+  impl-verify Cost vector row shows the accepted form (v114 CR-01); a brace placeholder is no undated mapping literal
+  (v109 CR-01); the CPU-burn and fixture-Git test reds are host-independent (tests-review v3 CR-01, CR-02).
+
+### Changed
+- `tools/concurrent_test_run.py` submits the longest recorded module first (v108 CR-01, G-310).
+
 ## [16.12.29] - 2026-11-27
 
 Evidence: pragmatic review [v117](docs/audits/pragmatic-review-report-v117.md) `CR-01` and `CR-02` (P1, G-340, G-341),
