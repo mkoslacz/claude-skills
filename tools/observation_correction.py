@@ -256,6 +256,7 @@ def derive(
     native: Path | None = None,
     message: str | None = None,
     _retained_authorization: Mapping[str, Any] | None = None,
+    demote: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Reconstruct correction metadata solely from the observation's first write."""
     if type(iteration) is not int or iteration < 1 or not reason.strip():
@@ -276,9 +277,15 @@ def derive(
         prior,
     ):
         _fail("original observation or predecessor was rewritten")
-    if row[6] not in {"**empty**", "none", "—"}:
+    named = frozenset(close.canonical_ref(ref) for ref in close._ledger_refs(row[6]))
+    demoted = frozenset(close.canonical_ref(ref) for ref in demote)
+    newly = named - {close.canonical_ref(ref) for ref in close._ledger_refs(prior[6])}
+    if demoted and (redundant_iteration is not None or not demoted <= newly):
+        _fail("a demotion removes only IVs this observation newly named as targets")
+    if not demoted and row[6] not in {"**empty**", "none", "—"}:
         _fail("only a completely omitted target subset can be restored")
-    if row[7] != prior[7] or any(close._ledger_refs(row[i]) for i in (4, 5)):
+    deltas = not demoted and any(close._ledger_refs(row[i]) for i in (4, 5))
+    if row[7] != prior[7] or deltas:
         _fail("correction cannot change guide lineage or any measured departure/entry")
     if row[10:] != ["none", "none"]:
         _fail("a gate or terminator cannot be corrected away")
@@ -288,7 +295,9 @@ def derive(
         close.canonical_ref(ref) for ref in close._ledger_refs(prior[6])
     )
     opened = frozenset(close.canonical_ref(ref) for ref in snapshot["refs"])
-    if not targets or previous["refs"] != snapshot["refs"] or not targets <= opened:
+    if demoted:
+        targets = named - demoted
+    elif not targets or previous["refs"] != snapshot["refs"] or not targets <= opened:
         _fail(
             "restoration requires the unchanged original open set and nonempty prior target"
         )
@@ -306,6 +315,8 @@ def derive(
         "reason": reason.strip(),
         "redundant": None,
     }
+    if demoted:
+        record["demoted"] = sorted(demoted)
     if redundant_iteration is None:
         return record
     if not confirm_no_execution:
@@ -436,6 +447,7 @@ def project(
             native=None if authorization is None else Path(authorization["native"]),
             message=None if authorization is None else authorization["message"],
             _retained_authorization=authorization,
+            demote=evidence.get("demoted", ()),
         )
     except (KeyError, TypeError, AttributeError) as error:
         raise close.RoundCloseError(
@@ -456,8 +468,16 @@ def project(
         }
         if original_iteration == evidence["iteration"]:
             item["target_subset"] = frozenset(evidence["target_subset"])
+        elif original_iteration > evidence["iteration"]:
+            item["target_subset"] -= frozenset(evidence.get("demoted", ()))
         result.append(item)
     return result
+
+
+def append(ledger: Path, record: Mapping[str, Any]) -> None:
+    """Append the one typed correction block; original rows keep their bytes."""
+    appendix = f"\n## {HEADING}\n\n```json\n{json.dumps(record, indent=2, sort_keys=True)}\n```\n"
+    ledger.write_text(ledger.read_text() + appendix)
 
 
 def correct(
@@ -495,9 +515,7 @@ def correct(
         verification=verification,
         _prospective_correction=record,
     )
-    text = ledger.read_text()
-    appendix = f"\n## {HEADING}\n\n```json\n{json.dumps(record, indent=2, sort_keys=True)}\n```\n"
-    ledger.write_text(text + appendix)
+    append(ledger, record)
     return {
         "schema": SCHEMA,
         "ledger": str(ledger),

@@ -1414,8 +1414,15 @@ def observe(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    demote: Sequence[str] = (),
+    demote_reason: str = "",
 ) -> dict[str, Any]:
     """Write one `O(n)` observation: digest, cardinality, left and entered.
+
+    ``demote`` names IVs an earlier committed row promoted from below the floor
+    (G-250) that no verifier carried: the row and one correction block that
+    removes them from the target lineage from their first naming row on are
+    validated together, because neither replays without the other (v117 CR-02).
 
     A missing `--previous` is a refusal at every iteration but the cycle's first
     (`OP-02`): `— (first observation)` is the iteration-0 row's own cell, so
@@ -1498,6 +1505,29 @@ def observe(
                 f"observe/snapshot: `{retained}` already retains another open set "
                 f"(`{kept.get('digest')}`); an observation never rewrites one"
             )
+    correction = None
+    if demote:
+        from tools import observation_correction
+
+        if exact_targets & {canonical_ref(ref) for ref in demote}:
+            raise RoundCloseError(
+                "observe: a demoted IV cannot stay in --target-subset"
+            )
+
+        named = {
+            int(row[0])
+            for _, row in observation_correction._rows(ledger.read_text()).values()
+            if {canonical_ref(ref) for ref in demote}
+            & {canonical_ref(ref) for ref in _ledger_refs(row[6])}
+        }
+        correction = observation_correction.derive(
+            root=root.resolve(),
+            ledger=ledger,
+            iteration=min(named - {0}, default=0),
+            redundant_iteration=None,
+            reason=demote_reason,
+            demote=demote,
+        )
     _validate_observation_targets(
         root=root.resolve(),
         ledger=ledger,
@@ -1506,10 +1536,13 @@ def observe(
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
         global_gate_resumption=global_gate_resumption,
+        correction=correction,
     )
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
     )
+    if correction is not None:
+        observation_correction.append(ledger, correction)
     snapshot = {
         "schema": "round-close-open-refs-v1",
         "iteration": iteration,
@@ -1569,6 +1602,7 @@ def _validate_observation_targets(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    correction: Mapping[str, Any] | None = None,
 ) -> None:
     """Validate a prospective row through the same oracle before writing either file.
 
@@ -1609,6 +1643,7 @@ def _validate_observation_targets(
             global_gate_resumption=global_gate_resumption,
             _prospective_observation=cells,
             _prospective_open_set=current,
+            _prospective_correction=correction,
         )
         return
     # Before a completed verification there are no machine-held IVs. Retain the
@@ -6775,11 +6810,22 @@ def resume_machine(
                 and ref not in outcome_history.consumed
                 and not member(ref)
             )
+            prospective_row = _prospective_observation is not None and observation.get(
+                "original_iteration", observation["iteration"]
+            ) == int(_prospective_observation[0])
+            # G-250 promotion stays for committed history only: nothing hands a
+            # verifier or a planner the IV a new row would promote (v117 CR-01).
+            if prospective_row and (
+                named := snapshot.target_subset & machine.below_floor_ivs
+            ):
+                raise RoundCloseError(
+                    "observe: a target subset cannot name an IV held below the package "
+                    f"severity floor ({machine.pointers.severity_floor}): "
+                    + ", ".join(sorted(named))
+                )
             row_anchor: Callable[[str], str] = (
                 (lambda head: head)
-                if _prospective_observation is not None
-                and observation.get("original_iteration", observation["iteration"])
-                == int(_prospective_observation[0])
+                if prospective_row
                 else partial(
                     _row_commit,
                     root,
@@ -8991,6 +9037,13 @@ def _parser() -> argparse.ArgumentParser:
     observation.add_argument("--gate", required=True)
     observation.add_argument("--terminator", required=True)
     observation.add_argument(
+        "--demote",
+        action="append",
+        default=[],
+        help="an IV an earlier row named that replays held below the package floor",
+    )
+    observation.add_argument("--demote-reason", default="")
+    observation.add_argument(
         "--outcome",
         action="append",
         default=[],
@@ -9337,6 +9390,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.outcome_accounting
                 else None,
                 global_gate_resumption=args.global_gate_resumption,
+                demote=args.demote,
+                demote_reason=args.demote_reason,
             )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]

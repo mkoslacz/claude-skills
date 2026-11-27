@@ -474,5 +474,191 @@ class ObservationCorrectionTests(unittest.TestCase):
         )
 
 
+class BelowFloorDemotionTests(unittest.TestCase):
+    """v117 CR-02: demote an IV a committed row promoted from below the floor.
+
+    Measured on a consumer cycle: O(2) named three `low` IVs under a `medium`
+    floor, the next verifier carried none of them, and neither O(3) nor
+    `correct-observation` could be written. Here round 4 verifies IMPL-1 and
+    emits a low IV-01 naming it, O(1) names the IV, and round 5 verifies IMPL-2
+    and carries nothing.
+    """
+
+    def setUp(self) -> None:
+        helper = fixture.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        root, guide, source = helper.root, helper.guide, helper.fixture.SOURCE
+        v4, self.v5 = helper.verification, helper.verification.replace("1100", "1300")
+        self.helper, self.root, self.guide, self.iv = helper, root, guide, f"{v4}#IV-01"
+        report = root / v4
+        report.write_text(
+            report.read_text().replace(
+                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+                "| IV-01 | IMPL-2 | medium | rejected measurement |",
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | Weak test | 💡 low | IMPL-1 | `src/path.py` | constant only | compare a value |",
+            )
+        )
+        rows = [
+            line
+            for line in helper.ledger.read_text().splitlines()
+            if line.startswith(("| 0 | 3 |", "| 1 | 4 |"))
+        ]
+        self.ledger = root / "demotion-ledger.md"
+        op1, op2 = f"{source}#OP-01", f"{source}#OP-02"
+        self.op2 = op2
+        for count, (opened, delivery) in enumerate(
+            (([op1, op2], 3), ([op2, self.iv], 4)), start=1
+        ):
+            self.ledger.write_text(
+                "**Cycle plan:** `none — standalone goal`\n\n"
+                + fixture.LEDGER.replace(
+                    "\n## A prose section",
+                    "\n" + "\n".join(rows[:count]) + "\n\n## A prose section",
+                )
+            )
+            snapshot = root / close.EVIDENCE_ROOT / f"round-{delivery}"
+            snapshot.mkdir(parents=True, exist_ok=True)
+            (snapshot / f"demotion-ledger-open-refs-{count - 1}.json").write_text(
+                close.canonical_json(
+                    {
+                        "schema": "round-close-open-refs-v1",
+                        "iteration": count - 1,
+                        "delivery_round": delivery,
+                        "digest": close.open_set_digest(opened),
+                        "cardinality": len(opened),
+                        "refs": sorted(opened),
+                    }
+                )
+            )
+            helper.commit()
+        package = "\n".join(
+            line
+            for line in (root / guide).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        i5 = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+        (root / i5).write_text(
+            f"# Implementation report\n**Delivery round:** 5 of 50\n"
+            f"**Source:** `{guide}`, `{v4}`\n{package}\n\n## Card results\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide}#IMPL-2` | implemented | remaining gap repaired |\n\n"
+            f"## Handoff\n- Source: `{guide}`\n- Scope: `{guide}#IMPL-2`\n"
+            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        (root / self.v5).write_text(
+            f"# Verification\n**Delivery round:** 5 of 50\n"
+            f"**Source:** `{guide}`, `{i5}`, `{v4}`\n{package}\n"
+            f"- **Previous verification-chain head:** `{v4}`\n\n## Global checks\n"
+            "| Check | Outcome | Evidence |\n|---|---|---|\n"
+            "| full regression | PASS | `python3 -m unittest` exit 0; tests 5/5 |\n"
+            "| quality gates | PASS | `./check.sh` exit 0; stages 3/3 |\n"
+            "| holistic audit | PASS | See `## Holistic audit`; completed independent walk |\n\n"
+            f"## Holistic audit\nIndependent walk.\n\n{fixture.ADMISSION_BLOCK}\n"
+            "## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide}#IMPL-1` | not checked | outside the repair attempt |\n"
+            f"| `{guide}#IMPL-2` | verified | independent observed repair |\n\n"
+            f"## Verification chain\n\n- Attempted set: `{guide}#IMPL-2`\n"
+            f"- Re-measured set: `{guide}#IMPL-2`\n\n## Handoff\n- Source: `{guide}`\n"
+            f"- Scope: `{guide}#IMPL-1`, `{guide}#IMPL-2`\n- State: `verified`\n"
+            "- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        helper.commit()
+
+    def drive(self, *argv: str) -> tuple[int, str, str]:
+        with patch.object(close, "validate_record_bytes", return_value=[]):
+            return fixture.drive(*argv)
+
+    def observe(self, *extra: str) -> tuple[int, str, str]:
+        previous = self.root / close.EVIDENCE_ROOT / "round-4"
+        return self.drive(
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.ledger),
+            "--guide",
+            self.guide,
+            "--iter",
+            "2",
+            "--delivery-round",
+            "5",
+            "--phase",
+            "verify",
+            "--round-cost",
+            "1",
+            "--progress",
+            "fixture",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            str(previous / "demotion-ledger-open-refs-1.json"),
+            "--demote-reason",
+            "O(1) named a below-floor IV by mistake",
+            *extra,
+        )
+
+    def test_observe_demotes_a_promoted_below_floor_iv_no_verifier_carried(
+        self,
+    ) -> None:
+        before = self.ledger.read_text()
+        self.assertEqual(1, self.observe("--target-subset", self.iv)[0])
+        self.assertEqual(0, self.observe("--demote", self.iv)[0])
+        self.helper.commit()
+        written = self.ledger.read_text()
+        record = correction.read(written)
+        assert record is not None
+        status, out, _ = self.drive(
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.guide,
+            "--verification",
+            self.v5,
+            "--ledger",
+            str(self.ledger),
+        )
+        state = json.loads(out)
+        self.assertEqual(
+            (True, 1, [self.iv], [self.op2], 0, "verify clean", [], [self.iv], 5),
+            (
+                written.startswith(before.split("\n\n## A prose")[0]),
+                record["iteration"],
+                record["demoted"],
+                record["target_subset"],
+                status,
+                state["phase"],
+                state["open_target_ivs"],
+                state["open_below_floor_ivs"],
+                state["spent_rounds"],
+            ),
+        )
+
+    def test_a_demotion_names_only_an_iv_its_row_newly_named(self) -> None:
+        source = self.helper.fixture.SOURCE
+        before = self.ledger.read_bytes()
+        self.assertEqual(
+            (
+                1,
+                [
+                    "round close blocked: observation-correction: a demotion removes only IVs this observation newly named as targets"
+                ],
+                before,
+            ),
+            (
+                lambda r: (
+                    r[0],
+                    r[2].strip().splitlines()[-1:],
+                    self.ledger.read_bytes(),
+                )
+            )(self.observe("--demote", f"{source}#OP-02")),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
