@@ -59,6 +59,7 @@ Create a base directory structure tailored to the stack.
 
 #### Rules:
 - **Flat start** — don't create 15 empty directories "for the future". Start with the minimum, expand when needed.
+- **Documented structure** — choose the first directories from the stack's own documented structure per `references/canonical-layout.md`, and record its source in `CLAUDE.md`'s `## Project Structure`. Flat start still limits how many.
 - **Separation of concerns from day zero** — even in an MVP, separate logic from I/O, routing from handlers.
 - **Tests alongside code** — not in a separate tree (unless the stack's convention says otherwise).
 - **Config in one place** — `src/config/` or root-level config files.
