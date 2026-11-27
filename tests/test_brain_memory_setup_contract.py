@@ -536,6 +536,24 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         self.assertIn("/hooks", result.stdout)
         self.assert_applied(result)
 
+    def test_a_second_codex_apply_that_writes_no_hook_drops_the_hooks_reminder(
+        self,
+    ) -> None:
+        def reminders(result: subprocess.CompletedProcess[str]) -> list[str]:
+            return [
+                line for line in result.stdout.splitlines() if line.endswith(" /hooks.")
+            ]
+
+        first = self.run_setup(agents="codex,claude")
+        self.assert_applied(first)
+        hooks_before = tree_state(self.home)[".codex/hooks.json"]
+        self.assertEqual(len(reminders(first)), 1)
+
+        second = self.run_setup(agents="codex,claude")
+        self.assert_applied(second)
+        self.assertEqual(tree_state(self.home)[".codex/hooks.json"], hooks_before)
+        self.assertEqual(reminders(second), [])
+
     def test_dry_run_exits_zero_and_writes_nothing(self) -> None:
         result = self.run_setup(agents="claude", apply=False)
         self.assertEqual(result.returncode, 0, result.stderr)

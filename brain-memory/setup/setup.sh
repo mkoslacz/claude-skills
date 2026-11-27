@@ -90,6 +90,7 @@ VAULT="$(CDPATH= cd -- "$VAULT" && pwd -P)"
 command -v jq >/dev/null 2>&1 || die "Brak jq — jest wymagany do bezpiecznego scalania konfiguracji."
 
 HAS_CODEX=false
+CODEX_HOOKS_WRITTEN=false
 HAS_CLAUDE=false
 IFS=',' read -r -a REQUESTED_AGENTS <<< "$AGENTS"
 for agent in "${REQUESTED_AGENTS[@]}"; do
@@ -456,6 +457,7 @@ merge_codex_hooks() {
   backup_once "$CODEX_HOOKS_FILE"
   chmod 600 "$tmp"
   mv "$tmp" "$CODEX_HOOKS_FILE"
+  CODEX_HOOKS_WRITTEN=true
   note "Scalono hook Codexa: $CODEX_HOOKS_FILE"
 }
 
@@ -590,7 +592,7 @@ if [ "$APPLY" = true ]; then
   note "Setup zakończony. Uruchom ./doctor.sh --target-home $TARGET_HOME"
   # An explicit if, not `[ … ] && note`: a trailing short-circuit is the last
   # command of the script, so a fully successful claude-only apply exited 1.
-  if [ "$HAS_CODEX" = true ]; then
+  if [ "$CODEX_HOOKS_WRITTEN" = true ]; then
     note "W Codexie otwórz nową interaktywną sesję i ręcznie zatwierdź hook przez /hooks."
   fi
 else
