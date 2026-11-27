@@ -6775,11 +6775,22 @@ def resume_machine(
                 and ref not in outcome_history.consumed
                 and not member(ref)
             )
+            prospective_row = _prospective_observation is not None and observation.get(
+                "original_iteration", observation["iteration"]
+            ) == int(_prospective_observation[0])
+            # G-250 promotion stays for committed history only: nothing hands a
+            # verifier or a planner the IV a new row would promote (v117 CR-01).
+            if prospective_row and (
+                named := snapshot.target_subset & machine.below_floor_ivs
+            ):
+                raise RoundCloseError(
+                    "observe: a target subset cannot name an IV held below the package "
+                    f"severity floor ({machine.pointers.severity_floor}): "
+                    + ", ".join(sorted(named))
+                )
             row_anchor: Callable[[str], str] = (
                 (lambda head: head)
-                if _prospective_observation is not None
-                and observation.get("original_iteration", observation["iteration"])
-                == int(_prospective_observation[0])
+                if prospective_row
                 else partial(
                     _row_commit,
                     root,

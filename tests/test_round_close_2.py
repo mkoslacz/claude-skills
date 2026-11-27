@@ -3674,5 +3674,106 @@ class ScopedOutcomeDeclaredScopeTests(unittest.TestCase):
                     )
 
 
+class BelowFloorTargetSubsetTests(unittest.TestCase):
+    """v117 CR-01: a new observation never promotes an IV held below the floor.
+
+    Measured on a consumer cycle: O(2) named three `low` IVs under a `medium`
+    floor by mistake, the next verifier (handed no ledger) carried none of them,
+    and no later observation or resume could be written.
+    """
+
+    def test_observe_refuses_a_target_subset_naming_a_below_floor_iv(self) -> None:
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        root, guide, source = helper.root, helper.guide, helper.fixture.SOURCE
+        report = root / helper.verification
+        report.write_text(
+            report.read_text().replace(
+                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+                "| IV-01 | IMPL-2 | medium | rejected measurement |",
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | Weak test | 💡 low | IMPL-1 | `src/path.py` | constant only | compare a value |",
+            )
+        )
+        opened = [f"{source}#OP-01", f"{source}#OP-02"]
+        first = [
+            line
+            for line in helper.ledger.read_text().splitlines()
+            if line.startswith("| 0 | 3 |")
+        ][0]
+        ledger = root / "below-floor-ledger.md"
+        ledger.write_text(
+            "**Cycle plan:** `none — standalone goal`\n\n"
+            + base.LEDGER.replace(
+                "\n## A prose section", f"\n{first}\n\n## A prose section"
+            )
+        )
+        previous = (
+            root
+            / subject.EVIDENCE_ROOT
+            / "round-3"
+            / "below-floor-ledger-open-refs-0.json"
+        )
+        previous.parent.mkdir(parents=True)
+        previous.write_text(
+            canonical_json(
+                {
+                    "schema": "round-close-open-refs-v1",
+                    "iteration": 0,
+                    "delivery_round": 3,
+                    "digest": subject.open_set_digest(opened),
+                    "cardinality": 2,
+                    "refs": sorted(opened),
+                }
+            )
+        )
+        helper.commit()
+        iv = f"{helper.verification}#IV-01"
+        argv = [
+            "observe",
+            "--root",
+            str(root),
+            "--ledger",
+            str(ledger),
+            "--guide",
+            guide,
+            "--iter",
+            "1",
+            "--delivery-round",
+            "4",
+            "--phase",
+            "verify",
+            "--round-cost",
+            "1",
+            "--progress",
+            "fixture",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            str(previous),
+            "--target-subset",
+            f"{source}#OP-02",
+        ]
+        before = ledger.read_bytes()
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            refused = drive(*argv, "--target-subset", iv)
+            self.assertEqual(
+                (
+                    1,
+                    [
+                        "round close blocked: observe: a target subset cannot name an IV "
+                        f"held below the package severity floor (medium): {iv}"
+                    ],
+                    before,
+                ),
+                (refused[0], refused[2].strip().splitlines()[-1:], ledger.read_bytes()),
+            )
+            self.assertEqual(0, drive(*argv)[0])
+
+
 if __name__ == "__main__":
     unittest.main()
