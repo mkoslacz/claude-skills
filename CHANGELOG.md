@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.32] - 2026-11-28
+
+Evidence: [`pragmatic-review-report-v120.md`](docs/audits/pragmatic-review-report-v120.md) (CR-01, CR-02 landed,
+G-359, G-360) and [`pragmatic-review-report-v119.md`](docs/audits/pragmatic-review-report-v119.md) (CR-01, CR-02
+landed, G-357, G-358).
+
+### Fixed
+- **A target-IV replan of a head that carries a below-floor IV is admitted again** (v120 CR-01). The replan's carry
+  projection read the head's `## Carried target IVs` table raw, while the verification that accepted it had filed
+  its low rows below the floor, so every such head blocked its replan and `observe`'s below-floor ban left no exit
+  (measured on a consumer cycle at 16.12.31). The projection now subtracts the held below-floor set; an omitted
+  at-floor carried IV still refuses.
+- **An IV a downgrade makes target work leaves the held below-floor set** (v120 CR-02), so `observe` can name it
+  and the retention rule no longer deadlocks against the v117 ban.
+- `resume --outcome`'s reconcile refusal names `round_close.py observe` as the next step when the open set moved
+  since the last observation, never after a stall stop (v119 CR-01).
+- `lifecycle_gate_dispatch.py --help` names the four flags `--then-commit` requires (v119 CR-02).
+
 ## [16.12.31] - 2026-11-27
 
 Evidence: [`tests-review-report-v4.md`](docs/audits/tests-review-report-v4.md) (CR-01..CR-04 landed, G-349, G-350),

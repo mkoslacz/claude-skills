@@ -72,7 +72,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   (guardian mode, unattended guardian start, canonical layout, v108-v116, v118): a guardian session per toolkit
   root, install-time trust and one Codex rule, a stack-neutral layout check, and `resume` replays a re-measurement. 16.12.31
   (tests-review v4, behaviour-only tests, code-review v16): tests read one document per gate and no other
-  repository, and a read-only `round_close` replay asks Git each immutable question once.
+  repository, and a read-only `round_close` replay asks Git each immutable question once. 16.12.32
+  (hotfix, pragmatic v119 and v120): a target-IV replan of a head carrying a below-floor IV is admitted, and two
+  refusals name their next step.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
