@@ -1,0 +1,30 @@
+# Operator decisions — tests-review v4 landed; tests stop reading historical documents
+
+**Generated:** 2026-11-27 16:39:59
+**Source:** Mateusz's messages in this session's chat on 2026-11-27, quoted verbatim: "po najblizszym wydaniu zrob review testow i gatow i zobacz co trwa najdluzej i zoptymalizuj"; "usun wszystkie takie testy ktore sprawdzaja historyczne dokumenty, istniejace dokumenty - testy powinny sprawdzac tylko zachowanie, typu input -> output, albo w ostatecznosci jeden przypiety dokument ktory wiemy ze jest dobry vs ostatni dokument, czyli w sumie dwa dokumenty max"; and his answers "D1-A", "D2-A" to a /guide-me walkthrough
+**Target:** `/Users/botmateusz/workspaces/claude/claude-skills-overhead-cuts`, branch `claude/delivery-overhead-cuts-20261013`, head `ddfd83fdb898bde1098cc39945f0ca642bf559b3`
+
+## Decisions
+
+| Decision | Question | Answer | Approved scope | Operator | Status |
+|---|---|---|---|---|---|
+| G-349 | Route for `docs/audits/tests-review-report-v4.md#CR-01` (one added line in `tests/test_report_content_contract_2.py`)? | an inline repair through `--commit-index --inline-repair` (G-64 admission taken by default under Mateusz's request to optimize the gates) | the commit `0ddd48121c80a6513ea2eea37b620a109887b2bf` and its `landed` row | coordinator under Mateusz's request (quoted above) and G-162 | approved |
+| G-350 | Route for `docs/audits/tests-review-report-v4.md#CR-02`, `#CR-03` and `#CR-04`? | operator-confirmed `landed` fixes through `--commit-index --targeted-gate` (the P1 clause of `references/inline-repair.md`), one commit: Mateusz asked for the gates to be optimized | the commit `ddfd83fdb898bde1098cc39945f0ca642bf559b3` and its three `landed` rows | Mateusz ("…zobacz co trwa najdluzej i zoptymalizuj") | approved |
+| G-351 | Which tests does "testy ktore sprawdzaja historyczne dokumenty, istniejace dokumenty" remove? | "D1-A": the tests whose subject is committed lifecycle artifacts under `docs/` (reports, guides, decision registers and their waiver constants and baseline fixtures); tests of the shipped skill text (`*/SKILL.md`, `references/*.md`, `CLAUDE.md`) stay | removal of those tests, their dead helpers, waiver constants and baseline fixtures, and the `Reader:` sentences naming them; `finding_guard.py check` is product behaviour and stays | Mateusz ("D1-A", 2026-11-27) | approved |
+| G-352 | Do the content checks still read the newest document? | "D2-A": a corpus-sweep check runs only on the one staged report in the staged-role gate (the newest document); the whole-tree gate reads nothing under `docs/` | the staged-role gate keeps those checks over its staged subject; their whole-tree mode and every waiver for an older report go | Mateusz ("D2-A", 2026-11-27) | approved |
+
+## Finding decisions
+
+| Finding | Decision | Confirmed by | Reason | Revisit when | Delivery commit | Read how | Value at decision |
+|---|---|---|---|---|---|---|---|
+| `docs/audits/tests-review-report-v4.md#CR-01` | landed | coordinator under Mateusz's request (G-349) | landed (G-349): `git_regular_file_blob` is memoized by `functools.lru_cache(maxsize=32)` | the probe-waiver sweep again spawns its three Git reads per probe row | `0ddd48121c80a6513ea2eea37b620a109887b2bf` | From the repository root run `python3 tools/git_spawn_census.py --module tests.test_report_content_contract --max-processes 100000 --json`, field `git_processes` — an exact structural reading of the census JSON | At `e8668fe00f1a90a4b82369e0002f07ace9d86638`: 14376. At `0ddd48121c80a6513ea2eea37b620a109887b2bf`: 7869 |
+| `docs/audits/tests-review-report-v4.md#CR-02` | landed | Mateusz (G-350) | landed (G-350): the base-ordering merge-base scans and the full-SHA `_blob_commits` log read through `_READ_MEMO`, which both admission sweeps open | the two sweeps again repeat their provenance reads per report | `ddfd83fdb898bde1098cc39945f0ca642bf559b3` | From the repository root run `python3 tools/git_spawn_census.py --module tests.test_report_content_contract_3 --max-processes 100000 --json`, field `git_processes` — an exact structural reading of the census JSON | At `0ddd48121c80a6513ea2eea37b620a109887b2bf`: 8496. At `ddfd83fdb898bde1098cc39945f0ca642bf559b3`: 6186 (the commit's targeted gate: `Ran 5358 tests in 308.9s across 99 modules (0 failed)`) |
+| `docs/audits/tests-review-report-v4.md#CR-03` | landed | Mateusz (G-350) | landed (G-350): `tests/__init__.py` starts eligible bare-`git` `Popen` calls through `posix_spawn` on Darwin | a bare-`git` spawn in the suite forks the test process again | `ddfd83fdb898bde1098cc39945f0ca642bf559b3` | From the repository root on Darwin run `python3 -c "import sys; sys.path.insert(0, '.'); import tests; print(getattr(tests, 'GIT_SPAWN_WITHOUT_FORK', None))"` — an exact structural reading: the printed value | At `0ddd48121c80a6513ea2eea37b620a109887b2bf`: None. At `ddfd83fdb898bde1098cc39945f0ca642bf559b3`: True |
+| `docs/audits/tests-review-report-v4.md#CR-04` | landed | Mateusz (G-350) | landed (G-350): `implementation_authorship_subjects` and `bound_dispatch_report_corpus` take the staged subject as `only=` before reading the corpus | the staged-role gate again reads the whole corpus before narrowing | `ddfd83fdb898bde1098cc39945f0ca642bf559b3` | From the repository root run `LIFECYCLE_GATE_SCOPE=staged-artifact LIFECYCLE_GATE_STAGED_PATHS='["docs/audits/tests-review-report-v4.md"]' python3 tools/git_spawn_census.py --module tests.test_report_content_contract_3 --max-processes 100000 --json`, field `git_processes` — an exact structural reading of the census JSON | At `0ddd48121c80a6513ea2eea37b620a109887b2bf`: 435. At `ddfd83fdb898bde1098cc39945f0ca642bf559b3`: 354 (the report committed, not staged-new, at both) |
+
+## Handoff
+- Source: `docs/audits/tests-review-report-v4.md`
+- Scope: `docs/audits/tests-review-report-v4.md#CR-01`, `docs/audits/tests-review-report-v4.md#CR-02`, `docs/audits/tests-review-report-v4.md#CR-03`, `docs/audits/tests-review-report-v4.md#CR-04`
+- State: `reviewed`
+- Evidence: `ddfd83fdb898bde1098cc39945f0ca642bf559b3`
+- Next: `none`
