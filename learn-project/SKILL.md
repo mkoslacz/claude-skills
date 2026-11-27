@@ -84,6 +84,7 @@ find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*
 ```
 - Identify layers (src, lib, api, domain, infrastructure, ui, tests)
 - Identify entry points
+- Record the layout rule's source and the census per `references/canonical-layout.md` in the generated `## Project Structure`, without moving anything.
 
 #### 1d. Key Files
 
