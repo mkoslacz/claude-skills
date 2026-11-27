@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.31] - 2026-11-27
+
+Evidence: [`tests-review-report-v4.md`](docs/audits/tests-review-report-v4.md) (CR-01..CR-04 landed, G-349, G-350),
+the operator decisions G-351..G-355 (tests check behaviour only) and
+[`code-review-report-v16.md`](docs/audits/code-review-report-v16.md) (CR-01..CR-04 landed).
+
+### Changed
+- **Tests check behaviour, never historical documents or another repository** (G-351..G-355). A lifecycle-content
+  check reads one document per gate: the staged subject in the staged-role gate, otherwise the newest committed
+  document of its role by its own minute stamp (`tests/gate_scope.py` `gate_document_subjects`); a newest document
+  older than the rule skips by name and nothing falls back to an older one. Waiver maps, pre-rule floors, the
+  guide-plan defect baseline, the five `test_asystent_*` modules, `tests/fixtures/asystent-round14/` and the
+  `ASYSTENT_REPRO_ROOT` pass-through are gone; their behavioural tests run on synthetic input. The path ceiling
+  reads the staged path, or product paths and the newest `docs/` name, with no ancestry exemption.
+- **A read-only `round_close` replay asks Git each immutable question once** (code-review v16 CR-01..CR-04).
+  `worker_terminal_record.read_scope()` and `scoped_read()` share full-SHA answers inside one `resume_machine` or
+  recovery-subject read, never storing a refusal or a HEAD/index/worktree/ref read; `_committed_text` reads HEAD and
+  the path's status from one `git status --porcelain=v2 --branch`; `context_packet._blob_at` reads an exact blob
+  with one `cat-file --batch`; `outcome_measurement_recovery._physical` lists its candidates with one `ls-tree`.
+- The suite starts bare `git` through `posix_spawn` on Darwin, and the corpus sweeps memoize their content-addressed
+  reads (tests-review v4 CR-01..CR-04). The full gate fell from `Ran 6113 tests in 403.1s` at 16.12.30 to
+  `Ran 5995 tests in 224.0s` before the `round_close` repairs; paired against an unpatched clone, those repairs cut
+  the four slowest modules by 13-28 % in wall clock and 26-38 % in `git` processes.
+
 ## [16.12.30] - 2026-11-27
 
 Evidence: operator findings [`operator-findings-20261126-0005-guardian-mode.md`](docs/audits/operator-findings-20261126-0005-guardian-mode.md)

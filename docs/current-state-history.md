@@ -70,7 +70,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   hotfix): an in-round implement observation no longer spends a guide's initial attempt in `inner_redispatch`. 16.12.29 (v117
   hotfix): `observe` refuses a new target subset naming a below-floor IV, and `observe --demote` returns one. 16.12.30
   (guardian mode, unattended guardian start, canonical layout, v108-v116, v118): a guardian session per toolkit
-  root, install-time trust and one Codex rule, a stack-neutral layout check, and `resume` replays a re-measurement.
+  root, install-time trust and one Codex rule, a stack-neutral layout check, and `resume` replays a re-measurement. 16.12.31
+  (tests-review v4, behaviour-only tests, code-review v16): tests read one document per gate and no other
+  repository, and a read-only `round_close` replay asks Git each immutable question once.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
