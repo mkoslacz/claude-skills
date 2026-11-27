@@ -640,6 +640,24 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 else:
                     self.assertEqual(len(output["value"][0]), 2)
 
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_a_relay_that_drops_the_final_end_marker_reaches_the_integrator(self):
+        # Run c30-gu-r2-w1: the launcher relayed `.out` without its last line,
+        # CODEX-FINAL-END, so no final block parsed and a measure-only workstream
+        # returned DELEGATED_NO_DELIVERY before the integrator could run collect.
+        relayed = _launcher_return(
+            "IMPL-8: OK — measure-only\nIMPL-9: OK — measure-only\n"
+            "Terminal state: complete"
+        ).replace("CODEX-FINAL-END\n", "")
+        output = _node_workflow_result(
+            _workflow_script(("IMPL-8", "IMPL-9")),
+            [relayed, "integrated\nREMEASUREMENT=PASS", "fixed"],
+        )
+        self.assertEqual(
+            [stage["label"] for stage in output["seen"]],
+            ["launcher:test", "integrator:test", "fix:test"],
+        )
+
     def test_no_delivery_measure_only_resume_reaches_the_integrator(self):
         from tools import wave_driver
 
