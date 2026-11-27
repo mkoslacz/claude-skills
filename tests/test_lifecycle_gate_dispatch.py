@@ -2902,6 +2902,40 @@ class GateCommitTests(unittest.TestCase):
                 derive.assert_not_called()
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_then_commit_help_names_exactly_the_flags_its_refusal_requires(
+        self,
+    ) -> None:
+        # 2026-11-27: `--help` named none of the four, so a command built from it
+        # (`--path P --execute --then-commit --message-file M`) was refused.
+        flags = self.commit_flags()
+        refused = set()
+        for flag in ("--path", "--message-file", "--capture-base", "--capture-output"):
+            at = flags.index(flag)
+            with patch.object(dispatch, "derive_staged_gate_plan") as derive:
+                status, _, _ = self.invoke(*flags[:at], *flags[at + 2 :])
+            if status == 1 and not derive.called:
+                refused.add(flag)
+        shown = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["dispatch", "--help"]),
+            patch.dict(os.environ, {"NO_COLOR": "1", "COLUMNS": "200"}),
+            redirect_stdout(shown),
+            self.assertRaises(SystemExit),
+        ):
+            dispatch.main()
+        options = shown.getvalue().partition("\noptions:\n")[2]
+        entry = next(
+            item
+            for item in re.split(r"\n(?=  -)", options)
+            if item.startswith("  --then-commit ")
+        )
+        named = set(re.findall(r"--[a-z-]+", entry)) - {"--then-commit", "--execute"}
+        self.assertEqual(
+            (refused, named),
+            ({"--path", "--message-file", "--capture-base", "--capture-output"},) * 2,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_then_commit_without_capture_flags_refuses_before_derivation(
         self,
     ) -> None:

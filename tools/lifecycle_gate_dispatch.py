@@ -1961,7 +1961,7 @@ def main() -> int:
     parser.add_argument(
         "--then-commit",
         action="store_true",
-        help="orchestrator-only: commit exactly the gated index after successful --execute",
+        help="orchestrator-only: commit exactly the gated index after successful --execute; requires --path, --message-file, --capture-base and --capture-output",
     )
     parser.add_argument(
         "--message-file",
