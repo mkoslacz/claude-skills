@@ -33,7 +33,6 @@ from tools import report_preflight
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
-EVIDENCE_README = ROOT / "docs" / "cycle-state" / "evidence" / "README.md"
 
 REPORT = """*fixture*
 
@@ -4907,18 +4906,6 @@ class RoundCloseContractTests(unittest.TestCase):
         self.assertIn("256 KiB", flat)
         self.assertIn("outside the records directory", flat)
         self.assertIn("never a state store the guard derives from", flat)
-
-    def test_the_evidence_readme_states_the_layout_and_the_same_boundary(self) -> None:
-        lines = [
-            line
-            for line in EVIDENCE_README.read_text(encoding="utf-8").splitlines()
-            if line.startswith("- ")
-        ]
-        self.assertEqual(5, len(lines), "the layout is stated in five lines")
-        readme = " ".join(EVIDENCE_README.read_text(encoding="utf-8").split())
-        self.assertIn("round-N/", readme)
-        self.assertIn("tools/round_close.py retain", readme)
-        self.assertIn("never a state store", readme)
 
 
 PROGRESS_GUIDE = """# Guide

@@ -34,6 +34,7 @@ from tests.gate_scope import (
     assertion_subject,
     declared_gate_scopes,
     flatten_suite,
+    gate_document_subjects,
     gate_scope,
     gate_scope_load_tests,
     gate_scopes_running,
@@ -110,27 +111,46 @@ def tracked_markdown_paths() -> tuple[str, ...]:
     return paths
 
 
-def corpus_subject_paths() -> tuple[str, ...]:
-    """What this run's `corpus-sweep` checks read: the corpus, or the staged subject.
+LIFECYCLE_DOCUMENT_PREFIX = "docs/"
 
-    `OP-01` (`…-0800-gate-readers-run-whole.md`): a sweep is one check with a
-    restrictable subject, so it runs in both gates — the whole corpus in the
-    whole-tree gate, the staged subject alone in the staged one. The narrowing has
-    to happen **here**, at the path list, and not at the far end of the three cached
-    stages below: `OP-02` measured the redundancy as the *parse*, ~7.8 s over the
-    corpus against ~0.13 s to read it, so narrowing after `_read_markdown` would
-    hand back exactly the cost `IMPL-15` bought and leave a whole-corpus sweep on
-    the staged path.
+
+def corpus_subject_paths() -> tuple[str, ...]:
+    """What this run's `corpus-sweep` checks read: shipped Markdown plus one document.
+
+    Operator decisions D1-A, D2-A and D3-A (2026-11-27): the shipped Markdown — every
+    tracked `*.md` outside `docs/`, the skills, references, `CLAUDE.md` and the frozen
+    fixtures — stays the parser's subject, while the committed lifecycle corpus under
+    `docs/` is read as exactly one document: the newest by its own minute stamp
+    (`tests.gate_scope.gate_document_subjects`). The historical corpus is never swept.
+
+    `OP-01` (`…-0800-gate-readers-run-whole.md`): in the staged gate the subject is the
+    staged path alone. The narrowing has to happen **here**, at the path list, and not
+    at the far end of the three cached stages below: `OP-02` measured the redundancy as
+    the *parse*, so narrowing after `_read_markdown` would hand the cost back.
 
     A bound subject naming no tracked `*.md` raises `SkipTest` naming the paths and
-    the class: never an empty green sweep. `None` — no subject bound — is the
-    whole-tree answer and is never an empty set.
+    the class: never an empty green sweep. A tracked path deleted from the work tree
+    is not a subject, because there is no text to parse.
     """
 
-    tracked = tracked_markdown_paths()
+    tracked = tuple(
+        path for path in tracked_markdown_paths() if (ROOT / path).is_file()
+    )
     staged = staged_subject_paths()
     if staged is None:
-        return tracked
+        shipped = tuple(
+            path for path in tracked if not path.startswith(LIFECYCLE_DOCUMENT_PREFIX)
+        )
+        newest = gate_document_subjects(
+            [
+                (path, path)
+                for path in tracked
+                if path.startswith(LIFECYCLE_DOCUMENT_PREFIX)
+            ],
+            role="lifecycle document under docs/",
+            staged=None,
+        )
+        return shipped + tuple(path for path, _ in newest)
     narrowed = tuple(
         path
         for path, _ in narrow_to_staged_subject(
@@ -152,11 +172,6 @@ def _markdown_texts(paths: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     return tuple(
         (relative, (ROOT / relative).read_text(encoding="utf-8")) for relative in paths
     )
-
-
-def tracked_markdown_texts() -> tuple[tuple[str, str], ...]:
-    """`(relative path, text)` for this run's corpus subject, read once per process."""
-    return _markdown_texts(corpus_subject_paths())
 
 
 @functools.cache
@@ -3788,63 +3803,6 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 ],
             )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_discovery_reaches_the_whole_corpus_in_this_repository(self) -> None:
-        """`d2-fixtures` is not swept up, and neither is anything else here.
-
-        With no path predicate left, discovery is the corpus: both
-        `d2-fixtures` directories are reached, as every parser test that sweeps
-        the corpus assumes.
-
-        `OP-01` (`…-0800-gate-readers-run-whole.md`): narrowed to a staged subject
-        the same check asks the one question a staged artifact can answer — is *my*
-        file among the artifacts this reader will guard at all? A symlinked or
-        otherwise unreachable staged report answers no, and `_discover` reaches only
-        `docs/audits/` and `docs/impl-guides/`, so a staged path outside them is a
-        subject this sweep cannot speak about and is skipped by name rather than
-        passed over. The fixture floor is a property of the corpus and stays in the
-        gate that has one.
-        """
-        staged = staged_subject_paths()
-        target = (
-            Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
-            if staged is not None
-            else ROOT
-        )
-        discovered, errors = GUARD._discover(target)
-        reachable = [
-            (path.relative_to(target).as_posix(), path)
-            for path in discovered
-            if path.relative_to(target)
-            .as_posix()
-            .startswith(("docs/audits/", "docs/impl-guides/"))
-        ]
-
-        if staged is None:
-            self.assertEqual(errors, [])
-            fixtures = [path for path in discovered if "d2-fixtures" in path.parts]
-            self.assertEqual(len(fixtures), 6, fixtures)
-            return
-
-        guarded = {
-            path
-            for path in staged
-            if path.startswith(("docs/audits/", "docs/impl-guides/"))
-            and path.endswith(".md")
-        }
-        if not guarded:
-            self.skipTest(
-                f"staged subject {sorted(staged)} names no discoverable lifecycle "
-                "artifact, so discovery has nothing to say about it; skipped rather "
-                "than passing over an empty set"
-            )
-        self.assertEqual(
-            {path for path, _ in narrow_to_staged_subject(reachable, staged)},
-            guarded,
-            "a staged lifecycle artifact this reader would guard is not reached by "
-            f"discovery: {sorted(errors)}",
-        )
-
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_card_verification_closes_nothing(self) -> None:
         """Quoted text creates no identity — the CR-02 silent-closure probe.
@@ -4903,29 +4861,6 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                     ["## Handoff", "- Source: `docs/audits/review.md`"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_committed_corpus_carries_the_line_model_defect(self) -> None:
-        """The class is not hypothetical here: one tracked guide already holds it.
-
-        A committed implementation guide carries a U+2028 and a U+2029 inside a
-        backtick span in one bullet. `str.splitlines()` reads that bullet as
-        three lines and the parser reads it as one, which is the difference the
-        change removes. Nothing identity-bearing sits in those fragments, so the
-        graph does not move — but the payload's *shape* is already in the
-        repository, which is why this is a gate rather than a paragraph.
-        """
-        carrier = (
-            ROOT
-            / "docs/impl-guides"
-            / "code-review-report-v11-impl-guide-20260804-1951.md"
-        )
-        if not carrier.exists():  # pragma: no cover - the artifact is immutable
-            self.skipTest("the measured carrier is not in this checkout")
-        text = carrier.read_text(encoding="utf-8")
-
-        self.assertIn(" ", text)
-        self.assertEqual(len(text.splitlines()) - len(GUARD._read_markdown(text)[0]), 2)
-
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_tracked_artifact_agrees_with_the_rendered_document(self) -> None:
         """The corpus differential the DoD asks for, taken by a second path.
@@ -4960,7 +4895,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         corpus = tracked_markdown_reads()
         if sweeping_the_whole_corpus():
             self.assertGreater(
-                len(corpus), 400, "the corpus sweep found almost nothing"
+                len(corpus), 100, "the corpus sweep found almost nothing"
             )
 
         live = quoted_count = 0
@@ -5000,11 +4935,11 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         # one that does not; the whole-tree gate runs this sweep whole on every push,
         # so no floor is ever lost.
         if sweeping_the_whole_corpus():
-            self.assertGreater(live, 100, "the sweep saw no live lifecycle heading")
+            self.assertGreater(live, 10, "the sweep saw no live lifecycle heading")
             self.assertGreater(quoted_count, 10, "the sweep saw no quoted one")
             self.assertGreaterEqual(
                 len(compared),
-                200,
+                20,
                 f"only {len(compared)} of {len(corpus)} tracked files carried a "
                 "lifecycle heading to compare; the predicate narrowed",
             )
@@ -5035,7 +4970,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         corpus = tracked_markdown_reads()
         if sweeping_the_whole_corpus():
             self.assertGreater(
-                len(corpus), 400, "the corpus sweep found almost nothing"
+                len(corpus), 100, "the corpus sweep found almost nothing"
             )
 
         shown_lines = quoted_lines = 0
@@ -5055,7 +4990,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
         if sweeping_the_whole_corpus():
             self.assertGreater(
-                shown_lines, 50_000, "the sweep read almost no live line"
+                shown_lines, 10_000, "the sweep read almost no live line"
             )
             self.assertGreater(
                 quoted_lines, 1_000, "the sweep saw almost no quoted line"
@@ -5082,7 +5017,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         corpus = tracked_markdown_reads()
         if sweeping_the_whole_corpus():
             self.assertGreater(
-                len(corpus), 400, "the corpus sweep found almost nothing"
+                len(corpus), 100, "the corpus sweep found almost nothing"
             )
 
         ranges = 0
@@ -5109,7 +5044,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 seen |= block
 
         if sweeping_the_whole_corpus():
-            self.assertGreater(ranges, 200, "the sweep found almost no quoted block")
+            self.assertGreater(ranges, 100, "the sweep found almost no quoted block")
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_recorded_payload_agrees_with_the_renderer(self) -> None:
@@ -5381,7 +5316,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         corpus = tracked_markdown_reads()
         if sweeping_the_whole_corpus():
             self.assertGreater(
-                len(corpus), 400, "the corpus sweep found almost nothing"
+                len(corpus), 100, "the corpus sweep found almost nothing"
             )
 
         read_lines = quoted_lines = 0
@@ -5395,7 +5330,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(quoted, full_quoted, f"{relative}: the quoted maps differ")
 
         if sweeping_the_whole_corpus():
-            self.assertGreater(read_lines, 50_000, "the sweep read almost no line")
+            self.assertGreater(read_lines, 20_000, "the sweep read almost no line")
             self.assertGreater(
                 quoted_lines, 1_000, "the sweep saw almost no quoted line"
             )
@@ -5803,7 +5738,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         corpus = tracked_markdown_reads()
         if sweeping_the_whole_corpus():
             self.assertGreater(
-                len(corpus), 400, "the corpus sweep found almost nothing"
+                len(corpus), 100, "the corpus sweep found almost nothing"
             )
 
         refused = {
@@ -8493,7 +8428,6 @@ class GateScopeDeclarationTests(unittest.TestCase):
             "staged_subject_paths",
             "tracked_markdown_paths",
             "tracked_markdown_reads",
-            "tracked_markdown_texts",
         }
         module = ast.parse(Path(__file__).read_text(encoding="utf-8"))
         live: dict[str, set[str]] = {}
@@ -8515,6 +8449,8 @@ class GateScopeDeclarationTests(unittest.TestCase):
                 if called:
                     live[f"{klass.name}.{method.name}"] = called
 
+        # Re-derived on 2026-11-27 (D1-A/D3-A): the five converted sweeps plus the
+        # narrowing test are the six readers left once the discovery sweep went.
         self.assertGreaterEqual(
             len(live),
             6,
@@ -8633,11 +8569,28 @@ class GateScopeDeclarationTests(unittest.TestCase):
         tracked = tracked_markdown_paths()
         self.assertIn("CLAUDE.md", tracked)
 
+        # D3-A: unbound, the subject is the shipped Markdown plus exactly one
+        # lifecycle document — the newest under `docs/` by its own minute stamp.
+        on_disk = [path for path in tracked if (ROOT / path).is_file()]
+        lifecycle = [path for path in on_disk if path.startswith("docs/")]
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop(GATE_SCOPE_ENVIRONMENT, None)
             os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
-            self.assertEqual(corpus_subject_paths(), tracked)
+            subject = corpus_subject_paths()
             self.assertTrue(sweeping_the_whole_corpus())
+        self.assertEqual(
+            subject[:-1],
+            tuple(path for path in on_disk if not path.startswith("docs/")),
+        )
+        self.assertEqual(
+            subject[-1:],
+            tuple(
+                path
+                for path, _ in gate_document_subjects(
+                    [(path, path) for path in lifecycle], role="document", staged=None
+                )
+            ),
+        )
 
         with patch.dict(
             os.environ, {STAGED_SUBJECT_ENVIRONMENT: json.dumps(["CLAUDE.md"])}

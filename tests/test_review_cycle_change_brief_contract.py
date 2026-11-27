@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,19 +49,12 @@ DIVERGENT_LEDGER_DISPATCH_PATH = ROOT / "references" / "divergent-ledger-dispatc
 # assertions below moved with the text rather than being dropped with it.
 OPERATOR_BRIEF_PATH = ROOT / "operator-brief" / "SKILL.md"
 SOURCE_REPORT_TEMPLATE_MARKER = "# Operator findings — {short scope}"
-CAPABILITY_PLAN_PATH = (
-    ROOT / "docs" / "impl-guides" / "review-cycle-capability-20260807-1237.md"
-)
-HISTORICAL_REPORT_PATH = (
-    "docs/audits/operator-findings-20260807-1235-review-cycle-capability-entry.md"
-)
 ROUTING_FIXTURE_PATH = (
     ROOT / "tests" / "fixtures" / "skill-behaviour" / "routing-briefs.json"
 )
 FAMILIES_FIXTURE_PATH = (
     ROOT / "tests" / "fixtures" / "skill-behaviour" / "families.json"
 )
-IMMUTABLE_REPORT_BASE = "adacfa115f9a449b7550ee6fb25bdd4a79f35db4"
 FIXTURE_REPORT_RELATIVE = "docs/audits/operator-findings-direct-change-contract.md"
 GUARD = load_guard("finding_guard_review_cycle_change_brief_contract")
 
@@ -259,21 +251,6 @@ def direct_change_entry(text: str) -> str:
         "### `direct-change` — reference-free change to a standard delivery entry",
         "## Termination",
     )
-
-
-def goal_condition(plan: str) -> str:
-    handoff = section(plan, "## Goal handoff")
-    matches: list[str] = re.findall(r"```text\s*\n(.*?)\n```", handoff, re.DOTALL)
-    if len(matches) != 1:
-        raise AssertionError(
-            f"expected one fenced Goal condition, found {len(matches)}"
-        )
-    return matches[0]
-
-
-def without_goal_condition(plan: str) -> str:
-    condition = goal_condition(plan)
-    return plan.replace(f"```text\n{condition}\n```", "```text\n<goal-condition>\n```")
 
 
 def parse_report(text: str) -> Any:
@@ -527,31 +504,17 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("`Web: skip`", section(report, "## Gate decisions"))
         self.assertIn("no assumptions", preview)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_handoff_replans_from_the_latest_verification(self) -> None:
         skill = normalized(read(SKILL_PATH))
-        plan = read(CAPABILITY_PLAN_PATH)
-        plan_without_goal = normalized(without_goal_condition(plan))
-        condition = normalized(goal_condition(plan))
-
-        for subject, text in (
-            ("review-cycle/SKILL.md", skill),
-            (CAPABILITY_PLAN_PATH.name, plan_without_goal),
-        ):
-            with self.subTest(subject=subject):
-                self.assertRegex(
-                    text, re.compile(r"(?:latest|newest)[^.]*verify-report", re.I)
-                )
-                self.assertRegex(
-                    text, re.compile(r"/impl-guide[^.]*verify-report", re.I)
-                )
-                self.assertRegex(
-                    text,
-                    re.compile(r"(?:becomes|make|replace\w*)[^.]*current guide", re.I),
-                )
-
-        self.assertIn("/impl-guide", condition)
-        self.assertIn("verify-report", condition)
-        self.assertRegex(condition, re.compile(r"(?:najnowsz|latest|newest)", re.I))
+        self.assertRegex(
+            skill, re.compile(r"(?:latest|newest)[^.]*verify-report", re.I)
+        )
+        self.assertRegex(skill, re.compile(r"/impl-guide[^.]*verify-report", re.I))
+        self.assertRegex(
+            skill,
+            re.compile(r"(?:becomes|make|replace\w*)[^.]*current guide", re.I),
+        )
 
     def test_legacy_findings_stay_outside_the_first_guide(self) -> None:
         direct_entry_text = normalized(direct_change_entry(read(SKILL_PATH)))
@@ -817,31 +780,6 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             skill,
         )
 
-        plan = read(CAPABILITY_PLAN_PATH)
-        condition = goal_condition(plan)
-        for token in ("O(n)", "left(n)", "entered(n)"):
-            with self.subTest(token=token):
-                self.assertIn(token, condition)
-        self.assertRegex(
-            condition,
-            re.compile(r"target subset|podzbioru docelowego", re.IGNORECASE),
-        )
-
-    def test_the_capability_plan_records_a_reachable_commit(self) -> None:
-        plan = read(CAPABILITY_PLAN_PATH)
-        match = re.search(r"^\*\*Commit:\*\*\s+`?([0-9a-f]{40})`?", plan, re.MULTILINE)
-        self.assertIsNotNone(match, "the capability plan records no exact commit")
-        assert match is not None
-        result = subprocess.run(
-            ["git", "cat-file", "-t", match.group(1)],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "commit")
-
     def test_the_direct_entry_runs_by_default_and_plan_only_stops_before_impl(
         self,
     ) -> None:
@@ -1067,22 +1005,10 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("requires_closing_reaudit=True", phase_reference)
         self.assertIn("preserving the cycle-wide `delivery_round`", phase_reference)
 
-    def test_new_repository_artifacts_are_english_except_for_the_goal_condition(
-        self,
-    ) -> None:
-        plan = read(CAPABILITY_PLAN_PATH)
-        condition = goal_condition(plan)
+    def test_new_repository_artifacts_are_english(self) -> None:
         report = REPRESENTATIVE_DIRECT_CHANGE_REPORT
 
         self.assertIsNone(POLISH_REPOSITORY_WORD.search(report))
-        self.assertIsNone(
-            POLISH_REPOSITORY_WORD.search(without_goal_condition(plan)),
-            "Polish repository prose escaped the operator-facing Goal condition",
-        )
-        self.assertIsNotNone(
-            POLISH_REPOSITORY_WORD.search(condition),
-            "the documented operator-facing Goal condition is no longer Polish",
-        )
 
         mutated = report.replace(
             "Failed payments need a retry action",
@@ -1128,23 +1054,6 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertTrue(delivery["gaps"]["review-cycle"].strip())
         self.assertIn("operator-brief", delivery["evidence_skills"])
 
-    def test_the_committed_capability_report_remains_immutable(self) -> None:
-        result = subprocess.run(
-            [
-                "git",
-                "diff",
-                "--exit-code",
-                IMMUTABLE_REPORT_BASE,
-                "--",
-                HISTORICAL_REPORT_PATH,
-            ],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_contract_mutations_redden_the_exact_named_set(self) -> None:
         probes = (
@@ -1168,9 +1077,9 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             ),
             (
                 "test_the_handoff_replans_from_the_latest_verification",
-                CAPABILITY_PLAN_PATH,
-                "the emitted guide replaces `{current guide}`",
-                "the emitted guide supplements `{current guide}`",
+                SKILL_PATH,
+                "its output replaces the current guide",
+                "its output supplements the current guide",
             ),
             (
                 "test_legacy_findings_stay_outside_the_first_guide",

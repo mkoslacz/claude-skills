@@ -2029,32 +2029,18 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis.errors,
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_an_abbreviation_resolves_across_the_wrap_a_guide_already_uses(
-        self,
-    ) -> None:
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_abbreviation_resolves_across_a_wrapped_source_line(self) -> None:
         """The measured trap: the line worth abbreviating is the line that wraps.
 
-        `docs/impl-guides/latest-changes-review-20260815-1511-impl-guide-20260815-1538.md`
-        carries a committed two-full-ref `**Source:**` line broken across two
-        physical lines — the prime candidate for the abbreviation and the exact
-        shape a physical-line scope drops in silence. The fixture is that
-        committed line, read from the file, with its second ref abbreviated.
+        A two-full-ref `**Source:**` line broken across two physical lines is the
+        prime candidate for the abbreviation and the exact shape a physical-line
+        scope drops in silence. The fixture is that shape, written here, with its
+        second ref abbreviated.
         """
-        guide = (
-            ROOT
-            / "docs"
-            / "impl-guides"
-            / "latest-changes-review-20260815-1511-impl-guide-20260815-1538.md"
-        ).read_text(encoding="utf-8")
-        wrapped = next(
-            block
-            for block in guide.split("\n\n")
-            if block.startswith("**Source:**") and "#LCR-02`" in block
-        ).split("**Severity")[0]
         report = "docs/audits/latest-changes-review-20260815-1511.md"
+        wrapped = f"**Source:** `{report}#LCR-01`,\n`{report}#LCR-02`\n"
 
-        self.assertIn(f"#LCR-01`,\n`{report}#LCR-02`", wrapped)
         self.assertEqual(
             GUARD._extract_refs(wrapped), [f"{report}#LCR-01", f"{report}#LCR-02"]
         )

@@ -32,40 +32,148 @@ RETAINED = (
     "IV_ROUND2",
     "V4_CONTRACTS",
 )
+#: The one measurement input the synthetic component window moves. It is on every
+#: family maximum's mandatory path (asserted below), so the writer's shared-path
+#: half of `narrative_component_defects` has something real to require.
+SHARED_INPUT = "references/review-lifecycle.md"
+AUTHOR = ("-c", "user.email=budget@example.com", "-c", "user.name=Budget Test")
+
+
+def write_budget(root, budget):
+    """The writer's own serialization, so an unchanged `apply` re-emits these bytes."""
+    (root / writer.FIXTURE).write_text(
+        json.dumps(budget, indent=2, ensure_ascii=True) + "\n", encoding="utf-8"
+    )
+
+
+def commit_all(root, message):
+    writer.git(root, "add", "-A")
+    writer.git(root, *AUTHOR, "commit", "-q", "-m", message)
+    return writer.git(root, "rev-parse", "HEAD").decode().strip()
+
+
+def align_acknowledgements(root):
+    """Give every family below the headroom fraction an acknowledgement matching its
+    own current headroom, and remove one from every family at or above it.
+
+    These tests were written when no family sat below the fraction. That premise
+    stopped holding the first time a mandatory-path file grew enough to push one
+    under the line, and it is the sandbox's real state rather than a copied string:
+    the sandbox copies the live skill and reference files, so `apply` refuses in
+    every test for a missing acknowledgement that has nothing to do with what the
+    test asserts. Deriving the figure here keeps each sandbox self-consistent as its
+    own maxima are mutated, and leaves the two tests that are *about* the
+    acknowledgement free to set their own afterwards.
+    """
+    fixture = root / writer.FIXTURE
+    budget = json.loads(fixture.read_text(encoding="utf-8"))
+    fraction = budget.get("headroom_rule_fraction")
+    if not isinstance(fraction, (int, float)):
+        return
+    live = writer.measure(root).maxima
+    for name, spec in budget.get("families", {}).items():
+        ceiling = spec.get("ceiling_bytes")
+        measured = live.get(name)
+        if not isinstance(ceiling, int) or not ceiling or measured is None:
+            continue
+        headroom = ceiling - measured[0]
+        if headroom / ceiling < float(fraction):
+            spec["headroom_acknowledgement"] = (
+                f"{headroom:,} B — derived by the test harness from this sandbox's "
+                "own live maximum."
+            )
+        else:
+            spec.pop("headroom_acknowledgement", None)
+    write_budget(root, budget)
+
+
+def build_synthetic_history(template):
+    """A sandbox repository whose whole Git history is made here, from today's files.
+
+    Nothing in it is read from this repository's history: the product files are
+    copied from the working tree, and the three commits every writer path needs
+    are made in the sandbox itself —
+
+    - `base`: the commit the flow-speed receipts measure from, whose fixture
+      records exactly the ceilings those receipts name as the ceiling before them;
+    - `start`: the component window's start, `SHARED_INPUT` one byte shorter;
+    - `head`: today's bytes, the commit `measured_at_commit` names, so the newest
+      `current_remeasure` entry claims exactly the one byte `start..head` moved.
+
+    HEAD is then left unborn with an empty index — the state of a fresh `git init`
+    sandbox, in which `head_commit` resolves nothing — while the three commits stay
+    addressable by hash for `--since`, `measure_commit` and `git show`.
+    """
+    paths = [
+        *ROOT.glob("*/SKILL.md"),
+        *ROOT.glob("references/*.md"),
+        *(ROOT / path for path in (*writer.OUTPUTS, writer.FAMILIES)),
+    ]
+    for source in paths:
+        target = template / source.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    writer.git(template, "init", "-q")
+    align_acknowledgements(template)
+    budget = json.loads((template / writer.FIXTURE).read_bytes())
+
+    flow_speed_base = copy.deepcopy(budget)
+    for spec in flow_speed_base["families"].values():
+        spec["ceiling_bytes"] = spec[writer.RECEIPT]["previous_ceiling_bytes"]
+    write_budget(template, flow_speed_base)
+    base = commit_all(template, "flow-speed receipt base")
+
+    shared = template / SHARED_INPUT
+    full = shared.read_bytes()
+    shared.write_bytes(full[:-1])
+    write_budget(template, budget)
+    start = commit_all(template, "component window start")
+    shared.write_bytes(full)
+    head = commit_all(template, "measured tree")
+
+    skills = len(list(template.glob("*/SKILL.md")))
+    budget[writer.MEASURED_AT_COMMIT] = (
+        f"context budget measured on the committed tree of {head} — "
+        f"{skills} installed skills."
+    )
+    budget[writer.CURRENT_REMEASURE] = (
+        f"{budget[writer.CURRENT_REMEASURE]}  ||  synthetic window from {start} to "
+        f"{head}: `{SHARED_INPUT}` +1 B ({len(full) - 1:,} -> {len(full):,})"
+    )
+    write_budget(template, budget)
+    writer.git(template, "symbolic-ref", "HEAD", "refs/heads/sandbox")
+    writer.git(template, "read-tree", "--empty")
+    return base, start, head
 
 
 class ContextBudgetRerecordTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.head = writer.git(ROOT, "rev-parse", "HEAD").decode().strip()
-        cls.live = writer.measure(ROOT)
-        cls.budget = behaviour.load_fixture("context-budget.json")
-        cls.objects = Path(
-            writer.git(ROOT, "rev-parse", "--git-common-dir").decode().strip()
+        directory = tempfile.TemporaryDirectory(prefix="context-budget-history-")
+        cls.addClassCleanup(directory.cleanup)
+        cls.template = Path(directory.name).resolve() / "template"
+        cls.flow_speed_base, cls.window_start, cls.head = build_synthetic_history(
+            cls.template
         )
-        if not cls.objects.is_absolute():
-            cls.objects = ROOT / cls.objects
-        cls.objects = (cls.objects / "objects").resolve()
+        cls.live = writer.measure(cls.template)
+        cls.budget = json.loads((cls.template / writer.FIXTURE).read_bytes())
+        for family, (_, skill) in cls.live.maxima.items():
+            assert SHARED_INPUT in cls.live.paths[skill], (family, skill)
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="context-budget-test-")
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
-        paths = [
-            *ROOT.glob("*/SKILL.md"),
-            *ROOT.glob("references/*.md"),
-            *(ROOT / path for path in (*writer.OUTPUTS, writer.FAMILIES)),
-        ]
-        for source in paths:
-            target = self.root / source.relative_to(ROOT)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-        writer.git(self.root, "init", "-q")
-        # Read source history through Git's ordinary object lookup, with no source writes.
-        (self.root / ".git/objects/info/alternates").write_text(
-            str(self.objects) + "\n"
+        self.root = Path(directory.name).resolve() / "repo"
+        shutil.copytree(self.template, self.root, symlinks=True)
+        # The receipts' ceiling-in-force reader names one commit; point it at the
+        # sandbox's own base instead of a commit of this repository's history.
+        redirect = patch.object(
+            behaviour,
+            "FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT",
+            self.flow_speed_base,
         )
-        self.align_acknowledgements()
+        redirect.start()
+        self.addCleanup(redirect.stop)
         self.ceilings = re.findall(
             rb'"ceiling_bytes": \d+', (self.root / writer.FIXTURE).read_bytes()
         )
@@ -78,13 +186,11 @@ class ContextBudgetRerecordTests(unittest.TestCase):
             self.ceilings,
         )
 
-    def invoke(self, command="apply", *extra, root=None):
+    def invoke(self, command="apply", *extra):
         output = io.StringIO()
-        target = root or self.root
-        args = [command, "--root", str(target), "--json", *extra]
+        args = [command, "--root", str(self.root), "--json", *extra]
         if (
             command == "apply"
-            and target != ROOT
             and "--since" not in extra
             and "--advance-provenance" not in extra
         ):
@@ -98,98 +204,23 @@ class ContextBudgetRerecordTests(unittest.TestCase):
 
     def commit(self, message, *paths):
         writer.git(self.root, "add", "--", *(paths or (".",)))
-        writer.git(
-            self.root,
-            "-c",
-            "user.email=budget@example.com",
-            "-c",
-            "user.name=Budget Test",
-            "commit",
-            "-q",
-            "-m",
-            message,
-        )
+        writer.git(self.root, *AUTHOR, "commit", "-q", "-m", message)
         return writer.git(self.root, "rev-parse", "HEAD").decode().strip()
 
-    def restore_measurement_inputs_from_recorded_provenance(self):
-        """Build a committed, internally aligned baseline from real repository bytes.
-
-        The live root is allowed to be between a code commit and its context re-record,
-        which is precisely the state this test exercises. Its already-stale working
-        bytes cannot also be the throwaway repository's starting control, so the
-        control comes from the resolvable commit the copied fixture itself records.
-        """
+    def assert_aligned_baseline(self):
+        """The sandbox's working files carry exactly the fixture's recorded maxima."""
         budget = json.loads((self.root / writer.FIXTURE).read_bytes())
-        (commit,) = behaviour.PROVENANCE_COMMIT.findall(
-            str(budget[writer.MEASURED_AT_COMMIT])
-        )
-        for path in [
-            *self.root.glob("*/SKILL.md"),
-            *self.root.glob("references/*.md"),
-            self.root / writer.FAMILIES,
-        ]:
-            path.unlink()
-        names = writer.git(
-            self.root, "ls-tree", "-r", "-z", "--name-only", commit
-        ).split(b"\0")
-        for raw in names:
-            if not raw:
-                continue
-            path = raw.decode()
-            if not writer._is_measurement_input(path):
-                continue
-            target = self.root / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(writer.git(self.root, "show", f"{commit}:{path}"))
-        self.align_acknowledgements()
-        measured = writer.measure(self.root).maxima
         recorded = {
             family: (spec["measured_max_bytes"], spec["measured_max_skill"])
             for family, spec in budget["families"].items()
         }
-        self.assertEqual(measured, recorded)
+        self.assertEqual(writer.measure(self.root).maxima, recorded)
 
     def edit_budget(self, mutate):
         path = self.root / writer.FIXTURE
         budget = json.loads(path.read_bytes())
         mutate(budget)
         path.write_text(json.dumps(budget, indent=2, ensure_ascii=True) + "\n")
-
-    def align_acknowledgements(self):
-        """Give every family below the headroom fraction an acknowledgement matching its
-        own current headroom, and remove one from every family at or above it.
-
-        These tests were written when no family sat below the fraction. That premise
-        stopped holding the first time a mandatory-path file grew enough to push one
-        under the line, and it is the sandbox's real state rather than a copied string:
-        the sandbox copies the live skill and reference files, so `apply` refuses in
-        every test for a missing acknowledgement that has nothing to do with what the
-        test asserts. Deriving the figure here keeps each sandbox self-consistent as its
-        own maxima are mutated, and leaves the two tests that are *about* the
-        acknowledgement free to set their own afterwards.
-        """
-        fixture = self.root / writer.FIXTURE
-        budget = json.loads(fixture.read_text(encoding="utf-8"))
-        fraction = budget.get("headroom_rule_fraction")
-        if not isinstance(fraction, (int, float)):
-            return
-        live = writer.measure(self.root).maxima
-        for name, spec in budget.get("families", {}).items():
-            ceiling = spec.get("ceiling_bytes")
-            measured = live.get(name)
-            if not isinstance(ceiling, int) or not ceiling or measured is None:
-                continue
-            headroom = ceiling - measured[0]
-            if headroom / ceiling < float(fraction):
-                spec["headroom_acknowledgement"] = (
-                    f"{headroom:,} B — derived by the test harness from this sandbox's "
-                    "own live maximum."
-                )
-            else:
-                spec.pop("headroom_acknowledgement", None)
-        fixture.write_text(
-            json.dumps(budget, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
 
     def grow(self, path="references/review-lifecycle.md", count=1, align=True):
         """`align=False` for the two tests whose subject IS the acknowledgement: one
@@ -200,7 +231,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         with (self.root / path).open("ab") as stream:
             stream.write(b"\n" + b"x" * (count - 1))
         if align:
-            self.align_acknowledgements()
+            align_acknowledgements(self.root)
 
     def assert_refused(self, *args, contains):
         before = self.snapshot()
@@ -212,17 +243,20 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         return result
 
     def test_apply_on_unchanged_tree_writes_nothing(self):
-        before = {path: (ROOT / path).read_bytes() for path in writer.OUTPUTS}
-        mtimes = {path: (ROOT / path).stat().st_mtime_ns for path in writer.OUTPUTS}
-        status, result = self.invoke(root=ROOT)
+        before = self.snapshot()
+        mtimes = {
+            path: (self.root / path).stat().st_mtime_ns for path in writer.OUTPUTS
+        }
+        status, result = self.invoke()
         self.assertEqual(status, 0, result)
         self.assertEqual(result["changed_paths"], [])
+        self.assertEqual(before, self.snapshot())
         self.assertEqual(
-            before, {path: (ROOT / path).read_bytes() for path in writer.OUTPUTS}
+            mtimes,
+            {path: (self.root / path).stat().st_mtime_ns for path in writer.OUTPUTS},
         )
-        self.assertEqual(
-            mtimes, {path: (ROOT / path).stat().st_mtime_ns for path in writer.OUTPUTS}
-        )
+        status, result = self.invoke("check")
+        self.assertEqual((status, result["defects"]), (0, []), result)
 
     def test_ceiling_breach_refuses_without_writing(self):
         ceiling = self.budget["families"]["review"]["ceiling_bytes"]
@@ -322,9 +356,9 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertEqual(restored, self.budget)
         self.assertEqual(
             (self.root / writer.FAMILIES).read_bytes(),
-            (ROOT / writer.FAMILIES).read_bytes(),
+            (self.template / writer.FAMILIES).read_bytes(),
         )
-        original_claude = (ROOT / "CLAUDE.md").read_text()
+        original_claude = (self.template / "CLAUDE.md").read_text()
         current_claude = (self.root / "CLAUDE.md").read_text()
         self.assertEqual(
             original_claude.split("## Gotchas")[1],
@@ -422,12 +456,14 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assert_refused(contains=f"{family} has {ceiling - size:,} B of headroom")
 
     def test_old_since_refuses_instead_of_rewriting_attribution(self):
+        # `window_start` is the sandbox commit one byte short on every family
+        # maximum's path, so its maxima are not the ones the fixture records.
         result = self.assert_refused(
-            "--since",
-            behaviour.FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT,
-            contains="review: --since maximum",
+            "--since", self.window_start, contains="review: --since maximum"
         )
-        self.assertIn(str(self.live.maxima["review"][0]), "\n".join(result["defects"]))
+        defects = "\n".join(result["defects"])
+        self.assertIn(str(self.live.maxima["review"][0]), defects)
+        self.assertIn(str(self.live.maxima["review"][0] - 1), defects)
 
     def test_invalid_since_refuses_before_writes(self):
         self.assert_refused("--since", "not-a-commit", contains="rev-parse")
@@ -509,7 +545,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assert_committed_provenance_advance(single_input=True)
 
     def assert_committed_provenance_advance(self, *, single_input):
-        self.restore_measurement_inputs_from_recorded_provenance()
+        self.assert_aligned_baseline()
         baseline_budget = json.loads((self.root / writer.FIXTURE).read_bytes())
         baseline_current = baseline_budget[writer.CURRENT_REMEASURE]
         baseline_ceilings = {
@@ -635,7 +671,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertTrue(repeated["provenance"]["verified"])
 
     def test_explicit_provenance_advance_refuses_a_dirty_measurement_input(self):
-        self.restore_measurement_inputs_from_recorded_provenance()
+        self.assert_aligned_baseline()
         self.commit("aligned context baseline")
         self.grow("references/runtime-execution.md", align=False)
         before = self.snapshot()

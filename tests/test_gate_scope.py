@@ -36,15 +36,19 @@ from tests.gate_scope import (
     UNDECLARED_TEST_LEVEL,
     UNIT_LEVEL,
     WHOLE_TREE_SCOPE,
+    artifact_minute_stamp,
     declared_gate_scopes,
     declared_test_level,
     flatten_suite,
+    gate_document_subjects,
     gate_scope,
     gate_scope_load_tests,
+    is_fixture_document,
     gate_scopes_running,
     level_census,
     module_test_cases,
     narrow_to_staged_subject,
+    newest_document,
     staged_subject_paths,
     sweeping_the_whole_corpus,
     test_level,
@@ -477,6 +481,115 @@ class NarrowingTests(unittest.TestCase):
         self.assertEqual(
             narrow_to_staged_subject(subjects, frozenset({"docs/audits/z.md"})), []
         )
+
+
+GUIDE = "docs/impl-guides/a-impl-guide-20260101-0900"
+OLD_REPORT = f"{GUIDE}-impl-report-20260101-1000.md"
+NEW_REPORT = f"{GUIDE}-impl-report-20260102-0800.md"
+# Its predecessor's stamp is later than its own: only the last stamp orders it.
+LATE_PREFIX_REPORT = (
+    "docs/impl-guides/z-impl-guide-20991231-2359-impl-report-20260101-1100.md"
+)
+
+
+class ArtifactMinuteStampTests(unittest.TestCase):
+    def test_the_artifacts_own_stamp_is_the_last_one_in_its_file_name(self) -> None:
+        self.assertEqual(artifact_minute_stamp(NEW_REPORT), "202601020800")
+        self.assertEqual(artifact_minute_stamp(LATE_PREFIX_REPORT), "202601011100")
+
+    def test_a_directory_component_never_supplies_a_stamp(self) -> None:
+        self.assertIsNone(artifact_minute_stamp("docs/20260101-0900/report-v3.md"))
+
+    def test_a_longer_digit_run_is_not_a_stamp(self) -> None:
+        self.assertIsNone(artifact_minute_stamp("docs/audits/x-120260101-09001.md"))
+
+
+class NewestDocumentTests(unittest.TestCase):
+    def test_the_greatest_own_stamp_wins_whatever_the_input_order(self) -> None:
+        subjects = [(LATE_PREFIX_REPORT, 3), (NEW_REPORT, 2), (OLD_REPORT, 1)]
+        self.assertEqual(newest_document(subjects), (NEW_REPORT, 2))
+        self.assertEqual(newest_document(list(reversed(subjects))), (NEW_REPORT, 2))
+
+    def test_equal_stamps_resolve_by_path_deterministically(self) -> None:
+        left = "docs/audits/a-20260101-0900.md"
+        right = "docs/audits/b-20260101-0900.md"
+        self.assertEqual(newest_document([(right, 2), (left, 1)]), (right, 2))
+        self.assertEqual(newest_document([(left, 1), (right, 2)]), (right, 2))
+
+    def test_a_fixture_directory_is_never_the_newest_document(self) -> None:
+        fixture = "docs/impl-guides/d2-fixtures/role-valid-impl-report-20990101-0000.md"
+        self.assertTrue(is_fixture_document(fixture))
+        self.assertTrue(is_fixture_document("docs/fixtures/a-20990101-0000.md"))
+        self.assertFalse(is_fixture_document("docs/audits/fixtures-20990101-0000.md"))
+        self.assertEqual(
+            newest_document([(fixture, 1), (OLD_REPORT, 2)]), (OLD_REPORT, 2)
+        )
+
+    def test_an_unstamped_path_is_never_chosen(self) -> None:
+        self.assertEqual(
+            newest_document([("docs/audits/report-v9.md", 1), (OLD_REPORT, 2)]),
+            (OLD_REPORT, 2),
+        )
+        self.assertIsNone(newest_document([("docs/audits/report-v9.md", 1)]))
+        self.assertIsNone(newest_document([]))
+
+
+class GateDocumentSubjectsTests(unittest.TestCase):
+    SUBJECTS = [(OLD_REPORT, "old"), (NEW_REPORT, "new")]
+
+    def test_the_whole_tree_gate_reads_exactly_the_newest_document(self) -> None:
+        self.assertEqual(
+            gate_document_subjects(
+                self.SUBJECTS, role="implementation report", staged=None
+            ),
+            [(NEW_REPORT, "new")],
+        )
+
+    def test_a_newest_document_older_than_the_rule_skips_and_never_falls_back(
+        self,
+    ) -> None:
+        with self.assertRaises(unittest.SkipTest) as raised:
+            gate_document_subjects(
+                self.SUBJECTS,
+                role="implementation report",
+                staged=None,
+                predates=frozenset({NEW_REPORT}),
+                boundary="rule commit abc1234",
+            )
+        self.assertEqual(
+            str(raised.exception),
+            f"the newest implementation report, {NEW_REPORT}, predates rule commit "
+            "abc1234; the check reads only the newest document and never falls back "
+            "to an older one",
+        )
+
+    def test_a_role_without_a_stamped_document_skips_by_name(self) -> None:
+        with self.assertRaises(unittest.SkipTest) as raised:
+            gate_document_subjects([], role="guide", staged=None)
+        self.assertEqual(
+            str(raised.exception), "no stamped guide is tracked; nothing to read"
+        )
+
+    def test_a_bound_staged_subject_reads_only_what_it_names(self) -> None:
+        self.assertEqual(
+            gate_document_subjects(
+                self.SUBJECTS, role="report", staged=frozenset({OLD_REPORT})
+            ),
+            [(OLD_REPORT, "old")],
+        )
+
+    def test_a_staged_subject_naming_no_admissible_document_skips(self) -> None:
+        for staged, predates in (
+            (frozenset({"docs/audits/other.md"}), None),
+            (frozenset({OLD_REPORT}), frozenset({OLD_REPORT})),
+        ):
+            with (
+                self.subTest(staged=sorted(staged)),
+                self.assertRaises(unittest.SkipTest),
+            ):
+                gate_document_subjects(
+                    self.SUBJECTS, role="report", staged=staged, predates=predates
+                )
 
 
 class ModuleCensusTests(unittest.TestCase):

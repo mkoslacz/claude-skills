@@ -231,20 +231,15 @@ scratch inventory and execution, and require complete TAP summaries with every u
   measurement commit), while `/start-impl` falls back to the existing test command for legacy
   guides. Its execution-plan template records the target repository and all three test-depth
   commands; the guide header and plan are checked before immutable delivery evidence is accepted.
-  The post-boundary guide-plan sweep covers the committed guide additions **plus** any
-  guide-shaped path staged as new in the index — but never an untracked, unstaged one — so a
-  guide is checked while it is still editable, before its own commit makes it immutable. It
-  holds known defects in `tests/fixtures/runtime-execution/guide-plan-defect-baseline.json` as
-  a per-guide ceiling; a staged-new guide has no adding commit, so it can never be a baseline
-  key and its ceiling is empty. The newest stamped guide, staged-new included, must remain
-  inside that composed scope and match the full execution-plan template header.
-- The wave-dependency reader sweeps that same composed scope, not two named guides:
-  `guide_wave_dependency_reading` in `tests/test_runtime_execution_contract.py` runs over every
-  committed guide addition plus any guide-shaped path staged as new, and each guide's live defect
-  multiset must stay inside its own ceiling in the separate `wave_dependency` mapping of
-  `tests/fixtures/runtime-execution/guide-plan-defect-baseline.json` — its own measurement commit,
-  its own trim command, no cell shared with the plan mapping. A staged-new guide has no adding
-  commit, so it can never be a ceiling key and its ceiling stays empty.
+  The guide-plan checks read one guide (operator decisions D2-A and D3-A): the staged guide in the
+  staged-role gate, otherwise the newest guide of the composed scope — committed additions **plus**
+  any guide-shaped path staged as new in the index, never an untracked, unstaged one — by its own
+  minute stamp (`newest_guide_subjects` in `tests/test_runtime_execution_contract.py`, over
+  `tests.gate_scope.gate_document_subjects`). That guide must carry no plan, wave-dependency
+  (`guide_wave_dependency_reading`), removal, modification, creation-owner or guide-time-reading
+  defect, stay inside the composed scope and match the full execution-plan template header; a
+  newest guide older than a rule's boundary skips by name. No historical guide is swept and no
+  per-guide ceiling exists.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
 - Runtime task-class routes, authority/capability floors, live launch-coordinate resolution,
@@ -378,9 +373,10 @@ scratch inventory and execution, and require complete TAP summaries with every u
   decorator from `tests/gate_scope.py`, carried by the test or by its `TestCase`; membership is
   declared and never inferred from a test body, so a helper rename cannot silently reclassify a
   test. The three declared classes are `staged-artifact` (the subject is one artifact's own text),
-  `corpus-sweep` (the subject is a set of live tracked paths — **one** check that runs in both gates
-  over two subjects, the whole corpus in the whole-tree gate and the staged subject alone in the
-  staged gate, which is why it is a declarable class and not a selector a gate may ask for) and
+  `corpus-sweep` (the subject is a document class of live tracked paths — **one** check that runs
+  in both gates over two subjects, the staged subject alone in the staged gate and, for a lifecycle
+  document, only the newest committed document of its role in the whole-tree gate, never the
+  historical corpus, which is why it is a declarable class and not a selector a gate may ask for) and
   `whole-tree` (the subject is the reader itself). An **undeclared** test runs in both gates, never
   neither, so an incomplete migration is safe and a wrong one is visible in a module's own census.
   `tools/lifecycle_gate_dispatch.py` narrows a sweep only through its frozen, code-owned `env`
@@ -471,11 +467,11 @@ Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.
 never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this
 workflow's own failures.
 
-On 2026-09-17 the operator approved one immutable historical filename exception, bound by
-`HISTORICAL_PATH_COMPONENT_EXCEPTION` in `tests/test_lightweight_contract.py` to its exact
-path, adding commit and unchanged blob. See `references/review-lifecycle.md`, `## Artifact names`,
-and the scoped-outcome continuation decision register for the approval. Every new name retains
-the 229-byte limit; the original ancestry boundary and both older exemptions remain unchanged.
+The 229-byte path-component ceiling (`test_no_tracked_path_component_exceeds_the_write_path_ceiling`
+in `tests/test_lightweight_contract.py`) reads the staged subject, or every tracked path outside
+`docs/` plus the newest `docs/` artifact (operator decisions D2-A and D3-A, 2026-11-27). Historical
+lifecycle names are never re-read, so the ancestry exemptions and the 2026-09-17 filename exception
+are retired; every new name retains the 229-byte limit.
 
 This block answers whether a line executed, never whether anything would notice if it stopped
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
@@ -630,9 +626,9 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   recorded interpreter named like `python*` starts the toolkit's identity snippet, through its own
   path and from an empty directory. Draft preflight repeats that comparison for every Global checks
   `reused from` claim from the Verification moment's `Implementation report`; resume of
-  committed history passes no root and is unchanged. This repository's whole-tree gate reads its
-  lifecycle corpus, so its v2 boundary declares no `unread` prefix, only `receipt_roles`
-  `implementation` and `verification`: a lifecycle-only commit the dispatcher's
+  committed history passes no root and is unchanged. This repository's whole-tree gate reads
+  lifecycle documents (the newest of each role), so its v2 boundary declares no `unread` prefix,
+  only `receipt_roles` `implementation` and `verification`: a lifecycle-only commit the dispatcher's
   `--execute --then-commit` makes carries a `Gate-Receipt` trailer, and gate-reuse keeps a report
   path out of the gate inputs when the receipt's digest re-derives from that commit's own diff, the
   role re-derives from the committed blob and its gates cover that role. `ReceiptRoleCensusTests`
@@ -867,10 +863,8 @@ provenance resolves.
   newly written binary waits for the OS security scan, and npm reinstalled the same version every
   30 minutes: 29 scans measured up to 11.92 s, and both retained gate failures coincided with
   10.45 s and 11.92 s scans. Its start bound, shared with the production `--version` check, is
-  `terminal_owner.CLAUDE_START_BOUND_SECONDS`; a hang still fails. `tests/test_asystent_round18_flow.py`'s
-  terminal test still depends on a fake daemon socket and has seen `CODEX_DAEMON_UNAVAILABLE ...
-  Connection refused` under load; rerun it on a quiet machine before reading it as a regression,
-  and keep agents idle while a gated commit runs.
+  `terminal_owner.CLAUDE_START_BOUND_SECONDS`; a hang still fails. Keep agents idle while a gated
+  commit runs.
 - **A behavioural test that reads fixture text is still checked as prose.** A test method that calls
   `read_text` (directly or through a class/module helper) and then `assertIn`/`assertRegex` with a
   literal needle counts as a new prose-presence assertion, and the whole-tree gate fails it

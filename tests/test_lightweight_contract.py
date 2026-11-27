@@ -52,6 +52,7 @@ from tests.gate_scope import (
     gate_scope,
     gate_scope_load_tests,
     narrow_to_staged_subject,
+    gate_document_subjects,
     staged_subject_paths,
     sweeping_the_whole_corpus,
 )
@@ -2736,14 +2737,30 @@ class LearningWorkflowContractTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_learning_corpus_has_no_unshaped_sample_artifact(self) -> None:
+        """The one learning entry this gate reads carries the real minute-stamped name.
+
+        D2-A / D3-A: the staged learning file in the staged-role gate, else the newest
+        `docs/learnings/` entry by its own minute stamp — never the whole corpus.
+        """
         corpus = ROOT / "docs" / "learnings"
         self.assertTrue(corpus.is_dir())
         entries = {
             path.relative_to(ROOT).as_posix(): path.name for path in corpus.iterdir()
         }
-        narrowed = narrow_or_skip(
-            self, narrow_paths(list(entries)), kind="a learning-corpus entry"
-        )
+        staged = staged_subject_paths()
+        if staged is not None:
+            narrowed = narrow_or_skip(
+                self, narrow_paths(list(entries)), kind="a learning-corpus entry"
+            )
+        else:
+            narrowed = [
+                record
+                for record, _ in gate_document_subjects(
+                    [(record, record) for record in entries],
+                    role="docs/learnings/ entry",
+                    staged=None,
+                )
+            ]
         unexpected = [
             entries[record]
             for record in narrowed
@@ -3484,83 +3501,6 @@ NAME_MAX_BYTES = 255
 # 263 bytes.
 EDITOR_SIBLING_BYTES = 26
 PATH_COMPONENT_CEILING_BYTES = NAME_MAX_BYTES - EDITOR_SIBLING_BYTES
-# The two components already over the ceiling (237 and 235 bytes) are immutable
-# committed artifacts that 11 tracked Markdown files reference by name, so the card that
-# added this guard could not rename them and did not try. They are exempted by Git
-# ancestry against this boundary rather than by a hand-typed list — a list would also
-# exempt a *new* artifact that happened to be spelled the same way, while ancestry
-# cannot: anything added after the boundary, including a file staged but not yet
-# committed, is in scope. The boundary is the commit this guard was written against.
-PATH_COMPONENT_BOUNDARY_COMMIT = "8847c121ac2706509dbbdfe126057811151d4b02"
-# A floor, not an equality, and the only thing standing between this guard and a
-# vacuous pass: if the enumeration or the component split silently stopped matching,
-# every breach count would fall to zero and the assertion above it would pass by
-# measuring nothing. The two ancestry-exempt components are immutable, so that
-# historical floor cannot legitimately shrink.
-EXEMPT_LONG_COMPONENT_FLOOR = 2
-
-# Operator approved this one historical identity on 2026-09-17.
-# The original ancestry boundary and 229-byte limit remain unchanged.
-HISTORICAL_PATH_COMPONENT_EXCEPTION = (
-    "docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-"
-    "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-"
-    "verify-report-20260831-2049-iv-guide-20260831-2118-verify-report-"
-    "20260831-2339-20260913-1203.md",
-    "46c035599e078d66966c8193fefefa1ced35f1ee",
-    "2b91ed23599bd3521d2b6a8f3329f18c813ac2ec",
-)
-
-
-def tracked_paths_added_before(boundary: str) -> set[str] | None:
-    """Tracked paths whose adding commit is `boundary` or an ancestor of it.
-
-    The `paths_added_before` shape from `tests/test_report_content_contract.py`, widened
-    from that module's `docs/impl-guides` subtree to the whole tree, because a path
-    component is not a property of the report corpus. It lives here rather than in
-    `tests/contract_support.py` for the reason that module's own docstring gives: only
-    this file reads the whole-tree form, and moving it would relocate the reading cost
-    without buying any sharing.
-
-    Two Git calls, not one per path: a per-path `git log` costs ~120 ms here and the
-    corpus grows every round. `None` when there is no work tree or `boundary` does not
-    resolve (a shallow clone), so the caller can skip rather than invent an answer.
-    """
-    ancestors = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-list", boundary],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    log = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(ROOT),
-            "log",
-            "--diff-filter=A",
-            "--format=%H",
-            "--name-only",
-            "-z",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if ancestors.returncode or log.returncode:
-        return None
-    ancestor_commits = set(ancestors.stdout.split())
-    added: dict[str, str] = {}
-    commit: str | None = None
-    for token in log.stdout.split("\0"):
-        record = token.strip("\n")
-        if not record:
-            continue
-        if re.fullmatch(r"[0-9a-f]{40}", record):
-            commit = record
-        elif commit is not None:
-            # Newest commit first, so the last write for a path is its earliest add.
-            added[record] = commit
-    return {record for record, sha in added.items() if sha in ancestor_commits}
 
 
 def over_ceiling_components(records: list[str], exempt: set[str]) -> list[str]:
@@ -3586,54 +3526,6 @@ def over_ceiling_components(records: list[str], exempt: set[str]) -> list[str]:
                     "path creates)"
                 )
     return breaches
-
-
-def historical_path_component_exemption(
-    root: Path = ROOT,
-    identity: tuple[str, str, str] = HISTORICAL_PATH_COMPONENT_EXCEPTION,
-) -> set[str]:
-    """Require the approved path's latest addition and unchanged stage-0 blob."""
-    path, adding_commit, blob = identity
-    added = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "log",
-            "--no-renames",
-            "--diff-filter=A",
-            "-1",
-            "--format=%H",
-            "--",
-            path,
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    indexed = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "--stage", "-z", "--", path],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    current = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD:" + path],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if (
-        added.returncode
-        or indexed.returncode
-        or current.returncode
-        or current.stdout.strip() != blob
-        or added.stdout.strip() != adding_commit
-        or indexed.stdout != f"100644 {blob} 0\t{path}\0"
-        or not over_ceiling_components([path], set())
-    ):
-        raise AssertionError("historical filename exception is stale: " + path)
-    return {path}
 
 
 # A lifecycle artifact's basename is `{scope-stem}-{role}-YYYYMMDD-HHMM.md`
@@ -3860,72 +3752,26 @@ class RepeatableArtifactTests(unittest.TestCase):
             self.skipTest("no Git work tree; cannot enumerate tracked paths")
         return records
 
-    def exempt_long_paths(self) -> set[str]:
-        exempt = tracked_paths_added_before(PATH_COMPONENT_BOUNDARY_COMMIT)
-        if exempt is None:
-            self.skipTest(
-                "no Git work tree, or the recorded boundary commit does not resolve "
-                "(a shallow clone); the ancestry exemption cannot be derived"
-            )
-        return exempt | historical_path_component_exemption()
+    def ceiling_subject_paths(self) -> list[str]:
+        """The tracked paths the write-path ceiling reads in the running gate.
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_historical_filename_exception_protects_every_other_path(self) -> None:
-        exempt = self.exempt_long_paths()
-        path = HISTORICAL_PATH_COMPONENT_EXCEPTION[0]
-        self.assertEqual(over_ceiling_components([path], exempt), [])
-        fresh = "docs/audits/" + "a" * 227 + ".md"  # 230 bytes
-        copied = "docs/other/" + Path(path).name
-        unicode_name = "docs/audits/" + "é" * 113 + "a.md"  # 230 bytes
-        self.assertEqual(
-            over_ceiling_components([fresh, copied, unicode_name], exempt),
-            over_ceiling_components([fresh, copied, unicode_name], set()),
+        The bound staged subject in the staged-role gate. In the whole-tree gate,
+        every tracked path outside `docs/` plus the one newest stamped `docs/`
+        artifact (operator decisions D2-A and D3-A): an immutable historical
+        lifecycle name is never re-read, so it needs no exemption.
+        """
+        records = self.tracked_path_records()
+        if staged_subject_paths() is not None:
+            return narrow_or_skip(self, narrow_paths(records), kind="a tracked path")
+        newest = gate_document_subjects(
+            [(record, record) for record in records if record.startswith("docs/")],
+            role="docs/ artifact",
+            staged=None,
         )
-        self.assertEqual(
-            len(over_ceiling_components([fresh, copied, unicode_name], exempt)), 3
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_historical_filename_exception_refuses_changed_removed_and_readded(
-        self,
-    ) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = "docs/audits/" + "x" * 227 + ".md"
-            target = root / path
-            target.parent.mkdir(parents=True)
-            target.write_text("original\n", encoding="utf-8")
-            self.git(root, "init", "-q")
-            self.git(root, "config", "user.email", "test@example.com")
-            self.git(root, "config", "user.name", "Test")
-            self.git(root, "add", path)
-            self.git(root, "commit", "-qm", "original")
-            commit = subprocess.check_output(
-                ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
-            ).strip()
-            blob = subprocess.check_output(
-                ["git", "-C", str(root), "rev-parse", ":" + path], text=True
-            ).strip()
-            identity = (path, commit, blob)
-            self.assertEqual(
-                historical_path_component_exemption(root, identity), {path}
-            )
-            target.write_text("changed\n", encoding="utf-8")
-            self.git(root, "add", path)
-            with self.assertRaisesRegex(AssertionError, "exception is stale"):
-                historical_path_component_exemption(root, identity)
-            self.git(root, "rm", "-f", path)
-            with self.assertRaisesRegex(AssertionError, "exception is stale"):
-                historical_path_component_exemption(root, identity)
-            self.git(root, "commit", "-qm", "remove")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("original\n", encoding="utf-8")
-            self.git(root, "add", path)
-            with self.assertRaisesRegex(AssertionError, "exception is stale"):
-                historical_path_component_exemption(root, identity)
-            self.git(root, "commit", "-qm", "readd identical bytes")
-            with self.assertRaisesRegex(AssertionError, "exception is stale"):
-                historical_path_component_exemption(root, identity)
+        return [
+            *(record for record in records if not record.startswith("docs/")),
+            *(record for record, _ in newest),
+        ]
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_tracked_path_component_exceeds_the_write_path_ceiling(self) -> None:
@@ -3938,20 +3784,12 @@ class RepeatableArtifactTests(unittest.TestCase):
         the name is the artifact's identity, so the round could neither write it nor
         rename its way out.
 
-        The exemption is Git ancestry rather than a path list, and the two exempt
-        components stay exempt because they are immutable and referenced by name from 11
-        tracked files. The separately approved historical exception is also bound to
-        its exact latest adding commit and stage-0 blob; every other post-boundary
-        name, including a later re-addition of that spelling, stays in scope.
-
-        The staged gate narrows `records` to the staged subject alone — a component's
-        length is a property of that one path, never of the corpus around it, so no
-        floor is owed here beyond the ordinary empty-narrow skip.
+        It reads `ceiling_subject_paths()`: the staged subject alone in the staged gate
+        (a component's length is a property of that one path), and in the whole-tree
+        gate every product path plus the newest `docs/` artifact — no historical
+        exemption, no ancestry walk.
         """
-        records = narrow_or_skip(
-            self, narrow_paths(self.tracked_path_records()), kind="a tracked path"
-        )
-        breaches = over_ceiling_components(records, self.exempt_long_paths())
+        breaches = over_ceiling_components(self.ceiling_subject_paths(), set())
         self.assertEqual(
             breaches,
             [],
@@ -3964,37 +3802,27 @@ class RepeatableArtifactTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_path_component_ceiling_is_measuring_something(self) -> None:
-        """Non-vacuity, both directions.
+        """Non-vacuity on synthetic names, both directions.
 
-        The floor is the one that matters on a tree that passes: with the exemption
-        removed, the same predicate over the same records must still find the two
-        components the finding measured. If the enumeration or the `/` split quietly
-        stopped matching, both counts would fall to zero and the assertion above would
-        pass by reading nothing at all.
-
-        The injected record is the other direction — the predicate must actually fire on
-        an over-ceiling component it has never seen, rather than only recognising the two
-        it is told about.
+        A component one byte over the ceiling is reported, in bytes rather than
+        characters (a non-ASCII name is longer than it looks); a component exactly at
+        the ceiling, a long path of short components, and an exempt record are not.
         """
-        records = self.tracked_path_records()
-        exempt = self.exempt_long_paths()
-
-        unexempted = over_ceiling_components(records, set())
-        self.assertGreaterEqual(
-            len(unexempted),
-            EXEMPT_LONG_COMPONENT_FLOOR,
-            "the ceiling predicate no longer finds the tracked components the finding "
-            f"measured (found {len(unexempted)}); a sweep with fewer subjects than that "
-            "is a parser that stopped matching, not a corpus that got shorter",
+        at_ceiling = "docs/audits/" + "a" * (PATH_COMPONENT_CEILING_BYTES - 3) + ".md"
+        over = "docs/audits/" + "a" * (PATH_COMPONENT_CEILING_BYTES - 2) + ".md"
+        unicode_over = "docs/audits/" + "é" * 113 + "a.md"  # 230 bytes, 117 chars
+        deep = "/".join(["d" * 200] * 6) + "/x.md"
+        self.assertEqual(over_ceiling_components([at_ceiling, deep], set()), [])
+        breaches = over_ceiling_components([over, unicode_over, at_ceiling], set())
+        self.assertEqual(len(breaches), 2, breaches)
+        self.assertTrue(breaches[0].startswith(f"{over}: the component "), breaches)
+        self.assertIn(
+            f"is {PATH_COMPONENT_CEILING_BYTES + 1} bytes, over the "
+            f"{PATH_COMPONENT_CEILING_BYTES}-byte ceiling",
+            breaches[0],
         )
-
-        synthetic = "docs/audits/" + "a" * (PATH_COMPONENT_CEILING_BYTES + 1) + ".md"
-        injected = over_ceiling_components([*records, synthetic], exempt)
-        self.assertTrue(
-            any(synthetic in breach for breach in injected),
-            "an injected over-ceiling component was not reported; the guard is vacuous "
-            "on a tree that currently passes",
-        )
+        self.assertIn("is 230 bytes", breaches[1])
+        self.assertEqual(over_ceiling_components([over], {over}), [])
 
 
 _LIFECYCLE_DIRECTORY_PREFIXES = (

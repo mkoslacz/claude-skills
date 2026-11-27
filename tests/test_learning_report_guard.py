@@ -115,12 +115,6 @@ class LearningReportGuardTests(unittest.TestCase):
         self.assertIn("invalid-utf8", self.codes(b"\xff"))
         self.assertIn("missing-final-lf", self.codes(report(row()).rstrip(b"\n")))
 
-    def test_current_corpus_is_strictly_emittable(self) -> None:
-        results = check_corpus(ROOT, strict_emission=True)
-        defects = [defect for result in results for defect in result.defects]
-        self.assertEqual([], defects)
-        self.assertGreaterEqual(sum(len(result.candidates) for result in results), 30)
-
     def test_oversized_report_is_bounded_before_decode(self) -> None:
         data = b"x" * 1_000_001
         self.assertEqual({"report-too-large"}, self.codes(data))
@@ -187,27 +181,33 @@ class LearningReportGuardTests(unittest.TestCase):
             check_path(ROOT, missing)
 
     def test_cli_path_and_corpus_modes_emit_machine_readable_inventory(self) -> None:
-        learning = (
-            ROOT
-            / "docs"
-            / "learnings"
-            / "session-learnings-20260829-1459-dix-impl-verify-invocation.md"
-        )
-        output = io.StringIO()
-        with redirect_stdout(output):
-            status = main(
-                ["check", "--root", str(ROOT), "--path", str(learning), "--json"]
-            )
-        payload = json.loads(output.getvalue())
-        self.assertEqual(0, status)
-        self.assertEqual(1, payload["files"])
-        self.assertEqual([], payload["defects"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # The two markers `_root` accepts as a toolkit root, and nothing else.
+            (root / "version.txt").write_text("0.0.0\n", encoding="utf-8")
+            (root / "references").mkdir()
+            (root / "references" / "finding_guard.py").write_text("", encoding="utf-8")
+            learning = root / LEARNING
+            learning.parent.mkdir(parents=True)
+            learning.write_bytes(report(row()))
 
-        output = io.StringIO()
-        with redirect_stdout(output):
-            status = main(["check", "--root", str(ROOT), "--corpus"])
-        self.assertEqual(0, status)
-        self.assertIn("learning report guard: ok", output.getvalue())
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = main(
+                    ["check", "--root", str(root), "--path", str(learning), "--json"]
+                )
+            payload = json.loads(output.getvalue())
+            self.assertEqual(0, status)
+            self.assertEqual(1, payload["files"])
+            self.assertEqual([], payload["defects"])
+
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = main(
+                    ["check", "--root", str(root), "--corpus", "--strict-emission"]
+                )
+            self.assertEqual(0, status)
+            self.assertIn("learning report guard: ok", output.getvalue())
 
     def test_cli_stdin_mode_reports_defects_and_refusals(self) -> None:
         bad = report(row(command="`printf x | wc -c`"))

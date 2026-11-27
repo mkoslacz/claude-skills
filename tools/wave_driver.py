@@ -4672,11 +4672,6 @@ def target_gate_arguments(clone: Path, log: Path, gate: Sequence[str]) -> list[s
         "full regression",
         "--python",
         "python3",
-        *(
-            ("--env", "ASYSTENT_REPRO_ROOT")
-            if "ASYSTENT_REPRO_ROOT" in os.environ
-            else ()
-        ),
         "--log",
         str(log),
         "--",
@@ -5562,11 +5557,6 @@ def close_round(
                     "full regression" if full else "quality gates",
                     "--python",
                     "python3",
-                    *(
-                        ("--env", "ASYSTENT_REPRO_ROOT")
-                        if "ASYSTENT_REPRO_ROOT" in os.environ
-                        else ()
-                    ),
                     "--log",
                     str(log.directory / f"{name}.log"),
                     "--",

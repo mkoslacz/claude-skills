@@ -838,30 +838,62 @@ class LosslessContextPacketTests(unittest.TestCase):
     def test_active_direct_package_packets_each_card_and_the_combined_set(
         self,
     ) -> None:
-        toolkit_root = Path(__file__).resolve().parents[1]
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=toolkit_root,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        guide = (
-            "docs/impl-guides/"
-            "review-cycle-economics-direct-multi-root-impl-guide-20260821-2147.md"
+        # A multi-root guide: three cards over two committed source reports. Every
+        # card packets on its own, and the combined request packets as one set in
+        # the order it was asked for. The second root is minimal (no research
+        # evidence, no execution preview), one card cites both roots, and every
+        # card carries an undefined bracketed label in its prose.
+        two = source_for("docs/audits/source-two.md", "OP-02")
+        two = two[: two.index("## Research evidence")] + two[two.index("## Findings") :]
+        two = two[: two.index("## Execution preview")] + two[two.index("## Handoff") :]
+        two = two.replace("Exact rows cite E-01–E-03; ", "")
+        # Two findings in that root, so one card cites the same path twice.
+        two = "\n".join(
+            line + "\n" + line.replace("OP-02", "OP-04")
+            if line.startswith("|") and "OP-02" in line
+            else line
+            for line in two.split("\n")
         )
-        requests = [f"{guide}#IMPL-{number:02d}" for number in range(1, 9)]
+        two = two.replace("- Scope: `OP-02`", "- Scope: `OP-02, OP-04`")
+        self.write("docs/audits/source-two.md", two)
+        cards = "\n".join(
+            f"### IMPL-{number:02d}: Preserve exact evidence {number}\n\n"
+            f"**Source:** {sources}\n**Reasoning tier:** high\n\n"
+            "#### What to do\n\nRead exact rows; [an undefined label] is prose.\n"
+            for number, sources in (
+                (1, "`docs/audits/source.md#OP-01`"),
+                (
+                    2,
+                    "`docs/audits/source-two.md#OP-02`, `docs/audits/source-two.md#OP-04`",
+                ),
+                (3, "`docs/audits/source-two.md#OP-02`, `docs/audits/source.md#OP-01`"),
+            )
+        )
+        guide = GUIDE.replace(
+            GUIDE[GUIDE.index("### IMPL-01") : GUIDE.index("## Handoff")],
+            cards + "\n",
+        ).replace(
+            "**Source:** `docs/audits/source.md`\n",
+            "**Source:** `docs/audits/source.md`, `docs/audits/source-two.md`\n",
+            1,
+        )
+        self.write("docs/impl-guides/guide.md", guide)
+        self.git("add", "--", "docs")
+        self.git("commit", "-qm", "multi-root guide")
+        commit = self.git("rev-parse", "HEAD").stdout.strip()
+
+        requests = [
+            f"docs/impl-guides/guide.md#IMPL-{number:02d}" for number in (1, 2, 3)
+        ]
         for request in requests:
             with self.subTest(request=request):
-                decision = context_packet.build_or_refuse(
-                    toolkit_root, commit, [request]
-                )
+                decision = context_packet.build_or_refuse(self.root, commit, [request])
                 self.assertEqual(
                     decision["decision"],
                     "packet",
                     decision.get("reasons"),
                 )
-        combined = context_packet.build_or_refuse(toolkit_root, commit, requests)
+        combined = context_packet.build_or_refuse(self.root, commit, requests)
         self.assertEqual(combined["decision"], "packet", combined.get("reasons"))
         self.assertEqual(combined["requests"], requests)
 

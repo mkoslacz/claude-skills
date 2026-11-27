@@ -2,8 +2,9 @@
 
 `tests/test_lightweight_contract.py` owns the ceiling itself
 (`NAME_MAX_BYTES - EDITOR_SIBLING_BYTES`), and its
-`test_no_tracked_path_component_exceeds_the_write_path_ceiling` enumerates
-`git ls-files`.  That guard is post-hoc by construction: a name whose own
+`test_no_tracked_path_component_exceeds_the_write_path_ceiling` reads the staged
+subject, or every tracked product path plus the newest `docs/` artifact.  That guard
+is post-hoc by construction: a name whose own
 `open()` fails with `ENAMETOOLONG` is never staged and never reaches it.  The
 only place the limit can act before the failure is the text an agent reads
 while choosing the next name, so this module asserts the four naming documents

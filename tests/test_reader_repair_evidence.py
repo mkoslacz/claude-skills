@@ -1,4 +1,7 @@
-"""Current independent reader controls retire execution prerequisites, never IVs."""
+"""Current independent reader controls retire execution prerequisites, never IVs.
+
+The chain is `tests.test_reader_adjudications`'s synthetic package.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +12,18 @@ from pathlib import Path
 from tools import reader_dependencies as subject, round_evidence, report_preflight
 from tools.protected_runtime_record import produce_record
 from tests import test_protected_runtime_record as protected_fixtures
-from tests.test_reader_dependencies import FIXTURES, REAL_GUIDE, REAL_REPORT
+from tests.test_reader_adjudications import (
+    EARLIER,
+    GUIDE as REAL_GUIDE,
+    REPORT as REAL_REPORT,
+    SOURCE,
+    package_texts,
+)
+
+# The package's one reader IV the later report re-emits from the earlier one, so a
+# repair of it names both occurrences.
+CARRIED_IV = "IV-03"
+CARRIED_READER = "acceptance/probes/op_33_view_membership.py"
 
 
 class CurrentReaderEvidenceTests(unittest.TestCase):
@@ -23,6 +37,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
         self.write("acceptance/probes/reader.py", "reader = 1\n")
         self.write("acceptance/probes/op_27_edit_surface.py", "reader = 1\n")
         self.write("acceptance/probes/op_05_record_revision.py", "reader = 1\n")
+        self.write(CARRIED_READER, "reader = 1\n")
         self.write("docs/diagnostics/reader.py", "reader = 1\n")
         self.write("src/dependency.py", "behavior = 1\n")
         self.git("add", "-A")
@@ -38,7 +53,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
             fixture.state("run-1"),
         )
         self.report = "docs/impl-guides/current-verify-report-20260923-0300.md"
-        self.iv = f"{REAL_REPORT}#IV-07"
+        self.iv = f"{REAL_REPORT}#{CARRIED_IV}"
         self.text = (
             f"## Verification moment\n- **Impl guide:** `{REAL_GUIDE}`\n- **Commit:** `{self.commit}`\n"
             f"- **Previous verification-chain head:** `{REAL_REPORT}`\n"
@@ -56,7 +71,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
         target.write_text(content)
 
     def load(self, path):
-        text = (FIXTURES / Path(path).name).read_text()
+        text = package_texts()[path]
         return report_preflight._guard()._artifact_from_text(path, text)[0], text
 
     def repaired(self, text=None):
@@ -71,7 +86,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
         self,
     ):
         self.assertEqual(
-            self.repaired(), frozenset({self.iv, self.iv.replace("2258.md", "1759.md")})
+            self.repaired(), frozenset({self.iv, f"{EARLIER}#{CARRIED_IV}"})
         )
         for altered in (
             self.text.replace("Positive:", "Writer says:"),
@@ -87,7 +102,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
             with self.subTest(altered=altered[:80]):
                 self.assertEqual(self.repaired(altered), frozenset())
         # No status/identity mutation accompanies this derived execution reading.
-        self.assertIn("#IV-07", self.iv)
+        self.assertIn(f"#{CARRIED_IV}", self.iv)
         self.assertNotIn("verified", self.text)
 
     def test_reader_dependency_or_untracked_fixture_change_invalidates_evidence(self):
@@ -107,13 +122,13 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
                     target.write_bytes(old)
                 self.assertEqual(
                     self.repaired(),
-                    frozenset({self.iv, self.iv.replace("2258.md", "1759.md")}),
+                    frozenset({self.iv, f"{EARLIER}#{CARRIED_IV}"}),
                 )
         self.write("docs/impl-guides/new-report.md", "new immutable evidence\n")
         self.git("add", "docs")
         self.git("commit", "-qm", "synthetic later documentary evidence")
         self.assertEqual(
-            self.repaired(), frozenset({self.iv, self.iv.replace("2258.md", "1759.md")})
+            self.repaired(), frozenset({self.iv, f"{EARLIER}#{CARRIED_IV}"})
         )
 
     def test_resume_carries_positive_proof_but_new_negative_reading_supersedes_it(self):
@@ -162,9 +177,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
     def test_exact_reader_under_documentation_is_never_exempt_from_invalidation(self):
         def load(path):
             artifact, text = self.load(path)
-            text = text.replace(
-                "acceptance/probes/op_27_edit_surface.py", "docs/diagnostics/reader.py"
-            )
+            text = text.replace(CARRIED_READER, "docs/diagnostics/reader.py")
             return report_preflight._guard()._artifact_from_text(path, text)[0], text
 
         self.assertIn(
@@ -207,15 +220,15 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
                 )
 
     def test_dependency_evidence_binds_reader_and_exact_affected_behavior(self):
-        iv = f"{REAL_REPORT}#IV-15"
+        iv = f"{REAL_REPORT}#IV-04"
         origin, content = self.load(REAL_REPORT)
         guide = self.load(REAL_GUIDE)[0]
         expected = subject.report_dependencies(content, REAL_REPORT, guide)[iv]
-        source = "docs/audits/operator-findings-20260916-2205-i1-alpha.md#OP-05"
+        source = f"{SOURCE}#OP-05"
         proof = "Reader, positive: revisions=2 at target. Reader, negative: old reader off target. Affected OP-17, positive: pure read at target. Affected OP-17, negative: processing mutant off target."
         text = self.text.replace(self.iv, iv) + (
             "\n## Carried target IVs\n| Finding | Card |\n|---|---|\n"
-            f"| `{iv}` | `{REAL_GUIDE}#IMPL-109` |\n"
+            f"| `{iv}` | `{REAL_GUIDE}#IMPL-2` |\n"
             "## Reader dependency verification\n| Adjudication | Reader source | Required by | Affected source | Outcome | Evidence |\n|---|---|---|---|---|---|\n"
             f"| `{iv}` | `{source}` | `{expected['dependency_card']}` | `{expected['dependency_source']}` | checked | {proof} |\n"
         )
@@ -224,7 +237,7 @@ class CurrentReaderEvidenceTests(unittest.TestCase):
             (source, source.replace("OP-05", "OP-67")),
             (
                 expected["dependency_card"],
-                expected["dependency_card"].replace("IMPL-108", "IMPL-112"),
+                expected["dependency_card"].replace("IMPL-1", "IMPL-4"),
             ),
             (
                 expected["dependency_source"],

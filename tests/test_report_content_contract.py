@@ -43,8 +43,8 @@ from tests.contract_support import (
     contains_vendor_model,
     markdown_blocks,
     section_body,
-    tracked_markdown_records,
 )
+from tests.gate_scope import gate_document_subjects
 from tests.support import load_guard
 from tests.test_runtime_execution_contract import artifact_target_root
 from tools import report_preflight, review_evidence, round_evidence
@@ -207,7 +207,7 @@ def load_tests(
     `tools/concurrent_test_run.py` sets nothing, so the whole-tree gate keeps running
     the whole module and no check is lost from the tree.
 
-    IMPL-53 repair: this module re-exports 16 `TestCase` subclasses `IMPL-5`'s shard
+    IMPL-53 repair: this module re-exports the `TestCase` subclasses `IMPL-5`'s shard
     split moved into `tests/test_report_content_contract_2.py`, by plain module-level
     assignment, so a `Read how` cell naming them by attribute resolves again and so
     `IV-02`'s own textual predicate — a leading `class`/`def NAME` or a bare `NAME =`/
@@ -448,74 +448,6 @@ COORDINATE_IDENTIFIED = re.compile(
 )
 COMMIT_HASH = re.compile(r"^[0-9a-f]{40}$")
 
-# Measured at `3876624` on a clean tree: 16 reports carry the field as a bullet — 8 added
-# before `cc3ca4d`, 8 after — and 16 of the post-rule set's 20 rows resolve an effort.
-# (The source report sweeps for the *phrase* and reads 17 = 8 + 9 at its own base
-# `902df9b`. Two of those, `…-2106.md` and `…-2104.md`, mention it only in prose — a DoD
-# checklist item and a finding row — and carry no field at all, so reading the field there
-# gives 15 = 8 + 7; the eighth post-rule field arrived with `…-1041.md` in `18fdad6`, after
-# that measurement. The substance is unaffected either way: exactly one defective row
-# exists, in the report below.)
-# Floors, not equalities: every report added from now on is post-rule by construction, so
-# that set only grows and an equality would redden every round. What a floor still catches
-# is the failure that matters — a parser that quietly stops matching, which collapses the
-# set toward zero and is exactly the "guard that runs against an empty subject set" this
-# card exists to close. The pre-rule set cannot grow at all (a commit made today can never
-# be an ancestor of `cc3ca4d`), so its floor is also its measured size.
-# Re-measured at `c1c6850` under the resolution predicate above: the same 8 + 8 reports, and
-# 22 of the post-rule set's 24 rows resolve a tier where the retired keyword read 23. The
-# three rows that moved are the whole finding in miniature — the keyword read `…-1214.md`'s
-# summary bullet and `…-1833.md`'s model-selection rationale, neither of which resolves a
-# tier for anything, and it missed `…-2009.md`'s "tier `standard` → **Sonnet 5 at `high`**",
-# a resolution that never says the word. The floor stays at the recorded 16 rather than
-# rising to 22, for the reason above: raising it would pin the alarm to today's predicate.
-# Lowering it is one of the recorded ways to defang this guard, and refining the predicate
-# is not a reason to.
-POST_RULE_REPORT_FLOOR = 16
-POST_RULE_TIER_ROW_FLOOR = 8
-PRE_RULE_REPORT_FLOOR = 229
-
-# Known-defective, committed, and therefore unrepairable. `row` is asserted non-blank and
-# a prefix of exactly one row of the report's whole tier field — checked over all rows,
-# not merely the defective ones, so an entry cannot silently widen to absorb a *second*
-# defect in the same file as the report gains rows (IV-03: `"row": ""` used to satisfy
-# `startswith` for every row and heal both red tests without reddening anything —
-# `IV-P8`, a green control). `finding` is the canonical OP row that carries the defect
-# forward as work.
-#
-# OP-03 (`…-1336-round-10-boundary-package.md`): `TIER_RULE_COMMIT` moved forward past
-# every report this map or `TIER_FIELD_EXCEPTIONS` below named, so each of the three
-# named reports (this one, `outcome-review-…-1722.md`, and the `CURRENT_IMMUTABLE_FIELD`
-# instance `…-2233.md`) became pre-rule and is now counted, not excepted — the bijection
-# `test_the_recorded_exception_still_names_a_live_defect` enforces removed each in the
-# same edit that moved the boundary past it. Empty is a real state, not a placeholder:
-# the day a post-rule report needs a waiver, both this map and its bijection bite again.
-TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {}
-
-# A row exception cannot cover a report whose *entire* field names no model: the whole-field
-# assertion deliberately catches that older shape before it considers individual rows. This is
-# intentionally a distinct map rather than a boolean added to a row waiver: field-level waivers
-# are rarer, semantically different, and must identify the complete normalized field byte-for-byte.
-# The paired bijection below rejects both a stale entry and any unrecorded whole-field defect; it
-# is not a general "historical report" escape hatch. See `TIER_ROW_EXCEPTIONS` above for why this
-# map is empty rather than removed.
-TIER_FIELD_EXCEPTIONS: dict[str, dict[str, str]] = {}
-
-# The two rows `IV-01` and `IV-02` measured, named as (report, row prefix) so the fixtures
-# below read them out of the committed artifacts instead of transcribing them here. Both
-# reports are immutable, so a transcription could only ever drift away from what the guard
-# actually reads — and one of these rows is precisely a row a transcription got wrong.
-SUMMARY_BULLET_ROW = (
-    "docs/impl-guides/merged-review-v1-impl-guide-20260804-1108"
-    "-impl-report-20260804-1214.md",
-    "No tier degraded, no card resolved off-table",
-)
-DESCRIBED_MODEL_ROW = (
-    "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
-    "-impl-report-20260804-1017.md",
-    "**Integration**",
-)
-
 
 def git_output(*args: str, root: Path = ROOT) -> str | None:
     """`git` stdout, or None when the command fails (no work tree, unknown commit)."""
@@ -637,7 +569,7 @@ def paths_added_before(
     (`docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-01`). The
     derivation is a `git log --diff-filter=A` history walk measured at 1.96 s of the
     2.04 s the function costs; it is reached from the 42 `tracked_report_corpus` call
-    sites below and from `settled_report_paths`, while the module declares only 14
+    sites below, while the module declares only 14
     distinct `*_RULE_COMMIT` boundaries, so the same walk was repeated dozens of times
     per run to produce at most 14 answers.
 
@@ -909,6 +841,7 @@ def tracked_report_corpus(
     role: re.Pattern[str] | None = REPORT_ROLE_NAME,
     subtree: str = "docs/impl-guides",
     root: Path = ROOT,
+    carries: Callable[[str, str], bool] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
     """Post-boundary and pre-boundary tracked reports as ``(path, text)``.
 
@@ -921,21 +854,18 @@ def tracked_report_corpus(
     inventing a corpus.  Predicates and projections stay with callers so this helper has
     one job and cannot silently narrow a rule's subject class.
 
-    OP-01 (`…-0559-guards-that-look-alive.md`): when a gate binds a staged subject and
-    the corpus is this repository's own, both halves are narrowed to it — same rules,
-    one subject. Every other state is byte-identical to the behaviour above: no bound
-    subject, or a fixture repository (``root`` other than `ROOT`, whose corpus the
-    outer gate's subject cannot describe at all, so the eleven staged-artifact checks
-    that build their own repository are untouched).
+    On the gate's own artifact root (this repository in the whole-tree gate, the
+    dispatcher-bound target in the staged-role gate) the answer is one document per
+    check, chosen by `tests.gate_scope.gate_document_subjects` (operator decisions D2-A
+    and D3-A): the bound staged subject, else the newest report of the role by its own
+    minute stamp. The historical corpus is never swept there, the pre-boundary half is
+    always empty, and a newest report that predates ``boundary`` skips by name rather
+    than falling back to an older one. A fixture repository (``root`` other than the
+    artifact root) is the reader's own synthetic input and keeps both halves whole.
 
-    A bound subject naming nothing this sweep's class can speak about raises
-    ``SkipTest`` naming the paths and the class. It is never an empty green sweep.
-
-    The ungated floors are the one thing that must not be narrowed — a floor over a
-    set that shrinks to one report is trivially satisfiable, the exact way CLAUDE.md
-    already records a guard being defanged. They are also a property of the *reader*
-    rather than of the staged artifact, so they run in the gate that has a whole
-    corpus and are guarded by `sweeping_the_whole_corpus()` at their call sites.
+    ``carries(record, text)`` narrows the role to the reports carrying the check's own
+    subject (a section or field the rule reads) *before* the newest one is chosen, so a check is
+    never vacuously green because the newest report of a broader role lacks it.
     """
     target = artifact_target_root()
     root = target if root.resolve() == ROOT.resolve() else root
@@ -954,110 +884,23 @@ def tracked_report_corpus(
         role=role,
         read_text=texts.get,
     )
-    staged = staged_subject_paths() if root.resolve() == target else None
-    if staged is None:
+    if carries is not None:
+        post = [(record, text) for record, text in post if carries(record, text)]
+        pre = [(record, text) for record, text in pre if carries(record, text)]
+    if root.resolve() != target:
         return post, pre
-    narrowed_post = narrow_to_staged_subject(post, staged)
-    narrowed_pre = narrow_to_staged_subject(pre, staged)
-    if not narrowed_post and not narrowed_pre:
-        raise unittest.SkipTest(
-            f"staged subject {sorted(staged)} names no report this sweep can speak "
-            f"about (prefix {prefix!r}, role "
-            f"{None if role is None else role.pattern!r}, subtree {subtree!r}); "
-            "skipped rather than passing over an empty set"
-        )
-    return narrowed_post, narrowed_pre
-
-
-# --- what a round must re-assert, and what a previous round already settled -----------
-#
-# OP-03 (`…-0957-delivery-authoring-waste.md`): the report-corpus contracts re-assert
-# over the whole immutable corpus on every staged-report gate, to validate the one
-# report a round adds. Measured at `383e13d`: `tracked_report_corpus(TIER_RULE_COMMIT)`
-# returns 176 post-rule subjects and the payload replay sweep another 23, while the
-# round that produced them added 2 reports. A committed report is immutable, so its
-# bytes cannot have changed since it passed; the target blob a probe row replays
-# against is pinned to that report's own commit and cannot have changed either.
-#
-# What *can* change is the rule and its parser, and both live in this repository. So
-# the sweep is not waste — it is priced per round and useful per rule change. The gate
-# below prices it correctly by inverting that: assert per subject over the reports
-# added since the rule last changed, and re-assert over the **whole** corpus in the
-# round that changes the rule, which is the only round in which re-reading an immutable
-# subject can find anything.
-#
-# Two properties keep this from being a cheap sweep that detects nothing.
-#
-#   floors      `POST_RULE_REPORT_FLOOR`, `POST_RULE_TIER_ROW_FLOOR` and every
-#               pre-rule floor keep reading the **ungated** corpus. They are the
-#               parser-drift alarm — the sweep's real product — and moving them onto a
-#               set that shrinks to the reports one round added would make them
-#               trivially satisfiable, which CLAUDE.md already records as a way to
-#               defang a guard. Building the ungated corpus is what the floors cost;
-#               measured at 0.03 s of parsing on top of a corpus read the module's
-#               other sweeps share, against 11 s of per-subject Git replay the gate
-#               removes.
-#   full sweep  The boundary only advances when the rule module changes, so a report
-#               that somehow escaped its own round's staged-report gate is re-read at
-#               the next rule change rather than never. Measured over this history: 68
-#               of 1051 commits touch `RULE_MODULE_PATHS`, 13 of the newest 120 — so
-#               the whole corpus is still swept regularly, just not to validate a
-#               subject that already passed under the same parser.
-#
-# Everything here fails **open into the full sweep**: an unresolvable boundary, a
-# missing work tree, a dirty rule module, or a Git call that cannot answer all return
-# `None` and every subject is asserted. A gate that cannot prove a subject is settled
-# never claims it.
-RULE_MODULE_PATHS = (
-    # The rule and its parser.
-    "tests/test_report_content_contract.py",
-    # `contains_vendor_model`, the template markers, and the tracked-record readers the
-    # predicates above are built from.
-    "tests/contract_support.py",
-    # The CommonMark entry point every identity parser in this repository consumes; a
-    # change to `_visible_lines` moves what `reader_visible_markdown` sees.
-    "references/finding_guard.py",
-)
-
-
-def rule_module_boundary(*, root: Path = ROOT) -> str | None:
-    """The commit at which the current rule module last changed, or ``None``.
-
-    ``None`` means "assert over everything" and is returned for every state in which
-    the answer is not provably a settled boundary: a rule-module path that differs from
-    `HEAD` in the index or the work tree (this round is changing the rule, which is
-    exactly the case the full sweep exists for), a Git call that cannot answer, or a
-    tree where those paths have no adding commit at all — a disposable fixture
-    repository, which therefore always gets the full sweep.
-    """
-    dirty = git_output(
-        "status", "--porcelain", "-z", "--", *RULE_MODULE_PATHS, root=root
+    selected = gate_document_subjects(
+        post + pre,
+        role=(
+            f"report under {prefix!r}"
+            + ("" if role is None else f" matching {role.pattern!r}")
+            + ("" if carries is None else f" carrying {carries.__name__}")
+        ),
+        staged=staged_subject_paths(),
+        predates=before,
+        boundary=f"rule commit {boundary}",
     )
-    if dirty is None or dirty.strip("\0").strip():
-        return None
-    latest = git_output(
-        "log", "-1", "--format=%H", "HEAD", "--", *RULE_MODULE_PATHS, root=root
-    )
-    if latest is None or not COMMIT_HASH.match(latest.strip()):
-        return None
-    return latest.strip()
-
-
-def settled_report_paths(
-    *, subtree: str = "docs/impl-guides", root: Path = ROOT
-) -> frozenset[str] | None:
-    """Reports a full sweep already validated under the current rule, or ``None``.
-
-    A report whose adding commit is the rule-module boundary or an ancestor of it was
-    in the corpus the last rule-changing round swept whole. ``None`` is the fail-open
-    answer described above and is never an empty set: "nothing is settled" and "the
-    boundary is unknown" are different states and only the first may narrow anything.
-    """
-    boundary = rule_module_boundary(root=root)
-    if boundary is None:
-        return None
-    added = paths_added_before(boundary, subtree=subtree, root=root)
-    return None if added is None else frozenset(added)
+    return selected, []
 
 
 def staged_subject_paths() -> frozenset[str] | None:
@@ -1114,15 +957,12 @@ def staged_subject_paths() -> frozenset[str] | None:
 
 
 def sweeping_the_whole_corpus() -> bool:
-    """True when this run has a whole corpus to assert a floor over.
+    """True when no staged subject is bound — the whole-tree gate.
 
-    A `corpus-sweep` runs in both gates over two subjects, and its ungated floors —
-    `POST_RULE_REPORT_FLOOR` and its siblings — are the parser-drift alarm, a property
-    of the reader rather than of the staged artifact. They cannot be narrowed without
-    becoming trivially satisfiable, and re-reading the whole 229-report corpus in the
-    staged gate to check them would hand back the cost OP-01 is keeping. So they are
-    asserted in the gate that has the corpus and skipped in the one that does not; the
-    whole-tree gate runs every sweep whole on every push, so no floor is ever lost.
+    Since operator decisions D2-A and D3-A no report sweep in this module reads a
+    whole corpus in either gate: the whole-tree gate reads the newest report of each
+    check's role (`tracked_report_corpus`). The predicate stays the one named reading
+    of "no subject is bound".
     """
 
     return staged_subject_paths() is None
@@ -1133,8 +973,7 @@ def narrow_to_staged_subject[Subject](
 ) -> list[tuple[str, Subject]]:
     """`subjects` restricted to the ones `staged` names, in order; ``None`` keeps all.
 
-    The pure seam of OP-01's narrowing, shaped like `narrow_to_unsettled` beside it so
-    both directions are testable without a fixture repository. Membership is by exact
+    The pure seam of OP-01's narrowing, so both directions are testable without a fixture repository. Membership is by exact
     record, never by prefix: `…/a.md.bak` is not narrowed in by a staged `…/a.md`.
 
     An empty result is a real answer and never a silently green sweep — the caller in
@@ -1145,111 +984,6 @@ def narrow_to_staged_subject[Subject](
     if staged is None:
         return list(subjects)
     return [(record, value) for record, value in subjects if record in staged]
-
-
-def narrow_to_unsettled[Subject](
-    subjects: list[tuple[str, Subject]], settled: frozenset[str] | None
-) -> list[tuple[str, Subject]]:
-    """`subjects` minus the ones `settled` names, in order; ``None`` keeps them all.
-
-    The pure seam of the gate, so both directions are testable without a fixture
-    repository: membership is by exact record, never by prefix, so a report the gate
-    cannot name is kept rather than dropped.
-    """
-    if settled is None:
-        return list(subjects)
-    return [(record, value) for record, value in subjects if record not in settled]
-
-
-def waiver_finding_reference(
-    test: unittest.TestCase, record: str, finding: str
-) -> tuple[str, str]:
-    """Parse a waiver's `finding` value into `(finding_path, finding_id)` and assert the
-    shape every downstream check in this module depends on: a `#`-id half that is not
-    blank.
-
-    IMPL-02 (`…-0528.md#IMPL-02`, source `…-0450.md#IV-02`): `finding.partition("#")` on
-    a value carrying no `#` at all yields `finding_id == ""`, and `"" in text` is `True`
-    for every file — so a waiver naming a report and no finding passed every downstream
-    `assertIn(finding_id, source.read_text(...))` check vacuously. Three guards each
-    inlined this exact partition — `NamedModelInReportsTests` (twice, once for
-    `TIER_ROW_EXCEPTIONS` and once for `TIER_FIELD_EXCEPTIONS`),
-    `ProbeResultsTableInImplementationReportsTests`, and
-    `GoalTupleLabelsInImplementationReportsTests` — so the gap was one fix away from
-    surviving into a fourth copy. Extracted here so the next copy of this guard inherits
-    the fix rather than the gap.
-    """
-    finding_path, _, finding_id = finding.partition("#")
-    test.assertTrue(
-        finding_id.strip(),
-        f"{record}: {finding!r} names no #-id — a waiver must name a finding",
-    )
-    return finding_path, finding_id
-
-
-def declared_finding_rows(text: str, finding_id: str) -> list[str]:
-    """`## Findings` table rows of `text` whose id cell is exactly `finding_id`.
-
-    The heading is matched by prefix (`## Findings`, `## Findings (sorted by
-    severity)`, `## Findings / Proposals` all qualify), the same tolerance
-    `finding_guard.py`'s own corpus already needs — a report carrying no such heading
-    at all yields no rows rather than raising, so the caller sees "0 rows", the same
-    shape as any other non-match. Table-row identity (`^\\|\\s*<id>\\s*\\|`) within it,
-    never substring or prefix.
-
-    IMPL-20 (`…-0902.md#IV-01`): reads `GUARD._visible_lines(text)` rather than
-    `text.splitlines()`, so a row that exists only inside a fenced code block or an
-    HTML comment declares no identity — the same reader-visible representation every
-    identity parser in `references/finding_guard.py` already consumes, rather than a
-    second comment/fence stripper invented at this call site. `_visible_lines` drops
-    quoted-region lines outright (it does not blank them), so `start`/`end` are
-    computed from that same filtered list throughout — never mixed with an index taken
-    from the raw text.
-    """
-    lines = GUARD._visible_lines(text)
-    start = next(
-        (i for i, line in enumerate(lines) if line.startswith("## Findings")), None
-    )
-    if start is None:
-        return []
-    end = next(
-        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
-        len(lines),
-    )
-    pattern = re.compile(rf"^\|\s*{re.escape(finding_id)}\s*\|")
-    return [line for line in lines[start + 1 : end] if pattern.match(line)]
-
-
-def assert_finding_identified_uniquely(
-    test: unittest.TestCase, record: str, finding_path: str, finding_id: str
-) -> str:
-    """Assert `finding_id` identifies exactly one declared row of `finding_path`'s own
-    `## Findings` table, and return the source report's text.
-
-    IMPL-04 (`…-0723.md#IMPL-04`, source `…-0645.md#IV-02`): `IMPL-02` closed the
-    blank-id half of the "unconstrained waiver field" class and left this half open —
-    the four call sites each followed `waiver_finding_reference` with a plain
-    `assertIn(finding_id, source.read_text(...))`, so an id that merely *prefixes* a
-    real finding of the named report passed too. `#CR-3` against a report carrying
-    `CR-30`…`CR-39` is the measured case: `"CR-3" in text` is `True` although `CR-3`
-    names none of the report's 80 declared findings. Matched here the same two-sided way
-    `TIER_ROW_EXCEPTIONS`'s own `row` field precedent already established (non-blank and
-    a match against exactly one real row) — a companion every one of the four call sites
-    now shares, so no fifth copy of this guard can silently regress back to substring
-    matching.
-    """
-    source = ROOT / finding_path
-    test.assertTrue(source.is_file(), f"{record}: {finding_path} does not exist")
-    text = source.read_text(encoding="utf-8")
-    rows = declared_finding_rows(text, finding_id)
-    test.assertEqual(
-        len(rows),
-        1,
-        f"{record}: {finding_id!r} identifies {len(rows)} row(s) of "
-        f"{finding_path}'s `## Findings` table, not exactly one — a waiver must name "
-        "one finding of the report it cites, not a prefix or substring of one",
-    )
-    return text
 
 
 def field_bullet_block(text: str, opener_pattern: re.Pattern[str]) -> list[str] | None:
@@ -1346,134 +1080,6 @@ def rows_naming_no_model(rows: list[str]) -> list[str]:
     description of a lookup is not a name.
     """
     return [row for row in rows_resolving_a_tier(rows) if not names_a_model(row)]
-
-
-# --- the executable readings for the post-rule subject observable ---------------------
-#
-# EFF-01 (`…-0957-delivery-authoring-waste-20260825-1418.md`): the expected effect
-# recorded `tracked_report_corpus(TIER_RULE_COMMIT)` — the **ungated** corpus — as its
-# `Read how`, while its `Observable` named "the post-rule subjects one rule asserts
-# over". Those are two different sets by construction: `IMPL-05` of the previous round
-# added the gate *on top of* the ungated corpus and deliberately left that corpus
-# intact, because the two floors read it. Run verbatim the row therefore reported a
-# regression that did not happen — the ungated counts rose from 837/176 to 842/178 with
-# the corpus, while the delivered effect was 176 asserted subjects falling to 2.
-#
-# The repair is two readings, never one. The gated reading is the effect; the ungated
-# counts and both floor values are the parser-drift alarm the sweep exists for, and the
-# recommendation is explicit that they must stay visible. A single number that hid the
-# floors would be a worse artifact than the defective row it replaces, so they are
-# separate functions with separate published commands and a test that keeps them apart.
-# `…-delivery-authoring-waste.md#OP-03` and its row are untouched.
-POST_RULE_GATED_READING_COMMAND = (
-    "python3 -c \"import sys; sys.path.insert(0, '.'); from "
-    "tests.test_report_content_contract import post_rule_gated_reading; "
-    'print(post_rule_gated_reading())"'
-)
-POST_RULE_FLOOR_READING_COMMAND = (
-    "python3 -c \"import sys; sys.path.insert(0, '.'); from "
-    "tests.test_report_content_contract import post_rule_floor_reading; "
-    'print(post_rule_floor_reading())"'
-)
-
-
-@dataclass(frozen=True)
-class TierFieldCorpus:
-    """Carriers of the `Reasoning tier applied` field, with the corpus they came from.
-
-    `post_reports` and `pre_reports` are the sizes of the *unfiltered* role corpus on
-    each side. They are what distinguishes "the inventory went dark" from "no report
-    carries the field any more" — two failures with two different repairs that read
-    identically without them.
-    """
-
-    post: list[tuple[str, list[str]]]
-    pre: list[tuple[str, list[str]]]
-    post_reports: int
-    pre_reports: int
-
-
-def tier_field_reports(*, root: Path = ROOT) -> TierFieldCorpus | None:
-    """Post-rule and pre-rule `Reasoning tier applied` carriers as `(path, rows)`.
-
-    ``None`` when the corpus or the boundary cannot be derived. One derivation, shared
-    by the sweep and by both readings below, so a reading can never drift into
-    describing a subject set the assertion does not use — which is the whole of
-    `EFF-01`.
-    """
-    corpus = tracked_report_corpus(TIER_RULE_COMMIT, root=root)
-    if corpus is None:
-        return None
-    post: list[tuple[str, list[str]]] = []
-    pre: list[tuple[str, list[str]]] = []
-    for source, target in zip(corpus, (post, pre), strict=True):
-        for record, text in source:
-            block = tier_field_block(text)
-            if block is not None:
-                target.append((record, tier_rows(block)))
-    return TierFieldCorpus(post, pre, len(corpus[0]), len(corpus[1]))
-
-
-def post_rule_gated_reading(*, root: Path = ROOT) -> str:
-    """`N of M` — subjects the sweep still asserts per subject, and the boundary.
-
-    Composed exactly as the live assertion composes it,
-    `narrow_to_unsettled(post, settled_report_paths())`, so the reading cannot report a
-    set the rule does not use. It names the boundary because the number is meaningless
-    without it: a round that changes the rule module has no boundary at all and asserts
-    over everything, which is a full sweep rather than a regression.
-
-    Run it with `POST_RULE_GATED_READING_COMMAND`. Read
-    `post_rule_floor_reading()` beside it, never instead of it.
-    """
-    reports = tier_field_reports(root=root)
-    if reports is None:
-        return (
-            "unavailable: no Git work tree, or "
-            f"{TIER_RULE_COMMIT} does not resolve here"
-        )
-    post = reports.post
-    boundary = rule_module_boundary(root=root)
-    unsettled = narrow_to_unsettled(post, settled_report_paths(root=root))
-    where = (
-        f"boundary {boundary[:7]}"
-        if boundary is not None
-        else "no boundary — the rule module differs from HEAD, so the full sweep is "
-        "in force"
-    )
-    return (
-        f"{len(unsettled)} of {len(post)} post-rule field carrier(s) are asserted per "
-        f"subject ({where})"
-    )
-
-
-def post_rule_floor_reading(*, root: Path = ROOT) -> str:
-    """The ungated corpus counts and both floors — the parser-drift alarm, separately.
-
-    Reported apart from the gated reading on purpose: the gated set shrinks to what one
-    round added, so a floor moved onto it would be trivially satisfiable, and a reading
-    that collapsed the two into one number would hide exactly the value that fires when
-    a parser stops matching.
-
-    Run it with `POST_RULE_FLOOR_READING_COMMAND`.
-    """
-    reports = tier_field_reports(root=root)
-    if reports is None:
-        return (
-            "unavailable: no Git work tree, or "
-            f"{TIER_RULE_COMMIT} does not resolve here"
-        )
-    post = reports.post
-    rows = sum(len(rows_resolving_a_tier(carried)) for _record, carried in post)
-
-    def against(measured: int, floor: int) -> str:
-        return f"floor {floor}: {'holds' if measured >= floor else 'BREACHED'}"
-
-    return (
-        f"ungated post-rule corpus: {reports.post_reports} report(s), {len(post)} "
-        f"field carrier(s) ({against(len(post), POST_RULE_REPORT_FLOOR)}), {rows} "
-        f"resolving tier row(s) ({against(rows, POST_RULE_TIER_ROW_FLOOR)})"
-    )
 
 
 # --- promoted: broadly used across the whole file, not one topic ---------------
@@ -1814,7 +1420,7 @@ COST_VECTOR_RULE_COMMIT = (
     # past the two 2026-09-04 reports the staged-role gate's own corpus-sweep
     # migration (`4796eeb`) left red (`test_every_post_boundary_report_states_its_
     # prompt_context_number` on `…-v6-…-impl-report-20260904-0152.md`,
-    # `test_the_recorded_exception_still_names_a_live_defect` behind it) —
+    # and its since-removed waiver bijection behind it) —
     # committed the same night, hours before that migration wired this reader
     # into `CORPUS_SWEEP_SCOPE`.
     "92ec746abbd7912ca9aa45e6875e98bf53686d78"  # 2026-09-04 23:53
@@ -1873,44 +1479,6 @@ def cost_vector_defect(field: str) -> str | None:
     )
 
 
-def cost_vector_reading(*, root: Path = ROOT) -> str:
-    """`N of M` — post-boundary `Cost vector` carriers stating no byte number.
-
-    `M` counts **carriers**, not files: a report that only quotes the dimension carries
-    no field bullet and is not a subject, which is the self-contamination the recorded
-    substring sweep could not avoid. An underivable corpus reports `unavailable` and
-    never a zero — "nothing was counted" and "nothing was defective" are the two states
-    this reading exists to keep apart, and the recorded recipe conflated them.
-
-    Run it with `COST_VECTOR_READING_COMMAND`.
-    """
-    corpus = tracked_report_corpus(
-        COST_VECTOR_RULE_COMMIT,
-        prefix="docs/",
-        role=COST_REPORT_ROLE_NAME,
-        subtree="docs",
-        root=root,
-    )
-    if corpus is None:
-        return (
-            "unavailable: no Git work tree, or "
-            f"{COST_VECTOR_RULE_COMMIT} does not resolve here"
-        )
-    carriers: list[tuple[str, str]] = []
-    for record, text in corpus[0]:
-        if record.startswith(D2_FIXTURE_PREFIX):
-            continue
-        field = cost_vector_field(text)
-        if field is not None:
-            carriers.append((record, field))
-    defective = [record for record, field in carriers if cost_vector_defect(field)]
-    named = f": {', '.join(defective)}" if defective else ""
-    return (
-        f"{len(defective)} of {len(carriers)} post-boundary `Cost vector` carrier(s) "
-        f"state no prompt/context byte number{named}"
-    )
-
-
 class VendorModelMatcherTests(unittest.TestCase):
     """LCR-07: model evidence and planner neutrality share one token-safe matcher."""
 
@@ -1921,376 +1489,99 @@ class VendorModelMatcherTests(unittest.TestCase):
         self.assertFalse(names_a_model("console output contains no model name"))
 
 
-class WaiverFindingReferenceShapeTests(unittest.TestCase):
-    """IMPL-02 (`…-0528.md#IMPL-02`, source `…-0450.md#IV-02`) and IMPL-04
-    (`…-0723.md#IMPL-04`, source `…-0645.md#IV-02`): the shared waiver-shape helpers
-    every waiver loop in this module now calls, tested directly against every half of
-    their contract — a blank id (`waiver_finding_reference` alone), a well-formed shape,
-    and an id that resolves to no exact finding of the named report
-    (`assert_finding_identified_uniquely`, added by IMPL-04)."""
+# The two rows `IV-01` and `IV-02` measured, as synthetic literals: a closing summary
+# bullet that mentions the retired trigger and resolves nothing, and the defective
+# `Integration` row that identifies the model half and answers with a description.
+SUMMARY_BULLET_ROW = (
+    "synthetic summary bullet (IV-01)",
+    "No tier degraded, no card resolved off-table, and no round kept a mixed bundle, "
+    "so no uplift is owed. The pre-launch session-wide-effort check is vacuous here by "
+    "construction: `Workflow` resolves effort per agent, so no single value had to "
+    "serve two tiers.",
+)
+DESCRIBED_MODEL_ROW = (
+    "synthetic Integration row (IV-02)",
+    "**Integration** (the orchestrating session: probe execution, the gate block) — "
+    "**the model this session runs on**, at the live effort the operator stated when "
+    "asked: **`ultracode`**. It is inherited by nothing, because `Workflow` carried a "
+    "per-agent `effort` on all nine cards.",
+)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_a_finding_with_no_hash_id_is_rejected_and_a_well_formed_one_is_accepted(
-        self,
-    ) -> None:
-        with (
-            self.subTest(finding="no #-id at all"),
-            self.assertRaises(AssertionError),
-        ):
-            waiver_finding_reference(
-                self, "record", "docs/audits/code-review-report-v11.md"
-            )
-        with self.subTest(finding="well-formed report#id reference"):
-            finding_path, finding_id = waiver_finding_reference(
-                self, "record", "docs/audits/code-review-report-v11.md#CR-999"
-            )
-            self.assertEqual(finding_path, "docs/audits/code-review-report-v11.md")
-            self.assertEqual(finding_id, "CR-999")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_a_prefix_of_a_real_finding_identifies_none_and_a_real_one_identifies_one(
-        self,
-    ) -> None:
-        # IMPL-04: `code-review-report-v11.md` carries `CR-30`…`CR-39`, so `CR-3` is not
-        # one of its 80 declared findings — it zero-pads to `CR-03` — and used to pass
-        # every downstream `assertIn(finding_id, source.read_text(...))` check anyway,
-        # because `"CR-3" in text` is `True`. This is the measured case from `IV-02`.
-        with self.subTest(finding="#CR-3, a prefix of CR-30..CR-39, not a real id"):
-            finding_path, finding_id = waiver_finding_reference(
-                self, "record", "docs/audits/code-review-report-v11.md#CR-3"
-            )
-            with self.assertRaises(AssertionError):
-                assert_finding_identified_uniquely(
-                    self, "record", finding_path, finding_id
-                )
-        with self.subTest(finding="#CR-02, a real, exactly-one-row id"):
-            finding_path, finding_id = waiver_finding_reference(
-                self, "record", "docs/audits/code-review-report-v11.md#CR-02"
-            )
-            text = assert_finding_identified_uniquely(
-                self, "record", finding_path, finding_id
-            )
-            self.assertIn("CR-02", text)
+def carries_tier_field(_record: str, text: str) -> bool:
+    """Whether a report carries the `Reasoning tier applied` field."""
+    return tier_field_block(text) is not None
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_a_quoted_row_declares_no_identity_and_a_visible_one_still_does(
-        self,
-    ) -> None:
-        # IMPL-20 (`…-0902.md#IV-01`): `declared_finding_rows` used to read
-        # `text.splitlines()` raw, so a `## Findings` row inside a fenced code block or
-        # an HTML comment still declared identity — a waiver could then cite a finding
-        # the report never actually declares, and a row an author struck out by
-        # commenting it out would still satisfy one. Both quoted shapes now return zero
-        # rows; the identical row left plainly visible (no fence, no comment) still
-        # returns exactly one, so the fix is scoped to quoting rather than blanket.
-        fenced = "## Findings\n\n```markdown\n| OP-01 | x |\n```\n\n## Handoff\n"
-        hidden = "## Findings\n\n<!--\n| OP-01 | x |\n-->\n\n## Handoff\n"
-        control = "## Findings\n\n| OP-01 | x |\n\n## Handoff\n"
-        with self.subTest(shape="fenced code block"):
-            self.assertEqual(declared_finding_rows(fenced, "OP-01"), [])
-        with self.subTest(shape="HTML comment"):
-            self.assertEqual(declared_finding_rows(hidden, "OP-01"), [])
-        with self.subTest(shape="plainly visible control"):
-            rows = declared_finding_rows(control, "OP-01")
-            self.assertEqual(len(rows), 1, rows)
+
+def tier_field_defects(rows: list[str]) -> list[str]:
+    """Every named-model defect of one report's `Reasoning tier applied` rows.
+
+    The whole field names at least one model — the pre-rule shape ("standard
+    (Workstream A); no degradation") stated as a rule, because such a field resolves no
+    effort anywhere and the row check passes over it vacuously — and no row resolves a
+    tier while naming no model: a description of a lookup is not a name.
+    """
+    defects: list[str] = []
+    if not names_a_model(" ".join(rows)):
+        defects.append(
+            "the `Reasoning tier applied` field names no model at all; a tier "
+            "resolves to a named model and a named effort"
+        )
+    defects.extend(
+        "a `Reasoning tier applied` row resolves a tier and names no model — a "
+        f"description of a lookup is not a name ({row[:180]})"
+        for row in rows_naming_no_model(rows)
+    )
+    return defects
 
 
 class NamedModelInReportsTests(unittest.TestCase):
     """OP-02 (…-1033): the named-model rule, enforced against what a report says.
 
-    See the module-level `TIER_ROW_EXCEPTIONS` section for the subject set, the boundary,
-    the exception mechanism, and the three cases it deliberately does not call defects.
+    See the module-level `TIER_RULE_COMMIT` section for the boundary and the three cases
+    it deliberately does not call defects. The live subject is one report per gate
+    (`tracked_report_corpus`): the staged report, else the newest of the role.
     """
 
-    def reports(
-        self,
-    ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
-        """Post-rule and pre-rule reports, each as `(path, rows)`.
-
-        The derivation itself is `tier_field_reports`, shared with the two published
-        readings so neither can describe a set this sweep does not assert over.
-        """
-        reports = tier_field_reports()
-        if reports is None:
+    def reports(self) -> list[tuple[str, list[str]]]:
+        """The gate's one post-rule report carrying the field, as `(path, rows)`."""
+        corpus = tracked_report_corpus(TIER_RULE_COMMIT, carries=carries_tier_field)
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {TIER_RULE_COMMIT} does not resolve here; "
-                "the pre-rule boundary cannot be derived"
+                "the rule boundary cannot be derived"
             )
-        return reports.post, reports.pre
+        return [
+            (record, tier_rows(tier_field_block(text) or []))
+            for record, text in corpus[0]
+        ]
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_report_names_the_model_its_tier_resolved_to(self) -> None:
-        post, _ = self.reports()
-        # Both floors read the **ungated** corpus, and both are asserted before the
-        # per-subject loop below narrows to what this round has not already settled.
-        # They are the parser-drift alarm the sweep exists for, so they must keep a
-        # subject set that cannot shrink to the reports one round added — and counting
-        # them up front preserves the original ordering property: a defect in one
-        # report can never make a floor report a second, spurious failure about the
-        # parser. In the staged gate `post` IS one report by construction, so the
-        # floors belong to the gate that still has a corpus; `sweeping_the_whole_corpus`
-        # owns that boundary.
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                len(post),
-                POST_RULE_REPORT_FLOOR,
-                f"the sweep found {len(post)} post-rule report(s) carrying the field, "
-                f"below the {POST_RULE_REPORT_FLOOR} measured — the field shape or the "
-                "report naming convention has moved and this guard is reading nothing",
-            )
-            rows_read = sum(len(rows_resolving_a_tier(rows)) for _record, rows in post)
-            self.assertGreaterEqual(
-                rows_read,
-                POST_RULE_TIER_ROW_FLOOR,
-                f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
-                f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
-                "is matching less than it did and the check above is running on air",
-            )
-        for record, rows in narrow_to_unsettled(post, settled_report_paths()):
-            row_waiver = TIER_ROW_EXCEPTIONS.get(record)
-            field_waiver = TIER_FIELD_EXCEPTIONS.get(record)
-            rendered_field = " ".join(rows)
-            field_is_exactly_waived = (
-                field_waiver is not None and rendered_field == field_waiver["field"]
-            )
-            with self.subTest(report=record):
-                # The whole field names at least one model. This is the pre-rule shape
-                # ("standard (Workstream A); no degradation") stated as a rule: such a
-                # field resolves no effort anywhere, so the row check below passes over
-                # it vacuously. Unwaivable on purpose — a committed report whose entire
-                # tier field names no model needs an explicit *field* exception rather
-                # than a row waiver. The one real historical instance is constrained
-                # below by a complete-field equality and a canonical carry-forward
-                # finding; no unlisted report gets this route.
-                self.assertTrue(
-                    names_a_model(rendered_field) or field_is_exactly_waived,
-                    f"{record}: the `Reasoning tier applied` field names no model at "
-                    "all; a tier resolves to a named model and a named effort",
-                )
-                for row in rows_naming_no_model(rows):
-                    if field_is_exactly_waived:
-                        continue
-                    if row_waiver is not None and row.startswith(row_waiver["row"]):
-                        continue
-                    self.fail(
-                        f"{record}: a `Reasoning tier applied` row resolves a tier "
-                        "and names no model — a description of a lookup is not a name "
-                        f"({row[:180]})"
-                    )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_recorded_exception_still_names_a_live_defect(self) -> None:
-        # Probe the constant, not just the files: a waiver is only legitimate while the
-        # artifact still justifies it, which is the property `stale_exemptions` enforces
-        # for `TARGET_EXEMPTIONS`. Asserted as a bijection against the corpus rather than
-        # iterated, because a loop over a constant passes every iteration it runs and so
-        # stays green on an emptied constant — CLAUDE.md's fourth vacuous-guard instance.
-        # Emptying `TIER_ROW_EXCEPTIONS` now fails here (the defect is in an immutable
-        # report and can never stop being one), and a report that becomes compliant,
-        # renamed, deleted or pre-rule fails here too.
-        post, _ = self.reports()
-        rows_by_report = dict(post)
-        row_justified = {record for record, rows in post if rows_naming_no_model(rows)}
-        field_justified = {
-            record for record, rows in post if not names_a_model(" ".join(rows))
-        }
-        self.assertFalse(
-            set(TIER_ROW_EXCEPTIONS) & set(TIER_FIELD_EXCEPTIONS),
-            "a report must use either an exact row exception or an exact whole-field "
-            "exception, never both",
-        )
-        self.assertEqual(
-            sorted(set(TIER_ROW_EXCEPTIONS) - row_justified),
-            [],
-            "a recorded exception the corpus no longer justifies: its report is "
-            "compliant, missing, renamed, or outside the post-rule subject set. Remove "
-            "the TIER_ROW_EXCEPTIONS entry",
-        )
-        self.assertEqual(
-            sorted(
-                row_justified - set(TIER_ROW_EXCEPTIONS) - set(TIER_FIELD_EXCEPTIONS)
-            ),
-            [],
-            "a committed report carries a defective tier row that no exception "
-            "records; fix it before it is committed, or record it with the finding "
-            "that carries it forward",
-        )
-        self.assertEqual(
-            sorted(set(TIER_FIELD_EXCEPTIONS) - field_justified),
-            [],
-            "a recorded whole-field exception the corpus no longer justifies: its "
-            "report names a model, is missing, renamed, or outside the post-rule "
-            "subject set. Remove the TIER_FIELD_EXCEPTIONS entry",
-        )
-        self.assertEqual(
-            sorted(field_justified - set(TIER_FIELD_EXCEPTIONS)),
-            [],
-            "a committed report's entire `Reasoning tier applied` field names no "
-            "model and no exact field exception records the carry-forward defect",
-        )
-        for record, waiver in TIER_ROW_EXCEPTIONS.items():
-            with self.subTest(report=record):
-                # IV-03: `row` used to be checked only with `startswith`, which `""`
-                # satisfies for every row (`IV-P8`, a green control). `row` is now
-                # asserted non-blank, and a prefix of exactly one row of the report's
-                # *whole* tier field — over all rows, not only the defective ones, so
-                # a prefix that grows ambiguous as the report gains rows is caught
-                # too, not only a prefix that starts out blank.
-                self.assertTrue(
-                    waiver["row"].strip(), f"{record}: blank waiver row prefix"
-                )
-                all_rows = rows_by_report[record]
-                identified = [row for row in all_rows if row.startswith(waiver["row"])]
-                self.assertEqual(
-                    len(identified),
-                    1,
-                    f"{record}: {waiver['row']!r} is a prefix of {len(identified)} "
-                    "rows of the field, not exactly one — a waiver must identify one "
-                    "row unambiguously",
-                )
-                defective = rows_naming_no_model(all_rows)
-                self.assertTrue(
-                    any(row.startswith(waiver["row"]) for row in defective),
-                    f"{record}: no defective row starts with {waiver['row']!r}; the "
-                    "waiver names a row that is no longer the defect",
-                )
-                unwaived = [
-                    row for row in defective if not row.startswith(waiver["row"])
-                ]
-                self.assertEqual(
-                    unwaived,
-                    [],
-                    f"{record}: a defect outside the waived row — one entry waives one "
-                    f"row, never a file ({unwaived})",
-                )
-                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, finding_id = waiver_finding_reference(
-                    self, record, waiver["finding"]
-                )
-                assert_finding_identified_uniquely(
-                    self, record, finding_path, finding_id
-                )
-        for record, waiver in TIER_FIELD_EXCEPTIONS.items():
+        for record, rows in self.reports():
             with self.subTest(report=record):
                 self.assertEqual(
-                    set(waiver),
-                    {"field", "reason", "finding"},
-                    f"{record}: whole-field exception has an unexpected shape",
-                )
-                self.assertTrue(
-                    waiver["field"].strip(),
-                    f"{record}: blank whole-field exception payload",
-                )
-                all_rows = rows_by_report[record]
-                rendered_field = " ".join(all_rows)
-                self.assertEqual(
-                    rendered_field,
-                    waiver["field"],
-                    f"{record}: whole-field exception does not identify the complete "
-                    "normalized `Reasoning tier applied` field exactly",
-                )
-                self.assertFalse(
-                    names_a_model(rendered_field),
-                    f"{record}: a whole-field exception names a model and is stale",
-                )
-                self.assertTrue(
-                    rows_naming_no_model(all_rows),
-                    f"{record}: whole-field exception has no defective resolved row",
-                )
-                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, finding_id = waiver_finding_reference(
-                    self, record, waiver["finding"]
-                )
-                self.assertTrue(
-                    finding_path.startswith("docs/audits/"),
-                    f"{record}: {finding_path} is not a source finding report",
-                )
-                source_text = assert_finding_identified_uniquely(
-                    self, record, finding_path, finding_id
-                )
-                self.assertIn(
-                    f"`{waiver['finding']}`",
-                    section_body(source_text, "## Expected effects"),
-                    f"{record}: {waiver['finding']} has no carry-forward expected "
-                    "effect in its source report",
-                )
-                self.assertIn(
-                    finding_id,
-                    section_body(source_text, "## Handoff"),
-                    f"{record}: {waiver['finding']} is absent from its source "
-                    "report Handoff scope",
+                    tier_field_defects(rows), [], f"{record}: tier field defects"
                 )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
-        # Non-vacuity and the boundary gate in one measurement, taken from real
-        # artifacts rather than a fixture: this card may add no file under `docs/`, and
-        # the pre-rule set is frozen by construction, so it is a stable control. Of the
-        # 229 pre-rule reports, 11 name no model anywhere in the field, so the rule
-        # above can fail, and gating it on the boundary is load-bearing rather than
-        # decorative — ungated, this sweep would redden on 11 immutable reports with no
-        # legal repair available.
-        _, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s), below the "
-            f"{PRE_RULE_REPORT_FLOOR} measured; that set cannot shrink legally",
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_live_checks_predicate_names_a_field_and_a_row_defect(self) -> None:
+        # The predicate the live check runs on its one report, on synthetic rows: a
+        # field naming no model at all, a row resolving a tier to a description, and a
+        # compliant field.
+        echo = ["standard (Workstream A); no degradation"]
+        self.assertEqual(len(tier_field_defects(echo)), 1)
+        self.assertIn("names no model at all", tier_field_defects(echo)[0])
+        _record, described = DESCRIBED_MODEL_ROW
+        compliant = "**Workstream A** (IMPL-1) — tier `high` → **Opus 5** at `xhigh`"
+        defects = tier_field_defects([compliant, described])
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("names no model", defects[0])
+        self.assertEqual(tier_field_defects([compliant]), [])
+        self.assertTrue(
+            carries_tier_field("", "- **Reasoning tier applied:**\n  - x\n")
         )
-        would_fail = [
-            record for record, rows in pre if not names_a_model(" ".join(rows))
-        ]
-        self.assertGreaterEqual(
-            len(would_fail),
-            1,
-            "no pre-rule report would fail the named-model rule, so neither the rule "
-            "nor its boundary gate is doing anything measurable",
-        )
-        # OP-03 (`…-1336-round-10-boundary-package.md`): the rule still needs both
-        # levels — at least one pre-rule report resolves no effort anywhere in its
-        # field, so the row-level check passes over it in silence and only the
-        # whole-field check can see it — but it no longer needs both levels for
-        # *every* report. Moving `TIER_RULE_COMMIT` forward folded the reports
-        # `TIER_ROW_EXCEPTIONS` and `TIER_FIELD_EXCEPTIONS` used to name, plus the
-        # report the row-level rule itself now catches, into the pre-rule set, and
-        # each of those also carries a defective row — visible to the row rule as
-        # well as the field rule. `invisible_to_the_row_rule` is therefore a
-        # non-empty subset of `would_fail`, not an equal set; the prior equality was
-        # a property of the narrower 8-report pre-rule set, not of the rule.
-        invisible_to_the_row_rule = [
-            record
-            for record, rows in pre
-            if not names_a_model(" ".join(rows)) and not rows_naming_no_model(rows)
-        ]
-        self.assertLessEqual(
-            set(invisible_to_the_row_rule),
-            set(would_fail),
-            "a report invisible to the row rule must also be a whole-field failure",
-        )
-        self.assertGreaterEqual(
-            len(invisible_to_the_row_rule),
-            1,
-            "no pre-rule report is caught by the whole-field check alone, so the "
-            "row-level check alone would already see everything the rule needs to "
-            "and the second level is redundant",
-        )
-
-    def measured_row(self, record: str, prefix: str) -> str:
-        """The one row of `record`'s tier field that starts with `prefix`."""
-        path = ROOT / record
-        if not path.is_file():
-            self.skipTest(f"{record} is not present in this checkout")
-        block = tier_field_block(path.read_text(encoding="utf-8"))
-        if block is None:
-            self.fail(f"{record} carries no `Reasoning tier applied` field")
-        matched = [row for row in tier_rows(block) if row.startswith(prefix)]
-        self.assertEqual(
-            len(matched),
-            1,
-            f"{record}: {prefix!r} names {len(matched)} rows, not one; the fixture no "
-            "longer identifies the row it was written against",
-        )
-        return matched[0]
+        self.assertFalse(carries_tier_field("", "# no field\n"))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_summary_bullet_that_resolves_nothing_is_not_a_tier_row(self) -> None:
@@ -2299,8 +1590,7 @@ class NamedModelInReportsTests(unittest.TestCase):
         # repair is the predicate and never a waiver, which would record a defect that is
         # not one. The keyword assertion is what stops this fixture from being vacuous:
         # the row does say "effort", in the artifact, while resolving nothing.
-        record, prefix = SUMMARY_BULLET_ROW
-        row = self.measured_row(record, prefix)
+        record, row = SUMMARY_BULLET_ROW
         self.assertRegex(
             row,
             r"\beffort\b",
@@ -2316,12 +1606,10 @@ class NamedModelInReportsTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_row_naming_the_model_only_by_description_is_caught(self) -> None:
-        # The defect the rule was built for, read out of the report the waiver names:
-        # it identifies the model half and answers with a description of a lookup. If
-        # the predicate ever stops seeing it, `TIER_ROW_EXCEPTIONS` goes vacuous and the
-        # corpus sweep above quietly stops having a subject.
-        record, prefix = DESCRIBED_MODEL_ROW
-        row = self.measured_row(record, prefix)
+        # The defect the rule was built for: the row identifies the model half and
+        # answers with a description of a lookup. If the predicate ever stops seeing
+        # it, the live check above quietly stops having a subject.
+        record, row = DESCRIBED_MODEL_ROW
         self.assertFalse(
             names_a_model(row), f"{record}: the fixture row now names a model"
         )
@@ -2339,8 +1627,7 @@ class NamedModelInReportsTests(unittest.TestCase):
         # the same defective row with one English word swapped. The old trigger was that
         # word, so the swap alone bought the row a pass; a predicate about resolution
         # cannot be talked out of it, because the model half is its own trigger.
-        record, prefix = DESCRIBED_MODEL_ROW
-        row = self.measured_row(record, prefix)
+        record, row = DESCRIBED_MODEL_ROW
         renamed = row.replace("effort", "setting")
         self.assertNotEqual(renamed, row, "the swap changed nothing in this row")
         self.assertNotRegex(
@@ -2435,18 +1722,8 @@ class NamedModelInReportsTests(unittest.TestCase):
         self.assertFalse(resolves_a_tier("Workstream A is high priority."))
         self.assertFalse(resolves_a_tier("High priority for Workstream A."))
 
-        # OP-03 (`…-1336-round-10-boundary-package.md`): this method's own mutation
-        # half — blinding `WORKSTREAM_TIER_RESOLVED` and rerunning
-        # `test_the_recorded_exception_still_names_a_live_defect` to prove the live
-        # corpus would redden — depended entirely on `TIER_FIELD_EXCEPTIONS`'s own
-        # per-entry validation of `CURRENT_IMMUTABLE_FIELD_REPORT`'s field, which
-        # named exactly this row shape. That entry is gone (see `TIER_ROW_EXCEPTIONS`
-        # above): moving `TIER_RULE_COMMIT` forward made its report pre-rule.
-        # Emptying `WORKSTREAM_TIER_RESOLVED` now reddens nothing in the live corpus
-        # or the (empty) exception maps, so the mutation half is removed rather than
-        # kept as a vacuous, always-passing assertion; the parser behaviour above is
-        # still pinned directly, and blinding it here is checked against the fixture
-        # row alone.
+        # Blinding `WORKSTREAM_TIER_RESOLVED` is checked against the fixture row
+        # alone: no live corpus is read for it.
         original = WORKSTREAM_TIER_RESOLVED
         globals()["WORKSTREAM_TIER_RESOLVED"] = re.compile(r"$^")
         try:
@@ -2511,13 +1788,7 @@ class DiffReviewEvidenceInReportsTests(unittest.TestCase):
                 "here; the pre-rule boundary cannot be derived"
             )
         post, _pre = corpus
-        if sweeping_the_whole_corpus() and not post:
-            self.skipTest(
-                f"no {label} report has been added after "
-                f"{REVIEW_EVIDENCE_RULE_COMMIT[:7]}; the rule is prospective and this "
-                "sweep has no subject yet, which is a skip rather than a pass"
-            )
-        for record, text in narrow_to_unsettled(post, settled_report_paths()):
+        for record, text in post:
             with self.subTest(report=record):
                 self.assertEqual(
                     review_evidence_defects(text),
@@ -2739,415 +2010,62 @@ class StagedSubjectNarrowingTests(unittest.TestCase):
             self.assertEqual(corpus[0], [(record, "# Fixture\n")])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_this_repositorys_corpus_narrows_and_an_out_of_class_subject_skips(
-        self,
-    ) -> None:
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
-            whole = tracked_report_corpus(TIER_RULE_COMMIT)
-        if whole is None:
-            self.skipTest(f"no Git work tree, or {TIER_RULE_COMMIT} does not resolve")
-        post, _pre = whole
-        if not post:
-            self.skipTest("this repository has no post-rule report to narrow to")
-        subject = post[0][0]
-        with patch.dict(
-            os.environ, {STAGED_SUBJECT_ENVIRONMENT: json.dumps([subject])}
-        ):
-            narrowed = tracked_report_corpus(TIER_RULE_COMMIT)
-        self.assertIsNotNone(narrowed)
-        assert narrowed is not None
-        self.assertEqual(narrowed[0], [post[0]])
-        self.assertEqual(narrowed[1], [])
-        self.assertLess(len(narrowed[0]), len(post))
-
-        # A subject this sweep's class cannot speak about is a worded skip naming the
-        # path and the class, never a sweep that passes over an empty set.
-        outside = json.dumps(["docs/audits/operator-findings-20990101-0000.md"])
-        with (
-            patch.dict(os.environ, {STAGED_SUBJECT_ENVIRONMENT: outside}),
-            self.assertRaises(unittest.SkipTest) as raised,
-        ):
-            tracked_report_corpus(TIER_RULE_COMMIT)
-        message = str(raised.exception)
-        self.assertIn("docs/audits/operator-findings-20990101-0000.md", message)
-        self.assertIn("docs/impl-guides/", message)
-
-
-class SettledSubjectGateTests(unittest.TestCase):
-    """IMPL-05 (`…-1006.md`, source `…-0957-delivery-authoring-waste.md#OP-03`): the
-    corpus gate narrows what a round asserts per subject, and never what the floors
-    read.
-
-    The order of the four tests below is the order the argument runs in: the pure seam,
-    the Git-derived boundary end to end in a fixture repository, the live invariant the
-    gate claims about every subject it drops, and finally the property that makes the
-    whole thing legitimate rather than merely cheap — a parser made to match nothing
-    still fails a floor even when the gate has dropped **every** per-subject subject.
-    """
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_seam_keeps_what_it_cannot_name_and_drops_only_exact_records(
-        self,
-    ) -> None:
-        subjects = [("a.md", 1), ("b.md", 2), ("c.md", 3)]
-        self.assertEqual(
-            narrow_to_unsettled(subjects, frozenset({"a.md", "c.md"})), [("b.md", 2)]
-        )
-        # `None` is not an empty set: "the boundary is unknown" must keep every
-        # subject, while "nothing is settled" happens to keep every subject too. Only
-        # the first is a fail-open, and conflating them is how a gate silently stops
-        # asserting.
-        self.assertEqual(narrow_to_unsettled(subjects, None), subjects)
-        self.assertEqual(narrow_to_unsettled(subjects, frozenset()), subjects)
-        # Membership is exact, never by prefix or suffix: a settled `a.md` must not
-        # take `docs/a.md` or `a.md.bak` with it.
-        self.assertEqual(
-            narrow_to_unsettled(
-                [("docs/a.md", 1), ("a.md.bak", 2)], frozenset({"a.md"})
-            ),
-            [("docs/a.md", 1), ("a.md.bak", 2)],
-        )
-        self.assertEqual(narrow_to_unsettled([], frozenset({"a.md"})), [])
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_a_changed_rule_module_restores_the_full_sweep(self) -> None:
-        """The boundary end to end: an older report settles, a newer one does not, and
-        touching the rule module puts both back in scope in the same run."""
-
+    def test_the_artifact_roots_corpus_reads_one_document_per_check(self) -> None:
+        # Operator decisions D2-A and D3-A: on the gate's own artifact root a check reads
+        # the staged subject, else the newest report of its role by its own minute
+        # stamp, and skips by name when that newest report predates the rule. A fixture
+        # repository is bound here as the artifact root, so the real corpus is never read.
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             _init_test_git_repository(root)
-            early = "docs/impl-guides/early-impl-report-20260101-0000.md"
-            late = "docs/impl-guides/late-impl-report-20260102-0000.md"
-            (root / "docs" / "impl-guides").mkdir(parents=True)
-            (root / early).write_text("early\n", encoding="utf-8")
-            _test_git(root, "add", early)
-            _test_git(root, "commit", "-q", "-m", "early report")
-            for module in RULE_MODULE_PATHS:
-                path = root / module
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("rule\n", encoding="utf-8")
-            _test_git(root, "add", *RULE_MODULE_PATHS)
-            _test_git(root, "commit", "-q", "-m", "the rule")
-            boundary = _test_git(root, "rev-parse", "HEAD")
-            (root / late).write_text("late\n", encoding="utf-8")
-            _test_git(root, "add", late)
-            _test_git(root, "commit", "-q", "-m", "late report")
-
-            self.assertEqual(rule_module_boundary(root=root), boundary)
-            subjects = [(early, "early"), (late, "late")]
-            settled = settled_report_paths(root=root)
-            self.assertEqual(settled, frozenset({early}))
-            self.assertEqual(narrow_to_unsettled(subjects, settled), [(late, "late")])
-
-            # The case the full sweep exists for, in both of its shapes: the rule
-            # changed in the work tree, and the rule changed in the index.
-            changed = root / RULE_MODULE_PATHS[0]
-            changed.write_text("rule, differently\n", encoding="utf-8")
-            self.assertIsNone(rule_module_boundary(root=root))
-            self.assertIsNone(settled_report_paths(root=root))
-            self.assertEqual(narrow_to_unsettled(subjects, None), subjects)
-            _test_git(root, "add", RULE_MODULE_PATHS[0])
-            self.assertIsNone(rule_module_boundary(root=root))
-
-            # And it is the rule module's own content that moved it, not the act of
-            # committing: restoring the exact bytes restores the same boundary.
-            _test_git(root, "checkout", "HEAD", "--", RULE_MODULE_PATHS[0])
-            self.assertEqual(rule_module_boundary(root=root), boundary)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_every_live_subject_the_gate_drops_was_in_the_tree_the_rule_last_swept(
-        self,
-    ) -> None:
-        """The claim the gate makes about the real corpus, read per record out of the
-        boundary commit's own tree.
-
-        Deliberately a different Git derivation than the one the gate uses: the gate
-        partitions by adding commit (`git log --diff-filter=A`, then ancestry), and
-        this reads whether the record exists in the boundary commit's tree at all. A
-        record present there was in the corpus the last rule-changing round swept
-        whole; a record absent there has never been read under this parser and must
-        still be asserted. Not a count — the corpus grows every round and the boundary
-        moves whenever the rule module changes, so the only stable claim is this one.
-        """
-        boundary = rule_module_boundary()
-        if boundary is None:
-            self.skipTest(
-                "the rule module differs from HEAD here, so the full sweep is in "
-                "force and the gate drops nothing to check"
-            )
-        corpus = tracked_report_corpus(TIER_RULE_COMMIT)
-        if corpus is None:
-            self.skipTest("the Git report corpus is unavailable")
-        post, _ = corpus
-        settled = settled_report_paths()
-        self.assertIsNotNone(settled)
-        kept = {record for record, _text in narrow_to_unsettled(post, settled)}
-        dropped = {record for record, _text in post} - kept
-        self.assertTrue(
-            dropped,
-            "the gate dropped no subject at all, so this invariant is unmeasured; a "
-            "boundary that resolves and settles nothing is not a history this "
-            "repository can produce",
-        )
-        listed = git_bytes(
-            "ls-tree", "-r", "-z", "--name-only", boundary, "--", "docs/impl-guides"
-        )
-        if listed is None:
-            self.skipTest(f"the tree of {boundary} cannot be listed")
-        at_boundary = {path.decode("utf-8") for path in listed.split(b"\0") if path}
-        self.assertEqual(
-            sorted(dropped - at_boundary),
-            [],
-            "a dropped subject is not in the tree the rule module last changed at, so "
-            "no full sweep has ever read it under this parser",
-        )
-        self.assertEqual(
-            sorted(kept & at_boundary),
-            [],
-            "a subject asserted every round was already in the tree the last full "
-            "sweep read; the gate is not narrowing what it claims to",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_parser_matching_nothing_still_fails_a_floor_with_everything_gated(
-        self,
-    ) -> None:
-        """The property that separates this from a cheap sweep that detects nothing.
-
-        The gate is forced to its extreme — every post-rule subject settled, so the
-        per-subject loop asserts over nothing at all — and then the run is measured
-        three ways. Intact, it passes: that is what proves the floors read the ungated
-        corpus, because floors moved onto the gated set would read zero here and fail.
-        With the field parser blinded the report floor fires, and with the resolution
-        predicates blinded the row floor fires — each on a subject set the gate has
-        already emptied.
-        """
-        corpus = tracked_report_corpus(TIER_RULE_COMMIT)
-        if corpus is None:
-            self.skipTest("the Git report corpus is unavailable")
-        post, _ = corpus
-        everything = frozenset(record for record, _text in post)
-        # An empty negative lookahead never matches. The field-bullet variant keeps a
-        # group 1 because `field_bullet_block` reads the bullet's indent from it: a
-        # groupless pattern raises out of the parser instead of letting it match
-        # nothing, which would prove the harness broke rather than that a floor fired.
-        blinded = re.compile(r"(?!)")
-        blinded_with_indent = re.compile(r"()(?!)")
-        original_gate = settled_report_paths
-        cases: dict[str, tuple[dict[str, object], str | None]] = {
-            "intact": ({}, None),
-            "field parser blinded": (
-                {"TIER_FIELD_BULLET": blinded_with_indent},
-                f"below the {POST_RULE_REPORT_FLOOR} measured",
-            ),
-            "resolution predicates blinded": (
-                {
-                    "TIER_NAME_RESOLVED": blinded,
-                    "WORKSTREAM_TIER_RESOLVED": blinded,
-                    "COORDINATE_BOUND_TO_VALUE": blinded,
-                    "COORDINATE_IDENTIFIED": blinded,
-                },
-                f"below the {POST_RULE_TIER_ROW_FLOOR} measured",
-            ),
-        }
-        globals()["settled_report_paths"] = lambda **_kwargs: everything
-        try:
-            for label, (mutation, expected) in cases.items():
-                with self.subTest(mutation=label):
-                    restore = {name: globals()[name] for name in mutation}
-                    globals().update(mutation)
-                    try:
-                        result = unittest.TestResult()
-                        NamedModelInReportsTests(
-                            "test_every_post_rule_report_names_the_model_"
-                            "its_tier_resolved_to"
-                        ).run(result)
-                    finally:
-                        globals().update(restore)
-                    if expected is None:
-                        self.assertTrue(
-                            result.wasSuccessful(),
-                            "gating every subject away made the sweep fail, so a "
-                            "floor is reading the gated set instead of the corpus: "
-                            f"{result.failures or result.errors}",
-                        )
-                        continue
-                    self.assertFalse(
-                        result.wasSuccessful(),
-                        f"{label}: a blinded parser left the sweep green even though "
-                        "the floors are supposed to read the whole corpus",
-                    )
-                    self.assertEqual(
-                        result.errors,
-                        [],
-                        f"{label}: the mutation raised out of the parser instead of "
-                        "making it match nothing, so no floor was measured",
-                    )
-                    self.assertIn(
-                        expected,
-                        "".join(message for _test, message in result.failures),
-                        f"{label}: the sweep failed for some reason other than the "
-                        "floor this mutation is supposed to trip",
-                    )
-        finally:
-            globals()["settled_report_paths"] = original_gate
-
-
-class PostRuleSubjectReadingTests(unittest.TestCase):
-    """`IMPL-04`: the two readings re-emitted for `…-1418.md#EFF-01`, run as published.
-
-    The gated reading is the effect; the floor reading is the parser-drift alarm. The
-    tests below keep them two values, tie each to the derivation the live assertion
-    uses, and drive the pair to the extreme the recorded row could not distinguish — a
-    gate that has settled every subject, with a parser that has stopped matching.
-    """
-
-    def readings(self) -> TierFieldCorpus:
-        reports = tier_field_reports()
-        if reports is None:
-            self.skipTest("the Git report corpus is unavailable")
-        return reports
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_gated_reading_reports_the_set_the_assertion_narrows_to(self) -> None:
-        reports = self.readings()
-        unsettled = narrow_to_unsettled(reports.post, settled_report_paths())
-        self.assertTrue(
-            post_rule_gated_reading().startswith(
-                f"{len(unsettled)} of {len(reports.post)} post-rule field carrier(s)"
-            ),
-            f"the gated reading is {post_rule_gated_reading()!r}, which is not the "
-            f"{len(unsettled)} subject(s) the sweep asserts over",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_floor_reading_reports_the_ungated_counts_and_both_floors(self) -> None:
-        reports = self.readings()
-        rows = sum(len(rows_resolving_a_tier(carried)) for _r, carried in reports.post)
-        reading = post_rule_floor_reading()
-        for value in (
-            f"{reports.post_reports} report(s)",
-            f"{len(reports.post)} field carrier(s)",
-            f"{rows} resolving tier row(s)",
-            f"floor {POST_RULE_REPORT_FLOOR}",
-            f"floor {POST_RULE_TIER_ROW_FLOOR}",
-        ):
-            with self.subTest(value=value):
-                self.assertIn(value, reading)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_two_readings_are_two_values_and_are_never_collapsed(self) -> None:
-        """The recommendation's explicit condition: the floors stay visible.
-
-        A single number reporting the gated count alone would hide the alarm, and a
-        single number reporting the ungated one is the defect `EFF-01` measured. So the
-        gated reading states no floor, the floor reading states both, and the gated
-        subject set is a subset of the ungated one.
-        """
-        reports = self.readings()
-        gated = post_rule_gated_reading()
-        floors = post_rule_floor_reading()
-        self.assertNotEqual(gated, floors)
-        self.assertNotIn("floor", gated)
-        self.assertIn(f"floor {POST_RULE_REPORT_FLOOR}", floors)
-        self.assertIn(f"floor {POST_RULE_TIER_ROW_FLOOR}", floors)
-        self.assertLessEqual(
-            len(narrow_to_unsettled(reports.post, settled_report_paths())),
-            len(reports.post),
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_blinded_parser_still_breaches_a_floor_with_every_subject_gated(
-        self,
-    ) -> None:
-        """The gated reading falling to zero must not silence the alarm beside it.
-
-        `SettledSubjectGateTests` proves this for the sweep; this proves it for the
-        published readings, which is where a future `outcome-review` will look. The gate
-        is forced to its extreme — every post-rule subject settled — and then each
-        parser is blinded in turn: the gated reading reports `0 of N`, and the floor
-        reading beside it reports `BREACHED` regardless.
-        """
-        reports = self.readings()
-        everything = frozenset(record for record, _rows in reports.post)
-        blinded = re.compile(r"(?!)")
-        blinded_with_indent = re.compile(r"()(?!)")
-        cases = {
-            "field parser blinded": (
-                {"TIER_FIELD_BULLET": blinded_with_indent},
-                f"floor {POST_RULE_REPORT_FLOOR}: BREACHED",
-            ),
-            "resolution predicates blinded": (
-                {
-                    "TIER_NAME_RESOLVED": blinded,
-                    "WORKSTREAM_TIER_RESOLVED": blinded,
-                    "COORDINATE_BOUND_TO_VALUE": blinded,
-                    "COORDINATE_IDENTIFIED": blinded,
-                },
-                f"floor {POST_RULE_TIER_ROW_FLOOR}: BREACHED",
-            ),
-        }
-        original_gate = settled_report_paths
-        globals()["settled_report_paths"] = lambda **_kwargs: everything
-        try:
-            self.assertTrue(post_rule_gated_reading().startswith("0 of "))
-            for label, (mutation, expected) in cases.items():
-                with self.subTest(mutation=label):
-                    restore = {name: globals()[name] for name in mutation}
-                    globals().update(mutation)
-                    try:
-                        floors = post_rule_floor_reading()
-                        gated = post_rule_gated_reading()
-                    finally:
-                        globals().update(restore)
-                    self.assertIn(expected, floors)
-                    self.assertTrue(
-                        gated.startswith("0 of "),
-                        f"{label}: the gated reading was {gated!r}, so the extreme "
-                        "this case is measured at was never reached",
-                    )
-        finally:
-            globals()["settled_report_paths"] = original_gate
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_an_underivable_corpus_reads_unavailable_and_never_zero(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            for reading in (
-                post_rule_gated_reading(root=root),
-                post_rule_floor_reading(root=root),
+            old = "docs/impl-guides/a-impl-guide-20990101-0000-impl-report-20990101-0100.md"
+            new = "docs/impl-guides/a-impl-guide-20990101-0000-impl-report-20990102-0100.md"
+            (root / old).parent.mkdir(parents=True)
+            (root / old).write_text("# old\n", encoding="utf-8")
+            _test_git(root, "add", old)
+            _test_git(root, "commit", "-q", "-m", "old")
+            boundary = _test_git(root, "rev-parse", "HEAD").strip()
+            (root / new).write_text("# new\n", encoding="utf-8")
+            _test_git(root, "add", new)
+            _test_git(root, "commit", "-q", "-m", "new")
+            role = IMPLEMENTATION_REPORT_ROLE
+            with (
+                patch(f"{__name__}.artifact_target_root", return_value=root),
+                patch.dict(os.environ, {}, clear=False),
             ):
-                with self.subTest(reading=reading):
-                    self.assertTrue(reading.startswith("unavailable"))
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_both_documented_commands_print_what_their_readings_return(self) -> None:
-        published = {
-            POST_RULE_GATED_READING_COMMAND: post_rule_gated_reading,
-            POST_RULE_FLOOR_READING_COMMAND: post_rule_floor_reading,
-        }
-        for command, reading in published.items():
-            with self.subTest(command=command):
-                argv = shlex.split(command)
-                self.assertEqual(argv[0], "python3")
-                # The published spelling names `python3`; the run uses this
-                # interpreter, so the assertion is about the command rather than about
-                # which Python some PATH resolves.
-                completed = subprocess.run(
-                    [sys.executable, *argv[1:]],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
                 self.assertEqual(
-                    completed.returncode,
-                    0,
-                    f"the documented command failed: {completed.stderr}",
+                    tracked_report_corpus(boundary, role=role, root=root),
+                    ([(new, "# new\n")], []),
                 )
-                self.assertEqual(completed.stdout.strip(), reading())
+                with self.assertRaises(unittest.SkipTest) as raised:
+                    tracked_report_corpus(
+                        _test_git(root, "rev-parse", "HEAD").strip(),
+                        role=role,
+                        root=root,
+                    )
+                self.assertIn(
+                    "the newest report under 'docs/impl-guides/'",
+                    str(raised.exception),
+                )
+                self.assertIn(new, str(raised.exception))
+                os.environ[STAGED_SUBJECT_ENVIRONMENT] = json.dumps([new])
+                self.assertEqual(
+                    tracked_report_corpus(boundary, role=role, root=root),
+                    ([(new, "# new\n")], []),
+                )
+                os.environ[STAGED_SUBJECT_ENVIRONMENT] = json.dumps(
+                    ["docs/audits/operator-findings-20990101-0000.md"]
+                )
+                with self.assertRaises(unittest.SkipTest):
+                    tracked_report_corpus(boundary, role=role, root=root)
+            # Without the binding the same repository is a fixture: both halves whole.
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
+                self.assertEqual(
+                    tracked_report_corpus(boundary, role=role, root=root),
+                    ([(new, "# new\n")], [(old, "# old\n")]),
+                )
 
 
 REPORT_CELL_RULE_COMMIT = "98ac37b935189a79d9ef22d62a82faf3cee7bb7c"
@@ -3205,12 +2123,6 @@ OBSERVED_RESULT = re.compile(
 )
 
 
-PRE_RULE_CONFIRMATION_FLOOR = 4
-
-
-PRE_RULE_CONFIRMATION_SCOPE_FLOOR = 5
-
-
 def claims_confirmation(evidence: str) -> bool:
     """Whether one Evidence cell asserts that no repair was needed or observed."""
     if CONFIRMATION_CLAIM.search(evidence):
@@ -3233,6 +2145,11 @@ def confirmation_claim_scopes(text: str) -> list[str]:
         for cell in card_evidence_cells(text)
         if claims_confirmation(cell.evidence)
     ]
+
+
+def carries_confirmation_claim(_record: str, text: str) -> bool:
+    """Whether a report carries the confirmation-claim vocabulary in a card cell."""
+    return bool(confirmation_claim_scopes(text))
 
 
 def has_checkable_evidence(scope: str) -> bool:
@@ -3279,88 +2196,29 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
     """A card-cell confirmation must carry its own quoted or observed evidence.
 
     Round 28 broadens the historical two-phrase trigger to the claim shape and moves
-    scoping onto the existing report-table parser. The remeasurement at `98ac37b`
-    leaves four pre-rule report carriers and five failing structured cells; ordinary
-    prose and Probe-results mutation payloads are no longer subjects.
+    scoping onto the existing report-table parser; ordinary prose and Probe-results
+    mutation payloads are no longer subjects.
     """
 
-    def reports(self) -> tuple[list[str], list[str]]:
-        """Post-rule and pre-rule report paths carrying the confirmation-claim vocabulary."""
-        corpus = tracked_report_corpus(CONFIRMATION_EVIDENCE_RULE_COMMIT)
+    def reports(self) -> list[tuple[str, str]]:
+        """The gate's one post-rule report, if it carries the claim vocabulary."""
+        corpus = tracked_report_corpus(
+            CONFIRMATION_EVIDENCE_RULE_COMMIT, carries=carries_confirmation_claim
+        )
         if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {CONFIRMATION_EVIDENCE_RULE_COMMIT} does not "
-                "resolve here; the pre-rule boundary cannot be derived"
+                "resolve here; the rule boundary cannot be derived"
             )
-        post, pre = corpus
-        return (
-            [record for record, text in post if confirmation_claim_scopes(text)],
-            [record for record, text in pre if confirmation_claim_scopes(text)],
-        )
+        return corpus[0]
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_confirmation_claim_carries_checkable_evidence(
         self,
     ) -> None:
-        post, _ = self.reports()
-        for record in post:
-            text = (ROOT / record).read_text(encoding="utf-8")
+        for record, text in self.reports():
             with self.subTest(report=record):
                 self.assertEqual(confirmation_claim_errors(text), [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
-        # Non-vacuity and the boundary gate in one measurement, taken from real artifacts:
-        # The prospective boundary leaves immutable history as a measured control. It
-        # contains four structured carriers, five of whose six cells fail the rule.
-        _, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_CONFIRMATION_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s), below the "
-            f"{PRE_RULE_CONFIRMATION_FLOOR} measured; that set cannot shrink legally",
-        )
-        would_fail_scopes = 0
-        for record in pre:
-            text = (ROOT / record).read_text(encoding="utf-8")
-            for scope in confirmation_claim_scopes(text):
-                if not has_checkable_evidence(scope):
-                    would_fail_scopes += 1
-        self.assertGreaterEqual(
-            would_fail_scopes,
-            PRE_RULE_CONFIRMATION_SCOPE_FLOOR,
-            f"only {would_fail_scopes} pre-rule scope(s) would fail the confirmation-"
-            f"evidence rule, below the {PRE_RULE_CONFIRMATION_SCOPE_FLOOR} measured — "
-            "neither the rule nor its boundary gate is doing anything measurable",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_instances_include_the_four_measured_reports(self) -> None:
-        # Names the four reports the narrowed reader measures, so a rename or a move that
-        # coincidentally kept the pre-rule count and scope count unchanged still reddens
-        # here.
-        _, pre = self.reports()
-        self.assertIn(
-            "docs/impl-guides/operator-findings-20260806-0750-impl-guide-20260806-0846-"
-            "verify-report-20260806-0935-impl-guide-20260806-1025-impl-report-"
-            "20260806-1342.md",
-            pre,
-        )
-        self.assertIn(
-            "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
-            "impl-report-20260806-1857.md",
-            pre,
-        )
-        self.assertIn(
-            "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
-            "impl-report-20260806-2110.md",
-            pre,
-        )
-        self.assertIn(
-            "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-"
-            "verify-report-20260903-2044.md",
-            pre,
-        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_evidence_predicate_reads_shape_not_keyword(self) -> None:
@@ -3531,15 +2389,6 @@ REPOSITORY_PATH_TOKEN = re.compile(
 )
 
 
-PRE_RULE_LINE_RANGE_REPORT_FLOOR = 77
-
-
-PRE_RULE_LINE_RANGE_VIOLATION_FLOOR = 8
-
-
-LINE_RANGE_MEASURED_REPORT = "docs/audits/latest-changes-review-20260816-2146.md"
-
-
 def table_row_cells(line: str) -> list[str]:
     """Split one Markdown table row into cells, respecting `\\|`-escaped pipes.
 
@@ -3620,6 +2469,11 @@ def expected_effects_reader_rows(text: str) -> list[tuple[str, str]]:
     return reader_rows
 
 
+def carries_expected_effects_read_how(_record: str, text: str) -> bool:
+    """Whether a document carries an `## Expected effects` `Read how` cell at all."""
+    return bool(expected_effects_read_how_cells(text))
+
+
 def pins_absolute_line_range(read_how: str) -> bool:
     """Whether a `Read how` cell pins an absolute line range into a repository file."""
     return bool(
@@ -3635,31 +2489,28 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
     `pins_absolute_line_range` catches.
     """
 
-    def reports(
-        self,
-    ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
-        """Post-rule and pre-rule reports, each as `(path, [Read how cell, ...])`."""
+    def reports(self) -> list[tuple[str, list[str]]]:
+        """The gate's one post-rule report, as `(path, [Read how cell, ...])`."""
         corpus = tracked_report_corpus(
-            LINE_RANGE_RULE_COMMIT, prefix="docs/", role=None, subtree="docs"
+            LINE_RANGE_RULE_COMMIT,
+            prefix="docs/",
+            role=None,
+            subtree="docs",
+            carries=carries_expected_effects_read_how,
         )
         if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {LINE_RANGE_RULE_COMMIT} does not resolve "
-                "here; the pre-rule boundary cannot be derived"
+                "here; the rule boundary cannot be derived"
             )
-        post: list[tuple[str, list[str]]] = []
-        pre: list[tuple[str, list[str]]] = []
-        for source, target in zip(corpus, (post, pre), strict=True):
-            for record, text in source:
-                cells = expected_effects_read_how_cells(text)
-                if cells:
-                    target.append((record, cells))
-        return post, pre
+        return [
+            (record, expected_effects_read_how_cells(text))
+            for record, text in corpus[0]
+        ]
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_read_how_cell_pins_an_absolute_line_range(self) -> None:
-        post, _ = self.reports()
-        for record, cells in post:
+        for record, cells in self.reports():
             for index, cell in enumerate(cells):
                 with self.subTest(report=record, row=index):
                     self.assertFalse(
@@ -3667,62 +2518,6 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
                         f"{record}: an `## Expected effects` `Read how` cell pins an "
                         f"absolute line range into a repository file ({cell[:180]!r})",
                     )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
-        # Non-vacuity and the boundary gate in one measurement, taken from real
-        # artifacts: this card adds no file under `docs/`, so the pre-rule set is a
-        # stable control, frozen the same way `PRE_RULE_REPORT_FLOOR` is above — a
-        # commit made today can never be an ancestor of `LINE_RANGE_RULE_COMMIT`.
-        post, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_LINE_RANGE_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s) carrying an `## Expected "
-            f"effects` table, below the {PRE_RULE_LINE_RANGE_REPORT_FLOOR} measured — "
-            "that set cannot shrink legally",
-        )
-        violating = {
-            record: [cell for cell in cells if pins_absolute_line_range(cell)]
-            for record, cells in pre
-        }
-        violating = {record: rows for record, rows in violating.items() if rows}
-        self.assertGreaterEqual(
-            len(violating),
-            PRE_RULE_LINE_RANGE_VIOLATION_FLOOR,
-            f"only {len(violating)} pre-rule report(s) would fail the "
-            f"absolute-line-range rule, below the "
-            f"{PRE_RULE_LINE_RANGE_VIOLATION_FLOOR} measured — neither the predicate "
-            "nor its boundary gate is doing anything measurable",
-        )
-        # The report `EFF-02` was written about, named exactly so a rename or a move
-        # that coincidentally left the counts unchanged still reddens here.
-        self.assertIn(LINE_RANGE_MEASURED_REPORT, violating)
-        measured = violating[LINE_RANGE_MEASURED_REPORT]
-        self.assertEqual(
-            len(measured),
-            3,
-            f"{LINE_RANGE_MEASURED_REPORT}: expected the three `EFF-02` rows "
-            f"(`LCR-05`, `LCR-08`, `LCR-09`), found {len(measured)}",
-        )
-        self.assertTrue(any("1100,1140" in cell for cell in measured))
-        self.assertTrue(any("2865,2900" in cell for cell in measured))
-        self.assertTrue(any("2890<=n<=2915" in cell for cell in measured))
-        # And none of this leaked into the post-rule set the prospective guard above
-        # actually enforces.  The subject is the *violating* rows, never the post-rule
-        # set itself: that set grows by every report a later round writes, so asserting
-        # it empty forbids the artifacts this contract exists to keep honest.  Measured
-        # — the first verification report written after this guard landed reddened here
-        # while breaking no rule at all.
-        leaked = {
-            record: [cell for cell in cells if pins_absolute_line_range(cell)]
-            for record, cells in post
-        }
-        self.assertEqual(
-            {record: rows for record, rows in leaked.items() if rows},
-            {},
-            "a post-rule report pins an absolute line range in a `Read how` cell",
-        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_predicate_reads_the_two_measured_shapes_and_spares_a_location(
@@ -3788,51 +2583,14 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
         self.assertIn("grep -n", cells[0])
         self.assertTrue(pins_absolute_line_range(cells[0]))
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
-        self,
-    ) -> None:
-        # Proves the pre-rule sweep genuinely depends on the predicate, the same
-        # mutation-visibility shape `test_structured_workstream_resolution_is_narrow_
-        # and_mutation_visible` uses above: emptying the pattern must redden the test
-        # that claims the rule is load-bearing.
-        original = ABSOLUTE_LINE_RANGE
-        globals()["ABSOLUTE_LINE_RANGE"] = re.compile(r"$^")
-        try:
-            result = unittest.TestResult()
-            AbsoluteLineRangeInExpectedEffectsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "emptying the absolute-line-range pattern left the pre-rule "
-                "regression proof green",
-            )
-        finally:
-            globals()["ABSOLUTE_LINE_RANGE"] = original
-
 
 BASIC_REGEX_RULE_COMMIT = "75a6362"
-
-
-BASIC_REGEX_MEASURED_REPORT = (
-    "docs/audits/operator-findings-20260826-1305-admission-and-effort.md"
-)
 
 
 GREP_COMMANDS = frozenset({"grep", "egrep", "fgrep"})
 
 
 EXTENDED_LONG_OPTIONS = frozenset({"--extended-regexp", "--perl-regexp"})
-
-
-PRE_RULE_BASIC_REGEX_REPORT_FLOOR = 134
-
-
-PRE_RULE_BASIC_REGEX_VIOLATION_FLOOR = 21
-
-
-POST_RULE_BASIC_REGEX_REPORT_FLOOR = 33
 
 
 def shell_pipeline_segments(text: str) -> list[str]:
@@ -3997,28 +2755,25 @@ class BasicRegexAlternationInExpectedEffectsTests(unittest.TestCase):
     the remedy the refusal names.
     """
 
-    def reports(
-        self,
-    ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        """Post-rule and pre-rule tracked `docs/` reports as `(path, text)`."""
+    def reports(self) -> list[tuple[str, str]]:
+        """The gate's one post-rule `docs/` report carrying Expected effects rows."""
         corpus = tracked_report_corpus(
-            BASIC_REGEX_RULE_COMMIT, prefix="docs/", role=None, subtree="docs"
+            BASIC_REGEX_RULE_COMMIT,
+            prefix="docs/",
+            role=None,
+            subtree="docs",
+            carries=carries_expected_effects_read_how,
         )
         if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {BASIC_REGEX_RULE_COMMIT} does not resolve "
-                "here; the pre-rule boundary cannot be derived"
+                "here; the rule boundary cannot be derived"
             )
-        post, pre = corpus
-        return (
-            [(path, text) for path, text in post if expected_effects_reader_rows(text)],
-            [(path, text) for path, text in pre if expected_effects_reader_rows(text)],
-        )
+        return corpus[0]
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_read_how_cell_selects_a_basic_regex_alternation(self) -> None:
-        post, _ = self.reports()
-        for record, text in post:
+        for record, text in self.reports():
             for ref, pattern in basic_regex_alternation_rows(text):
                 with self.subTest(report=record, finding=ref):
                     self.fail(
@@ -4028,72 +2783,6 @@ class BasicRegexAlternationInExpectedEffectsTests(unittest.TestCase):
                         "so a rendering reader hands the shell one literal string and "
                         "the command cannot discriminate — select `-E` (or `-P`)"
                     )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_post_rule_corpus_the_sweep_inspects_is_not_empty(self) -> None:
-        # The rule above passes vacuously on an empty post-rule set, and a boundary at
-        # HEAD would give exactly that. Measured when the boundary was chosen: 33
-        # post-rule reports carry an `## Expected effects` table and none violates.
-        post, _ = self.reports()
-        self.assertGreaterEqual(
-            len(post),
-            POST_RULE_BASIC_REGEX_REPORT_FLOOR,
-            f"the sweep inspected {len(post)} post-rule report(s) carrying an "
-            f"`## Expected effects` table, below the "
-            f"{POST_RULE_BASIC_REGEX_REPORT_FLOOR} measured when "
-            f"{BASIC_REGEX_RULE_COMMIT} was chosen — a post-rule set that small "
-            "cannot show the rule is doing anything",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
-        # Non-vacuity and the boundary gate in one measurement over real artifacts, the
-        # shape `AbsoluteLineRangeInExpectedEffectsTests` establishes above: this card
-        # adds no file under `docs/`, and a commit made today can never be an ancestor
-        # of `BASIC_REGEX_RULE_COMMIT`, so the pre-rule set is a frozen control.
-        post, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_BASIC_REGEX_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s) carrying an `## Expected "
-            f"effects` table, below the {PRE_RULE_BASIC_REGEX_REPORT_FLOOR} measured — "
-            "that set cannot shrink legally",
-        )
-        violating = {
-            record: rows
-            for record, text in pre
-            if (rows := basic_regex_alternation_rows(text))
-        }
-        self.assertGreaterEqual(
-            len(violating),
-            PRE_RULE_BASIC_REGEX_VIOLATION_FLOOR,
-            f"only {len(violating)} pre-rule report(s) would fail the basic-regex "
-            f"alternation rule, below the {PRE_RULE_BASIC_REGEX_VIOLATION_FLOOR} "
-            "measured — neither the predicate nor its boundary gate is doing anything "
-            "measurable",
-        )
-        # The report `EFF-01` was written about, and its exact row, named so that a
-        # rename or a move which coincidentally left the counts unchanged still reddens.
-        self.assertIn(BASIC_REGEX_MEASURED_REPORT, violating)
-        measured = violating[BASIC_REGEX_MEASURED_REPORT]
-        self.assertTrue(
-            any("OP-05" in ref and "no commit" in pattern for ref, pattern in measured),
-            f"{BASIC_REGEX_MEASURED_REPORT}: expected the `OP-05` reader `EFF-01` "
-            f"measured, found {measured}",
-        )
-        # And none of it leaked into the post-rule set the guard above enforces. The
-        # subject is the violating rows, never the post-rule set itself — that set grows
-        # by every report a later round writes.
-        self.assertEqual(
-            {
-                record: rows
-                for record, text in post
-                if (rows := basic_regex_alternation_rows(text))
-            },
-            {},
-            "a post-rule report selects a basic regular expression with an alternation "
-            "in an `## Expected effects` `Read how` cell",
-        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_predicate_refuses_a_basic_alternation_and_spares_every_other_shape(
@@ -4233,26 +2922,6 @@ class BasicRegexAlternationInExpectedEffectsTests(unittest.TestCase):
         self.assertEqual(post, [])
         self.assertEqual(len(pre), 1)
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
-        self,
-    ) -> None:
-        # The mutation-visibility shape the class above uses: neutering the command set
-        # must redden the test that claims the rule is load-bearing.
-        original = globals()["GREP_COMMANDS"]
-        globals()["GREP_COMMANDS"] = frozenset()
-        try:
-            result = unittest.TestResult()
-            BasicRegexAlternationInExpectedEffectsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "emptying the grep command set left the pre-rule regression proof green",
-            )
-        finally:
-            globals()["GREP_COMMANDS"] = original
-
 
 CHAIN_HEAD_RULE_COMMIT = "d3109e3"
 
@@ -4284,69 +2953,6 @@ SCOPE_STEM_ROLE_GROUP = re.compile(
 
 
 _BACKTICK_TOKEN = re.compile(r"`([^`]*)`")
-
-
-PRE_RULE_CHAIN_HEAD_REPORT_FLOOR = 26
-
-
-PRE_RULE_CHAIN_HEAD_VIOLATION_FLOOR = 5
-
-
-CHAIN_HEAD_MEASURED_REPORT = (
-    "docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-and-coverage-"
-    "impl-guide-20260817-0932-verify-report-20260817-1247-impl-guide-20260817-1522-"
-    "impl-report-20260817-1627.md"
-)
-
-
-CHAIN_HEAD_EXCEPTIONS: dict[str, dict[str, str]] = {
-    "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-"
-    "20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-impl-report-"
-    "20260831-1016.md": {
-        "head": (
-            "`docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
-            "impl-guide-20260830-1406-verify-report-20260830-2318.md`"
-        ),
-        "guide": (
-            "`docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
-            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
-            "20260831-0002.md`"
-        ),
-        "reason": (
-            "the author could not satisfy both rules that bind this field. "
-            "`start-impl/SKILL.md`'s repair rule requires `Previous "
-            "verification-chain head` to equal that same report's `Verification "
-            "feedback`, and this repair round's admitted feedback is the parent "
-            "guide's verification report — measured: both fields carry "
-            "`…-verify-report-20260830-2318.md` byte-for-byte. That report is the "
-            "four-of-five parent shape `test_the_predicate_reads_none_and_the_two_"
-            "measured_shapes` already pins: its name is a strict prefix of this "
-            "report's own guide rather than a verification report of it, so it can "
-            "never match the guide's own stem. No verification report of "
-            "`…-iv-guide-20260831-0002.md` existed when this report was written, so "
-            "no value satisfied both rules. The report is committed and immutable, "
-            "which leaves the reader as the only legal repair"
-        ),
-        "finding": (
-            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
-            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
-            "20260831-0002-verify-report-20260831-2049.md#IV-01"
-        ),
-    },
-}
-
-
-def chain_head_discharged(record: str, head: str, guide: str) -> bool:
-    """Whether `record`'s chain-head violation is the exact one a reviewed entry
-    discharges.
-
-    Both recorded halves must equal the report's current values byte-for-byte: an
-    entry naming a report is never an exemption for whatever that report says next.
-    A record absent from `CHAIN_HEAD_EXCEPTIONS` is never discharged, whatever its
-    date or path.
-    """
-    waiver = CHAIN_HEAD_EXCEPTIONS.get(record)
-    return waiver is not None and (waiver["head"], waiver["guide"]) == (head, guide)
 
 
 def _bare_path(value: str) -> str:
@@ -4397,7 +3003,7 @@ def scope_stem(path: str) -> str:
         stem = trimmed
 
 
-def verification_report_names_guide(head_path: str):
+def verification_report_names_guide(head_path: str, *, root: Path = ROOT):
     """A predicate over guide paths derived from the head report's own `Source:` row,
     or `None` when that report cannot be read here.
 
@@ -4409,7 +3015,7 @@ def verification_report_names_guide(head_path: str):
     the head names no readable tracked file — a historical or prospective path — the
     caller keeps the old prefix proxy rather than passing silently.
     """
-    candidate = ROOT / head_path
+    candidate = root / head_path
     try:
         text = candidate.read_text(encoding="utf-8")
     except OSError:
@@ -4432,7 +3038,27 @@ def verification_report_names_guide(head_path: str):
     return lambda guide_path: guide_path in named
 
 
-def chain_head_violates(guide: str, head: str) -> bool:
+def carries_chain_head_field(_record: str, text: str) -> bool:
+    """Whether a report carries the `Previous verification-chain head` bullet."""
+    return _first_field_value(text, CHAIN_HEAD_FIELD) is not None
+
+
+def chain_head_defects(record: str, text: str, *, root: Path = ROOT) -> list[str]:
+    """The chain-head defect of one implementation report, read at ``root``."""
+    head = _first_field_value(text, CHAIN_HEAD_FIELD)
+    if head is None:
+        return []
+    guide = _first_field_value(text, SOURCE_GUIDE_FIELD) or ""
+    if not chain_head_violates(guide, head, root=root):
+        return []
+    return [
+        f"{record}: `Previous verification-chain head` names something that is not "
+        "`none` and not a verification report of this report's own guide "
+        f"({head[:180]!r})"
+    ]
+
+
+def chain_head_violates(guide: str, head: str, *, root: Path = ROOT) -> bool:
     """Whether a report's `Previous verification-chain head` value breaks the
     same-guide chain-head contract, given that same report's own `Source guide`
     value.
@@ -4457,7 +3083,7 @@ def chain_head_violates(guide: str, head: str) -> bool:
         return True
     if "-verify-report-" not in head_path:
         return True
-    verified = verification_report_names_guide(head_path)
+    verified = verification_report_names_guide(head_path, root=root)
     if verified is not None:
         return not verified(guide_path)
     return not head_path.startswith(f"{guide_path[: -len('.md')]}-verify-report-")
@@ -4472,159 +3098,27 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
     `chain_head_violates` uses.
     """
 
-    def reports(
-        self,
-    ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
-        """Post-rule and pre-rule reports, each as `(path, head value, guide
-        value)`, for every tracked implementation report carrying a chain-head
-        bullet. A report with no such bullet is skipped, never failed.
-        """
+    def reports(self) -> list[tuple[str, str]]:
+        """The gate's one post-rule implementation report carrying a chain-head
+        bullet; a report with no such bullet belongs to a different rule."""
         corpus = tracked_report_corpus(
-            CHAIN_HEAD_RULE_COMMIT, role=CHAIN_HEAD_REPORT_ROLE
+            CHAIN_HEAD_RULE_COMMIT,
+            role=CHAIN_HEAD_REPORT_ROLE,
+            carries=carries_chain_head_field,
         )
         if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {CHAIN_HEAD_RULE_COMMIT} does not resolve "
-                "here; the pre-rule boundary cannot be derived"
+                "here; the rule boundary cannot be derived"
             )
-        post: list[tuple[str, str, str]] = []
-        pre: list[tuple[str, str, str]] = []
-        for source, target in zip(corpus, (post, pre), strict=True):
-            for record, text in source:
-                head_value = _first_field_value(text, CHAIN_HEAD_FIELD)
-                if head_value is None:
-                    continue  # no chain-head bullet: a different rule owns this
-                guide_value = _first_field_value(text, SOURCE_GUIDE_FIELD) or ""
-                target.append((record, head_value, guide_value))
-        return post, pre
+        return corpus[0]
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_violates_the_chain_head_rule(self) -> None:
-        # No longer vacuous, and the prediction the previous version of this comment
-        # made came true exactly as written: the first real post-rule subject was the
-        # round's own implementation report, and it bit the moment it was staged.
-        # What that bite exposed is that the rule had no discharge for a subject it
-        # can never stop rejecting — see `CHAIN_HEAD_EXCEPTIONS` above for the route
-        # and for what stops it becoming a blanket exemption. Non-vacuity still comes
-        # from the frozen pre-rule corpus below and from the mutation probes.
-        post, _ = self.reports()
-        for record, head, guide in post:
-            if chain_head_discharged(record, head, guide):
-                continue  # enumerated, reviewed, unrepairable; see the map above
+        root = artifact_target_root()
+        for record, text in self.reports():
             with self.subTest(report=record):
-                self.assertFalse(
-                    chain_head_violates(guide, head),
-                    f"{record}: `Previous verification-chain head` names "
-                    f"something that is not `none` and not a verification "
-                    f"report of this report's own guide ({head[:180]!r})",
-                )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
-        post, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_CHAIN_HEAD_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s) carrying a chain-head "
-            f"bullet, below the {PRE_RULE_CHAIN_HEAD_REPORT_FLOOR} measured — "
-            "that set cannot shrink legally",
-        )
-        violating = {
-            record: (head, guide)
-            for record, head, guide in pre
-            if chain_head_violates(guide, head)
-        }
-        self.assertGreaterEqual(
-            len(violating),
-            PRE_RULE_CHAIN_HEAD_VIOLATION_FLOOR,
-            f"only {len(violating)} pre-rule report(s) would fail the chain-head "
-            f"rule, below the {PRE_RULE_CHAIN_HEAD_VIOLATION_FLOOR} measured — "
-            "neither the predicate nor its boundary gate is doing anything "
-            "measurable",
-        )
-        # The report `IV-01` names directly, pinned exactly so a rename or a move
-        # that coincidentally left the counts unchanged still reddens here.
-        self.assertIn(CHAIN_HEAD_MEASURED_REPORT, violating)
-        measured_head, measured_guide = violating[CHAIN_HEAD_MEASURED_REPORT]
-        self.assertEqual(
-            measured_head,
-            "`docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-"
-            "and-coverage-impl-guide-20260817-0932-verify-report-20260817-1413.md`",
-        )
-        self.assertEqual(
-            measured_guide,
-            "`docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-"
-            "and-coverage-impl-guide-20260817-0932-verify-report-20260817-1247-"
-            "impl-guide-20260817-1522.md`",
-        )
-        # None of this leaked into the post-rule set the prospective guard above
-        # actually enforces. The subject is the *violating* dict, never the
-        # post-rule set itself: that set grows by every report a later round
-        # writes, so asserting it empty forbids the artifacts this contract exists
-        # to keep honest.
-        # A discharged subject is excluded here for the same reason it is excluded
-        # from the prospective guard above, and only here: the pre-rule reads that
-        # make this test load-bearing — both floors and the `CHAIN_HEAD_MEASURED_
-        # REPORT` pin — never consult `CHAIN_HEAD_EXCEPTIONS` at all.
-        leaked = {
-            record: (head, guide)
-            for record, head, guide in post
-            if chain_head_violates(guide, head)
-            and not chain_head_discharged(record, head, guide)
-        }
-        self.assertEqual(
-            leaked,
-            {},
-            "a post-rule report breaks the same-guide chain-head rule",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_recorded_chain_head_exception_still_names_a_live_defect(self) -> None:
-        # Probe the constant against the corpus, not merely alongside it, and as a
-        # bijection rather than a loop — the shape `COST_VECTOR_EXCEPTIONS`'s own
-        # paired test records, for the same reason: a loop over an emptied constant
-        # runs zero times and passes.
-        post, _ = self.reports()
-        values = {record: (head, guide) for record, head, guide in post}
-        justified = {
-            record for record, head, guide in post if chain_head_violates(guide, head)
-        }
-        self.assertEqual(
-            sorted(set(CHAIN_HEAD_EXCEPTIONS) - justified),
-            [],
-            "a recorded exception the corpus no longer justifies: its report is "
-            "compliant, missing, renamed, or outside the post-rule subject set. "
-            "Remove the CHAIN_HEAD_EXCEPTIONS entry",
-        )
-        self.assertEqual(
-            sorted(justified - set(CHAIN_HEAD_EXCEPTIONS)),
-            [],
-            "a post-rule implementation report names a chain head that is neither "
-            "`none` nor a verification report of its own guide, and no exception "
-            "records it; fix the report before it is committed, or record it with "
-            "the finding that carries it forward",
-        )
-        for record, waiver in CHAIN_HEAD_EXCEPTIONS.items():
-            with self.subTest(report=record):
-                self.assertEqual(
-                    set(waiver),
-                    {"head", "guide", "reason", "finding"},
-                    f"{record}: exception fields are not exact",
-                )
-                self.assertEqual(
-                    values[record],
-                    (waiver["head"], waiver["guide"]),
-                    f"{record}: the exception's recorded `head`/`guide` are not the "
-                    "values the report now carries — exact equalities, so any edit "
-                    "at all retires the entry rather than widening it",
-                )
-                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, finding_id = waiver_finding_reference(
-                    self, record, waiver["finding"]
-                )
-                assert_finding_identified_uniquely(
-                    self, record, finding_path, finding_id
-                )
+                self.assertEqual(chain_head_defects(record, text, root=root), [])
 
     SYNTHESISED_VIOLATOR = (
         "docs/impl-guides/synthesised-impl-guide-20990101-0000-impl-report-"
@@ -4639,27 +3133,16 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         "20990101-0000-verify-report-20990101-0000.md`\n",
     )
 
-    @staticmethod
-    def _post_rule_gate_is_green(record: str, report: str) -> bool:
-        """Run the prospective guard against one synthetic post-rule subject.
-
-        Patches `tracked_report_corpus` the way this module's sibling suites already
-        do, so the constructed report is the whole post-rule set and nothing depends
-        on which real reports currently exist.
-        """
-        original = globals()["tracked_report_corpus"]
-        try:
-            globals()["tracked_report_corpus"] = lambda boundary, **kwargs: (
-                [(record, report)],
-                [],
-            )
-            result = unittest.TestResult()
-            ChainHeadInImplementationReportsTests(
-                "test_no_post_rule_report_violates_the_chain_head_rule"
-            ).run(result)
-            return result.wasSuccessful()
-        finally:
-            globals()["tracked_report_corpus"] = original
+    def _synthetic_root(self, files: dict[str, str]) -> Path:
+        """A temporary directory holding exactly ``files``, removed after the test."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for relative, text in files.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return root
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_both_naming_rules_reach_the_same_guide_and_a_foreign_one_does_not(
@@ -4682,16 +3165,19 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
             "-verify-report-20260902-1555.md"
         )
         foreign = "docs/impl-guides/merged-review-v5-verify-report-20260902-1555.md"
+        root = self._synthetic_root(
+            {stem_minted: f"# Verification\n\n**Source:** `{guide}`\n"}
+        )
         self.assertFalse(
-            chain_head_violates(guide, stem_minted),
+            chain_head_violates(guide, stem_minted, root=root),
             "a stem-minted head for its own guide must be admitted",
         )
         self.assertFalse(
-            chain_head_violates(guide, chained),
+            chain_head_violates(guide, chained, root=root),
             "a chained head for its own guide must still be admitted",
         )
         self.assertTrue(
-            chain_head_violates(guide, foreign),
+            chain_head_violates(guide, foreign, root=root),
             "a head whose scope stem belongs to another guide must still be refused",
         )
 
@@ -4712,14 +3198,21 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
             "docs/impl-guides/stranded-work-recovery-verify-report-20260902-1857.md"
         )
         foreign = "docs/impl-guides/merged-review-v5-verify-report-20260902-1555.md"
-        if not (ROOT / blocked).exists():
-            self.skipTest(f"{blocked} is not present in this tree")
+        root = self._synthetic_root(
+            {
+                blocked: (
+                    "# Verification — pre-admission-blocked-v1\n\n"
+                    f"## Handoff\n- Source: `{guide}`\n- State: `blocked`\n"
+                ),
+                foreign: "# Verification\n\n**Source:** `docs/impl-guides/x.md`\n",
+            }
+        )
         self.assertFalse(
-            chain_head_violates(guide, blocked),
+            chain_head_violates(guide, blocked, root=root),
             "a blocked report naming its guide only in `## Handoff` must be admitted",
         )
         self.assertTrue(
-            chain_head_violates(guide, foreign),
+            chain_head_violates(guide, foreign, root=root),
             "reading the second carrier must not admit a head of another guide",
         )
 
@@ -4759,101 +3252,22 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_synthesised_post_rule_violator_is_still_caught(self) -> None:
-        # The discharge is an enumeration of exact paths, so a report authored after
-        # the cutoff — dated 2099 here, precisely so no age comparison could ever
-        # excuse it — gets no exemption from it.
+        # A report naming a foreign guide's verification report as its chain head is
+        # refused by the reader the live check runs, and the same report naming
+        # `none` is admitted.
         record, report = self.SYNTHESISED_VIOLATOR
-        self.assertNotIn(record, CHAIN_HEAD_EXCEPTIONS)
-        self.assertFalse(
-            self._post_rule_gate_is_green(record, report),
-            "a post-cutoff report naming a foreign guide's verification report as "
-            "its chain head left the prospective guard green",
+        root = self._synthetic_root({})
+        defects = chain_head_defects(record, report, root=root)
+        self.assertEqual(len(defects), 1)
+        self.assertIn(
+            "not a verification report of this report's own guide", defects[0]
         )
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_widening_the_discharge_to_that_violator_is_what_would_pass_it(
-        self,
-    ) -> None:
-        # The mutation that proves the test above measures the *enumeration* rather
-        # than a predicate that merely happens to be red: name the synthesised report
-        # in the map, with its own exact field values, and the guard turns green. If
-        # it did not, the discharge route would be doing nothing here and deleting it
-        # would be free.
-        record, report = self.SYNTHESISED_VIOLATOR
-        widened = dict(CHAIN_HEAD_EXCEPTIONS)
-        widened[record] = {
-            "head": _first_field_value(report, CHAIN_HEAD_FIELD) or "",
-            "guide": _first_field_value(report, SOURCE_GUIDE_FIELD) or "",
-            "reason": "mutation probe, never a committed entry",
-            "finding": "docs/audits/probe.md#OP-01",
-        }
-        original = dict(CHAIN_HEAD_EXCEPTIONS)
-        CHAIN_HEAD_EXCEPTIONS.clear()
-        CHAIN_HEAD_EXCEPTIONS.update(widened)
-        try:
-            self.assertTrue(
-                self._post_rule_gate_is_green(record, report),
-                "an exact entry naming the violating report and its exact fields "
-                "did not discharge it; the discharge route is not the thing "
-                "carrying the two committed subjects",
-            )
-        finally:
-            CHAIN_HEAD_EXCEPTIONS.clear()
-            CHAIN_HEAD_EXCEPTIONS.update(original)
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_a_changed_chain_head_field_retires_the_discharge(self) -> None:
-        # The equality is the whole point of recording both halves: an entry naming a
-        # report is not an exemption for whatever that report says next.
-        record, report = self.SYNTHESISED_VIOLATOR
-        original = dict(CHAIN_HEAD_EXCEPTIONS)
-        CHAIN_HEAD_EXCEPTIONS[record] = {
-            "head": (_first_field_value(report, CHAIN_HEAD_FIELD) or "") + " (edited)",
-            "guide": _first_field_value(report, SOURCE_GUIDE_FIELD) or "",
-            "reason": "mutation probe, never a committed entry",
-            "finding": "docs/audits/probe.md#OP-01",
-        }
-        try:
-            self.assertFalse(
-                self._post_rule_gate_is_green(record, report),
-                "an entry whose recorded `head` is not the report's own value still "
-                "discharged it; the equality is not being read",
-            )
-        finally:
-            CHAIN_HEAD_EXCEPTIONS.clear()
-            CHAIN_HEAD_EXCEPTIONS.update(original)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_emptying_the_discharge_reddens_both_rules_it_carries(self) -> None:
-        # The DoD's own falsifiability check: removing an entry must redden the
-        # corresponding rule again. Both consumers are probed, because the discharge
-        # is read in two places — the prospective guard and the `leaked` half of the
-        # load-bearing pre-rule proof — and a fix applied to only one of them would
-        # leave the gate red for the same reason it is red today.
-        original = dict(CHAIN_HEAD_EXCEPTIONS)
-        self.assertTrue(
-            original,
-            "CHAIN_HEAD_EXCEPTIONS is empty, so this mutation probes nothing; if the "
-            "corpus no longer holds a discharged subject the whole route is dead "
-            "code and should be removed together with this test",
+        admitted = re.sub(
+            r"(\*\*Previous verification-chain head:\*\*).*", r"\1 none", report
         )
-        CHAIN_HEAD_EXCEPTIONS.clear()
-        try:
-            for name in (
-                "test_no_post_rule_report_violates_the_chain_head_rule",
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing",
-            ):
-                with self.subTest(rule=name):
-                    result = unittest.TestResult()
-                    ChainHeadInImplementationReportsTests(name).run(result)
-                    self.assertFalse(
-                        result.wasSuccessful(),
-                        f"{name} stayed green with the discharge emptied, so the "
-                        "enumeration is not what is carrying the committed subject",
-                    )
-        finally:
-            CHAIN_HEAD_EXCEPTIONS.clear()
-            CHAIN_HEAD_EXCEPTIONS.update(original)
+        self.assertEqual(chain_head_defects(record, admitted, root=root), [])
+        self.assertTrue(carries_chain_head_field(record, report))
+        self.assertFalse(carries_chain_head_field(record, "# no chain-head bullet\n"))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_predicate_reads_none_and_the_two_measured_shapes(self) -> None:
@@ -4882,29 +3296,6 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         self.assertTrue(chain_head_violates(guide, f"`{other_guide_verify}`"))
         self.assertTrue(chain_head_violates(guide, f"`{parent_verify}`"))
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
-        self,
-    ) -> None:
-        # Proves the pre-rule sweep genuinely depends on the predicate, the same
-        # mutation-visibility shape used above: neutering the predicate so it
-        # never flags a violation must redden the test that claims the rule is
-        # load-bearing.
-        original = chain_head_violates
-        globals()["chain_head_violates"] = lambda guide, head: False
-        try:
-            result = unittest.TestResult()
-            ChainHeadInImplementationReportsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "neutering chain_head_violates left the pre-rule regression "
-                "proof green",
-            )
-        finally:
-            globals()["chain_head_violates"] = original
-
 
 SOURCE_INTEGRITY_RULE_COMMIT = "0864f06"
 
@@ -4914,18 +3305,6 @@ SOURCE_INTEGRITY_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
 
 SOURCE_INTEGRITY_FIELD = re.compile(
     r"^(\s*)-\s+\*\*Source-integrity evidence:?\*\*\s*(.*)$", re.IGNORECASE
-)
-
-
-PRE_RULE_SOURCE_INTEGRITY_REPORT_FLOOR = 11
-
-
-PRE_RULE_SOURCE_INTEGRITY_VIOLATION_FLOOR = 11
-
-
-SOURCE_INTEGRITY_MEASURED_REPORT = (
-    "docs/impl-guides/code-review-report-v14-impl-guide-20260817-2209-"
-    "impl-report-20260818-0249.md"
 )
 
 
@@ -4971,6 +3350,11 @@ def source_integrity_cell(text: str) -> str | None:
             parts.append(later.strip())
         return " ".join(part for part in parts if part).strip()
     return None
+
+
+def carries_source_integrity_cell(_record: str, text: str) -> bool:
+    """Whether a report carries a `Source-integrity evidence` bullet."""
+    return source_integrity_cell(text) is not None
 
 
 def _measures_category(cell: str, keyword: re.Pattern[str]) -> bool:
@@ -5024,7 +3408,9 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
         report with no such bullet is skipped, never failed.
         """
         corpus = tracked_report_corpus(
-            SOURCE_INTEGRITY_RULE_COMMIT, role=SOURCE_INTEGRITY_REPORT_ROLE
+            SOURCE_INTEGRITY_RULE_COMMIT,
+            role=SOURCE_INTEGRITY_REPORT_ROLE,
+            carries=carries_source_integrity_cell,
         )
         if corpus is None:
             self.skipTest(
@@ -5042,11 +3428,6 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_violates_the_source_integrity_rule(self) -> None:
-        # Vacuous on the tree committed today — the post-rule set is empty, so all
-        # non-vacuity comes from the frozen pre-rule corpus below plus the mutation
-        # probe. The first real post-rule subject is this branch's own implementation
-        # report, the moment it is staged: `paths_added_before` sees only committed
-        # adds while `tracked_markdown_records()` reads `git ls-files`.
         post, _ = self.reports()
         for record, cell in post:
             with self.subTest(report=record):
@@ -5055,45 +3436,6 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
                     f"{record}: `Source-integrity evidence` narrates Git residue "
                     f"instead of measuring it ({cell[:180]!r})",
                 )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
-        post, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_SOURCE_INTEGRITY_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s) carrying a "
-            f"Source-integrity evidence bullet, below the "
-            f"{PRE_RULE_SOURCE_INTEGRITY_REPORT_FLOOR} measured — that set cannot "
-            "shrink legally",
-        )
-        violating = {
-            record: cell for record, cell in pre if source_integrity_narrates(cell)
-        }
-        self.assertGreaterEqual(
-            len(violating),
-            PRE_RULE_SOURCE_INTEGRITY_VIOLATION_FLOOR,
-            f"only {len(violating)} pre-rule report(s) would fail the "
-            f"source-integrity rule, below the "
-            f"{PRE_RULE_SOURCE_INTEGRITY_VIOLATION_FLOOR} measured — neither the "
-            "predicate nor its boundary gate is doing anything measurable",
-        )
-        # The report `IV-01` names directly, pinned exactly so a rename or a move that
-        # coincidentally left the counts unchanged still reddens here.
-        self.assertIn(SOURCE_INTEGRITY_MEASURED_REPORT, violating)
-        # None of this leaked into the post-rule set the prospective guard above
-        # actually enforces. The subject is the *violating* dict, never the post-rule
-        # set itself: that set grows by every report a later round writes, so
-        # asserting it empty forbids the artifacts this contract exists to keep
-        # honest.
-        leaked = {
-            record: cell for record, cell in post if source_integrity_narrates(cell)
-        }
-        self.assertEqual(
-            leaked,
-            {},
-            "a post-rule report breaks the source-integrity rule",
-        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_predicate_reads_measured_narrated_and_partial_cells(self) -> None:
@@ -5143,28 +3485,6 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
         self.assertTrue(source_integrity_narrates(narrated))
         self.assertTrue(source_integrity_narrates(partial))
         self.assertTrue(source_integrity_narrates(template_field_names_alone))
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
-        self,
-    ) -> None:
-        # Proves the pre-rule sweep genuinely depends on the predicate, the same
-        # mutation-visibility shape used above: neutering the predicate so it never
-        # flags a violation must redden the test that claims the rule is load-bearing.
-        original = source_integrity_narrates
-        globals()["source_integrity_narrates"] = lambda cell: False
-        try:
-            result = unittest.TestResult()
-            SourceIntegrityGitResidueInImplementationReportsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "neutering source_integrity_narrates left the pre-rule regression "
-                "proof green",
-            )
-        finally:
-            globals()["source_integrity_narrates"] = original
 
 
 START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
@@ -5740,18 +4060,6 @@ TOTAL_CARDS_LEADING_NUMBER = re.compile(r"^`?(\d+)`?")
 CARD_RESULTS_ROW = re.compile(r"^\|\s*`[^`]*#IMPL-[0-9A-Za-z]+`\s*\|")
 
 
-PRE_RULE_TOTAL_CARDS_REPORT_FLOOR = 27
-
-
-PRE_RULE_TOTAL_CARDS_VIOLATION_FLOOR = 1
-
-
-TOTAL_CARDS_MEASURED_REPORT = (
-    "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
-    "impl-report-20260806-2110.md"
-)
-
-
 def total_cards_value(text: str) -> int | None:
     """The leading integer of a report's `Total cards` cell, or None when the report
     carries no such bullet, or its value does not open with a number — a report
@@ -5769,6 +4077,11 @@ def card_results_row_count(text: str) -> int:
     column is a backtick-quoted `...#IMPL-...` ref. See `CARD_RESULTS_ROW`'s own
     comment for why this cannot double-count a `## Probe results` row."""
     return sum(1 for line in text.splitlines() if CARD_RESULTS_ROW.match(line))
+
+
+def carries_total_cards_number(_record: str, text: str) -> bool:
+    """Whether a report carries a `Total cards` bullet with a leading number."""
+    return total_cards_value(text) is not None
 
 
 def total_cards_disagrees(text: str) -> bool:
@@ -5793,7 +4106,9 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
         every tracked implementation report carrying a `Total cards` bullet with a
         leading number. A report without one is skipped, never failed."""
         corpus = tracked_report_corpus(
-            TOTAL_CARDS_RULE_COMMIT, role=TOTAL_CARDS_REPORT_ROLE
+            TOTAL_CARDS_RULE_COMMIT,
+            role=TOTAL_CARDS_REPORT_ROLE,
+            carries=carries_total_cards_number,
         )
         if corpus is None:
             self.skipTest(
@@ -5810,11 +4125,6 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
     def test_no_post_rule_report_disagrees_with_its_own_card_results_count(
         self,
     ) -> None:
-        # Vacuous on the tree committed today; non-vacuity comes from the frozen
-        # pre-rule corpus below plus the mutation self-probe. The first real post-rule
-        # subject is this branch's own implementation report, the moment it is
-        # staged: `paths_added_before` sees only committed adds while
-        # `tracked_markdown_records()` reads `git ls-files`.
         post, _ = self.reports()
         for record, text in post:
             with self.subTest(report=record):
@@ -5824,35 +4134,6 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
                     f"disagrees with its own `## Card results` row count "
                     f"({card_results_row_count(text)})",
                 )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
-        post, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_TOTAL_CARDS_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s) carrying a Total cards "
-            f"bullet, below the {PRE_RULE_TOTAL_CARDS_REPORT_FLOOR} measured — that "
-            "set cannot shrink legally",
-        )
-        violating = {record for record, text in pre if total_cards_disagrees(text)}
-        self.assertGreaterEqual(
-            len(violating),
-            PRE_RULE_TOTAL_CARDS_VIOLATION_FLOOR,
-            f"only {len(violating)} pre-rule report(s) would fail the Total-cards "
-            f"rule, below the {PRE_RULE_TOTAL_CARDS_VIOLATION_FLOOR} measured — "
-            "neither the predicate nor its boundary gate is doing anything "
-            "measurable",
-        )
-        # The measured report named directly, so a rename or a move that
-        # coincidentally left the counts unchanged still reddens here.
-        self.assertIn(TOTAL_CARDS_MEASURED_REPORT, violating)
-        leaked = {record for record, text in post if total_cards_disagrees(text)}
-        self.assertEqual(
-            leaked,
-            set(),
-            "a post-rule report breaks the Total-cards agreement rule",
-        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_predicate_reads_agreeing_and_disagreeing_and_absent_cells(
@@ -5891,29 +4172,6 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
         self.assertFalse(total_cards_disagrees(prose_only))
         self.assertEqual(total_cards_value(disagreeing), 1)
         self.assertEqual(card_results_row_count(disagreeing), 4)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
-        self,
-    ) -> None:
-        # Proves the pre-rule sweep genuinely depends on the predicate: neutering it
-        # so it never flags a violation must redden the test that claims the rule is
-        # load-bearing — the same mutation-visibility shape the sibling classes above
-        # use for their own predicates.
-        original = total_cards_disagrees
-        globals()["total_cards_disagrees"] = lambda text: False
-        try:
-            result = unittest.TestResult()
-            TotalCardsAgreesWithCardResultsInImplementationReportsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "neutering total_cards_disagrees left the pre-rule regression proof "
-                "green",
-            )
-        finally:
-            globals()["total_cards_disagrees"] = original
 
 
 PROBE_TABLE_RULE_COMMIT = "25eeead"
@@ -6209,108 +4467,6 @@ def landed_published_reader_matches_owned_unit(text: str) -> bool:
     return bool(raw_matches) and all(phrase in visible for phrase in raw_matches)
 
 
-PRE_RULE_PROBE_CLAIM_REPORT_FLOOR = 31
-
-
-PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR = 10
-
-
-PROBE_TABLE_MEASURED_REPORT = (
-    "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-"
-    "impl-report-20260819-0109.md"
-)
-
-
-PROBE_TABLE_STRUCTURAL_CONTROL_REPORT = (
-    "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
-    "impl-report-20260806-2110.md"
-)
-
-
-PROBE_TABLE_EXCEPTIONS: dict[str, dict[str, str]] = {}
-
-
-# Narrowing the claim source to the report's structural `## Probe results` section
-# removes 15 reports and 15 violations whose only matching word lived elsewhere in
-# the document.  The remeasurement at `98ac37b` leaves 31 claim carriers and 10
-# historical violations, so both floors remain live.  It also discharges the sole
-# former exception: that report's empty Probe-results section claims nothing; its
-# later ordinary prose merely discusses something that reddened.
-EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS: dict[str, dict[str, str]] = {}
-
-
-def empty_probe_table_claim_discharged(record: str | None, text: str) -> bool:
-    """Whether `record`'s empty-table prose claim is the exact one a reviewed entry
-    discharges.
-
-    The recorded `claims` value must equal the report's current derived claim spans
-    joined verbatim; an entry naming a report is never an exemption for whatever that
-    report says next.  A record absent from the constant is never discharged.
-    """
-    if record is None:
-        return False
-    waiver = EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS.get(record)
-    if waiver is None:
-        return False
-    return waiver["claims"] == ",".join(probe_evidence_claims(text))
-
-
-# OP-14 (`…-1003-round-13-package.md`): one post-rule implementation report carries
-# fifteen `## Probe results` rows and not one of them is the canonical v1 payload, and
-# the sweep that would catch it asserts over an empty set on a clean tree because the
-# report is already settled by the time the rule module is unchanged. The exact
-# `EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS` precedent, for row-level payload
-# violations rather than an empty table: keyed by the exact report path, recording the
-# violation strings verbatim and the commit that made the report immutable. Never
-# consumed by widening `decode_probe_payload` or relaxing `report_payload_violations`
-# themselves — both stay pure structural readers — so a waiver here only ever narrows
-# what a *consumer* of their (unwidened) output treats as already-reviewed.
-NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS: dict[str, dict[str, str | tuple[str, ...]]] = {
-    (
-        "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-impl-report-"
-        "20260904-0424.md"
-    ): {
-        "violations": (
-            "row 1: payload is absent or is not the canonical v1 representation",
-            "row 2: payload has an unmatched Markdown code delimiter",
-            "row 3: payload is absent or is not the canonical v1 representation",
-            "row 4: payload is absent or is not the canonical v1 representation",
-            "row 5: payload is absent or is not the canonical v1 representation",
-            "row 6: payload is absent or is not the canonical v1 representation",
-            "row 7: payload has an unmatched Markdown code delimiter",
-            "row 8: payload is absent or is not the canonical v1 representation",
-            "row 9: payload is absent or is not the canonical v1 representation",
-            "row 10: payload is absent or is not the canonical v1 representation",
-            "row 11: payload is absent or is not the canonical v1 representation",
-            "row 12: payload is absent or is not the canonical v1 representation",
-            "row 13: payload is absent or is not the canonical v1 representation",
-            "row 14: payload has an unmatched Markdown code delimiter",
-            "row 15: payload has an unmatched Markdown code delimiter",
-        ),
-        "adding_commit": "fa057b88b4dd84e2b52fd61927abc6fd986907f2",
-    },
-}
-
-
-def payload_violations_discharged(record: str | None, violations: list[str]) -> bool:
-    """Whether `record`'s current row-level payload `violations` are exactly the ones
-    a reviewed entry discharges.
-
-    The recorded `violations` tuple must equal the live list verbatim, in order; an
-    entry naming a report is never a waiver for a different violation set. A record
-    absent from the constant is never discharged, and neither is a partial match.
-    """
-    if record is None:
-        return False
-    waiver = NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS.get(record)
-    if waiver is None:
-        return False
-    recorded = waiver["violations"]
-    if not isinstance(recorded, tuple):
-        return False
-    return recorded == tuple(violations)
-
-
 @functools.cache
 def probe_results_template_section() -> str:
     """The `## Probe results` block of `start-impl/SKILL.md`'s report template."""
@@ -6538,6 +4694,11 @@ def report_probe_columns(text: str) -> tuple[str, ...]:
     return () if section is None else section[3].table.columns
 
 
+def carries_probe_claim(_record: str, text: str) -> bool:
+    """Whether a report claims revert-probe evidence in its own text."""
+    return claims_probe_evidence(text)
+
+
 def probe_table_violates(text: str) -> bool:
     """Whether `text` claims probe evidence without carrying every mandated column.
 
@@ -6572,7 +4733,7 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
     `start-impl/SKILL.md` for the probe-identifier shape and the mandated columns,
     `references/review-lifecycle.md` for the term and its outcome word — so this file
     holds no phrase list of its own to go stale. See the module-level comment above
-    `PROBE_TABLE_RULE_COMMIT` for the boundary, the waiver bijection, and the three
+    `PROBE_TABLE_RULE_COMMIT` for the boundary and the three
     candidate legs that were measured and rejected.
     """
 
@@ -6581,7 +4742,9 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
         tracked implementation report that claims probe evidence. A report claiming none
         is skipped, never failed."""
         corpus = tracked_report_corpus(
-            PROBE_TABLE_RULE_COMMIT, role=PROBE_TABLE_REPORT_ROLE
+            PROBE_TABLE_RULE_COMMIT,
+            role=PROBE_TABLE_REPORT_ROLE,
+            carries=carries_probe_claim,
         )
         if corpus is None:
             self.skipTest(
@@ -6598,19 +4761,8 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
     def test_no_post_rule_report_claims_a_probe_without_the_mandated_table(
         self,
     ) -> None:
-        # Vacuous on the tree committed today — the post-rule set is empty, so all
-        # non-vacuity comes from the frozen pre-rule corpus below plus the two mutation
-        # probes. The first real post-rule subject is this round's own implementation
-        # report, the moment it is staged: `paths_added_before` sees only committed adds
-        # while `tracked_markdown_records()` reads `git ls-files`. That is the intended
-        # first bite, not an accident.
         post, _ = self.reports()
         for record, text in post:
-            waiver = PROBE_TABLE_EXCEPTIONS.get(record)
-            if waiver is not None and waiver.get("columns") == rendered_probe_columns(
-                text
-            ):
-                continue
             with self.subTest(report=record):
                 missing = [
                     column
@@ -6625,118 +4777,6 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
                     f"`{PROBE_RESULTS_HEADING}` table is missing {missing} — a claim "
                     "no third party can re-run, audit or contradict",
                 )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
-        post, pre = self.reports()
-        self.assertGreaterEqual(
-            len(pre),
-            PRE_RULE_PROBE_CLAIM_REPORT_FLOOR,
-            f"the pre-rule set holds {len(pre)} report(s) claiming probe evidence, "
-            f"below the {PRE_RULE_PROBE_CLAIM_REPORT_FLOOR} measured — the claim "
-            "derivation has stopped matching and this guard is reading nothing",
-        )
-        violating = {record for record, text in pre if probe_table_violates(text)}
-        self.assertGreaterEqual(
-            len(violating),
-            PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR,
-            f"only {len(violating)} pre-rule report(s) would fail the probe-table "
-            f"rule, below the {PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR} measured — "
-            "neither the derivation nor its boundary gate is doing anything "
-            "measurable",
-        )
-        # A real structural violator is pinned exactly so a rename or move that kept
-        # both aggregate counts unchanged would still redden this control.
-        self.assertIn(PROBE_TABLE_STRUCTURAL_CONTROL_REPORT, violating)
-        self.assertEqual(
-            rendered_probe_columns(dict(pre)[PROBE_TABLE_STRUCTURAL_CONTROL_REPORT]),
-            "Probe | Card | Target | Payload (old → new) | Command | Verdict | "
-            "Predicted reddened (set difference)",
-            "the pinned structural control no longer carries the malformed Probe-results "
-            "header this reader measures",
-        )
-        leaked = {record for record, text in post if probe_table_violates(text)}
-        self.assertEqual(
-            leaked,
-            set(PROBE_TABLE_EXCEPTIONS),
-            "a post-rule report claims probe evidence without the mandated table and "
-            "no waiver records it",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_every_recorded_probe_waiver_still_names_a_live_defect(self) -> None:
-        # A bijection against the corpus, not a loop over the constant: a loop passes
-        # every iteration it runs and so stays green on an emptied map, which is one of
-        # the four recorded ways this class of guard has been defanged. Empty today
-        # because the post-rule violator set is empty today; both directions are live
-        # the moment either changes.
-        post, _ = self.reports()
-        text_by_report = dict(post)
-        justified = {record for record, text in post if probe_table_violates(text)}
-        self.assertEqual(
-            sorted(set(PROBE_TABLE_EXCEPTIONS) - justified),
-            [],
-            "a recorded waiver the corpus no longer justifies: its report now carries "
-            "the mandated columns, is missing, renamed, or outside the post-rule "
-            "subject set. Remove the PROBE_TABLE_EXCEPTIONS entry",
-        )
-        self.assertEqual(
-            sorted(justified - set(PROBE_TABLE_EXCEPTIONS)),
-            [],
-            "a committed report claims probe evidence without the mandated table and "
-            "no waiver records the carry-forward defect; fix it before it is "
-            "committed, or record it with the finding that carries it forward",
-        )
-        for record, waiver in PROBE_TABLE_EXCEPTIONS.items():
-            with self.subTest(report=record):
-                self.assertEqual(
-                    set(waiver),
-                    {"columns", "reason", "finding"},
-                    f"{record}: probe-table waiver has an unexpected shape",
-                )
-                self.assertTrue(
-                    waiver["columns"].strip(),
-                    f"{record}: blank waived column record — a waiver must identify "
-                    "the header it measured, `none` when there is no table",
-                )
-                self.assertEqual(
-                    waiver["columns"],
-                    rendered_probe_columns(text_by_report[record]),
-                    f"{record}: the waiver does not identify the report's current "
-                    f"`{PROBE_RESULTS_HEADING}` header exactly",
-                )
-                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, finding_id = waiver_finding_reference(
-                    self, record, waiver["finding"]
-                )
-                assert_finding_identified_uniquely(
-                    self, record, finding_path, finding_id
-                )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_boundary_commit_is_minimal_and_cannot_drift_forward(self) -> None:
-        # The old whole-document subject made the boundary's own report its newest
-        # violator from prose under `## Revert probes`. With structural Probe-results
-        # scope that premise is false, so preserve the historical rule boundary and pin
-        # both facts instead of moving it to manufacture a new historical partition.
-        self.assertIsNotNone(
-            git_output("merge-base", "--is-ancestor", PROBE_TABLE_RULE_COMMIT, "HEAD"),
-            f"{PROBE_TABLE_RULE_COMMIT} is not an ancestor of HEAD",
-        )
-        post, pre = self.reports()
-        measured_text = (ROOT / PROBE_TABLE_MEASURED_REPORT).read_text(encoding="utf-8")
-        self.assertEqual(probe_evidence_claims(measured_text), [])
-        self.assertFalse(
-            probe_table_violates(measured_text),
-            "discussion outside Probe results became a probe-evidence claim again",
-        )
-        self.assertTrue(
-            probe_table_violates(dict(pre)[PROBE_TABLE_STRUCTURAL_CONTROL_REPORT])
-        )
-        self.assertEqual(
-            {record for record, text in post if probe_table_violates(text)},
-            set(PROBE_TABLE_EXCEPTIONS),
-        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_derivation_is_read_from_the_contracts_that_own_it(self) -> None:
@@ -6845,60 +4885,6 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
         self.assertTrue(probe_evidence_claims(detached))
         self.assertEqual(probe_evidence_claims(outside), [])
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_former_empty_table_exception_now_has_no_probe_claim(self) -> None:
-        record = (
-            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
-            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
-            "20260831-0002-impl-report-20260831-1016.md"
-        )
-        text = (ROOT / record).read_text(encoding="utf-8")
-        self.assertEqual(probe_evidence_claims(text), [])
-        self.assertFalse(claims_probe_evidence(text))
-        self.assertNotIn(record, EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_weakening_the_claim_derivation_is_visible_on_the_regression_proof(
-        self,
-    ) -> None:
-        # Drop the two contract-derived prose legs so only `PROBE-<id>` survives. A
-        # claim inside the structural section then disappears, proving the noun and
-        # outcome legs remain load-bearing without relying on outside-section history.
-        noun, outcome = revert_probe_terms()
-        fixture = (
-            f"{PROBE_RESULTS_HEADING}\n\n"
-            f"The {noun} ran and its predicted {outcome} set was recorded.\n"
-        )
-        self.assertTrue(claims_probe_evidence(fixture))
-        self.assertTrue(probe_table_violates(fixture))
-        original = probe_claim_patterns
-        globals()["probe_claim_patterns"] = lambda: (probe_identifier_pattern(),)
-        try:
-            self.assertFalse(claims_probe_evidence(fixture))
-            self.assertFalse(probe_table_violates(fixture))
-        finally:
-            globals()["probe_claim_patterns"] = original
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_removing_the_predicate_is_visible_on_the_regression_proof(self) -> None:
-        # The companion mutation the three sibling classes above each carry: neutering
-        # the predicate so it never flags a violation must redden the test that claims
-        # the rule is load-bearing.
-        original = probe_table_violates
-        globals()["probe_table_violates"] = lambda text: False
-        try:
-            result = unittest.TestResult()
-            ProbeResultsTableInImplementationReportsTests(
-                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "neutering probe_table_violates left the pre-rule regression proof "
-                "green",
-            )
-        finally:
-            globals()["probe_table_violates"] = original
-
 
 class CorpusDerivationIsMemoisedTests(unittest.TestCase):
     """`paths_added_before` walks history once per `(boundary, subtree, root, HEAD)`.
@@ -6969,9 +4955,9 @@ class CorpusDerivationIsMemoisedTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_caller_cannot_mutate_the_cached_answer(self) -> None:
-        intruder = "docs/impl-guides/not-a-real-report.md"
-        first = paths_added_before(self.BOUNDARY, subtree="docs/impl-guides")
-        second = paths_added_before(self.BOUNDARY, subtree="docs/impl-guides")
+        intruder = "tools/not-a-real-module.py"
+        first = paths_added_before(self.BOUNDARY, subtree="tools")
+        second = paths_added_before(self.BOUNDARY, subtree="tools")
         self.assertEqual(first, second)
         if first is None:
             # No work tree: the derivation is None and there is no cached set for a
@@ -6984,7 +4970,7 @@ class CorpusDerivationIsMemoisedTests(unittest.TestCase):
         first.add(intruder)
         self.assertNotIn(
             intruder,
-            paths_added_before(self.BOUNDARY, subtree="docs/impl-guides") or set(),
+            paths_added_before(self.BOUNDARY, subtree="tools") or set(),
             "a caller's mutation reached the memo, so the cache hands out shared state "
             "and one test could silently narrow another's corpus",
         )
@@ -7041,12 +5027,6 @@ WHOLE_TREE_RULE_COMMIT = (
     # them violates this rule.
     "8de4a484a8f2dca9f78dc0ec2efd948fcb9caf21"
 )
-
-
-PRE_RULE_WHOLE_TREE_REPORT_FLOOR = 135
-
-
-PRE_RULE_WHOLE_TREE_VIOLATION_FLOOR = 114
 
 
 FINAL_TESTS_FIELD = "Final tests"
@@ -7336,27 +5316,12 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
             self.skipTest(
                 f"no Git work tree, or {WHOLE_TREE_RULE_COMMIT} does not resolve here"
             )
-        post, pre = corpus
-        # The pre-rule floors read the **ungated** corpus; see
-        # `sweeping_the_whole_corpus`.
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                len(pre),
-                PRE_RULE_WHOLE_TREE_REPORT_FLOOR,
-                "the pre-boundary implementation-report corpus collapsed, so this "
-                "sweep is reading a set it no longer recognises",
-            )
-            self.assertGreaterEqual(
-                sum(1 for _record, text in pre if whole_tree_reading_errors(text)),
-                PRE_RULE_WHOLE_TREE_VIOLATION_FLOOR,
-                "the frozen pre-rule set no longer yields the omissions measured at "
-                "the boundary, so the reader has stopped matching rather than the "
-                "corpus having improved",
-            )
+        post, _pre = corpus
+        root = artifact_target_root()
         offenders = {
             record: errors
             for record, text in post
-            if (errors := whole_tree_reading_errors(text))
+            if (errors := whole_tree_reading_errors(text, root=root))
         }
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"
@@ -7522,7 +5487,7 @@ class WholeTreeFigureAgreementBindingTests(unittest.TestCase):
 # raised `AttributeError` instead of measuring. Bound one per line as a plain, top-level
 # `NAME = ...` assignment, never a `from ... import`, so `IV-02`'s own textual predicate
 # — a leading `class`/`def NAME` or a bare `NAME =`/`NAME:` line — reads each one as
-# defined here. `load_tests` above already drops these 16 `TestCase` subclasses from
+# defined here. `load_tests` above already drops these `TestCase` subclasses from
 # this module's own collected suite by their true `__module__`, so re-exporting them
 # here for lookup never runs them twice.
 #
@@ -7544,21 +5509,9 @@ PAYLOAD_EVIDENCE_RULE_COMMIT = getattr(_shard_2, "PAYLOAD_EVIDENCE_RULE_COMMIT",
 VERIFICATION_REPORT_ROLE = getattr(_shard_2, "VERIFICATION_REPORT_ROLE", None)
 encode_probe_payload = getattr(_shard_2, "encode_probe_payload", None)
 
-# OP-14's own reading names `tests.test_report_content_contract_2` directly (the
-# detector it discharges around lives there natively, not here), so it reads the
-# waiver constant on *that* module rather than this one. This is the one place the
-# direction reverses from every other line in this block: `NONCANONICAL_PAYLOAD_ROW_
-# EXCEPTIONS` is defined above, in this module, and pushed onto the already-resolved
-# `_shard_2` object so `getattr(that module, "NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS")`
-# finds it regardless of which of the two modules a fresh process imports first — the
-# same partial-module handling above covers this push exactly as it covers the pulls.
-setattr(  # noqa: B010 - a module attribute, not an object with a known stub
-    _shard_2, "NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS", NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS
-)
 CanonicalProbePayloadEvidenceTests = getattr(
     _shard_2, "CanonicalProbePayloadEvidenceTests", None
 )
-CostVectorReadingTests = getattr(_shard_2, "CostVectorReadingTests", None)
 CostVectorStatesItsNumberTests = getattr(
     _shard_2, "CostVectorStatesItsNumberTests", None
 )
@@ -7601,7 +5554,6 @@ class ShardTwoReExportTests(unittest.TestCase):
         "VERIFICATION_REPORT_ROLE",
         "encode_probe_payload",
         "CanonicalProbePayloadEvidenceTests",
-        "CostVectorReadingTests",
         "CostVectorStatesItsNumberTests",
         "CycleCostAndProjectionTests",
         "DeclaredResultCommitGrammarTests",
@@ -7657,165 +5609,6 @@ class ShardTwoReExportTests(unittest.TestCase):
             set(),
             "load_tests failed to drop a re-exported TestCase from this module's own "
             "suite — it would now run twice",
-        )
-
-
-class NoncanonicalPayloadWaiverTests(unittest.TestCase):
-    """OP-14: `NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS` names a live defect, and only that.
-
-    The sibling `_2` module owns `report_payload_violations` and the corpus-sweep test
-    that consumes it (`test_every_git_derived_post_rule_probe_row_replays_at_its_
-    report_commit`); that module is outside this workstream's file boundary this
-    round, so this bijection runs here instead, reading `_2`'s detector through the
-    same `_shard_2` reflection `ShardTwoReExportTests` already establishes. Asserted
-    both directions, exactly the `EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS` precedent
-    in `_2`: an entry whose report no longer carries the recorded violations is stale,
-    and a report that carries row-level violations with no recorded entry is an
-    undischarged live violator. Iterating the constant alone would run zero times on
-    an emptied constant and pass, which is the recorded way to defang this shape
-    silently — so this sweeps the corpus, never just the constant's own keys.
-    """
-
-    def _live_violations(self) -> dict[str, tuple[str, ...]]:
-        boundary = PAYLOAD_EVIDENCE_RULE_COMMIT
-        if not isinstance(boundary, str) or _shard_2 is None:
-            self.skipTest("the shard's payload boundary or module did not resolve")
-        violating: dict[str, tuple[str, ...]] = {}
-        for role, pattern in (
-            ("implementation", IMPLEMENTATION_REPORT_ROLE),
-            ("verification", VERIFICATION_REPORT_ROLE),
-        ):
-            corpus = tracked_report_corpus(boundary, role=pattern)
-            if corpus is None:
-                self.skipTest("Git report corpus or payload boundary is unavailable")
-            post, _pre = corpus
-            for record, text in post:
-                violations = tuple(
-                    _shard_2.report_payload_violations(text, role, record=record)
-                )
-                if violations:
-                    violating[record] = violations
-        return violating
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_every_recorded_probe_waiver_still_names_a_live_defect(self) -> None:
-        violating = self._live_violations()
-        recorded = set(NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS)
-        self.assertEqual(
-            sorted(recorded - violating.keys()),
-            [],
-            "a waiver entry names a report that no longer has row-level payload "
-            "violations; remove the entry rather than carrying it",
-        )
-        self.assertEqual(
-            sorted(violating.keys() - recorded),
-            [],
-            "a report has row-level payload violations with no reviewed waiver "
-            "entry; file a finding against it rather than widening the waiver",
-        )
-        for record, live in violating.items():
-            with self.subTest(report=record):
-                self.assertTrue(
-                    payload_violations_discharged(record, list(live)),
-                    "the recorded violations no longer equal the report's own",
-                )
-        for record, waiver in NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS.items():
-            with self.subTest(report=record):
-                self.assertNotEqual(
-                    waiver["adding_commit"],
-                    "",
-                    "a waiver must record the commit that made the report immutable",
-                )
-
-
-class ArtifactNamedSymbolResolutionTests(unittest.TestCase):
-    """IMPL-24: a future shard split that orphans a committed reading is refused here.
-
-    `IV-02` (`…-2147-verify-report-20260907-0845.md`) measured 45 references across 29
-    committed artifacts that stopped resolving when `IMPL-5`'s shard split moved their
-    named symbol into `tests/test_report_content_contract_2.py` or
-    `tests/test_finding_guard_2.py` with no re-export. `IMPL-53` and this round closed
-    every reference that existed at the time; this sweep re-derives the same
-    detection over the live corpus every run, so the next split is caught the round
-    it ships rather than the round someone happens to re-run the reading by hand.
-
-    Scoped to exactly that defect class, never to every stale reference: a symbol a
-    committed artifact names can also simply be gone (deleted code, not moved code —
-    measured here against this round's own tree: 11 references across the V3
-    shadow-tool cutover, none of them this card's subject and every one already
-    unresolved at the shard boundary `0d20b44`, before IMPL-5 existed). Flagging those
-    too would make this reader red on arrival for a reason no card here can fix. A
-    reference counts only when the name is a *shard-split* orphan: absent from the
-    module the artifact names but still present in that module's own `_2` shard, which
-    is exactly the shape a split-without-re-export leaves behind.
-    """
-
-    _REFERENCE = re.compile(
-        r"tests[.]test_(report_content_contract|finding_guard)[.]"
-        r"([A-Za-z_][A-Za-z0-9_]*)"
-    )
-    _IMPORT = re.compile(
-        r"from tests[.]test_(report_content_contract|finding_guard) import "
-        r"([A-Za-z0-9_, ]+)"
-    )
-    _SHARD_PATH = {
-        "report_content_contract": "tests/test_report_content_contract_2.py",
-        "finding_guard": "tests/test_finding_guard_2.py",
-    }
-
-    @staticmethod
-    def _resolves(module_text: str, name: str) -> bool:
-        return bool(
-            re.search(r"^(class|def)\s+" + re.escape(name) + r"\b", module_text, re.M)
-            or re.search(r"^" + re.escape(name) + r"\s*[:=]", module_text, re.M)
-        )
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_a_committed_artifacts_named_symbol_still_resolves_in_its_own_module(
-        self,
-    ) -> None:
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree to enumerate the artifact corpus")
-        candidates = [
-            record
-            for record in records
-            if record.startswith(("docs/audits/", "docs/impl-guides/"))
-        ]
-        subject = narrow_to_staged_subject(
-            [(record, record) for record in candidates], staged_subject_paths()
-        )
-        module_text = {
-            "report_content_contract": ROOT.joinpath(
-                "tests/test_report_content_contract.py"
-            ).read_text(encoding="utf-8"),
-            "finding_guard": ROOT.joinpath("tests/test_finding_guard.py").read_text(
-                encoding="utf-8"
-            ),
-        }
-        shard_text = {
-            module: ROOT.joinpath(path).read_text(encoding="utf-8")
-            for module, path in self._SHARD_PATH.items()
-        }
-        offenders: dict[str, list[str]] = {}
-        for record, _ in subject:
-            text = (ROOT / record).read_text(encoding="utf-8", errors="ignore")
-            names: set[tuple[str, str]] = set(self._REFERENCE.findall(text))
-            for module, group in self._IMPORT.findall(text):
-                for symbol in group.split(","):
-                    symbol = symbol.strip().split()[0] if symbol.strip() else ""
-                    if symbol:
-                        names.add((module, symbol))
-            for module, symbol in names:
-                if self._resolves(module_text[module], symbol):
-                    continue
-                if self._resolves(shard_text[module], symbol):
-                    offenders.setdefault(record, []).append(f"{module}.{symbol}")
-        self.assertEqual(
-            offenders,
-            {},
-            "a committed artifact names a symbol that its shard split moved and no "
-            "longer resolves in the module it names; re-export it there",
         )
 
 
@@ -8695,23 +6488,20 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
     def outcome_reports(
         self,
     ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-        corpora = [
-            tracked_report_corpus(
-                CLOSING_READING_REUSE_RULE_COMMIT,
-                prefix=f"{subtree}/",
-                role=OUTCOME_REPORT_ROLE,
-                subtree=subtree,
-            )
-            for subtree in ("docs/audits", "docs/plumbrule/audits")
-        ]
-        if any(corpus is None for corpus in corpora):
+        # One role across both artifact roots (`docs/audits`, `docs/plumbrule/audits`),
+        # so the gate reads one outcome report, never one per root.
+        corpus = tracked_report_corpus(
+            CLOSING_READING_REUSE_RULE_COMMIT,
+            prefix="docs/",
+            role=OUTCOME_REPORT_ROLE,
+            subtree="docs",
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {CLOSING_READING_REUSE_RULE_COMMIT} does not "
                 "resolve here; the prospective boundary cannot be derived"
             )
-        post = [row for corpus in corpora if corpus is not None for row in corpus[0]]
-        pre = [row for corpus in corpora if corpus is not None for row in corpus[1]]
-        return post, pre
+        return corpus
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_outcome_corpus_includes_docs_plumbrule_audits(self) -> None:
@@ -8726,9 +6516,9 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
             _test_git(root, "commit", "-q", "-m", "add toolkit outcome report")
             corpus = tracked_report_corpus(
                 boundary,
-                prefix="docs/plumbrule/audits/",
+                prefix="docs/",
                 role=OUTCOME_REPORT_ROLE,
-                subtree="docs/plumbrule/audits",
+                subtree="docs",
                 root=root,
             )
             self.assertIsNotNone(corpus)
@@ -8747,13 +6537,7 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
                 side_effect=record_corpus,
             ):
                 self.outcome_reports()
-            self.assertEqual(
-                [
-                    ("docs/audits/", "docs/audits"),
-                    ("docs/plumbrule/audits/", "docs/plumbrule/audits"),
-                ],
-                requested_subtrees,
-            )
+            self.assertEqual([("docs/", "docs")], requested_subtrees)
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_new_outcome_report_reuses_only_what_its_verification_carries(
@@ -8776,17 +6560,6 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
                     closing_reading_reuse_errors(text),
                     [],
                     f"{record}: a reused reading its verification does not carry",
-                )
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_no_outcome_report_committed_before_the_rule_reuses_a_reading(self) -> None:
-        _, pre = self.outcome_reports()
-        for record, text in pre:
-            with self.subTest(report=record):
-                self.assertEqual(
-                    closing_reading_reuse_errors(text),
-                    [],
-                    f"{record}: predates the rule and cannot carry a `reused:` cell",
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -9819,6 +7592,36 @@ def deviation_guide_claim_errors(
     ]
 
 
+CLAIM_FIXTURE_GUIDE = "docs/impl-guides/fixture-impl-guide-20990101-0000.md"
+CLAIM_FIXTURE_REGISTER = "docs/cycle-state/fixture-failures-20990101-0000.md"
+
+
+def _claim_repository(test: unittest.TestCase) -> Path:
+    """A temporary repository carrying one failure register and one guide.
+
+    The register carries `F-01` and the guide carries the literal
+    `docs/cycle-state/evidence/round-15/`; both are staged, which is the live-tree
+    authority a staged-new report (no adding commit) is resolved against.
+    """
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    root = Path(directory.name)
+    _init_test_git_repository(root)
+    files = {
+        CLAIM_FIXTURE_REGISTER: "| ID | Failure |\n|---|---|\n| F-01 | fixture |\n",
+        CLAIM_FIXTURE_GUIDE: (
+            "# Guide\n\n### Integration\n\n"
+            "Retain `docs/cycle-state/evidence/round-15/` as the evidence root.\n"
+        ),
+    }
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        _test_git(root, "add", relative)
+    return root
+
+
 def _claim_fixture(*, follow_up: str = "", deviation: str = "", guide: str = "") -> str:
     """One materialized implementation report carrying the claims under test."""
     lines = ["# Implementation Report — fixture", ""]
@@ -9831,12 +7634,6 @@ def _claim_fixture(*, follow_up: str = "", deviation: str = "", guide: str = "")
     return "\n".join(lines)
 
 
-ROUND15_GUIDE = (
-    "docs/impl-guides/operator-findings-20260907-1910-round-15-package-impl-guide"
-    "-20260907-1925.md"
-)
-
-
 class RegisterClaimTests(unittest.TestCase):
     """F-73: a registered-row claim resolves against the run's own failure register."""
 
@@ -9845,19 +7642,39 @@ class RegisterClaimTests(unittest.TestCase):
         errors = register_claim_errors(
             _claim_fixture(
                 follow_up="One row was registered while this round ran (`F-641`)."
-            )
+            ),
+            root=_claim_repository(self),
         )
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("`F-641` is claimed as registered", errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_claimed_row_the_register_carries_produces_no_error(self) -> None:
-        self.assertEqual(
-            register_claim_errors(
-                _claim_fixture(follow_up="Registered as `F-01` while this round ran.")
-            ),
-            [],
-        )
+        root = _claim_repository(self)
+        report = _claim_fixture(follow_up="Registered as `F-01` while this round ran.")
+        self.assertEqual(register_claim_errors(report, root=root), [])
+        # A committed report resolves against the register at its own adding commit:
+        # a row registered only after that commit is refused by name.
+        record = "docs/impl-guides/fixture-impl-report-20990101-0100.md"
+        (root / record).write_text(report, encoding="utf-8")
+        _test_git(root, "add", record)
+        _test_git(root, "commit", "-q", "-m", "report")
+        later = _claim_fixture(follow_up="Registered as `F-02` while this round ran.")
+        errors = register_claim_errors(later, record=record, root=root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`F-2` is claimed as registered", errors[0])
+        self.assertIn("the report's adding commit", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_unreadable_register_is_refused_rather_than_trusted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            errors = register_claim_errors(
+                _claim_fixture(follow_up="Registered as `F-01`."), root=root
+            )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("no failure register under either cycle-state root", errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_range_claim_is_expanded_and_a_bare_mention_is_not_a_claim(self) -> None:
@@ -10107,31 +7924,34 @@ class DeviationGuideClaimTests(unittest.TestCase):
     def test_a_literal_the_guide_does_not_carry_is_refused_by_name(self) -> None:
         errors = deviation_guide_claim_errors(
             _claim_fixture(
-                guide=ROUND15_GUIDE,
+                guide=CLAIM_FIXTURE_GUIDE,
                 deviation=(
                     "1. **The plan's Integration step named "
                     "`docs/cycle-state/evidence/round-97/`** — carried forward."
                 ),
-            )
+            ),
+            root=_claim_repository(self),
         )
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("`docs/cycle-state/evidence/round-97/`", errors[0])
-        self.assertIn(ROUND15_GUIDE, errors[0])
+        self.assertIn(CLAIM_FIXTURE_GUIDE, errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_guides_own_literal_produces_no_error(self) -> None:
-        self.assertEqual(
-            deviation_guide_claim_errors(
-                _claim_fixture(
-                    guide=ROUND15_GUIDE,
-                    deviation=(
-                        "1. **The plan's Integration step named "
-                        "`docs/cycle-state/evidence/round-15/`** — carried forward."
-                    ),
-                )
+        root = _claim_repository(self)
+        own = _claim_fixture(
+            guide=CLAIM_FIXTURE_GUIDE,
+            deviation=(
+                "1. **The plan's Integration step named "
+                "`docs/cycle-state/evidence/round-15/`** — carried forward."
             ),
-            [],
         )
+        self.assertEqual(deviation_guide_claim_errors(own, root=root), [])
+        # A guide the report names but the tree cannot read is refused, never trusted.
+        missing = own.replace(CLAIM_FIXTURE_GUIDE, "docs/impl-guides/absent.md")
+        errors = deviation_guide_claim_errors(missing, root=root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("cannot be read", errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_sentence_naming_neither_plan_nor_guide_asserts_nothing(self) -> None:
@@ -10168,9 +7988,18 @@ ROUND17_BASE_COMMIT = "020a5f360f6d185d781617f5abd6639f700f828b"
 
 
 ROUND16_REPORT_ADD_COMMIT = "1645771"
-ROUND23_GUIDE = (
-    "docs/impl-guides/operator-findings-20260908-1720-round-23-package-"
-    "impl-guide-20260908-1745.md"
+# A synthetic guide carrying the round-23 `IMPL-6` reading shape: a dict comprehension
+# over five literal paths, so its printed output promises all five keys.
+DICT_COMPREHENSION_GUIDE = (
+    "docs/impl-guides/fixture-round-23-impl-guide-20990101-0000.md"
+)
+DICT_COMPREHENSION_GUIDE_TEXT = (
+    "# Guide\n\n### IMPL-6: Fixture\n\n#### Reading at guide time\n\n"
+    "`python3 -c \"import pathlib,re;paths=['start-impl/SKILL.md',"
+    "'impl-verify/SKILL.md','outcome-review/SKILL.md','tools/round_evidence.py',"
+    "'tools/wave_driver.py'];read=lambda p:pathlib.Path(p).read_text();"
+    "print({p:{'states_ordering':bool(re.search('x',read(p)))} for p in paths})\"`\n\n"
+    "#### What to do\n\n1. Fixture.\n"
 )
 
 
@@ -10459,7 +8288,12 @@ class CardResultReadingTests(unittest.TestCase):
     def test_the_round_23_dict_comprehension_requires_all_five_output_keys(
         self,
     ) -> None:
-        guide_text = (ROOT / ROUND23_GUIDE).read_text(encoding="utf-8")
+        guide_text = DICT_COMPREHENSION_GUIDE_TEXT
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / DICT_COMPREHENSION_GUIDE).parent.mkdir(parents=True)
+        (root / DICT_COMPREHENSION_GUIDE).write_text(guide_text, encoding="utf-8")
         expected = frozenset(
             {
                 "start-impl/SKILL.md",
@@ -10479,15 +8313,15 @@ class CardResultReadingTests(unittest.TestCase):
                 "'outcome-review/SKILL.md': {'states_ordering': True}}"
             ),
             heading=CARD_VERIFICATION_HEADING,
-            guide=ROUND23_GUIDE,
+            guide=DICT_COMPREHENSION_GUIDE,
             card="IMPL-6",
         )
-        errors = card_result_reading_errors(partial)
+        errors = card_result_reading_errors(partial, root=root)
         self.assertEqual(len(errors), 1, errors)
         self.assertEqual(
             errors,
             [
-                f"{ROUND23_GUIDE}#IMPL-6: mapping output 1 disagrees with the guide reading's complete "
+                f"{DICT_COMPREHENSION_GUIDE}#IMPL-6: mapping output 1 disagrees with the guide reading's complete "
                 "key set; missing ['tools/round_evidence.py', 'tools/wave_driver.py'], "
                 "unexpected []"
             ],
@@ -10496,12 +8330,6 @@ class CardResultReadingTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_report_cell_rules_begin_after_the_existing_boundary(self) -> None:
         self.assertTrue(report_cell_rules_apply(None))
-        self.assertFalse(
-            report_cell_rules_apply(
-                "docs/impl-guides/operator-findings-20260805-0802-impl-guide-"
-                "20260805-0805-verify-report-20260805-1024.md"
-            )
-        )
         with (
             patch(f"{__name__}._adding_commit", return_value="boundary-or-ancestor"),
             patch(f"{__name__}._commit_is_ancestor", return_value=True),

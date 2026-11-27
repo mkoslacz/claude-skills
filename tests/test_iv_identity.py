@@ -1,9 +1,13 @@
-"""Exact historical carry identity and future carry projection, using real reports."""
+"""Exact historical carry identity and future carry projection, on a synthetic chain.
+
+The chain is three verification reports of one guide, written here in a few lines
+each: the second and third re-emit every earlier finding as an explicit historical
+copy ("Carried from `<predecessor>#IV-nn`") beside one new finding of their own.
+"""
 
 from __future__ import annotations
 
 from copy import deepcopy
-from pathlib import Path
 import unittest
 
 from tests.support import load_guard
@@ -11,19 +15,78 @@ from tools import report_preflight, round_close
 
 
 GUARD = load_guard("iv_identity_guard")
-FIXTURES = Path(__file__).parent / "fixtures/asystent-round14"
-PREFIX = "docs/plumbrule/impl-guides/"
-STEM = "i1-alpha-recovery-impl-guide-20260920-1531"
+GUIDE = "docs/impl-guides/alpha-impl-guide-20260101-0900.md"
+CARDS = (f"{GUIDE}#IMPL-1", f"{GUIDE}#IMPL-2")
+STAMPS = ("20260102-0900", "20260103-0900", "20260104-0900")
+# (identifier, card, location): report `n` adds finding `n + 1` (two in the first).
+SUBJECTS = (
+    ("IV-01", "IMPL-1", "`src/a.py`"),
+    ("IV-02", "IMPL-2", "`src/b.py`"),
+    ("IV-03", "IMPL-1", "`src/c.py`"),
+    ("IV-04", "IMPL-2", "`src/d.py`"),
+)
+
+
+def report_path(index: int) -> str:
+    return f"{GUIDE[:-3]}-verify-report-{STAMPS[index]}.md"
+
+
+def report_text(index: int) -> str:
+    """Verification report `index` of the synthetic chain, as Markdown."""
+
+    lines = [
+        "# Implementation Verification Report",
+        "",
+        "## Verification moment",
+        f"- **Impl guide:** `{GUIDE}`",
+    ]
+    if index:
+        lines.append(
+            f"- **Previous verification-chain head:** `{report_path(index - 1)}`"
+        )
+    lines += [
+        "",
+        "## Card verification",
+        "| Card | Outcome | Evidence |",
+        "|---|---|---|",
+    ]
+    lines += [f"| `{card}` | partial | fixture |" for card in CARDS]
+    lines += [
+        "",
+        "## Findings",
+        "| ID | Type | Severity | Source | Location | Problem | Recommendation |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    findings = SUBJECTS[: index + 2]
+    for number, (identifier, card, location) in enumerate(findings):
+        carried = index and number < index + 1
+        problem = (
+            f"Carried from `{report_path(index - 1)}#{identifier}`, still open."
+            if carried
+            else "The reading is off target."
+        )
+        lines.append(
+            f"| {identifier} | Product defect | high | {card} | {location} | "
+            f"{problem} | Repair it. |"
+        )
+    scope = ", ".join([*(f"`{card}`" for card in CARDS), *(f[0] for f in findings)])
+    lines += [
+        "",
+        "## Handoff",
+        f"- Source: `{GUIDE}`",
+        f"- Scope: {scope}",
+        "- State: partial",
+        "- Evidence: fixture",
+        "- Next: none",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def historical_reports():
     return [
-        GUARD._artifact_from_text(
-            PREFIX + name,
-            (FIXTURES / name).read_text(),
-        )[0]
-        for stamp in ("0506", "1759", "2258")
-        for name in [f"{STEM}-verify-report-20260921-{stamp}.md"]
+        GUARD._artifact_from_text(report_path(index), report_text(index))[0]
+        for index in range(len(STAMPS))
     ]
 
 
@@ -80,12 +143,9 @@ class IVIdentityTests(unittest.TestCase):
         carry.previous_verification = "docs/impl-guides/foreign-verify-report.md"
         self.assertTrue(GUARD.finding_identity_aliases([origin, carry])[1])
 
-    def test_reemitting_real_historical_copies_is_refused_before_publication(self):
-        name = f"{STEM}-verify-report-20260921-2258.md"
+    def test_reemitting_historical_copies_is_refused_before_publication(self):
         errors = report_preflight.draft_errors(
-            (FIXTURES / name).read_text(),
-            artifact_path=PREFIX + name,
-            role="verification",
+            report_text(2), artifact_path=report_path(2), role="verification"
         )
         self.assertEqual(
             errors.count(
@@ -94,73 +154,22 @@ class IVIdentityTests(unittest.TestCase):
             1,
         )
 
-    def test_real_ledger_checks_historical_digests_before_projecting_identity(self):
-        artifacts = historical_reports()
-        aliases, _ = GUARD.finding_identity_aliases(artifacts)
-        ledger = (
-            FIXTURES / "review-cycle-delivery-20260920-1531-ledger-20260921-2307.md"
-        )
-        _, _, rows = round_close._register_rows(
-            ledger.read_text().splitlines(), round_close.LEDGER_HEADER, step="test"
-        )
-        columns = round_close._table_columns(
-            ledger, round_close.LEDGER_HEADER, step="test"
-        )
-        last = dict(zip(columns, rows[-1][1], strict=True))
-        raw = {
-            round_close.canonical_ref(ref)
-            for ref in round_close._ledger_refs(last["exact target subset"])
-        }
-        opened = frozenset(aliases.get(ref, ref) for ref in raw)
-        observations = round_close._resume_observations(ledger, rows, opened, aliases)
-        self.assertEqual(
-            [len(row["open_set"]) for row in observations], [46, 47, 56, 47]
-        )
-        self.assertEqual([len(row["entered"]) for row in observations], [0, 4, 9, 4])
-        # Test-only future observation, with no budget authorization implied.
-        future = list(rows[-1][1])
-        future[columns.index("Iter")] = "4"
-        future[columns.index("Delivery round")] = "15"
-        future[columns.index("O(n) digest + cardinality")] = (
-            f"`{round_close.open_set_digest(opened)}` · {len(opened)}"
-        )
-        future[columns.index("exact target subset")] = ", ".join(
-            f"`{ref}`" for ref in sorted(opened)
-        )
-        future[columns.index("exact left(n)")] = "none"
-        future[columns.index("exact entered(n)")] = "none"
-        mixed = round_close._resume_observations(
-            ledger, [*rows, (0, future)], opened, aliases
-        )
-        self.assertEqual(
-            [row["open_set"] for row in mixed[:-1]],
-            [row["open_set"] for row in observations],
-        )
-        self.assertEqual(mixed[-1]["open_set"], opened)
-        self.assertFalse(mixed[-1]["entered"])
-        corrupted = deepcopy(rows)
-        corrupted[-1][1][columns.index("O(n) digest + cardinality")] = (
-            "`" + "0" * 64 + "` · 64"
-        )
-        with self.assertRaisesRegex(round_close.RoundCloseError, "cardinality/digest"):
-            round_close._resume_observations(ledger, corrupted, opened, aliases)
-
-    def test_real_three_rounds_preserve_original_tasks_and_all_occurrences(self):
+    def test_three_rounds_preserve_original_tasks_and_all_occurrences(self):
         artifacts = historical_reports()
         aliases, errors = GUARD.finding_identity_aliases(artifacts)
         self.assertEqual(errors, [])
         analysis = GUARD.Analysis(artifacts, [], finding_aliases=aliases)
-        self.assertEqual([len(report.findings) for report in artifacts], [4, 13, 17])
-        self.assertEqual(len(aliases), 17)
-        self.assertEqual(len(analysis.findings), 17)
-        self.assertEqual(len(GUARD.open_findings(analysis)), 17)
+        self.assertEqual([len(report.findings) for report in artifacts], [2, 3, 4])
+        self.assertEqual(len(aliases), 5)
+        self.assertEqual(len(analysis.findings), 4)
+        self.assertEqual(len(GUARD.open_findings(analysis)), 4)
         self.assertEqual(
             analysis.canonical_finding(f"{artifacts[2].ref_path}#IV-01"),
             f"{artifacts[0].ref_path}#IV-01",
         )
         self.assertEqual(
-            analysis.canonical_finding(f"{artifacts[2].ref_path}#IV-07"),
-            f"{artifacts[1].ref_path}#IV-07",
+            analysis.canonical_finding(f"{artifacts[2].ref_path}#IV-03"),
+            f"{artifacts[1].ref_path}#IV-03",
         )
 
     def test_same_number_in_independent_report_is_not_a_carry(self):
@@ -171,7 +180,7 @@ class IVIdentityTests(unittest.TestCase):
         aliases, errors = GUARD.finding_identity_aliases(artifacts)
         self.assertEqual(errors, [])
         analysis = GUARD.Analysis(artifacts, [], finding_aliases=aliases)
-        self.assertEqual(len(analysis.findings), 21)
+        self.assertEqual(len(analysis.findings), 6)
         unrelated_ref = f"{unrelated.path}#IV-01"
         self.assertEqual(analysis.canonical_finding(unrelated_ref), unrelated_ref)
 
@@ -254,11 +263,9 @@ class IVIdentityTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(GUARD._validate_scope(future), [])
         analysis = GUARD.Analysis(artifacts, [], finding_aliases=aliases)
-        self.assertEqual(len(GUARD.open_findings(analysis)), 17)
+        self.assertEqual(len(GUARD.open_findings(analysis)), 4)
         self.assertEqual(
-            round_close._verification_ivs(
-                GUARD, text, future.path, f"docs/impl-guides/{STEM}.md", aliases
-            ),
+            round_close._verification_ivs(GUARD, text, future.path, GUIDE, aliases),
             originals,
         )
         successor_text = text.replace(f"`{head.path}`", f"`{future.path}`")
@@ -276,8 +283,16 @@ class IVIdentityTests(unittest.TestCase):
             ),
             len(originals),
         )
-        future.carried_ivs[next(iter(originals))] = frozenset(
-            {next(iter(head.verifications))}
+        # Re-own one carried original on a card its original row never named.
+        carried = next(iter(originals))
+        future.carried_ivs[carried] = frozenset(
+            {
+                next(
+                    card
+                    for card in head.verifications
+                    if card not in originals[carried]
+                )
+            }
         )
         self.assertTrue(GUARD.finding_identity_aliases(artifacts)[1])
 

@@ -49,10 +49,6 @@ from tests.claude_model_fixture import evidence as model_evidence  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "tools" / "tier_honouring.py"
 
-#: The guide this repository's own wave 1 was launched from.  Reading it here
-#: ties the plan parser to a real artifact rather than to fixtures alone.
-REAL_GUIDE = ROOT / "docs/impl-guides/merged-review-v7-impl-guide-20260904-1216.md"
-
 #: Model families a tier could be mapped to.  None may appear in the module:
 #: the mapping is enumerated at run time and lives in
 #: `references/runtime-execution.md`.
@@ -1708,21 +1704,6 @@ class PlanReadingTests(TierHonouringFixture):
         with patch.dict(TIER.BOUND_AGENT_LINES, {digest: ("IMPL-9",)}):
             agents = TIER.read_plan(guide_text(wave(1, readable)))
         self.assertEqual(agents[0].cards, ("IMPL-1",))
-
-    def test_the_real_guide_plan_reads_every_agent_with_its_tier(self) -> None:
-        agents = TIER.read_plan(REAL_GUIDE.read_text(encoding="utf-8"))
-        self.assertEqual(
-            [(agent.name, agent.wave, agent.assigned_tier) for agent in agents],
-            [
-                ("Agent 1", 1, "high"),
-                ("Agent 2", 1, "economy"),
-                ("Agent 3", 2, "standard"),
-                ("Agent 4", 3, "high"),
-                ("Agent 5", 3, "standard"),
-                ("Agent 6", 4, "high"),
-            ],
-        )
-        self.assertEqual(agents[4].cards, ("IMPL-6", "IMPL-7"))
 
 
 class MatrixFreedomTests(unittest.TestCase):

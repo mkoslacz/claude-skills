@@ -39,31 +39,28 @@ imported, never restated here (`OP-01`,
   `references/runtime-execution.md`, the delivery skills and the top-level entrypoints
   are all of this class: any of them can itself be the staged file under the
   documentation role.
-- `corpus-sweep` — the test's subject is a *set* of live tracked paths. It runs in both
-  gates: whole in the whole-tree gate, narrowed to the staged subject in the staged
-  gate, by exact record. The guide-plan sweeps are the headline members — their composed
-  scope (committed additions **plus** guide-shaped paths staged as new in the index) is
-  narrowed as a subject list and never as a rule, so a staged-new guide is still read
-  against the full execution-plan template header, the empty-cell rule and its own
-  per-guide ceiling, which stays empty for a subject with no adding commit.
-- `whole-tree` — the test's subject is the reader itself: synthetic plan fixtures,
-  mutation controls, and the pre-rule floors over the immutable committed corpus.
-  Nothing it asserts changes because a file was staged.
+- `corpus-sweep` — the test's subject is a class of live tracked paths. It runs in both
+  gates, narrowed to the staged subject in the staged gate by exact record. The
+  guide-content checks read exactly one guide (operator decisions D2-A and D3-A,
+  `newest_guide_subjects`): the staged guide in the staged gate, otherwise the newest
+  guide of the composed scope (committed additions **plus** guide-shaped paths staged
+  as new) by its own minute stamp. No historical guide is swept, no per-guide ceiling
+  exists, and a newest guide older than a rule's boundary skips by name. The
+  product-text sweeps (`*/SKILL.md`, active instructions) still read every such file
+  in the whole-tree gate.
+- `whole-tree` — the test's subject is the reader itself: synthetic plan fixtures and
+  mutation controls. Nothing it asserts changes because a file was staged.
 
 An undeclared test runs in BOTH gates, never neither.
 """
 
 from __future__ import annotations
 
-import ast
 import contextlib
-import functools
 import importlib
-import inspect
 import io
 import json
 import os
-from collections import Counter
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -75,11 +72,11 @@ import tempfile
 import unittest
 from unittest import mock
 from unittest.mock import patch
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple
 
 from markdown_it import MarkdownIt
 
-from references import finding_guard, scratch_workspace
+from references import scratch_workspace
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
     PROSE_CONTRACT_SUBJECT,
@@ -88,10 +85,12 @@ from tests.gate_scope import (
     WHOLE_TREE_SCOPE,
     assertion_subject,
     declared_gate_scopes,
+    gate_document_subjects,
     gate_scope,
     gate_scope_load_tests,
     module_test_cases,
     narrow_to_staged_subject,
+    newest_document,
     staged_subject_paths,
     sweeping_the_whole_corpus,
 )
@@ -177,26 +176,8 @@ def gate_command_test_modules() -> tuple[str, ...]:
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
-FIXTURES = ROOT / "tests" / "fixtures" / "runtime-execution"
-GUIDE_PLAN_BASELINE_FIXTURE = FIXTURES / "guide-plan-defect-baseline.json"
-GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT = "7caa24a1df736bde07e37f52c1731486a9e38a2a"
-# The second mapping in that same fixture was measured later, so it carries its own
-# commit: every guide it records must be reachable from *this* one, and the newest
-# guides it holds post-date the plan mapping's measurement entirely.
-GUIDE_WAVE_DEPENDENCY_BASELINE_MEASURED_AT_COMMIT = (
-    "1b6aba4370186a887d1718b4438395aa8d681663"
-)
-# The three guide-content readers added to the dependency sweep share its subject
-# derivation but retain independent ceilings.  This commit is the last committed
-# guide corpus measured when those cells were introduced; a staged-new guide can
-# never enter any of the mappings because it has no adding commit.
-GUIDE_CONTENT_READER_BASELINE_MEASURED_AT_COMMIT = (
-    "c39821c7e9684ef059e495cf3c77f9761aa79334"
-)
-# Last toolkit commit whose immutable guide corpus predates the live creation-owner
-# sweep.  New staged guides and later committed additions receive no historical
-# ceiling.  A foreign target cannot contain this toolkit commit, so all of its
-# committed guide additions are prospective subjects.
+# The creation-owner rule's boundary (see `newest_guide_subjects`). A foreign target
+# cannot contain this toolkit commit, so every guide it has is a prospective subject.
 GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT = "861b47ff9a85c977a169945759d3b1d7b8fea838"
 ARTIFACT_TARGET_ROOT_ENVIRONMENT = "LIFECYCLE_GATE_TARGET_ROOT"
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
@@ -976,33 +957,20 @@ RUNTIME_REFERENCE_SECTIONS = (
     "## Mandatory HEAD precondition",
 )
 STALE_BASE_COMMIT = "8c86eae"
-# The mandatory guide-level Start profile rule landed at this commit. Guides added before it
-# are immutable historical artifacts; only guides whose adding commit descends from this boundary
-# can be required to satisfy the checker.
+# Rule boundaries. Each is the commit a guide rule landed at: the newest guide a check reads
+# (`newest_guide_subjects`) must have been added after it, and a newest guide added at or
+# before it skips by name — the check never falls back to an older, immutable guide.
+#
+# The mandatory guide-level Start profile and execution-plan header rules.
 GUIDE_START_PROFILE_BOUNDARY_COMMIT = "f2ee32e"
 GUIDE_BASENAME = re.compile(r"(?:-impl-guide-|^guide-)(\d{8})-(\d{4})\.md$")
-# The producing base of the removal-ownership and post-removal-wave rules. The guide
-# committed at this boundary is their immutable measured fixture; guides added after
-# it, including a staged-new guide with no adding commit yet, must satisfy both readers.
+# The removal-ownership and post-removal-wave rules.
 GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT = "d5faab98b7dcb1ab346ce6a3fb939103da04cf7b"
-# The producing base of the modification-ownership rule, kept separate from the removal
-# boundary above on purpose: round 16's guide is committed, immutable, and carries the
-# breaches this rule measures, so appending the new reader to the removal sweep would
-# redden on artifacts nobody may edit. Guides added after this boundary, a staged-new
-# guide included, must satisfy `card_required_modification_path_defects`.
+# The modification-ownership rule (`card_required_modification_path_defects`).
 GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT = (
     "d885d8bdbadc1199c42ee02b3a02fdeaf8198c26"
 )
-# The producing base of the source-finding Scope-floor rule. It is the commit that adds
-# round 18's own guide, and `boundary_skipped_guide_defects` below is what makes that
-# admissible: the three defects that guide carries under the new reader are pinned by
-# `BoundarySkippedGuideTests`, so the artifact this boundary can never sweep is recorded
-# rather than invisible. No prospective sweep reads guides after it: pragmatic review
-# v106 CR-01 deleted that sweep, which matched no backticked `**Source:**` ref.
-GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT = "27d449607cfd8d476a31c88c10edfa41792df442"
-# The producing base of the guide-time-reading ownership rule. Round 25's guide is
-# the clean boundary fixture: earlier guides carrying the measured defect are immutable,
-# while guides added after this commit (and staged-new guides) must satisfy the reader.
+# The guide-time-reading ownership rule (`reading_at_guide_time_scope_defects`).
 GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT = "29ffd1dc31f33fb0260b31f64227bd8ca5e75cfe"
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
@@ -2498,9 +2466,15 @@ def required_modification_paths(block: str, tracked: Collection[str]) -> list[st
     return paths
 
 
-def card_required_modification_path_defects(guide: str) -> list[str]:
-    """Every required modification path missing from Scope or the owning agent line."""
-    tracked = tracked_repository_paths()
+def card_required_modification_path_defects(
+    guide: str, *, tracked: Collection[str] | None = None
+) -> list[str]:
+    """Every required modification path missing from Scope or the owning agent line.
+
+    ``tracked`` is the repository's tracked path set, `git ls-files` by default; a
+    synthetic test passes its own.
+    """
+    tracked = tracked_repository_paths() if tracked is None else tracked
     declared_by_card = agent_declared_paths_by_card(guide)
 
     defects: list[str] = []
@@ -2530,7 +2504,9 @@ def card_required_modification_path_defects(guide: str) -> list[str]:
 SOURCE_REF_LINE = re.compile(r"(?m)^\*\*Source:\*\*\s*(\S+)\s*$")
 
 
-def card_source_finding_paths(block: str, tracked: Collection[str]) -> list[str]:
+def card_source_finding_paths(
+    block: str, tracked: Collection[str], *, root: Path | None = None
+) -> list[str]:
     """Tracked paths named by the `Area` cell of the card's own `**Source:**` finding.
 
     Empty by construction for the two shapes this reader must not judge: a ref whose
@@ -2542,7 +2518,7 @@ def card_source_finding_paths(block: str, tracked: Collection[str]) -> list[str]
     if match is None or "#" not in match.group(1):
         return []
     report, identifier = match.group(1).rsplit("#", 1)
-    source = ROOT / report
+    source = (root or ROOT) / report
     if not source.is_file():
         return []
     header, rows = markdown_table(
@@ -2564,13 +2540,20 @@ def card_source_finding_paths(block: str, tracked: Collection[str]) -> list[str]
     return [path for path in dict.fromkeys(_backtick_paths(cell)) if path in tracked]
 
 
-def card_source_finding_path_defects(guide: str) -> list[str]:
+def card_source_finding_path_defects(
+    guide: str,
+    *,
+    root: Path | None = None,
+    tracked: Collection[str] | None = None,
+) -> list[str]:
     """Every source-finding path missing from a card's Scope or its owning agent line.
 
     A card whose `- Files:` field reads `none` is a record-only card that changes no
     byte, so its Scope has no floor to meet and it is skipped rather than reported.
+    ``root`` is where a card's `**Source:**` report is read (this repository by
+    default) and ``tracked`` its tracked path set; a synthetic test passes both.
     """
-    tracked = tracked_repository_paths()
+    tracked = tracked_repository_paths(root) if tracked is None else tracked
     declared_by_card = agent_declared_paths_by_card(guide)
     defects: list[str] = []
     for identifier, block in implementation_card_blocks(guide):
@@ -2580,7 +2563,7 @@ def card_source_finding_path_defects(guide: str) -> list[str]:
             continue
         scope = set(_backtick_paths(section))
         line = declared_by_card.get(identifier)
-        for path in card_source_finding_paths(block, tracked):
+        for path in card_source_finding_paths(block, tracked, root=root):
             if not _path_covered(path, scope):
                 defects.append(
                     f"card {identifier}'s source finding names `{path}`, but its "
@@ -2592,50 +2575,6 @@ def card_source_finding_path_defects(guide: str) -> list[str]:
                     "agent line omits it"
                 )
     return defects
-
-
-def boundary_skipped_guide_defects() -> dict[str, list[str]]:
-    """What the module's live guide readers report on each boundary-skipped guide.
-
-    A `*_BOUNDARY_COMMIT` set to a commit that itself adds a guide makes that guide the
-    one artifact its own sweep can never reach: `tracked_guides_added_after` drops it as
-    an ancestor of the boundary. Running the module's own single-`guide` readers over
-    exactly those guides is what turns that silence into a number a test can pin.
-
-    The constants are named here rather than derived by suffix, so this is the
-    module-level function that reads them; `BoundarySkippedGuideTests` derives the
-    complete set from the module and fails when one is missing from this tuple.
-    """
-    boundaries = (
-        GUIDE_START_PROFILE_BOUNDARY_COMMIT,
-        GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT,
-        GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT,
-        GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT,
-        GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT,
-        GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT,
-    )
-    additions = tracked_guide_additions()
-    if additions is None:
-        return {}
-    readers = [
-        function
-        for name, function in sorted(globals().items())
-        if inspect.isfunction(function)
-        and name.endswith("_defects")
-        and list(inspect.signature(function).parameters) == ["guide"]
-    ]
-    skipped: dict[str, list[str]] = {}
-    for boundary in boundaries:
-        resolved = git_lines("rev-parse", boundary)
-        if not resolved:
-            continue
-        commit = resolved[0].strip()
-        for path, adding in sorted(additions.items()):
-            if adding != commit:
-                continue
-            text = (ROOT / path).read_text(encoding="utf-8")
-            skipped[path] = [defect for reader in readers for defect in reader(text)]
-    return skipped
 
 
 def card_post_removal_wave_defects(guide: str) -> list[str]:
@@ -2705,111 +2644,6 @@ def guide_plan_baseline_module_tail_defects(guide: str) -> list[str]:
             if not MODULE_TAIL_ENTRY.match(entry)
         )
     return defects
-
-
-def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Fail closed: JSON's last-key-wins behavior is not valid fixture metadata."""
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
-
-
-def load_fixture(name: str) -> dict[str, Any]:
-    return cast(
-        dict[str, Any],
-        json.loads(
-            (FIXTURES / name).read_text(encoding="utf-8"),
-            object_pairs_hook=_json_object_without_duplicate_keys,
-        ),
-    )
-
-
-def guide_plan_baseline_failures(
-    record: str, live: list[str], recorded: list[str]
-) -> list[str]:
-    """Return one failure for each defect whose live multiplicity exceeds its ceiling."""
-    live_counts = Counter(live)
-    recorded_counts = Counter(recorded)
-    return [
-        f"{record}: defect {defect!r} occurs {live_counts[defect]} time(s), "
-        f"exceeding recorded ceiling {recorded_counts[defect]}"
-        for defect in live_counts
-        if live_counts[defect] > recorded_counts[defect]
-    ]
-
-
-def trimmed_guide_plan_baseline(
-    baseline: Mapping[str, list[str]], live: Mapping[str, list[str]]
-) -> dict[str, list[str]]:
-    """Drop recorded defect strings that no longer occur in the live guide corpus."""
-    trimmed: dict[str, list[str]] = {}
-    for record, defects in baseline.items():
-        live_defects = set(live.get(record, []))
-        remaining = [defect for defect in defects if defect in live_defects]
-        if remaining:
-            trimmed[record] = remaining
-    return trimmed
-
-
-def guide_plan_baseline_fixture_errors(
-    baseline: Mapping[str, Any],
-    in_scope: Collection[str],
-    additions: Mapping[str, str | None],
-    measured_ancestors: Collection[str],
-) -> list[str]:
-    """Validate fixture guide keys against the live scope and recorded ancestry."""
-    raw_guides = baseline.get("guides")
-    if not isinstance(raw_guides, Mapping):
-        return ["guide-plan baseline fixture has no object-valued guides mapping"]
-
-    errors: list[str] = []
-    scope = set(in_scope)
-    ancestors = set("\n".join(measured_ancestors).split())
-    for raw_record in sorted(raw_guides, key=str):
-        if not isinstance(raw_record, str):
-            errors.append(f"fixture guide key {raw_record!r} is not a path string")
-            continue
-        if raw_record not in scope:
-            errors.append(
-                f"fixture guide {raw_record!r} is outside the in-scope corpus"
-            )
-            continue
-
-        adding_commit = additions.get(raw_record)
-        if adding_commit is None:
-            errors.append(f"fixture guide {raw_record!r} has no adding commit")
-        elif adding_commit not in ancestors:
-            errors.append(
-                f"fixture guide {raw_record!r} adding commit {adding_commit} is not "
-                f"reachable from measured_at_commit {baseline.get('measured_at_commit')!r}"
-            )
-
-        defects = raw_guides[raw_record]
-        if not isinstance(defects, list) or not all(
-            isinstance(defect, str) for defect in defects
-        ):
-            errors.append(
-                f"fixture guide {raw_record!r} does not contain defect strings"
-            )
-    return errors
-
-
-def newest_tracked_guides(additions: Mapping[str, str | None]) -> list[str]:
-    """Return every tracked guide carrying the newest basename minute stamp."""
-    stamped = []
-    for record in additions:
-        match = GUIDE_BASENAME.search(Path(record).name)
-        if match is not None:
-            stamped.append((match.group(1), match.group(2), record))
-    if not stamped:
-        return []
-    newest = max((date, minute) for date, minute, _ in stamped)
-    return sorted(
-        record for date, minute, record in stamped if (date, minute) == newest
-    )
 
 
 def guide_execution_plan_anchor_failures(
@@ -3118,20 +2952,6 @@ SPEC_FIELD_COLUMNS = {
     "predicted_reddened_tests": ("reddened", "set difference"),
 }
 
-# The four-column table `IV-12` measured, and the two rows it names. Read from the
-# committed artifact rather than pasted, so the fixture is the measured defect itself.
-IV12_REPORT = (
-    "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-"
-    "verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301-"
-    "impl-guide-20260805-1306-impl-report-20260805-1435.md"
-)
-# Floors, not equalities: `docs/` is immutable, so these can only grow, and what a floor
-# still catches is a parser that quietly stops matching and collapses the subject set
-# toward zero. Measured at emission over 448 tracked files: 16 carriers, all 16 missing
-# `Target`/`Payload`/`Command`, 9 of them recording at least one count.
-COMMITTED_PROBE_TABLE_FLOOR = 16
-COMMITTED_COLUMN_DEFECT_FLOOR = 16
-COMMITTED_COUNT_DEFECT_FLOOR = 9
 
 # IMPL-02 makes one capacity-aware CLI the only active generic mutation-probe route.
 # The lifecycle reference owns the complete grammar; the canonical worker protocol and verifier
@@ -3400,15 +3220,12 @@ def guide_additions_from_git_records(
 ) -> dict[str, str | None]:
     """Map guide-shaped paths to their adding commit, or `None` when only staged.
 
-    This is the single subject derivation the guide-header sweep and the newest-guide
-    execution-plan anchor both read, so widening it widens both. Subjects are the
+    This is the single subject derivation every guide-content check reads through
+    `newest_guide_subjects`, so widening it widens all of them. Subjects are the
     commit-history additions **plus** the guide-shaped paths staged as new in the index,
     because staging is the last moment a guide is still editable: once committed it is
-    immutable, so its defect can neither be fixed in place nor added to
-    `guide-plan-defect-baseline.json`, whose keys must carry an adding commit reachable
-    from the pinned `measured_at_commit`. A staged subject therefore carries `None`,
-    which is exactly what makes `guide_plan_baseline_fixture_errors` refuse it as a
-    fixture key rather than accept it as a ceiling.
+    immutable, so its defect can no longer be fixed in place. A staged subject carries
+    `None`, so it is never older than any rule boundary.
 
     An untracked, unstaged guide-shaped path is deliberately **not** a subject. That is
     narrower than the precedent in this module,
@@ -3505,6 +3322,34 @@ def tracked_guides_added_after(
     )
 
 
+def newest_guide_subjects(boundary: str, *, root: Path | None = None) -> list[str]:
+    """The guides one guide-content check reads in the running gate (D2-A, D3-A).
+
+    The staged subject in the staged-role gate; otherwise exactly one guide, the newest
+    of the composed scope (committed additions plus guide-shaped paths staged as new) by
+    its own minute stamp, through `tests.gate_scope.gate_document_subjects`. The
+    historical guide corpus is never swept, and a newest guide added at or before
+    ``boundary`` skips by name rather than falling back to an older one. A foreign
+    target carries no toolkit-history boundary, so every guide it has is admissible.
+    """
+
+    target = root or ROOT
+    additions = tracked_guide_additions(target)
+    admitted = tracked_guides_added_after(boundary, additions, root=target)
+    if additions is None or admitted is None:
+        raise unittest.SkipTest(
+            f"no Git work tree, or rule commit {boundary} is unavailable"
+        )
+    selected = gate_document_subjects(
+        [(record, record) for record in sorted(additions)],
+        role="implementation guide",
+        staged=staged_subject_paths(),
+        predates=frozenset(additions) - frozenset(admitted),
+        boundary=f"rule commit {boundary}",
+    )
+    return [record for record, _ in selected]
+
+
 def guide_subject_text(root: Path, path: str) -> str:
     """Read a guide's staged blob when present, otherwise its committed HEAD blob."""
 
@@ -3558,151 +3403,6 @@ def unrecognised_reading_cards(guide_text: str) -> list[str]:
         and card not in readable_cards
     }
     return [card for card in sections if card in unrecognised_cards]
-
-
-class IndexedLifecycleSnapshot(NamedTuple):
-    """Index-authoritative lifecycle bytes and their immutable adding commits."""
-
-    artifacts: tuple[finding_guard.Artifact, ...]
-    source_texts: dict[str, str]
-    adding_commits: dict[str, str | None]
-
-
-def _indexed_lifecycle_texts() -> dict[str, str] | None:
-    """Read all stage-0 lifecycle Markdown blobs in one ``cat-file`` transaction."""
-    records = git_lines(
-        "ls-files",
-        "--stage",
-        "-z",
-        "--",
-        "docs/audits",
-        "docs/impl-guides",
-    )
-    if records is None:
-        return None
-    entries: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for record in records:
-        metadata, separator, path = record.partition("\t")
-        fields = metadata.split()
-        if not separator or len(fields) != 3:
-            return None
-        mode, object_id, stage = fields
-        if stage != "0" or mode not in {"100644", "100755"} or not path.endswith(".md"):
-            continue
-        if path in seen:
-            return None
-        seen.add(path)
-        entries.append((object_id, path))
-    if not entries:
-        return {}
-
-    result = subprocess.run(
-        ["git", "-C", str(ROOT), "cat-file", "--batch"],
-        input="".join(f"{object_id}\n" for object_id, _path in entries).encode("ascii"),
-        check=False,
-        capture_output=True,
-    )
-    if result.returncode:
-        return None
-    output = result.stdout
-    offset = 0
-    texts: dict[str, str] = {}
-    for expected, path in entries:
-        header_end = output.find(b"\n", offset)
-        if header_end < 0:
-            return None
-        header = output[offset:header_end].split()
-        if len(header) != 3:
-            return None
-        try:
-            actual = header[0].decode("ascii")
-            object_type = header[1].decode("ascii")
-            size = int(header[2])
-        except (UnicodeDecodeError, ValueError):
-            return None
-        content_start = header_end + 1
-        content_end = content_start + size
-        if (
-            actual != expected
-            or object_type != "blob"
-            or content_end >= len(output)
-            or output[content_end : content_end + 1] != b"\n"
-        ):
-            return None
-        try:
-            texts[path] = output[content_start:content_end].decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-        offset = content_end + 1
-    return texts if offset == len(output) else None
-
-
-@functools.lru_cache(maxsize=1)
-def indexed_lifecycle_snapshot() -> IndexedLifecycleSnapshot | None:
-    """Parse the exact index corpus once for historical guide-time open readings."""
-    texts = _indexed_lifecycle_texts()
-    log = git_lines(
-        "log",
-        "--diff-filter=A",
-        "--format=%H",
-        "--name-only",
-        "-z",
-        "--",
-        "docs/audits",
-        "docs/impl-guides",
-    )
-    if texts is None or log is None:
-        return None
-
-    committed: dict[str, str] = {}
-    commit: str | None = None
-    for record in log:
-        if re.fullmatch(r"[0-9a-f]{40}", record):
-            commit = record
-        elif commit is not None:
-            committed[record.strip("\n")] = commit
-
-    artifacts = tuple(
-        finding_guard._artifact_from_text(path, text)[0]
-        for path, text in sorted(texts.items())
-    )
-    source_texts = {
-        finding_guard._canonical_artifact_path(path): text
-        for path, text in texts.items()
-    }
-    additions = {path: committed.get(path) for path in texts}
-    return IndexedLifecycleSnapshot(artifacts, source_texts, additions)
-
-
-def _open_findings_in_reachable_snapshot(
-    snapshot: IndexedLifecycleSnapshot, reachable: Collection[str] | None
-) -> dict[str, str]:
-    """Open findings after filtering immutable artifacts to reachable additions."""
-    artifacts = [
-        artifact
-        for artifact in snapshot.artifacts
-        if reachable is None or snapshot.adding_commits.get(artifact.path) in reachable
-    ]
-    analysis = finding_guard.Analysis(artifacts, [])
-    return {
-        ref: finding_guard.finding_severity(analysis, ref)
-        for _state, ref, _evidence in finding_guard.open_findings(analysis)
-    }
-
-
-def guide_time_open_findings(
-    snapshot: IndexedLifecycleSnapshot, adding_commit: str | None
-) -> dict[str, str] | None:
-    """Open findings in the index corpus as of one guide's own adding commit."""
-    if adding_commit is None:
-        reachable = None
-    else:
-        ancestors = git_lines("rev-list", adding_commit)
-        if ancestors is None:
-            return None
-        reachable = set("\n".join(ancestors).split())
-    return _open_findings_in_reachable_snapshot(snapshot, reachable)
 
 
 def table_rows(body: str) -> dict[str, str]:
@@ -6840,320 +6540,69 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_post_rule_guide_satisfies_header_contract(self) -> None:
-        """Every editable guide stays at or below its recorded defect ceiling.
+    def test_the_newest_guide_satisfies_the_header_contract(self) -> None:
+        """The newest guide (or the staged one) carries no execution-plan defect.
 
-        The composed scope — committed additions plus guide-shaped paths staged as new
-        in the index — is derived whole and then narrowed as a **subject list**: the
-        rules each surviving subject is read against are untouched, and so is the
-        per-guide ceiling, which `recorded_guides.get(record, [])` still resolves. A
-        staged-new guide has no adding commit and therefore no fixture key, so its
-        ceiling is empty in both gates; narrowing cannot turn that empty ceiling into
-        an unchecked one, because the comparison still runs over it.
-
-        The fixture-integrity half is the opposite kind of check: it asks whether every
-        *recorded* key is still inside the live scope, which is only answerable against
-        the whole corpus. It stays in the gate that has one.
+        One document per gate (operator decisions D2-A and D3-A): the staged guide in
+        the staged-role gate, the newest guide of the composed scope in the whole-tree
+        gate. No historical guide is read and no per-guide ceiling exists, so the
+        subject must be clean.
         """
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the guide-header boundary is unavailable"
-            )
-
-        baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)
-        self.assertEqual(
-            set(baseline),
-            {
-                "version",
-                "measured_at_commit",
-                "note",
-                "guides",
-                "wave_dependency",
-                "reading_scope",
-                "source_finding_floor",
-                "wave_gate_field",
-            },
-            "guide-plan baseline fixture has unexpected top-level fields",
-        )
-        # `wave_dependency` is the second reader's own mapping, with its own
-        # measurement commit and its own trim command. This gate never reads it, and
-        # its own gate never reads `guides`: one file, two ceilings, no shared cell.
-        measured_at = baseline.get("measured_at_commit")
-        if not isinstance(measured_at, str) or not measured_at:
-            self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
-        self.assertEqual(
-            measured_at,
-            GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT,
-            "baseline must retain the exact historical measurement commit",
-        )
-        if sweeping_the_whole_corpus():
-            measured_ancestors = git_lines("rev-list", measured_at)
-            if measured_ancestors is None:
-                self.fail(
-                    f"baseline measured_at_commit {measured_at!r} cannot be resolved"
-                )
-            fixture_errors = guide_plan_baseline_fixture_errors(
-                baseline, guides, additions, measured_ancestors
-            )
-            self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
-            self.assertGreater(
-                len(guides), 0, "the post-rule guide corpus must be non-empty"
-            )
-
-        subjects = narrowed_records(guides)
-        if not subjects:
-            self.skipTest(
-                empty_staged_subject_reason("guide inside the post-rule composed scope")
-            )
-
-        recorded_guides = baseline["guides"]
-        self.assertIsInstance(recorded_guides, dict)
-        live_by_guide = {
-            record: guide_card_plan_assignments(
-                (ROOT / record).read_text(encoding="utf-8")
-            )[2]
-            for record in subjects
-        }
-        for record in subjects:
+        for record in newest_guide_subjects(GUIDE_START_PROFILE_BOUNDARY_COMMIT):
             with self.subTest(record=record):
-                failures = guide_plan_baseline_failures(
-                    record, live_by_guide[record], recorded_guides.get(record, [])
-                )
-                self.assertEqual(failures, [], "\n".join(failures))
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_post_rule_guide_stays_inside_its_wave_dependency_ceiling(
-        self,
-    ) -> None:
-        """`guide_wave_dependency_reading` over the corpus, not over two named guides.
-
-        The card that added that reader declared this sweep as its own Integration
-        scenario and shipped without it, so the refusal reached exactly the two guides
-        its assertions named and no other: the v6 guide's own 9 asymmetric edges were
-        reported by the reader and enforced by nothing (`IV-05`). The subject list here
-        is the same composed scope the header sweep above reads — committed additions
-        plus guide-shaped paths staged as new — and the ceiling is the same fixture
-        file under its own `wave_dependency` key. A second mapping rather than a second
-        file, because the subjects are the same immutable guides: a committed guide can
-        no longer be edited to drop an inversion, so a ceiling is the only admissible
-        disposition for one. The two mappings stay apart because a ceiling belongs to
-        the reader that produced it, and the documented trim command for either one
-        would otherwise delete the other's lines.
-
-        The non-vacuity floor is the `trimmed_guide_plan_baseline` equality, not the
-        corpus size: a ceiling comparison passes for free when the live reading is
-        empty, so every recorded line must still be produced live. A reader that stops
-        seeing `- Blocks:`, or a derivation that silently matches no guide at all,
-        reddens by name here instead of turning 17 ceilings green at once.
-        """
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the guide-header boundary is unavailable"
-            )
-
-        baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name).get("wave_dependency")
-        self.assertIsInstance(baseline, dict)
-        assert isinstance(baseline, dict)
-        self.assertEqual(
-            set(baseline),
-            {"version", "measured_at_commit", "note", "guides"},
-            "wave-dependency baseline has unexpected fields",
-        )
-        measured_at = baseline.get("measured_at_commit")
-        if not isinstance(measured_at, str) or not measured_at:
-            self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
-        self.assertEqual(
-            measured_at,
-            GUIDE_WAVE_DEPENDENCY_BASELINE_MEASURED_AT_COMMIT,
-            "baseline must retain the exact historical measurement commit",
-        )
-        recorded_guides = baseline["guides"]
-        self.assertIsInstance(recorded_guides, dict)
-
-        subjects = narrowed_records(guides)
-        live_by_guide = {
-            record: list(
-                guide_wave_dependency_reading(
+                defects = guide_card_plan_assignments(
                     (ROOT / record).read_text(encoding="utf-8")
-                ).defects
-            )
-            for record in subjects
-        }
-        if sweeping_the_whole_corpus():
-            measured_ancestors = git_lines("rev-list", measured_at)
-            if measured_ancestors is None:
-                self.fail(
-                    f"baseline measured_at_commit {measured_at!r} cannot be resolved"
-                )
-            fixture_errors = guide_plan_baseline_fixture_errors(
-                baseline, guides, additions, measured_ancestors
-            )
-            self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
-            self.assertGreater(
-                len(guides), 0, "the post-rule guide corpus must be non-empty"
-            )
-            self.assertGreater(
-                len(recorded_guides),
-                0,
-                "the wave-dependency ceiling cannot be empty while the corpus that "
-                "produced it is immutable",
-            )
-            self.assertEqual(
-                trimmed_guide_plan_baseline(recorded_guides, live_by_guide),
-                recorded_guides,
-                "every recorded wave-dependency ceiling must still be produced by the "
-                "live reading; a ceiling nothing reaches is a blinded reader, not a "
-                "clean corpus",
-            )
-
-        if not subjects:
-            self.skipTest(
-                empty_staged_subject_reason("guide inside the post-rule composed scope")
-            )
-        for record in subjects:
-            with self.subTest(record=record):
-                failures = guide_plan_baseline_failures(
-                    record, live_by_guide[record], recorded_guides.get(record, [])
-                )
-                self.assertEqual(failures, [], "\n".join(failures))
+                )[2]
+                self.assertEqual(defects, [], "\n".join(defects))
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_post_rule_guide_stays_inside_its_content_reader_ceilings(
-        self,
-    ) -> None:
-        """Two guide readers share the dependency sweep's composed subject scope.
+    def test_the_newest_guide_declares_no_inverted_wave_dependency(self) -> None:
+        """`guide_wave_dependency_reading` over the one guide the running gate reads.
 
-        Each reader retains its own measured ceiling.  Whole-corpus execution proves
-        every recorded line is still live; staged execution narrows only the subjects,
-        so a staged-new guide still has the empty ceiling its missing adding commit
-        requires.  Source coverage is evaluated at each guide's adding commit, which
-        preserves an omission after later work closes the finding and admits a narrow
-        repair when its other source findings were already closed before guide time.
+        The same subject selection as the header check above; the reader's own
+        behaviour is pinned on synthetic guides by `WaveAxisRelationTests`.
         """
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
-        )
-        snapshot = indexed_lifecycle_snapshot()
-        if additions is None or guides is None or snapshot is None:
-            self.skipTest(
-                "no Git/index lifecycle corpus, or the guide-header boundary is "
-                "unavailable"
-            )
-        subjects = narrowed_records(guides)
-        if not subjects:
-            self.skipTest(
-                empty_staged_subject_reason("guide inside the post-rule composed scope")
-            )
-
-        document = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)
-        texts = {
-            record: (ROOT / record).read_text(encoding="utf-8") for record in subjects
-        }
-        open_by_commit: dict[str | None, dict[str, str]] = {}
-        source_live: dict[str, list[str]] = {}
-        for record in subjects:
-            commit = additions[record]
-            if commit not in open_by_commit:
-                derived = guide_time_open_findings(snapshot, commit)
-                if derived is None:
-                    self.fail(
-                        f"cannot derive guide-time open findings at {commit!r} for "
-                        f"{record}"
-                    )
-                open_by_commit[commit] = derived
-            source_live[record] = guide_time_source_finding_floor_defects(
-                texts[record],
-                open_findings=open_by_commit[commit],
-                source_texts=snapshot.source_texts,
-            )
-
-        live_readings = {
-            "reading_scope": {
-                record: reading_at_guide_time_scope_defects(texts[record])
-                for record in subjects
-            },
-            "source_finding_floor": source_live,
-        }
-        for reader, live_by_guide in live_readings.items():
-            with self.subTest(reader=reader):
-                baseline = document.get(reader)
-                self.assertIsInstance(baseline, dict)
-                assert isinstance(baseline, dict)
-                self.assertEqual(
-                    set(baseline),
-                    {"version", "measured_at_commit", "note", "guides"},
-                    f"{reader} baseline has unexpected fields",
+        for record in newest_guide_subjects(GUIDE_START_PROFILE_BOUNDARY_COMMIT):
+            with self.subTest(record=record):
+                defects = list(
+                    guide_wave_dependency_reading(
+                        (ROOT / record).read_text(encoding="utf-8")
+                    ).defects
                 )
-                measured_at = baseline.get("measured_at_commit")
-                self.assertEqual(
-                    measured_at,
-                    GUIDE_CONTENT_READER_BASELINE_MEASURED_AT_COMMIT,
-                    f"{reader} baseline must retain its historical measurement commit",
+                self.assertEqual(defects, [], "\n".join(defects))
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_the_newest_guides_readings_name_an_owned_path(self) -> None:
+        """`reading_at_guide_time_scope_defects` over the one guide the gate reads.
+
+        The guide-time source-finding floor is deliberately not re-read here: its
+        required input is the open set of the whole lifecycle corpus at the guide's
+        adding commit, which is a historical-corpus read. Its reader keeps its
+        synthetic test (`GuideTimeSourceFindingFloorTests`).
+        """
+        for record in newest_guide_subjects(GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT):
+            with self.subTest(record=record):
+                defects = reading_at_guide_time_scope_defects(
+                    (ROOT / record).read_text(encoding="utf-8")
                 )
-                recorded = baseline.get("guides")
-                self.assertIsInstance(recorded, dict)
-                assert isinstance(recorded, dict)
-                if sweeping_the_whole_corpus():
-                    measured_ancestors = git_lines("rev-list", str(measured_at))
-                    if measured_ancestors is None:
-                        self.fail(
-                            f"baseline measured_at_commit {measured_at!r} cannot be "
-                            "resolved"
-                        )
-                    fixture_errors = guide_plan_baseline_fixture_errors(
-                        baseline, guides, additions, measured_ancestors
-                    )
-                    self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
-                    self.assertGreater(
-                        len(recorded),
-                        0,
-                        f"the {reader} ceiling cannot be empty for its measured "
-                        "legacy defects",
-                    )
-                    self.assertEqual(
-                        trimmed_guide_plan_baseline(recorded, live_by_guide),
-                        recorded,
-                        f"every recorded {reader} ceiling must still be produced by "
-                        "the live reader",
-                    )
-                for record in subjects:
-                    failures = guide_plan_baseline_failures(
-                        record, live_by_guide[record], recorded.get(record, [])
-                    )
-                    self.assertEqual(failures, [], "\n".join(failures))
+                self.assertEqual(defects, [], "\n".join(defects))
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_prospective_guide_declares_each_required_creation_owner(
         self,
     ) -> None:
-        """Run the creation reader on the live staged-plus-committed guide corpus."""
+        """Run the creation reader on the guide the running gate reads.
+
+        The staged guide in the staged-role gate, otherwise the newest prospective
+        guide of the target (`newest_guide_subjects`); `ForeignCreationOwnershipGateTests`
+        runs this test by name in a fresh interpreter against a foreign target.
+        """
 
         target = artifact_target_root()
-        additions = tracked_guide_additions(target)
-        guides = tracked_guides_added_after(
-            GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT,
-            additions,
-            root=target,
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the creation-owner boundary is unavailable"
-            )
-        subjects = narrowed_records(guides)
-        if staged_subject_paths() is not None and not subjects:
-            self.skipTest(empty_staged_subject_reason("prospective guide"))
-
         defects = []
-        for record in subjects:
+        for record in newest_guide_subjects(
+            GUIDE_CREATION_OWNERSHIP_BOUNDARY_COMMIT, root=target
+        ):
             text = guide_subject_text(target, record)
             _assignments, _agents, header_defects = guide_card_plan_assignments(text)
             defects.extend(f"{record}: {defect}" for defect in header_defects)
@@ -7196,8 +6645,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             [commit, committed], [staged_guide, staged_other]
         )
         self.assertEqual(subjects, {committed: commit, staged_guide: None})
-        # One derivation, so the execution-plan anchor sees the staged guide too.
-        self.assertEqual(newest_tracked_guides(subjects), [staged_guide])
+        # One derivation, so the newest-guide selection sees the staged guide too.
+        self.assertEqual(
+            newest_document((record, record) for record in subjects),
+            (staged_guide, staged_guide),
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_subject_derivation_excludes_untracked_unstaged_guides(self) -> None:
@@ -7208,6 +6660,45 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             guide_additions_from_git_records([], [untracked]), {untracked: None}
         )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_newest_guide_subjects_reads_one_guide_and_never_falls_back(self) -> None:
+        """D3-A's selection over a synthetic composed scope, both directions."""
+        older = "docs/impl-guides/a-impl-guide-20990101-0000.md"
+        newer = "docs/impl-guides/b-impl-guide-20990102-0000.md"
+        additions: dict[str, str | None] = {newer: "b" * 40, older: "a" * 40}
+        module = sys.modules[__name__]
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(
+                module, "tracked_guide_additions", return_value=additions
+            ),
+        ):
+            os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
+            with mock.patch.object(
+                module, "tracked_guides_added_after", return_value=[older, newer]
+            ):
+                self.assertEqual(newest_guide_subjects("c" * 40), [newer])
+            # The newest guide predates the rule: skip by name, never read `older`.
+            with (
+                mock.patch.object(
+                    module, "tracked_guides_added_after", return_value=[older]
+                ),
+                self.assertRaisesRegex(unittest.SkipTest, "predates rule commit"),
+            ):
+                newest_guide_subjects("c" * 40)
+            with (
+                mock.patch.object(
+                    module, "tracked_guides_added_after", return_value=None
+                ),
+                self.assertRaisesRegex(unittest.SkipTest, "no Git work tree"),
+            ):
+                newest_guide_subjects("c" * 40)
+            os.environ[STAGED_SUBJECT_ENVIRONMENT] = json.dumps([older])
+            with mock.patch.object(
+                module, "tracked_guides_added_after", return_value=[older, newer]
+            ):
+                self.assertEqual(newest_guide_subjects("c" * 40), [older])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_sweep_subjects_narrow_to_the_staged_records_and_never_by_prefix(
@@ -7253,81 +6744,6 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             },
         ):
             self.assertEqual(narrowed_records(composed), [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_staged_guide_is_never_accepted_as_a_baseline_ceiling(self) -> None:
-        staged = "docs/impl-guides/new-impl-guide-20260902-0939.md"
-        defect = "guide has no single mandatory Start profile"
-        failures = guide_plan_baseline_failures(staged, [defect] * 2, [])
-        self.assertEqual(len(failures), 1)
-        self.assertIn(staged, failures[0])
-        self.assertIn("2 time(s)", failures[0])
-        errors = guide_plan_baseline_fixture_errors(
-            {"measured_at_commit": "c" * 40, "guides": {staged: [defect]}},
-            {staged},
-            {staged: None},
-            {"c" * 40},
-        )
-        self.assertTrue(
-            any(
-                staged in error and "has no adding commit" in error for error in errors
-            ),
-            errors,
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_guide_plan_baseline_comparator_counts_multiplicity(self) -> None:
-        self.assertEqual(
-            guide_plan_baseline_failures("g.md", ["a", "b"], ["a", "b", "c"]),
-            [],
-        )
-        failures = guide_plan_baseline_failures("g.md", ["a", "z"], ["a", "b"])
-        self.assertEqual(len(failures), 1)
-        self.assertIn("g.md", failures[0])
-        self.assertIn("'z'", failures[0])
-        duplicate = guide_plan_baseline_failures("g.md", ["a", "a"], ["a"])
-        self.assertEqual(len(duplicate), 1)
-        missing = guide_plan_baseline_failures("g.md", ["a"], [])
-        self.assertEqual(len(missing), 1)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_trimmed_guide_plan_baseline_drops_only_absent_defects(self) -> None:
-        self.assertEqual(
-            trimmed_guide_plan_baseline({"g": ["a", "b"]}, {"g": ["a"]}),
-            {"g": ["a"]},
-        )
-        self.assertEqual(trimmed_guide_plan_baseline({"g": ["a"]}, {"g": []}), {})
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_guide_plan_baseline_fixture_guard_rejects_scope_and_ancestry_drift(
-        self,
-    ) -> None:
-        outside = "docs/impl-guides/not-a-tracked-guide-20260101-0000.md"
-        unreachable = (
-            "docs/impl-guides/tracked-guide-20260101-0001-impl-guide-20260101-0001.md"
-        )
-        baseline = {
-            "measured_at_commit": "measured",
-            "guides": {outside: ["a"], unreachable: ["b"]},
-        }
-        errors = guide_plan_baseline_fixture_errors(
-            baseline,
-            {unreachable},
-            {unreachable: "b" * 40},
-            {"a" * 40},
-        )
-        self.assertTrue(any(outside in error for error in errors), errors)
-        self.assertTrue(any(unreachable in error for error in errors), errors)
-        self.assertTrue(any("not reachable" in error for error in errors), errors)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_guide_plan_fixture_loader_rejects_duplicate_guide_keys(self) -> None:
-        duplicate = '{\n  "guides": {\n    "g.md": ["a"],\n    "g.md": ["b"]\n  }\n}'
-        with self.assertRaisesRegex(ValueError, r"duplicate JSON key 'g\.md'"):
-            json.loads(
-                duplicate,
-                object_pairs_hook=_json_object_without_duplicate_keys,
-            )
 
     def declared_runtimes(self) -> dict[str, str]:
         # Derived from what `install.sh` actually installs into, so a new runtime
@@ -10398,44 +9814,37 @@ class ExecutionPlanTierTests(unittest.TestCase):
     def test_newest_tracked_guides_are_inside_the_composed_scope_and_match_template(
         self,
     ) -> None:
+        """The newest guide (or the staged one) is in scope and matches the template.
+
+        The subject is chosen by `tests.gate_scope.gate_document_subjects` without a
+        boundary, because "inside the composed scope" is itself the rule asserted here:
+        a newest guide older than the start-profile boundary is reported, not skipped.
+        """
         additions = tracked_guide_additions()
         scope = tracked_guides_added_after(
             GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
         )
         if additions is None or scope is None:
             self.skipTest("no Git work tree; cannot enumerate tracked guides")
-
-        newest = newest_tracked_guides(additions)
-        if sweeping_the_whole_corpus():
-            self.assertTrue(newest, "no stamped tracked guide was discovered")
         # `scope` stays the whole composed scope: it is the membership set this rule
-        # tests each subject against, not a subject list. Narrowing it would make
-        # "inside the composed scope" trivially true for whatever was staged.
-        subjects = narrowed_records(newest)
-        if not subjects:
-            self.skipTest(empty_staged_subject_reason("newest stamped tracked guide"))
+        # tests the subject against, not a subject list.
+        subjects = gate_document_subjects(
+            [(record, record) for record in sorted(additions)],
+            role="implementation guide",
+            staged=staged_subject_paths(),
+        )
         template_header, template_rows = markdown_table(
             self.execution_plan_template(), "Guide execution wave"
         )
         self.assertTrue(template_header, "execution-plan template has no wave table")
         self.assertTrue(template_rows, "execution-plan template has no data rows")
-        for record in subjects:
+        for record, _ in subjects:
             with self.subTest(record=record):
                 text = (ROOT / record).read_text(encoding="utf-8")
                 failures = guide_execution_plan_anchor_failures(
                     record, text, scope, template_header
                 )
                 self.assertEqual(failures, [], "\n".join(failures))
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_newest_tracked_guide_selector_keeps_same_stamp_ties(self) -> None:
-        newest = "docs/impl-guides/new-impl-guide-20260901-1905.md"
-        tie = "docs/impl-guides/other-impl-guide-20260901-1905.md"
-        older = "docs/impl-guides/old-impl-guide-20260901-1904.md"
-        self.assertEqual(
-            newest_tracked_guides({older: "a" * 40, tie: "b" * 40, newest: "c" * 40}),
-            [newest, tie],
-        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_newest_guide_anchor_names_a_boundary_exclusion(self) -> None:
@@ -10459,17 +9868,34 @@ class ExecutionPlanTierTests(unittest.TestCase):
         template = self.execution_plan_template()
         header, rows = markdown_table(template, "Guide execution wave")
         self.assertTrue(header and rows)
-        current_additions = tracked_guide_additions()
-        current_newest = newest_tracked_guides(current_additions or {})
-        self.assertTrue(current_newest, "no newest guide available for anchor fixtures")
-        record = current_newest[0]
-        source = (ROOT / record).read_text(encoding="utf-8")
+        record = "docs/impl-guides/synthetic-impl-guide-20990101-0000.md"
+        filled = ["1", "1", "1", "S", "standard", "default", "none", "`.`"]
+        filled += ["`full`"] * (len(header) - len(filled))
+        source = (
+            "## Execution plan\n\n"
+            + "| "
+            + " | ".join(header)
+            + " |\n|"
+            + "---|" * len(header)
+            + "\n| "
+            + " | ".join(filled)
+            + " |\n"
+        )
+        anchor_only = [
+            failure
+            for failure in guide_execution_plan_anchor_failures(
+                record, source, [record], header
+            )
+            if "plan defects" not in failure
+        ]
+        self.assertEqual(anchor_only, [], "the unmutated synthetic plan is clean")
 
         missing_fast_lane = source.replace(
             "| Target repository | Fast lane |",
             "| Target repository | Removed lane |",
             1,
         )
+        self.assertNotEqual(missing_fast_lane, source)
         missing_failures = guide_execution_plan_anchor_failures(
             record, missing_fast_lane, [record], header
         )
@@ -10481,28 +9907,23 @@ class ExecutionPlanTierTests(unittest.TestCase):
             missing_failures,
         )
 
-        table_start = source.index("| Guide execution wave |")
-        table_lines = source[table_start:].splitlines(keepends=True)
-        self.assertGreaterEqual(len(table_lines), 3)
-        first_row_start = table_start + len(table_lines[0]) + len(table_lines[1])
-        first_row = table_lines[2]
-        first_row_content = first_row.rstrip("\r\n")
-        row_cells = first_row_content.strip().strip("|").split("|")
-        row_cells[0] = " "
-        empty_cell = (
-            source[:first_row_start]
-            + "|"
-            + "|".join(row_cells)
-            + "|"
-            + first_row[len(first_row_content) :]
-            + source[first_row_start + len(first_row) :]
-        )
+        empty_cell = source.replace("\n| 1 | 1 |", "\n|   | 1 |", 1)
+        self.assertNotEqual(empty_cell, source)
         empty_failures = guide_execution_plan_anchor_failures(
             record, empty_cell, [record], header
         )
         self.assertTrue(
             any("empty cell" in failure for failure in empty_failures),
             empty_failures,
+        )
+        short_row = source.replace(" | `full` |\n", " |\n", 1)
+        self.assertTrue(
+            any(
+                "cells; expected" in failure
+                for failure in guide_execution_plan_anchor_failures(
+                    record, short_row, [record], header
+                )
+            )
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -11445,28 +10866,6 @@ class WaveAxisRelationTests(unittest.TestCase):
         )
         self.assertIn("wave 1 has no single reasoning tier", defects)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_wave_dependency_reading_counts_the_1818_inversions(self) -> None:
-        record = "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818.md"
-        reading = guide_wave_dependency_reading(
-            (ROOT / record).read_text(encoding="utf-8")
-        )
-        self.assertEqual(len(reading.inverted_occurrences), 21)
-        self.assertEqual(len(set(reading.inverted_occurrences)), 20)
-        # One further edge is visible only through `- Blocks:`, which is exactly the
-        # declaration a `- Blocked by:`-only packer cannot see.
-        self.assertEqual(len(reading.inverted_edges), 21)
-        self.assertEqual(len(reading.asymmetric_edges), 11)
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_this_guide_declares_no_inverted_dependency(self) -> None:
-        record = "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md"
-        reading = guide_wave_dependency_reading(
-            (ROOT / record).read_text(encoding="utf-8")
-        )
-        self.assertEqual(reading.inverted_occurrences, ())
-        self.assertEqual(reading.inverted_edges, ())
-
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_blocks_only_inversion_is_one_defect_naming_both_cards(self) -> None:
         reading = guide_wave_dependency_reading(SYNTHETIC_DEPENDENCY_GUIDE)
@@ -11596,35 +10995,6 @@ class BlockedRoundRecardingContractTests(unittest.TestCase):
 
 class AgentLineCardPathCoverageTests(unittest.TestCase):
     """OP-02 (round-12 package): an agent line's files are its cards' own union."""
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_round_10_guide_agent_line_covers_every_card_file_except_one(self) -> None:
-        record = (
-            "docs/impl-guides/operator-findings-20260906-1336-round-10-boundary-"
-            "package-impl-guide-20260906-1410.md"
-        )
-        defects = agent_line_omits_card_path(
-            (ROOT / record).read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            defects,
-            [
-                "card IMPL-12 names "
-                "`docs/cycle-state/worker-reports/README-round10-iv09-1301.md`, "
-                "but its agent line omits it"
-            ],
-        )
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_this_guides_own_agent_lines_cover_every_card_file(self) -> None:
-        record = (
-            "docs/impl-guides/operator-findings-20260906-1952-round-12-package-"
-            "impl-guide-20260906-2147.md"
-        )
-        defects = agent_line_omits_card_path(
-            (ROOT / record).read_text(encoding="utf-8")
-        )
-        self.assertEqual(defects, [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_directory_prefix_and_prose_are_handled_while_none_still_omits(
@@ -11824,16 +11194,6 @@ class ExecutionPlanAnchoringTests(unittest.TestCase):
         self.assertEqual(
             execution_plan_section("a sentence naming `## Execution plan` inline\n"), ""
         )
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_this_guides_own_plan_slice_carries_its_waves(self) -> None:
-        record = (
-            "docs/impl-guides/operator-findings-20260907-1003-round-13-package-"
-            "impl-guide-20260907-1127.md"
-        )
-        section = execution_plan_section((ROOT / record).read_text(encoding="utf-8"))
-        self.assertIn("### Guide execution wave 1 (parallel)", section)
-        self.assertNotIn("#### Definition of Done", section)
 
 
 class ForeignCreationOwnershipGateTests(unittest.TestCase):
@@ -12169,34 +11529,6 @@ class RequiredNewPathTests(unittest.TestCase):
                     ],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_round_12_guide_carries_the_measured_defect(self) -> None:
-        """`IMPL-67`'s writer created a path its own scope and agent line omitted."""
-        record = (
-            "docs/impl-guides/operator-findings-20260906-1952-round-12-package-"
-            "impl-guide-20260906-2147.md"
-        )
-        self.assertEqual(
-            card_required_new_path_defects((ROOT / record).read_text(encoding="utf-8")),
-            [
-                "card IMPL-67 must create `references/managed-probe-worktrees.md`, "
-                "but its `#### Scope` omits it",
-                "card IMPL-67 must create `references/managed-probe-worktrees.md`, "
-                "but its agent line omits it",
-            ],
-        )
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_this_guide_declares_every_path_its_cards_must_create(self) -> None:
-        record = (
-            "docs/impl-guides/operator-findings-20260907-1003-round-13-package-"
-            "impl-guide-20260907-1127.md"
-        )
-        self.assertEqual(
-            card_required_new_path_defects((ROOT / record).read_text(encoding="utf-8")),
-            [],
-        )
-
 
 class RequiredRemovalPathTests(unittest.TestCase):
     """F-54/F-55: removals are owned, and post-removal subjects run later."""
@@ -12223,47 +11555,10 @@ class RequiredRemovalPathTests(unittest.TestCase):
             ],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_round_13_guide_is_the_measured_removal_fixture(self) -> None:
-        record = (
-            "docs/impl-guides/operator-findings-20260907-1003-round-13-package-"
-            "impl-guide-20260907-1127.md"
-        )
-        guide = (ROOT / record).read_text(encoding="utf-8")
-        self.assertEqual(
-            card_required_removal_path_defects(guide),
-            [
-                "card IMPL-1 must remove `design-prototype/`, but its `#### Scope` "
-                "omits it",
-                "card IMPL-1 must remove `design-prototype/`, but its agent line "
-                "omits it",
-            ],
-        )
-        self.assertEqual(
-            card_post_removal_wave_defects(guide),
-            [
-                "card IMPL-7's subject exists only after `design-prototype/` is "
-                "removed by IMPL-1, but wave 1 is not later than wave 1",
-                "card IMPL-8's subject exists only after `design-prototype/` is "
-                "removed by IMPL-1, but wave 1 is not later than wave 1",
-            ],
-        )
-
     @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_guide_after_the_rule_satisfies_both_removal_readers(self) -> None:
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT, additions
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the removal-rule boundary is unavailable"
-            )
-        subjects = narrowed_records(guides)
-        if staged_subject_paths() is not None and not subjects:
-            self.skipTest(empty_staged_subject_reason("post-removal-rule guide"))
+    def test_the_newest_guide_satisfies_both_removal_readers(self) -> None:
         defects = []
-        for record in subjects:
+        for record in newest_guide_subjects(GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT):
             guide = (ROOT / record).read_text(encoding="utf-8")
             defects.extend(
                 f"{record}: {defect}"
@@ -12297,11 +11592,6 @@ MODIFICATION_PATH_GUIDE_TEMPLATE = """### IMPL-1: A card that changes a file
 
 class RequiredModificationPathTests(unittest.TestCase):
     """OP-03 (round-17 package): a card's Scope must reach the bytes it must change."""
-
-    MEASURED_GUIDE = (
-        "docs/impl-guides/operator-findings-20260907-2340-round-16-package-"
-        "impl-guide-20260908-0007.md"
-    )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_undeclared_modification_names_both_missing_ownership_sides(
@@ -12352,52 +11642,18 @@ class RequiredModificationPathTests(unittest.TestCase):
         )
         self.assertEqual(card_required_modification_path_defects(guide), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_round_16_guide_carries_the_measured_modification_defect(self) -> None:
-        guide = (ROOT / self.MEASURED_GUIDE).read_text(encoding="utf-8")
-        defects = card_required_modification_path_defects(guide)
-        for path in ("impl-verify/SKILL.md", "tools/lifecycle_gate_dispatch.py"):
-            self.assertIn(
-                f"card IMPL-1 must change `{path}`, but its `#### Scope` omits it",
-                defects,
-            )
-            self.assertIn(
-                f"card IMPL-1 must change `{path}`, but its agent line omits it",
-                defects,
-            )
-
     @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_guide_after_the_rule_satisfies_the_modification_reader(self) -> None:
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT, additions
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the modification-rule boundary is unavailable"
-            )
-        subjects = narrowed_records(guides)
-        if staged_subject_paths() is not None and not subjects:
-            self.skipTest(empty_staged_subject_reason("post-modification-rule guide"))
+    def test_the_newest_guide_satisfies_the_modification_reader(self) -> None:
         defects = []
-        for record in subjects:
+        for record in newest_guide_subjects(
+            GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT
+        ):
             guide = (ROOT / record).read_text(encoding="utf-8")
             defects.extend(
                 f"{record}: {defect}"
                 for defect in card_required_modification_path_defects(guide)
             )
         self.assertEqual(defects, [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_16_guide_is_outside_the_prospective_sweep(self) -> None:
-        """The measured fixture is immutable, so the boundary must exclude it — the
-        sweep above would otherwise be permanently red with no legal repair."""
-        guides = tracked_guides_added_after(
-            GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT
-        )
-        if guides is None:
-            self.skipTest("no Git work tree: the guide corpus cannot be partitioned")
-        self.assertNotIn(self.MEASURED_GUIDE, guides)
 
 
 class ModificationRelationTests(unittest.TestCase):
@@ -12412,8 +11668,19 @@ class ModificationRelationTests(unittest.TestCase):
         "1. Add a `--capture-owner` argument to "
         "`tools/lifecycle_gate_dispatch.py`'s dispatch parser."
     )
-    PROHIBITED = "tests/fixtures/runtime-execution/guide-plan-defect-baseline.json"
-    CITED = "docs/audits/operator-decisions-20260906-1254-round-9-walkthrough.md"
+    PROHIBITED = "tests/fixtures/example/defect-ceiling.json"
+    CITED = "docs/audits/operator-decisions-20990101-0000-walkthrough.md"
+    # A synthetic tracked set: whether these paths exist in this checkout is not the
+    # subject, and the readers take the set as input.
+    TRACKED = frozenset(
+        {
+            PROHIBITED,
+            CITED,
+            "tools/lifecycle_gate_dispatch.py",
+            "tools/round_close.py",
+            "tools/skill_payload_budget.py",
+        }
+    )
 
     def framed(self, step: str) -> str:
         return MODIFICATION_PATH_GUIDE_TEMPLATE.format(
@@ -12431,10 +11698,13 @@ class ModificationRelationTests(unittest.TestCase):
             f"1. Add no entry to `{self.PROHIBITED}`, the boundary is the mechanism, "
             "not a ceiling"
         )
-        tracked = tracked_repository_paths()
-        self.assertIn(self.PROHIBITED, tracked)
-        self.assertEqual(required_modification_paths(self.card(step), tracked), [])
-        self.assertEqual(card_required_modification_path_defects(self.framed(step)), [])
+        self.assertEqual(required_modification_paths(self.card(step), self.TRACKED), [])
+        self.assertEqual(
+            card_required_modification_path_defects(
+                self.framed(step), tracked=self.TRACKED
+            ),
+            [],
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cited_path_requires_no_change(self) -> None:
@@ -12445,10 +11715,8 @@ class ModificationRelationTests(unittest.TestCase):
             "`HEADROOM_FLOOR_BYTES = 500`, the floor cited verbatim to `D-42` of "
             f"`{self.CITED}`, not chosen here"
         )
-        tracked = tracked_repository_paths()
-        self.assertIn(self.CITED, tracked)
         self.assertNotIn(
-            self.CITED, required_modification_paths(self.card(step), tracked)
+            self.CITED, required_modification_paths(self.card(step), self.TRACKED)
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -12560,90 +11828,88 @@ class SourceFindingScopeFloorTests(unittest.TestCase):
     The floor is every tracked path the card's own `**Source:**` finding names in its
     `Area` cell. Round 17's `IMPL-8` granted two of five and verified `partial` with one
     omitted file byte-unchanged, and the three readers that existed then all derive from
-    the card's own instruction, so none of them could see it.
+    the card's own instruction, so none of them could see it. The source reports here
+    are synthetic, written into a temporary root.
     """
 
-    MEASURED_GUIDE = (
-        "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
-        "impl-guide-20260908-0241.md"
+    SOURCE = "docs/audits/operator-findings-20990101-0000-source.md#OP-01"
+    IV_SOURCE = (
+        "docs/impl-guides/source-impl-guide-20990101-0100-verify-report-"
+        "20990101-0200.md#IV-01"
     )
-    SOURCE = "docs/audits/operator-findings-20260908-0419-round-18-package.md#OP-01"
     AREA_PATHS = (
         "impl-guide/SKILL.md",
         "tests/test_falsifiable_card_contract.py",
         "tests/test_runtime_execution_contract.py",
     )
+    UNTRACKED_AREA_PATH = "docs/not-tracked-anywhere.md"
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory(prefix="plumbrule-source-floor-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        area = ", ".join(
+            f"`{path}`" for path in (*self.AREA_PATHS, self.UNTRACKED_AREA_PATH)
+        )
+        self.write(
+            self.SOURCE,
+            "# Operator findings\n\n## Findings\n\n"
+            "| ID | Sev | Area | Finding |\n|----|-----|------|---------|\n"
+            f"| OP-01 | critical | {area} | the scope floor finding |\n"
+            "| OP-02 | low | `a/b.py` | a sibling the card does not cite |\n",
+        )
+        self.write(
+            self.IV_SOURCE,
+            "# Verification\n\n## Findings\n\n"
+            "| ID | Card | Severity | Finding |\n|---|---|---|---|\n"
+            "| IV-01 | `IMPL-1` | high | `impl-guide/SKILL.md` and `a/b.py` |\n",
+        )
+        self.tracked = frozenset((*self.AREA_PATHS, "a/b.py"))
+
+    def write(self, ref: str, text: str) -> None:
+        path = self.root / ref.split("#", 1)[0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def defects(self, source: str, owned: str) -> list[str]:
+        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=source, owned=owned)
+        return card_source_finding_path_defects(
+            guide, root=self.root, tracked=self.tracked
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_omitted_area_path_names_both_missing_ownership_sides(self) -> None:
-        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(
-            source=self.SOURCE, owned="`impl-guide/SKILL.md`"
-        )
-        defects = card_source_finding_path_defects(guide)
-        for path in self.AREA_PATHS[1:]:
-            self.assertIn(
-                f"card IMPL-1's source finding names `{path}`, but its "
-                "`#### Scope` omits it",
-                defects,
-            )
-            self.assertIn(
-                f"card IMPL-1's source finding names `{path}`, but its agent line "
-                "omits it",
-                defects,
-            )
-        self.assertEqual(len(defects), 4, defects)
+        defects = self.defects(self.SOURCE, "`impl-guide/SKILL.md`")
+        expected = [
+            f"card IMPL-1's source finding names `{path}`, but its {side}"
+            for path in self.AREA_PATHS[1:]
+            for side in ("`#### Scope` omits it", "agent line omits it")
+        ]
+        # The untracked Area path is no floor: only tracked paths are owed.
+        self.assertEqual(defects, expected)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_scope_granting_every_area_path_is_clean(self) -> None:
         owned = ", ".join(f"`{path}`" for path in self.AREA_PATHS)
-        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=self.SOURCE, owned=owned)
-        self.assertEqual(card_source_finding_path_defects(guide), [])
+        self.assertEqual(self.defects(self.SOURCE, owned), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_record_only_card_has_no_scope_floor(self) -> None:
         """A card whose `- Files:` reads `none` changes no byte, so it owes no path."""
-        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=self.SOURCE, owned="none")
-        self.assertEqual(card_source_finding_path_defects(guide), [])
+        self.assertEqual(self.defects(self.SOURCE, "none"), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_source_whose_table_has_no_area_column_is_not_judged(self) -> None:
         """An `IV-nn` verification table carries no `Area` header, and reading that
         column by position instead of by name is how such a card would collect a
         neighbouring cell's text as repository paths."""
-        source = (
-            "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
-            "impl-guide-20260908-0241-verify-report-20260908-0355.md#IV-01"
-        )
-        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(source=source, owned="`a/b.py`")
-        self.assertEqual(card_source_finding_path_defects(guide), [])
+        self.assertEqual(self.defects(self.IV_SOURCE, "`a/c.py`"), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_source_ref_naming_no_report_on_disk_is_not_judged(self) -> None:
-        guide = SOURCE_FINDING_GUIDE_TEMPLATE.format(
-            source="docs/audits/no-such-report.md#OP-01", owned="`a/b.py`"
+        self.assertEqual(
+            self.defects("docs/audits/no-such-report.md#OP-01", "`a/c.py`"), []
         )
-        self.assertEqual(card_source_finding_path_defects(guide), [])
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_round_17_guide_carries_the_measured_scope_floor_defects(self) -> None:
-        guide = (ROOT / self.MEASURED_GUIDE).read_text(encoding="utf-8")
-        defects = card_source_finding_path_defects(guide)
-        for path in (
-            "tests/test_round_close.py",
-            "start-impl/SKILL.md",
-            "references/review-lifecycle.md",
-        ):
-            self.assertIn(
-                f"card IMPL-8's source finding names `{path}`, but its "
-                "`#### Scope` omits it",
-                defects,
-            )
-            self.assertIn(
-                f"card IMPL-8's source finding names `{path}`, but its agent line "
-                "omits it",
-                defects,
-            )
-        self.assertEqual(len(defects), 6, defects)
 
 
 READING_SCOPE_GUIDE_TEMPLATE = """### IMPL-1: A card with a guide-time reading
@@ -12663,14 +11929,6 @@ READING_SCOPE_GUIDE_TEMPLATE = """### IMPL-1: A card with a guide-time reading
 class ReadingAtGuideTimeScopeTests(unittest.TestCase):
     """OP-04 (round-25 package): a card measures at least one path it owns."""
 
-    ROUND_23_GUIDE = (
-        "docs/impl-guides/operator-findings-20260908-1720-round-23-package-"
-        "impl-guide-20260908-1745.md"
-    )
-    ROUND_25_GUIDE = (
-        "docs/impl-guides/operator-findings-20260908-2230-round-25-package-"
-        "impl-guide-20260908-2245.md"
-    )
     OWNED = "tests/test_runtime_execution_contract.py"
 
     @staticmethod
@@ -12743,43 +12001,6 @@ class ReadingAtGuideTimeScopeTests(unittest.TestCase):
                 for reading, owned, _ in cases
             ],
             [expected for _, _, expected in cases],
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_round_23_retains_the_three_measured_defects(self) -> None:
-        defects = reading_at_guide_time_scope_defects(
-            (ROOT / self.ROUND_23_GUIDE).read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            [defect.split("'s", 1)[0].removeprefix("card ") for defect in defects],
-            ["IMPL-1", "IMPL-7", "IMPL-8"],
-        )
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_round_23_defects_live_in_the_shared_composed_scope_ceiling(self) -> None:
-        additions = tracked_guide_additions()
-        guides = tracked_guides_added_after(
-            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
-        )
-        if additions is None or guides is None:
-            self.skipTest(
-                "no Git work tree, or the shared guide boundary is unavailable"
-            )
-        baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)["reading_scope"]
-        live = reading_at_guide_time_scope_defects(
-            (ROOT / self.ROUND_23_GUIDE).read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            {
-                "round_23_in_scope": self.ROUND_23_GUIDE in guides,
-                "round_25_in_scope": self.ROUND_25_GUIDE in guides,
-                "recorded": baseline["guides"].get(self.ROUND_23_GUIDE),
-            },
-            {
-                "round_23_in_scope": True,
-                "round_25_in_scope": True,
-                "recorded": live,
-            },
         )
 
 
@@ -12973,9 +12194,6 @@ class GuideTimeSourceFindingFloorTests(unittest.TestCase):
     MEDIUM_ONE = f"{SOURCE}#OP-01"
     MEDIUM_TWO = f"{SOURCE}#OP-02"
     LOW = f"{SOURCE}#OP-03"
-    ROUND_23_GUIDE = ReadingAtGuideTimeScopeTests.ROUND_23_GUIDE
-    ROUND_23_SOURCE = "docs/audits/operator-findings-20260908-1720-round-23-package.md"
-    ROUND_23_OMISSION = f"{ROUND_23_SOURCE}#OP-04"
 
     def guide(self, *, omitted: bool = False) -> str:
         triage = (
@@ -13017,145 +12235,6 @@ class GuideTimeSourceFindingFloorTests(unittest.TestCase):
             guide_time_source_finding_floor_defects(self.guide(omitted=True), **inputs),
             [],
         )
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_round_23_op_04_is_read_at_its_adding_commit(self) -> None:
-        additions = tracked_guide_additions()
-        snapshot = indexed_lifecycle_snapshot()
-        if additions is None or snapshot is None:
-            self.skipTest("no Git/index lifecycle corpus")
-        open_findings = guide_time_open_findings(
-            snapshot, additions[self.ROUND_23_GUIDE]
-        )
-        if open_findings is None:
-            self.skipTest("the round-23 adding commit cannot be resolved")
-        defects = guide_time_source_finding_floor_defects(
-            (ROOT / self.ROUND_23_GUIDE).read_text(encoding="utf-8"),
-            open_findings=open_findings,
-            source_texts=snapshot.source_texts,
-        )
-        matching = [defect for defect in defects if self.ROUND_23_OMISSION in defect]
-        self.assertEqual(len(matching), 1, defects)
-        self.assertEqual(matching[0].split(", ")[1], "at or above guide floor `medium`")
-
-
-class BoundarySkippedGuideTests(unittest.TestCase):
-    """OP-02 (round-18 package): what a boundary skips is recorded, not invisible.
-
-    Several boundary constants are set to a commit that itself adds a guide,
-    which makes that guide the one artifact its own sweep can never reach. Nothing read
-    those guides, so their live defects were nowhere — round 17's `IV-01` had to be
-    written by hand for exactly that reason. These figures are the record, and a repair
-    lands as a later card against the guide's own successor, never as an edit of an
-    immutable artifact.
-    """
-
-    ROUND_14_GUIDE = (
-        "docs/impl-guides/operator-findings-20260907-1545-round-14-package-"
-        "impl-guide-20260907-1549.md"
-    )
-    ROUND_17_GUIDE = (
-        "docs/impl-guides/operator-findings-20260908-0227-round-17-package-"
-        "impl-guide-20260908-0241.md"
-    )
-    ROUND_18_GUIDE = (
-        "docs/impl-guides/operator-findings-20260908-0419-round-18-package-"
-        "impl-guide-20260908-0438.md"
-    )
-    ROUND_25_GUIDE = ReadingAtGuideTimeScopeTests.ROUND_25_GUIDE
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_each_boundary_skipped_guide_carries_its_recorded_defects(self) -> None:
-        skipped = boundary_skipped_guide_defects()
-        if not skipped:
-            self.skipTest("no Git work tree: guide additions cannot be resolved")
-        self.assertEqual(
-            sorted(skipped),
-            sorted(
-                (
-                    self.ROUND_14_GUIDE,
-                    self.ROUND_17_GUIDE,
-                    self.ROUND_18_GUIDE,
-                    self.ROUND_25_GUIDE,
-                )
-            ),
-        )
-        self.assertEqual(skipped[self.ROUND_14_GUIDE], [])
-        # `OP-01` (round-20 package) re-measured both figures once `CREATION_TARGET`
-        # was anchored at its step's own line start: round 17 falls 10 -> 8 as
-        # `IMPL-9`'s `docs/audits/` pair leaves, and round 18 first fell 5 -> 3 as its
-        # `references/impl-guide-areas-NN-NN.md` pair did. The reading-scope reader
-        # later records three different boundary-only defects there, so its complete
-        # live boundary record is 6; neither set enters that reader's prospective sweep.
-        self.assertEqual(len(skipped[self.ROUND_17_GUIDE]), 8)
-        self.assertEqual(len(skipped[self.ROUND_18_GUIDE]), 6)
-        self.assertEqual(skipped[self.ROUND_25_GUIDE], [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_17_record_names_the_iv_01_pairs_and_no_creation_pair(
-        self,
-    ) -> None:
-        """`OP-01` (round-20 package): the creation pair this test once pinned is gone.
-
-        `IMPL-9`'s step opens `3. In tests/test_lightweight_contract.py, add one corpus
-        sweep` and the `into` that claimed `docs/audits/` describes what other files
-        commit, not what the card creates — so an anchored `CREATION_TARGET` reports it
-        no more. The record is decided here rather than left to fail as a side effect
-        of the repair, and the `IV-01` change pair beside it must still be reported.
-        """
-        skipped = boundary_skipped_guide_defects()
-        if not skipped:
-            self.skipTest("no Git work tree: guide additions cannot be resolved")
-        recorded = skipped[self.ROUND_17_GUIDE]
-        for side in ("`#### Scope` omits it", "agent line omits it"):
-            self.assertIn(
-                f"card IMPL-8 must change `start-impl/SKILL.md`, but its {side}",
-                recorded,
-            )
-            self.assertNotIn(
-                f"card IMPL-9 must create `docs/audits/`, but its {side}", recorded
-            )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_18_record_names_its_own_scope_floor_defects(self) -> None:
-        skipped = boundary_skipped_guide_defects()
-        if not skipped:
-            self.skipTest("no Git work tree: guide additions cannot be resolved")
-        recorded = skipped[self.ROUND_18_GUIDE]
-        self.assertIn(
-            "card IMPL-1's source finding names "
-            "`tests/test_runtime_execution_contract.py`, but its `#### Scope` omits it",
-            recorded,
-        )
-        for side in ("`#### Scope` omits it", "agent line omits it"):
-            self.assertIn(
-                "card IMPL-4's source finding names "
-                f"`tests/test_report_content_contract.py`, but its {side}",
-                recorded,
-            )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_every_boundary_constant_is_read_by_the_skipped_guide_reader(self) -> None:
-        """The tuple inside the reader is explicit so the module-level read is visible;
-        this is what stops it going stale when a fifth boundary ships."""
-        module = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-        function = next(
-            node
-            for node in module.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name == "boundary_skipped_guide_defects"
-        )
-        named = {
-            node.id
-            for node in ast.walk(function)
-            if isinstance(node, ast.Name) and node.id.endswith("_BOUNDARY_COMMIT")
-        }
-        declared = {
-            name
-            for name, value in globals().items()
-            if name.endswith("_BOUNDARY_COMMIT") and isinstance(value, str)
-        }
-        self.assertEqual(named, declared)
 
 
 class ModulesTailAdmissionTests(unittest.TestCase):
@@ -13711,6 +12790,22 @@ class HarnessConstraintInstructionTests(unittest.TestCase):
             )
 
 
+# The four-column table `IV-12` measured: no Target/Payload/Command column, and two rows
+# that report a count where the reddened set belongs.
+FOUR_COLUMN_PROBE_REPORT = """# Implementation Report
+
+## Probe results
+
+| Probe | Card | Verdict | Reddened (set difference) |
+|-------|------|---------|---------------------------|
+| `PROBE-P1` | `#IMPL-1` | under-prediction | 14 reddened, 9 predicted |
+| `PROBE-P2` | `#IMPL-1` | under-prediction | 6 reddened, 4 predicted |
+| `PROBE-P3` | `#IMPL-1` | match | `test_the_line_model_is_commonmarks_and_not_pythons` |
+
+## Follow-up
+"""
+
+
 class ProbeResultsReportTests(unittest.TestCase):
     """`IV-12` — the seven-column probe table is documented and nothing read a report.
 
@@ -13718,9 +12813,9 @@ class ProbeResultsReportTests(unittest.TestCase):
     delivery *templates*. The half with no assertion at all was the artifact those
     templates exist to shape: the previous round's implementation report emitted four
     columns and two rows recording counts, and a reader caught it. Every subject below
-    is derived — the required vocabulary from the templates, the corpus from
-    `git ls-files`, the anti-collapse anchor from `tools/probe_runner.py` — so no
-    constant here can be emptied into a green run with zero subjects.
+    is derived — the required vocabulary from the templates, the anti-collapse anchor
+    from `tools/probe_runner.py`, the forward subject from what this round is adding —
+    so no constant here can be emptied into a green run with zero subjects.
     """
 
     def documented_probe_columns(self) -> list[str]:
@@ -13790,14 +12885,10 @@ class ProbeResultsReportTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_four_column_probe_table_is_a_defect(self) -> None:
         # Non-vacuity, and the card's own words: a report emitting four columns must
-        # fail. The fixture is the committed artifact IV-12 measured, read rather than
-        # pasted — if that report ever stops carrying the defect, this says so instead
-        # of passing on a hand-copied string.
-        carrier = ROOT / IV12_REPORT
-        if not carrier.exists():  # pragma: no cover - the artifact is immutable
-            self.skipTest("the measured carrier is not in this checkout")
-        table = probe_table(carrier.read_text(encoding="utf-8"))
-        self.assertIsNotNone(table, f"{IV12_REPORT} no longer carries a probe table")
+        # fail. The fixture is the shape `IV-12` measured — four columns, two rows
+        # reporting a count instead of the reddened set — written here as input.
+        table = probe_table(FOUR_COLUMN_PROBE_REPORT)
+        self.assertIsNotNone(table, "the fixture carries a probe table")
         assert table is not None
         header, rows = table
         self.assertEqual(len(header), 4, header)
@@ -13807,8 +12898,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         # And its second half: two rows reporting a number instead of naming the set.
         offenders = rows_recording_a_count(header, rows)
-        self.assertEqual(len(offenders), 2, offenders)
-        self.assertTrue(all(row[0].startswith("`PROBE-P") for row in offenders))
+        self.assertEqual([row[0] for row in offenders], ["`PROBE-P1`", "`PROBE-P2`"])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cell_naming_only_a_refusal_code_is_rejected(self) -> None:
@@ -14305,48 +13395,6 @@ class ProbeResultsReportTests(unittest.TestCase):
                 for reading in ("run-probes", "predicted", "staged", "index"):
                     with self.subTest(reading=reading):
                         self.assertIn(reading, collapsed)
-
-    def committed_probe_tables(self) -> list[tuple[str, list[str], list[list[str]]]]:
-        records = git_lines("ls-files", "-z", "--", "docs/*.md")
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        found = []
-        for record in records:
-            table = probe_table((ROOT / record).read_text(encoding="utf-8"))
-            if table is None:
-                continue
-            found.append((record, table[0], table[1]))
-        return found
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_committed_corpus_carries_the_defect_this_rule_post_dates(self) -> None:
-        """Real subjects, and the reason this rule can only run forward.
-
-        Every committed report carrying a probe table predates the seven-column
-        template or ignores it, and `docs/` is immutable — so there is no legal repair
-        and an unconditional sweep would deadlock. What the corpus *can* do is prove the
-        two predicates bite on real artifacts rather than only on a fixture: the floors
-        below are what a parser that quietly stopped matching would collapse through.
-        """
-        found = self.committed_probe_tables()
-        self.assertGreaterEqual(len(found), COMMITTED_PROBE_TABLE_FLOOR, len(found))
-        required = column_keywords(self.documented_probe_columns())
-        column_defective = [
-            record for record, header, _ in found if missing_columns(header, required)
-        ]
-        count_defective = [
-            record
-            for record, header, rows in found
-            if rows_recording_a_count(header, rows)
-        ]
-        self.assertGreaterEqual(
-            len(column_defective), COMMITTED_COLUMN_DEFECT_FLOOR, column_defective
-        )
-        self.assertGreaterEqual(
-            len(count_defective), COMMITTED_COUNT_DEFECT_FLOOR, count_defective
-        )
-        self.assertIn(IV12_REPORT, column_defective)
-        self.assertIn(IV12_REPORT, count_defective)
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_a_probe_table_written_since_head_carries_the_documented_columns(

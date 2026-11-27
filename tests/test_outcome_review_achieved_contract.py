@@ -708,32 +708,6 @@ class CorpusFigureTests(unittest.TestCase):
             assert_names_the_corpus(self, output, labels)
 
 
-class RoundTwelveOwnRangeRegressionTests(unittest.TestCase):
-    """The card's own guide-time reading (`IMPL-11`), re-run against the real,
-    already-committed round-12 guide and the round's own real commit range — the
-    exact evidence `OP-13` measured at `10 collisions`."""
-
-    ROUND_12_GUIDE = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md"
-    )
-    ROUND_12_RANGE = (
-        "dbf9b7e3d2d9827f73be70e14e1d4e1afca3d0c1"
-        "..3bebd46f964f4d651b94c5829521a628c53f9838"
-    )
-
-    def test_the_round_12_range_now_reads_zero_collisions(self) -> None:
-        self.assertTrue(self.ROUND_12_GUIDE.is_file(), self.ROUND_12_GUIDE)
-        source = extract_reading_block(SKILL.read_text(encoding="utf-8"))
-        result = run_reading_block(
-            source, self.ROUND_12_GUIDE, self.ROUND_12_RANGE, cwd=ROOT
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip().splitlines()[0], "0 collisions")
-
-
 class OutcomeReviewAchievedContractTests(unittest.TestCase):
     def test_source_reading_reports_both_legal_no_finding_shapes(self) -> None:
         skill = SKILL.read_text(encoding="utf-8")

@@ -1,13 +1,23 @@
-"""Preserved round-14 reader dependencies and the independent repair transition."""
+"""Reader repair dependencies and the independent repair transition, on synthetic input.
+
+The package is `tests.test_reader_adjudications`'s: a few lines per document.
+"""
 
 from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from pathlib import Path
 
 from tools import reader_dependencies as subject, report_preflight, round_evidence
 from tools.reader_adjudications import read_reader_adjudications
+from tests.test_reader_adjudications import (
+    EARLIER,
+    GUIDE as PACKAGE_GUIDE,
+    REPORT,
+    guide_text,
+    package_artifact,
+    package_texts,
+)
 from tests.test_review_cycle_phase_contract import (
     CONTRACT,
     CARD_A,
@@ -26,31 +36,27 @@ from tests.test_review_cycle_phase_contract import (
 )
 
 
-FIXTURES = Path(__file__).parent / "fixtures" / "asystent-round14"
-REAL_GUIDE = "docs/impl-guides/i1-alpha-recovery-impl-guide-20260920-1531.md"
-REAL_REPORT = REAL_GUIDE[:-3] + "-verify-report-20260921-2258.md"
-SUPPLEMENT = "docs/impl-guides/reader-dependency-20260922-0100.md"
+PACKAGE_REPORT = REPORT
+SUPPLEMENT = "docs/impl-guides/reader-dependency-20260104-0100.md"
 
 
 def artifact(path):
-    return report_preflight._guard()._artifact_from_text(
-        path, (FIXTURES / Path(path).name).read_text()
-    )[0]
+    return package_artifact(path)
 
 
 class PreservedReaderDependencyTests(unittest.TestCase):
     def setUp(self):
-        self.text = (FIXTURES / Path(REAL_REPORT).name).read_text()
-        self.guide = artifact(REAL_GUIDE)
+        self.text = package_texts()[PACKAGE_REPORT]
+        self.guide = artifact(PACKAGE_GUIDE)
         self.rows = read_reader_adjudications(
-            self.text, artifact_path=REAL_REPORT, loader=artifact, allow_legacy=True
+            self.text, artifact_path=PACKAGE_REPORT, loader=artifact, allow_legacy=True
         )
-        self.deps = subject.report_dependencies(self.text, REAL_REPORT, self.guide)
+        self.deps = subject.report_dependencies(self.text, PACKAGE_REPORT, self.guide)
         self.corrections = [
-            self.rows[f"IV-{number}"] | {"supplement": SUPPLEMENT}
-            for number in (15, 16)
+            self.rows[f"IV-{number:02}"] | {"supplement": SUPPLEMENT}
+            for number in (4, 5)
         ]
-        self.iv = f"{REAL_REPORT}#IV-15"
+        self.iv = f"{PACKAGE_REPORT}#IV-04"
         dependency = self.deps[self.iv]
         self.supplement = (
             "## Repair measurement dependencies\n\n"
@@ -59,19 +65,19 @@ class PreservedReaderDependencyTests(unittest.TestCase):
             f"`{dependency['dependency_source']}` | {dependency['dependency_evidence']} |\n"
         )
 
-    def test_real_2258_dependency_binds_05_and_28_to_17_and_only_reader_moves_owner(
+    def test_the_dependency_binds_05_and_28_to_17_and_only_reader_moves_owner(
         self,
     ):
         self.assertEqual(
-            set(self.deps), {f"{REAL_REPORT}#IV-15", f"{REAL_REPORT}#IV-16"}
+            set(self.deps), {f"{PACKAGE_REPORT}#IV-04", f"{PACKAGE_REPORT}#IV-05"}
         )
         rows = subject.bind_dependencies(
-            self.supplement, self.text, REAL_REPORT, self.guide, self.corrections
+            self.supplement, self.text, PACKAGE_REPORT, self.guide, self.corrections
         )
-        self.assertEqual(rows[0]["card"], f"{REAL_GUIDE}#IMPL-109")
-        self.assertEqual(rows[0]["dependency_card"], f"{REAL_GUIDE}#IMPL-108")
+        self.assertEqual(rows[0]["card"], f"{PACKAGE_GUIDE}#IMPL-2")
+        self.assertEqual(rows[0]["dependency_card"], f"{PACKAGE_GUIDE}#IMPL-1")
         self.assertTrue(rows[0]["source"].endswith("#OP-05"))
-        original = (FIXTURES / Path(REAL_GUIDE).name).read_text()
+        original = guide_text()
         projected = round_evidence.effective_repair_guide(original, rows)
         ownership = round_evidence.plan_ownership(projected, 1)
         before = round_evidence.plan_ownership(original, 1)
@@ -85,10 +91,10 @@ class PreservedReaderDependencyTests(unittest.TestCase):
         self.assertEqual(
             subject.feasibility_errors(
                 self.text,
-                REAL_REPORT,
+                PACKAGE_REPORT,
                 self.guide,
-                (*rows, self.rows["IV-07"], self.rows["IV-08"]),
-                frozenset({f"{REAL_GUIDE}#IMPL-108", f"{REAL_GUIDE}#IMPL-110"}),
+                (*rows, self.rows["IV-01"], self.rows["IV-02"]),
+                frozenset({f"{PACKAGE_GUIDE}#IMPL-1", f"{PACKAGE_GUIDE}#IMPL-3"}),
             ),
             [],
         )
@@ -109,96 +115,98 @@ class PreservedReaderDependencyTests(unittest.TestCase):
             ):
                 subject.report_dependencies(
                     self.text + "\n" + explicit.replace(evidence, placeholder),
-                    REAL_REPORT,
+                    PACKAGE_REPORT,
                     self.guide,
                     allow_legacy=False,
                 )
 
     def test_missing_reader_is_refused_before_dispatch_without_disappearing_card(self):
-        selected = frozenset({f"{REAL_GUIDE}#IMPL-108"})
+        selected = frozenset({f"{PACKAGE_GUIDE}#IMPL-1"})
         errors = subject.feasibility_errors(
             self.text,
-            REAL_REPORT,
+            PACKAGE_REPORT,
             self.guide,
             subject.bind_dependencies(
                 self.supplement,
                 self.text,
-                REAL_REPORT,
+                PACKAGE_REPORT,
                 self.guide,
                 self.corrections[:1],
             ),
             selected,
         )
         self.assertEqual(len(errors), 1)
-        self.assertIn("IV-16", errors[0])
-        self.assertIn("IMPL-108", errors[0])
+        self.assertIn("IV-05", errors[0])
+        self.assertIn("IMPL-1", errors[0])
 
     def test_verified_owner_reader_requires_its_dependency_mapping_before_dispatch(
         self,
     ):
-        selected = frozenset({f"{REAL_GUIDE}#IMPL-108", f"{REAL_GUIDE}#IMPL-110"})
-        corrections = (*self.corrections, self.rows["IV-07"], self.rows["IV-08"])
+        selected = frozenset({f"{PACKAGE_GUIDE}#IMPL-1", f"{PACKAGE_GUIDE}#IMPL-3"})
+        corrections = (*self.corrections, self.rows["IV-01"], self.rows["IV-02"])
         errors = subject.feasibility_errors(
-            self.text, REAL_REPORT, self.guide, corrections, selected
+            self.text, PACKAGE_REPORT, self.guide, corrections, selected
         )
         self.assertEqual(len(errors), 1)
-        self.assertIn("IV-15 has no admitted dependency scope", errors[0])
+        self.assertIn("IV-04 has no admitted dependency scope", errors[0])
         bound = subject.bind_dependencies(
-            self.supplement, self.text, REAL_REPORT, self.guide, corrections
+            self.supplement, self.text, PACKAGE_REPORT, self.guide, corrections
         )
         self.assertEqual(
             [],
             subject.feasibility_errors(
-                self.text, REAL_REPORT, self.guide, bound, selected
+                self.text, PACKAGE_REPORT, self.guide, bound, selected
             ),
         )
 
     def test_preserved_red_readers_block_known_noop_card_before_dispatch(self):
-        selected = frozenset({f"{REAL_GUIDE}#IMPL-111"})
+        selected = frozenset({f"{PACKAGE_GUIDE}#IMPL-4"})
         errors = subject.feasibility_errors(
-            self.text, REAL_REPORT, self.guide, (), selected
+            self.text, PACKAGE_REPORT, self.guide, (), selected
         )
-        self.assertEqual(len(errors), 3)
-        for number in (9, 10, 11):
+        self.assertEqual(len(errors), 1)
+        for number in (3,):
             self.assertTrue(any(f"IV-{number:02}" in error for error in errors))
-        admitted = tuple(self.rows[f"IV-{number:02}"] for number in (9, 10, 11))
+        admitted = tuple(self.rows[f"IV-{number:02}"] for number in (3,))
         self.assertEqual(
             [],
             subject.feasibility_errors(
-                self.text, REAL_REPORT, self.guide, admitted, selected
+                self.text, PACKAGE_REPORT, self.guide, admitted, selected
             ),
         )
 
     def test_carried_original_readers_keep_latest_known_prerequisites(self):
-        future = "docs/impl-guides/carried-head-20260922-0101.md"
-        original = REAL_REPORT.replace("2258.md", "1759.md")
+        future = "docs/impl-guides/carried-head-20260104-0101.md"
+        original = EARLIER
         carried = (
-            f"## Verification moment\n- **Previous verification-chain head:** `{REAL_REPORT}`\n"
+            f"## Verification moment\n- **Previous verification-chain head:** `{PACKAGE_REPORT}`\n"
             "## Carried target IVs\n| Finding | Card |\n|---|---|\n"
             + "\n".join(
-                f"| `{original}#IV-{number:02}` | `{REAL_GUIDE}#IMPL-111` |"
-                for number in (9, 10, 11)
+                f"| `{original}#IV-{number:02}` | `{PACKAGE_GUIDE}#IMPL-4` |"
+                for number in (3,)
             )
         )
 
         def load(path):
-            text = (FIXTURES / Path(path).name).read_text()
+            text = package_texts()[path]
             return report_preflight._guard()._artifact_from_text(path, text)[0], text
 
-        selected = frozenset({f"{REAL_GUIDE}#IMPL-111"})
+        selected = frozenset({f"{PACKAGE_GUIDE}#IMPL-4"})
         errors = subject.feasibility_errors(
             carried, future, self.guide, (), selected, loader=load
         )
-        self.assertEqual(len(errors), 3)
-        for number in (9, 10, 11):
-            self.assertTrue(any(f"{REAL_REPORT}#IV-{number:02}" in e for e in errors))
+        self.assertEqual(len(errors), 1)
+        for number in (3,):
+            self.assertTrue(
+                any(f"{PACKAGE_REPORT}#IV-{number:02}" in e for e in errors)
+            )
         self.assertEqual(
             [],
             subject.feasibility_errors(
                 carried,
                 future,
                 self.guide,
-                tuple(self.rows[f"IV-{number:02}"] for number in (9, 10, 11)),
+                tuple(self.rows[f"IV-{number:02}"] for number in (3,)),
                 selected,
                 loader=load,
             ),
@@ -207,22 +215,22 @@ class PreservedReaderDependencyTests(unittest.TestCase):
     def test_performer_cannot_invent_dependency_or_change_evidence_or_source(self):
         for before, after in (
             ("#OP-17", "#OP-67"),
-            ("#IMPL-108", "#IMPL-112"),
+            ("#IMPL-1", "#IMPL-4"),
             ("are admitted first.", "are useful."),
-            ("#IV-15", "#IV-14"),
+            ("#IV-04", "#IV-14"),
         ):
             with self.subTest(after=after), self.assertRaises(ValueError):
                 subject.bind_dependencies(
                     self.supplement.replace(before, after),
                     self.text,
-                    REAL_REPORT,
+                    PACKAGE_REPORT,
                     self.guide,
                     self.corrections,
                 )
         self.assertEqual(
             subject.report_dependencies(
                 self.text.replace("are admitted first.", "may be related."),
-                REAL_REPORT,
+                PACKAGE_REPORT,
                 self.guide,
             ),
             {},
@@ -236,12 +244,12 @@ class PreservedReaderDependencyTests(unittest.TestCase):
         )
         self.assertEqual(
             subject.report_dependencies(
-                report, REAL_REPORT, self.guide, allow_legacy=False
+                report, PACKAGE_REPORT, self.guide, allow_legacy=False
             )[self.iv],
             self.deps[self.iv],
         )
         rows = subject.bind_dependencies(
-            self.supplement, report, REAL_REPORT, self.guide, self.corrections
+            self.supplement, report, PACKAGE_REPORT, self.guide, self.corrections
         )
         corrections = tuple(CONTRACT.RepairMeasurementCorrection(**row) for row in rows)
         row = corrections[0]
@@ -256,7 +264,7 @@ class PreservedReaderDependencyTests(unittest.TestCase):
         for invalid in (
             checked.replace("#OP-17", "#OP-67"),
             checked.replace("checked |", "PASS |"),
-            checked.replace("#IV-15", "#IV-16"),
+            checked.replace("#IV-04", "#IV-05"),
             checked + "\n## Reader dependency verification\nNot checked\n",
             checked.replace(
                 "result commit; reader diff; unchanged acceptance; positive/negative OP-05 and OP-17 controls",
@@ -282,7 +290,7 @@ class VerifiedOwnerTransitionTests(unittest.TestCase):
                 implementation_order=1,
                 previous=None,
                 outcomes={CARD_A: "verified", CARD_B: "partial"},
-                target_ivs={f"{VERIFY_1}#IV-15": frozenset({CARD_A})},
+                target_ivs={f"{VERIFY_1}#IV-04": frozenset({CARD_A})},
             )
         )
         return state
@@ -294,7 +302,7 @@ class VerifiedOwnerTransitionTests(unittest.TestCase):
                     "supplement": SUPPLEMENT,
                     "source": SOURCE_OP_01,
                     "card": CARD_A,
-                    "adjudication": f"{VERIFY_1}#IV-15",
+                    "adjudication": f"{VERIFY_1}#IV-04",
                     "reader_scope": "`acceptance/probes/reader.py::measure`",
                     "adopted_reading": "Wait for the write's effect; retain at_target and every conjunct.",
                     "dependency_card": CARD_B,
@@ -326,10 +334,10 @@ class VerifiedOwnerTransitionTests(unittest.TestCase):
             implementation_order=2,
             previous=VERIFY_1,
             outcomes={CARD_A: "not checked", CARD_B: "partial"},
-            target_ivs={f"{VERIFY_1}#IV-15": frozenset({CARD_A})},
+            target_ivs={f"{VERIFY_1}#IV-04": frozenset({CARD_A})},
         )
         check = replace(
-            check, measurement_corrections_checked=frozenset({f"{VERIFY_1}#IV-15"})
+            check, measurement_corrections_checked=frozenset({f"{VERIFY_1}#IV-04"})
         )
         with self.assertRaisesRegex(
             CONTRACT.EvidenceViolation, "affected reader dependencies"
@@ -337,14 +345,14 @@ class VerifiedOwnerTransitionTests(unittest.TestCase):
             state.accept_verification(check)
         state.accept_verification(
             replace(
-                check, measurement_dependencies_checked=frozenset({f"{VERIFY_1}#IV-15"})
+                check, measurement_dependencies_checked=frozenset({f"{VERIFY_1}#IV-04"})
             )
         )
         self.assertEqual(
             state.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
         )
         self.assertEqual(state.required_implementation_cards(), frozenset({CARD_B}))
-        self.assertIn(f"{VERIFY_1}#IV-15", state.open_target_ivs)
+        self.assertIn(f"{VERIFY_1}#IV-04", state.open_target_ivs)
 
     def test_unjustified_dependency_and_missing_evidence_refuse_before_spending(self):
         for change in (

@@ -23,7 +23,7 @@ from collections.abc import (
 )
 from pathlib import Path
 from tests.contract_support import ROOT
-from tests.gate_scope import gate_scope_load_tests
+from tests.gate_scope import gate_document_subjects, gate_scope_load_tests
 from tests.test_report_content_contract import (
     GUARD,
     IMPLEMENTATION_REPORT_ROLE,
@@ -37,13 +37,12 @@ from tests.test_report_content_contract import (
     markdown_table_cells,
     markdown_table_match,
     partition_report_corpus,
-    paths_added_before,
     reader_visible_markdown,
     report_section_table,
     staged_subject_paths,
-    sweeping_the_whole_corpus,
     tracked_report_corpus,
 )
+from tests.test_runtime_execution_contract import artifact_target_root
 from typing import Any
 from unittest.mock import patch
 
@@ -54,30 +53,21 @@ from tests.test_report_content_contract_2 import (
     DELIBERATE_OMISSION_LEAD,
     DETACHED_TABLE_BARRIER_FIXTURES,
     GUIDE_DOCUMENT_ROLE,
-    GUIDE_FINDING_COVERAGE_BOUNDARY_GUIDE,
     GUIDE_FINDING_COVERAGE_RULE_COMMIT,
-    IMPLEMENTATION_SECTION_BOUNDARY_WITNESS,
     INSTALLATION_FIELD,
     INSTALLATION_RULE_COMMIT,
     LIFECYCLE_ARTIFACT_ROLE,
-    PRE_RULE_DOD_FIGURE_VIOLATION_FLOOR,
-    PRE_RULE_INSTALLATION_REPORT_FLOOR,
-    PRE_RULE_INSTALLATION_VIOLATION_FLOOR,
-    PRE_RULE_PROBE_COVERAGE_REPORT_FLOOR,
-    PRE_RULE_PROBE_COVERAGE_VIOLATION_FLOOR,
-    PRE_RULE_REPORTED_ARTIFACT_REPORT_FLOOR,
-    PRE_RULE_REPORTED_ARTIFACT_VIOLATION_FLOOR,
     PROBE_COVERAGE_RULE_COMMIT,
     PRODUCED_SECTION_CONTRACTS,
     RENDER_BLANK_CELL_FIXTURES,
     REPORTED_ARTIFACT_RULE_COMMIT,
     STAGED_ARTIFACT_SCOPE,
     TABLE_BARRIER_FIXTURES,
-    WHOLE_TREE_SCOPE,
     _has_direct_protected_admission_json,
     bound_dispatch_report_corpus,
     bound_dispatch_report_errors,
     canonical_pre_admission_report,
+    card_result_guide_texts,
     direct_protected_admission_corpus_errors,
     dod_figure_errors,
     gate_scope,
@@ -90,7 +80,6 @@ from tests.test_report_content_contract_2 import (
     produced_section_violates,
     reported_artifact_errors,
     required_report_artifacts,
-    tracked_guide_texts,
 )
 
 
@@ -105,13 +94,11 @@ class ImplementationAuthorshipBindingTests(unittest.TestCase):
 
         target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
         staged = staged_subject_paths()
-        subjects = implementation_authorship_subjects(root=target, only=staged)
-        if staged is not None:
-            subjects = [(path, text) for path, text in subjects if path in staged]
-            if not subjects:
-                self.skipTest(
-                    "staged paths contain no prospective implementation report"
-                )
+        subjects = gate_document_subjects(
+            implementation_authorship_subjects(root=target, only=staged),
+            role="prospective implementation report",
+            staged=staged,
+        )
         for record, text in subjects:
             with self.subTest(report=record):
                 self.assertEqual(
@@ -177,11 +164,14 @@ class BoundDispatchReportTests(unittest.TestCase):
     def test_new_verification_reports_bind_the_actual_dispatch(self) -> None:
         target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
         staged = staged_subject_paths()
-        post, _ = bound_dispatch_report_corpus(root=target, only=staged)
-        if staged is not None:
-            post = [(record, text) for record, text in post if record in staged]
-            if not post:
-                self.skipTest("staged paths contain no prospective direct report")
+        post, pre = bound_dispatch_report_corpus(root=target, only=staged)
+        post = gate_document_subjects(
+            post + pre,
+            role="lifecycle verification report",
+            staged=staged,
+            predates=frozenset(record for record, _text in pre),
+            boundary="the bound-dispatch rule commit",
+        )
         self.enterContext(patch("tools.worker_terminal_record._READ_MEMO", {}))
         for record, text in post:
             with self.subTest(report=record):
@@ -560,6 +550,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_each_role_has_a_nonvacuous_clean_post_rule_corpus(self) -> None:
+        # One report per role and gate: the staged report, else the newest of the role.
         for contract in PRODUCED_SECTION_CONTRACTS:
             with self.subTest(role=contract.role):
                 corpus = tracked_report_corpus(
@@ -568,59 +559,12 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 if corpus is None:
                     self.skipTest(f"{contract.role} structure boundary is unavailable")
                 post, _ = corpus
-                # The non-vacuity floor is ungated; see `sweeping_the_whole_corpus`.
-                if sweeping_the_whole_corpus():
-                    self.assertGreaterEqual(len(post), contract.post_floor)
                 violations = {
                     record
                     for record, text in post
                     if produced_section_violates(text, contract)
                 }
                 self.assertEqual(violations, set())
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_pre_rule_reports_are_baseline_not_illegal_rewrite_targets(self) -> None:
-        for contract in PRODUCED_SECTION_CONTRACTS:
-            with self.subTest(role=contract.role):
-                corpus = tracked_report_corpus(
-                    contract.corpus_boundary, role=contract.pattern
-                )
-                if corpus is None:
-                    self.skipTest(f"{contract.role} structure boundary is unavailable")
-                post, pre = corpus
-                self.assertGreaterEqual(len(pre), contract.pre_floor)
-                violations = {
-                    record
-                    for record, text in pre
-                    if produced_section_violates(text, contract)
-                }
-                self.assertGreaterEqual(len(violations), contract.pre_violation_floor)
-                self.assertTrue(
-                    all(
-                        not produced_section_violates(text, contract)
-                        for _record, text in post
-                    )
-                )
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_implementation_boundary_is_the_commit_adding_the_latest_missing_section(
-        self,
-    ) -> None:
-        contract = PRODUCED_SECTION_CONTRACTS[0]
-        self.assertIsNotNone(
-            git_output("merge-base", "--is-ancestor", contract.boundary, "HEAD")
-        )
-        at_boundary = paths_added_before(contract.boundary)
-        before_parent = paths_added_before(f"{contract.boundary}^")
-        if at_boundary is None or before_parent is None:
-            self.skipTest("implementation structure boundary is unavailable")
-        self.assertIn(
-            IMPLEMENTATION_SECTION_BOUNDARY_WITNESS, at_boundary - before_parent
-        )
-        witness = (ROOT / IMPLEMENTATION_SECTION_BOUNDARY_WITNESS).read_text(
-            encoding="utf-8"
-        )
-        self.assertTrue(produced_section_violates(witness, contract))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_verification_boundary_is_the_commit_introducing_its_template_section(
@@ -1051,13 +995,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
                 "no Git work tree, or "
                 f"{GUIDE_FINDING_COVERAGE_RULE_COMMIT} does not resolve here"
             )
-        post, pre = corpus
-        if sweeping_the_whole_corpus():
-            self.assertIn(
-                GUIDE_FINDING_COVERAGE_BOUNDARY_GUIDE,
-                {record for record, _text in pre},
-                "the guide role or boundary no longer recognizes the rule's own guide",
-            )
+        post, _pre = corpus
         inventory = indexed_report_inventory(
             prefix="docs/",
             role=LIFECYCLE_ARTIFACT_ROLE,
@@ -1236,36 +1174,16 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
                 "no Git work tree, or "
                 f"{REPORTED_ARTIFACT_RULE_COMMIT} does not resolve here"
             )
-        post, pre = corpus
-        guides = tracked_guide_texts()
-        self.assertTrue(guides, "no tracked guide is readable")
-        # The pre-rule floors read the **ungated** corpus: they are the parser-drift
-        # alarm, a property of the reader rather than of the staged artifact, and a
-        # floor over a set narrowed to one staged report is trivially satisfiable.
-        # `sweeping_the_whole_corpus` owns that boundary for every sweep in this
-        # module.
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                len(pre),
-                PRE_RULE_REPORTED_ARTIFACT_REPORT_FLOOR,
-                "the pre-boundary implementation-report corpus collapsed, so this "
-                "sweep is reading a set it no longer recognises",
-            )
-            self.assertGreaterEqual(
-                sum(
-                    1
-                    for _record, text in pre
-                    if reported_artifact_errors(text, guides=guides)
-                ),
-                PRE_RULE_REPORTED_ARTIFACT_VIOLATION_FLOOR,
-                "the frozen pre-rule set no longer yields the violations measured at "
-                "the boundary, so the reader has stopped matching rather than the "
-                "corpus having improved",
-            )
+        post, _pre = corpus
+        root = artifact_target_root()
         offenders = {
             record: errors
             for record, text in post
-            if (errors := reported_artifact_errors(text, guides=guides))
+            if (
+                errors := reported_artifact_errors(
+                    text, guides=card_result_guide_texts(text, root=root)
+                )
+            )
         }
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"
@@ -1441,43 +1359,15 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
                 "no Git work tree, or "
                 f"{PROBE_COVERAGE_RULE_COMMIT} does not resolve here"
             )
-        post, pre = corpus
-        guides = tracked_guide_texts()
-        self.assertTrue(guides, "no tracked guide is readable")
-        # The pre-rule floors read the **ungated** corpus; see the identical guard on
-        # `ReportedArtifactIsCarriedOrDeviatedTests` above and
-        # `sweeping_the_whole_corpus`.
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                len(pre),
-                PRE_RULE_PROBE_COVERAGE_REPORT_FLOOR,
-                "the pre-boundary implementation-report corpus collapsed, so this "
-                "sweep is reading a set it no longer recognises",
-            )
-            self.assertGreaterEqual(
-                sum(
-                    1
-                    for _record, text in pre
-                    if probe_coverage_errors(text, guides=guides)
-                ),
-                PRE_RULE_PROBE_COVERAGE_VIOLATION_FLOOR,
-                "the frozen pre-rule set no longer yields the uncovered probes "
-                "measured at the boundary, so the reader has stopped matching rather "
-                "than the corpus having improved",
-            )
-            self.assertGreaterEqual(
-                sum(
-                    1 for _record, text in pre if dod_figure_errors(text, guides=guides)
-                ),
-                PRE_RULE_DOD_FIGURE_VIOLATION_FLOOR,
-                "the frozen pre-rule set no longer yields the inflated DoD figures "
-                "measured at the boundary, so the figure reader has stopped matching",
-            )
+        post, _pre = corpus
+        root = artifact_target_root()
         offenders = {
             record: errors
             for record, text in post
             if (
-                errors := probe_coverage_errors(text, guides=guides)
+                errors := probe_coverage_errors(
+                    text, guides=(guides := card_result_guide_texts(text, root=root))
+                )
                 + dod_figure_errors(text, guides=guides)
             )
         }
@@ -1592,23 +1482,7 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
             self.skipTest(
                 f"no Git work tree, or {INSTALLATION_RULE_COMMIT} does not resolve here"
             )
-        post, pre = corpus
-        # The pre-rule floors read the **ungated** corpus; see
-        # `sweeping_the_whole_corpus`.
-        if sweeping_the_whole_corpus():
-            self.assertGreaterEqual(
-                len(pre),
-                PRE_RULE_INSTALLATION_REPORT_FLOOR,
-                "the pre-boundary implementation-report corpus collapsed, so this "
-                "sweep is reading a set it no longer recognises",
-            )
-            self.assertGreaterEqual(
-                sum(1 for _record, text in pre if installation_field_errors(text)),
-                PRE_RULE_INSTALLATION_VIOLATION_FLOOR,
-                "the frozen pre-rule set no longer yields the omissions measured at "
-                "the boundary, so the reader has stopped matching rather than the "
-                "corpus having improved",
-            )
+        post, _pre = corpus
         offenders = {
             record: errors
             for record, text in post

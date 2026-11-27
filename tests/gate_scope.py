@@ -25,11 +25,13 @@ refused by name as a lost worker.
 
 - **`staged-artifact`** — the test's subject is one artifact's own text, so it can
   speak about a file that was just staged.
-- **`corpus-sweep`** — the test's subject is a *set* of live tracked paths. It runs
-  in **both** gates over two subjects: the whole corpus in the whole-tree gate, the
-  staged subject alone in the staged gate. One check with a restrictable subject,
-  never two checks — which is why `corpus-sweep` is a declarable class and not a
-  selector a gate may ask for.
+- **`corpus-sweep`** — the test's subject is a document *class* of live tracked
+  paths. It runs in **both** gates over two subjects: the staged subject alone in the
+  staged gate and, for a lifecycle document role, the newest committed document of
+  that role in the whole-tree gate (`gate_document_subjects`; operator decisions
+  D2-A and D3-A — the historical corpus is never swept). One check with a
+  restrictable subject, never two checks — which is why `corpus-sweep` is a
+  declarable class and not a selector a gate may ask for.
 - **`whole-tree`** — the test's subject is the reader itself: synthetic fixtures,
   mutation controls, parser unit tests. Nothing it asserts changes because a file was
   staged, so it cannot speak about one.
@@ -60,9 +62,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from collections.abc import Set as AbstractSet
 from pathlib import PurePosixPath
 from types import MappingProxyType
 
@@ -295,6 +299,119 @@ def sweeping_the_whole_corpus() -> bool:
     """
 
     return staged_subject_paths() is None
+
+
+### One document per check (operator decisions D2-A and D3-A, 2026-11-27)
+#
+# A content check over lifecycle documents reads exactly one document in each gate:
+# the staged subject in the staged-role gate, and the newest committed document of
+# its role in the whole-tree gate. It never sweeps the historical corpus, and it
+# never falls back to an older document when the newest one predates the rule — it
+# skips, naming that, so an immutable historical report can no longer redden or
+# waive a check. The order is the artifact's own minute stamp in its file name, so
+# choosing the subject costs no Git history walk and is the same on every host.
+
+ARTIFACT_MINUTE_STAMP = re.compile(r"(?<![0-9])([0-9]{8})-([0-9]{4})(?![0-9])")
+
+
+def artifact_minute_stamp(path: str) -> str | None:
+    """The artifact's own minute stamp, ``YYYYMMDDHHMM``, or ``None`` when unstamped.
+
+    A lifecycle file name carries every predecessor's stamp before its own
+    (``…-impl-guide-20261013-0625-impl-report-20261013-1248.md``), so the artifact's
+    own stamp is the **last** one in the file name. Only the file name is read: a
+    directory component never orders two documents.
+    """
+
+    stamps = ARTIFACT_MINUTE_STAMP.findall(PurePosixPath(path).name)
+    if not stamps:
+        return None
+    day, minute = stamps[-1]
+    return day + minute
+
+
+def is_fixture_document(path: str) -> bool:
+    """True for a file inside a ``fixtures`` / ``*-fixtures`` directory.
+
+    Such a directory holds pinned test inputs that live beside lifecycle documents
+    (``docs/impl-guides/d2-fixtures/…-impl-report-20990101-0000.md`` carries a
+    deliberately future stamp), so it is never the newest document of any role.
+    """
+
+    return any(
+        part == "fixtures" or part.endswith("-fixtures")
+        for part in PurePosixPath(path).parts[:-1]
+    )
+
+
+def newest_document[Subject](
+    subjects: Iterable[tuple[str, Subject]],
+) -> tuple[str, Subject] | None:
+    """The one subject with the greatest own minute stamp, or ``None``.
+
+    Deterministic: equal stamps are ordered by the full path, so two same-minute
+    documents always resolve to the same one. An unstamped path is never chosen —
+    it has no order a file name can state, and reading history to invent one is the
+    cost this selection exists to avoid — and neither is a fixture document
+    (`is_fixture_document`).
+    """
+
+    newest: tuple[str, str, Subject] | None = None
+    for path, subject in subjects:
+        stamp = artifact_minute_stamp(path)
+        if stamp is None or is_fixture_document(path):
+            continue
+        if newest is None or (stamp, path) > (newest[0], newest[1]):
+            newest = (stamp, path, subject)
+    return None if newest is None else (newest[1], newest[2])
+
+
+def gate_document_subjects[Subject](
+    subjects: Iterable[tuple[str, Subject]],
+    *,
+    role: str,
+    staged: frozenset[str] | None,
+    predates: AbstractSet[str] | None = None,
+    boundary: str = "the rule boundary",
+) -> list[tuple[str, Subject]]:
+    """The documents a lifecycle-content check reads in the running gate.
+
+    ``subjects`` is every document of the check's role, ``(path, subject)``.
+
+    - A bound staged subject (``staged`` not ``None``) selects the documents it names,
+      in order; one ``predates`` names is dropped, because a check does not apply to a
+      document older than its rule.
+    - No bound subject (the whole-tree gate) selects exactly one document: the newest
+      of the role by its own minute stamp (`newest_document`).
+
+    Every empty answer raises ``unittest.SkipTest`` naming why — a role with no
+    stamped document, a staged subject naming none of the role, or a newest document
+    that ``predates`` the rule. It is never an empty green check and never a fallback
+    to an older document.
+    """
+
+    candidates = list(subjects)
+    if staged is not None:
+        selected = [
+            (path, subject)
+            for path, subject in candidates
+            if path in staged and (predates is None or path not in predates)
+        ]
+        if not selected:
+            raise unittest.SkipTest(
+                f"staged subject {sorted(staged)} names no {role} at or after "
+                f"{boundary}; skipped rather than passing over an empty set"
+            )
+        return selected
+    newest = newest_document(candidates)
+    if newest is None:
+        raise unittest.SkipTest(f"no stamped {role} is tracked; nothing to read")
+    if predates is not None and newest[0] in predates:
+        raise unittest.SkipTest(
+            f"the newest {role}, {newest[0]}, predates {boundary}; the check reads "
+            "only the newest document and never falls back to an older one"
+        )
+    return [newest]
 
 
 ### The orthogonal assertion-subject axis (round-23 `OP-01`)

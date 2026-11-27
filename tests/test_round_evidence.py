@@ -47,12 +47,6 @@ from tests.test_launch_preconditions import model_catalogue_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUND2_BASE = "ace79f793c435a211f7d6af97602ad8e07bc72a9"
-ROUND2_WRITER = "3bb6811b922ba58d409245d62ed4f2e307975353"
-ROUND2_GUIDE = (
-    ROOT
-    / "docs/impl-guides/operator-findings-20260904-2255-writer-evidence-impl-guide-20260904-2300.md"
-)
 
 
 def dirty_repair_machine(contract: Any, guide: str) -> Any:
@@ -723,63 +717,6 @@ class RoundEvidenceTests(unittest.TestCase):
             runtime="codex",
             record=self.native(owner),
         )
-
-    def historical_snapshot(
-        self, owner: str, base: str, head: str, agent: str | None
-    ) -> dict:
-        before, after = evidence.tree(ROOT, base), evidence.tree(ROOT, head)
-        return {
-            "owner": owner,
-            "agent": agent,
-            "expected_base": base,
-            "observed_head": base if agent else head,
-            "committed": not agent,
-            "terminal_state": "complete",
-            "workspace": str(Path(self.directory.name) / "closed"),
-            "workspace_closeout": "retained-clean",
-            "worktree_list": f"worktree {Path(self.directory.name) / 'closed'}\nHEAD {head}\n",
-            "captured_at": "2026-09-05T10:00:00Z",
-            "produced_entries": {
-                p: after.get(p)
-                for p in before.keys() | after.keys()
-                if before.get(p) != after.get(p)
-            },
-        }
-
-    def test_real_round_two_requires_its_integration_writer(self) -> None:
-        head = evidence.git(ROOT, "rev-parse", "92ec746^{commit}").decode().strip()
-        worker = self.historical_snapshot(
-            "codex:A", ROUND2_BASE, ROUND2_WRITER, "Agent 1"
-        )
-        integration = self.historical_snapshot(
-            "orchestrator:integration", ROUND2_WRITER, head, None
-        )
-        result = evidence.generate_round(
-            ROOT, ROUND2_GUIDE.read_text(), 1, [worker, integration], head
-        )
-        receipts = result["receipts"]
-        self.assertEqual(
-            [len(row["actual_changed_paths"]) for row in receipts], [12, 8]
-        )
-        self.assertEqual(receipts[0]["final_head"], ROUND2_WRITER)
-        validate_writer_provenance(ROOT, receipts, admitted_head=head)
-        gated = collect_receipts(
-            result["manifest"],
-            ROUND2_BASE,
-            "isolated",
-            result["terminal_records"],
-            sorted(
-                {p for receipt in receipts for p in receipt["actual_changed_paths"]}
-            ),
-            root=ROOT,
-        )
-        self.assertEqual(list(gated), receipts)
-        validate_writer_provenance(ROOT, gated, admitted_head=head)
-        with self.assertRaisesRegex(
-            WorkerReceiptError,
-            "admitted tree changed paths differ from terminal writer union",
-        ):
-            evidence.generate_round(ROOT, ROUND2_GUIDE.read_text(), 1, [worker], head)
 
     def test_uncommitted_capture_resolves_the_orchestrators_produced_commit(
         self,
@@ -7159,113 +7096,15 @@ CENSUS_REPORTLESS_HELPERS = {
         "and no card names a report that does not exist yet"
     ),
 }
-_STAGED_TWIN = (
-    "its post-rule half applies the per-report predicate of the staged corpus-sweep "
-    "`{sweep}`, which refuses a new report failing it; the rest reads the frozen "
-    "pre-rule set, fixed committed reports and lower floors a new report only raises"
-)
 RECEIPT_ROLE_EXEMPTIONS = {
-    "tests/test_report_content_contract.py::PostRuleSubjectReadingTests": (
-        "compares the published readings with the sweep's own counts over one "
-        "corpus, and lower floors; a new report moves both sides alike"
-    ),
-    "tests/test_report_content_contract.py::SettledSubjectGateTests": (
-        "a new report is never settled, so the gate drops no more, and its floors "
-        "are lower floors a new report only raises"
-    ),
-    "tests/test_report_content_contract.py::NamedModelInReportsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_every_post_rule_report_names_the_model_its_tier_resolved_to"
-        )
-    ),
-    "tests/test_report_content_contract.py::ConfirmationEvidenceInReportsTests": (
-        "reads only the frozen pre-rule set and the four pre-rule reports it names"
-    ),
-    "tests/test_report_content_contract.py::AbsoluteLineRangeInExpectedEffectsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_no_post_rule_read_how_cell_pins_an_absolute_line_range"
-        )
-    ),
-    "tests/test_report_content_contract.py::BasicRegexAlternationInExpectedEffectsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_no_post_rule_read_how_cell_selects_a_basic_regex_alternation"
-        )
-    ),
-    "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_no_post_rule_report_violates_the_chain_head_rule"
-        )
-    ),
-    "tests/test_report_content_contract.py::SourceIntegrityGitResidueInImplementationReportsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_no_post_rule_report_violates_the_source_integrity_rule"
-        )
-    ),
-    "tests/test_report_content_contract.py::TotalCardsAgreesWithCardResultsInImplementationReportsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_no_post_rule_report_disagrees_with_its_own_card_results_count"
-        )
-    ),
-    "tests/test_report_content_contract.py::ProbeResultsTableInImplementationReportsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_no_post_rule_report_claims_a_probe_without_the_mandated_table"
-        )
-    ),
-    "tests/test_report_content_contract.py::NoncanonicalPayloadWaiverTests": (
-        _STAGED_TWIN.format(
-            sweep="test_report_content_contract_2.CanonicalProbePayloadEvidenceTests."
-            "test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit"
-        )
-    ),
-    "tests/test_report_content_contract_2.py::GoalTupleLabelsInImplementationReportsTests": (
-        _STAGED_TWIN.format(sweep="test_no_post_rule_report_omits_a_goal_tuple_label")
-    ),
-    "tests/test_report_content_contract_2.py::DirectProtectedAdmissionInVerificationReportsTests": (
-        _STAGED_TWIN.format(
-            sweep="test_every_post_rule_verification_report_has_one_valid_direct_record"
-        )
-    ),
     "tests/test_report_content_contract_2.py::PreAdmissionBlockedVerificationReportsTests": (
-        "reads the pinned pre-boundary legacy report and a synthetic one"
+        "substitutes a synthetic post- and pre-boundary corpus for the reader, so no "
+        "tracked report reaches its assertions"
     ),
-    "tests/test_report_content_contract_2.py::CanonicalProbePayloadEvidenceTests": (
-        _STAGED_TWIN.format(
-            sweep="test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit"
-        )
-    ),
-    "tests/test_report_content_contract_3.py::ProducedReportSectionContractTests": (
-        _STAGED_TWIN.format(
-            sweep="test_each_role_has_a_nonvacuous_clean_post_rule_corpus"
-        )
-    ),
-    "tests/test_report_content_contract_2.py::CostVectorStatesItsNumberTests": (
-        _STAGED_TWIN.format(
-            sweep="test_every_post_boundary_report_states_its_prompt_context_number"
-        )
-    ),
-    "tests/test_report_content_contract_2.py::CostVectorReadingTests": (
-        "the reading applies `cost_vector_defect`, by which the staged corpus-sweep "
-        "`CostVectorStatesItsNumberTests.test_every_post_boundary_report_states_its_"
-        "prompt_context_number` refuses a new report, and the command is compared "
-        "with that same reading"
-    ),
-    "tests/test_runtime_execution_contract.py::ProbeResultsReportTests."
-    "test_the_committed_corpus_carries_the_defect_this_rule_post_dates": (
-        "lower floors over the committed probe tables and one pinned report"
-    ),
-    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests."
-    "test_the_narrowed_sweep_judges_a_new_report_as_the_whole_sweep_does": (
-        "judges synthetic reports; a committed path could separate the two reads only "
-        "by carrying a Migration predecessor row, which the staged corpus-sweep "
-        "`test_only_the_pinned_lcr_roots_carry_a_migration_predecessor_row` refuses"
-    ),
-    "tests/test_lightweight_contract.py::RepeatableArtifactTests."
-    "test_historical_filename_exception_protects_every_other_path": (
-        "judges synthetic paths against the frozen pre-boundary exemption set"
-    ),
-    "tests/test_lightweight_contract.py::RepeatableArtifactTests."
-    "test_the_path_component_ceiling_is_measuring_something": (
-        "a lower floor a new path only raises, and one synthetic path"
+    "tests/test_gate_reader_scope_contract.py::LiveSweepTests."
+    "test_the_post_rule_subject_is_clean": (
+        "reads only the newest name `GUIDE_BASENAME` matches, a guide and never a "
+        "report; the staged guide is `StagedGuideAdmissionTests`' subject"
     ),
     "tests/test_review_cycle_change_brief_contract.py::ReviewCycleChangeBriefContractTests."
     "test_the_source_report_template_has_exactly_one_non_docs_owner": (
@@ -7279,10 +7118,6 @@ RECEIPT_ROLE_EXEMPTIONS = {
         "the probe runner started with the live root reads its spec's target file, "
         "never a lifecycle path"
     ),
-    "tests/test_round_evidence.py::RoundEvidenceTests."
-    "test_real_round_two_requires_its_integration_writer": (
-        "reads the trees of the pinned round-two commits"
-    ),
     "tests/test_round_evidence.py::RuntimeRegistryTests."
     "test_an_admission_refuses_a_verifier_record_from_a_delegated_runtime": (
         "refused for its capability before any tree is read"
@@ -7290,9 +7125,6 @@ RECEIPT_ROLE_EXEMPTIONS = {
     "tests/test_round_evidence.py::ReceiptRoleCensusTests."
     "test_this_repository_s_boundary_declares_exactly_the_report_roles": (
         "reads the committed boundary file at HEAD and nothing else"
-    ),
-    "tests/test_skill_behaviour.py::ContextCostTests": (
-        "measures the context files at the commits the context-budget fixture records"
     ),
 }
 
@@ -8239,19 +8071,17 @@ class ReceiptRoleCensusTests(unittest.TestCase):
             "tests/test_report_content_contract_2.py::LiveWaveGateFieldTests."
             "test_the_live_post_rule_reports_fit_their_per_report_ceiling": f"{staged}report-reader",
             "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests."
-            "test_lcr_successor_run_plan_has_one_activated_direct_driver_package": f"{staged}goal-reader",
+            "test_tracked_goal_condition_artifacts_stay_under_the_bound": f"{staged}goal-reader",
             "tests/test_falsifiable_card_contract.py::ExecutableReadHowTests."
             "test_every_committed_command_shaped_reading_parses": f"{staged}falsifiability-reader",
             "tests/test_finding_guard.py::FindingGuardTests."
             "test_both_parsers_read_every_tracked_document_identically": f"{staged}finding-reader",
             "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests."
             "test_no_post_rule_report_violates_the_chain_head_rule": f"{staged}report-reader",
-            "tests/test_falsifiable_card_contract.py::NonExecutingReadingTests."
-            "test_the_round_12_cells_are_the_fixtures": "fixed committed path",
-            "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests."
-            "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing": "exempt: "
+            "tests/test_report_content_contract_2.py::PreAdmissionBlockedVerificationReportsTests."
+            "test_coordinate_boundary_is_derived_and_legacy_report_remains_valid": "exempt: "
             + RECEIPT_ROLE_EXEMPTIONS[
-                "tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests"
+                "tests/test_report_content_contract_2.py::PreAdmissionBlockedVerificationReportsTests"
             ],
             "tests/test_wave_driver.py::RenderedGuideHeadingsTests."
             "test_the_newest_stamped_guide_carries_distinct_card_headings": "exempt: "

@@ -32,20 +32,14 @@ points (== characters here, since this repository's Markdown ships NFC), never
 from __future__ import annotations
 
 import copy
-import hashlib
-import io
 import posixpath
 import re
 import subprocess
-import tarfile
-import tempfile
 import unittest
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from functools import cache
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import ClassVar
-from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
@@ -65,8 +59,8 @@ from tests.gate_scope import (
     assertion_subject,
     gate_scope,
     gate_scope_load_tests,
+    gate_document_subjects,
     staged_subject_paths,
-    sweeping_the_whole_corpus,
 )
 from tests.support import load_guard
 from tools import context_packet
@@ -208,298 +202,6 @@ class GoalPackageIdentity:
 
 class GoalPackageResolutionBlocked(ValueError):
     """A second-generation artifact cannot prove one stable Goal package."""
-
-
-LCR_LEGACY_PACKAGE_PATHS = {
-    "goal doc": (
-        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
-        "20260816-1155-goal.md"
-    ),
-    "first guide": (
-        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
-        "20260816-1155.md"
-    ),
-    "parent cycle": "docs/impl-guides/review-cycle-delivery-20260816-1155.md",
-}
-LCR_SUCCESSOR_PACKAGE_PATHS = {
-    "goal doc": (
-        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
-        "20260816-1314-goal.md"
-    ),
-    "first guide": (
-        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
-        "20260816-1314.md"
-    ),
-    "parent cycle": "docs/impl-guides/review-cycle-delivery-20260816-1314.md",
-}
-LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH = (
-    "docs/impl-guides/review-cycle-delivery-20260816-1314-open-set.md"
-)
-LCR_SUCCESSOR_OPEN_SET_EMISSION_COMMIT = "4b446a4f5b4cfde3659894067f4c9e663336f371"
-LCR_SUCCESSOR_OPEN_SET_SHA256 = (
-    "d6bfefe5115e6d276ab69f5764f7e875bd19fc3d618c51954a1c9a7b6d17094c"
-)
-MIGRATION_PREDECESSOR_ROW = re.compile(
-    r"^(?:(?:[-+*]|\d+[.)])\s+)?\*\*Migration predecessor:\*\*\s+(.+?)\s*$",
-    re.MULTILINE,
-)
-MIGRATION_ACTIVE_STATE_ROWS = (
-    "**Migration state:** active successor; predecessor is unattempted and never executable",
-    "**Status:** active successor; predecessor package superseded before any attempt",
-)
-
-
-def _open_refs_at_commit(commit: str) -> list[str]:
-    """Reconstruct the emitted ordered open set from one immutable Git tree."""
-    archive = subprocess.run(
-        [
-            "git",
-            "archive",
-            "--format=tar",
-            commit,
-            "docs/audits",
-            "docs/impl-guides",
-        ],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-    )
-    with tempfile.TemporaryDirectory(prefix="goal-loop-open-set-") as directory:
-        historical_root = Path(directory)
-        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as snapshot:
-            snapshot.extractall(historical_root, filter="data")
-        analysis = GUARD.analyze(historical_root)
-        if analysis.errors:
-            raise AssertionError(
-                "canonical emission tree failed lifecycle parsing: "
-                + "; ".join(sorted(analysis.errors))
-            )
-        return [finding for _state, finding, _evidence in GUARD.open_findings(analysis)]
-
-
-def _migration_surface(path: str, markdown: str) -> str:
-    if path.endswith("-goal.md") or markdown.startswith("# Goal —"):
-        return "goal doc"
-    if path.rsplit("/", maxsplit=1)[-1].startswith(
-        "review-cycle-"
-    ) or markdown.startswith("# Cycle plan —"):
-        return "parent cycle"
-    return "first guide"
-
-
-ATTEMPT_MARKDOWN_PATH = re.compile(
-    r"(?<![A-Za-z0-9_])((?:\.{1,2}/)?(?:[A-Za-z0-9_.%~-]+/)*[A-Za-z0-9_.%~-]+\.md)(?:#[A-Za-z0-9_-]+)?"
-)
-ATTEMPT_REPORT_HEADING = re.compile(
-    r"^\s*#\s+Implementation(?: Verification)? Report\b", re.MULTILINE
-)
-
-
-def _canonical_attempt_path(destination: str, *, report_path: str) -> str | None:
-    """Resolve a Markdown destination to the repository identity it names.
-
-    Historical attempt reports use both repository-relative ``docs/...`` forms
-    and same-directory Markdown links. Treat ``./docs/...`` as an explicit
-    repository spelling; otherwise resolve a relative destination against the
-    report directory. External and non-Markdown destinations are not guide
-    identity evidence.
-    """
-
-    target = unquote(destination.strip())
-    if not target or "://" in target or target.startswith("/"):
-        return None
-    if "#" in target:
-        target = target.split("#", maxsplit=1)[0]
-    if not target.endswith(".md"):
-        return None
-    if target.startswith("./docs/"):
-        candidate = target[2:]
-    elif target.startswith("docs/"):
-        candidate = target
-    else:
-        candidate = f"{PurePosixPath(report_path).parent.as_posix()}/{target}"
-    canonical = posixpath.normpath(candidate)
-    return canonical if canonical.startswith("docs/") else None
-
-
-@cache
-def _parsed_markdown_link_destinations(markdown: str) -> frozenset[str]:
-    """The immutable parse result `_markdown_link_destinations` hands out copies of.
-
-    The parse is pure in its single hashable argument, so identical artifact
-    text always yields identical destinations and the CommonMark parse is worth
-    doing exactly once per distinct text. A `frozenset` is what gets retained:
-    a caller can never reach into the cache and corrupt a later answer.
-    """
-
-    destinations = set()
-    for token in MarkdownIt("commonmark").parse(markdown):
-        for child in token.children or ():
-            if child.type != "link_open":
-                continue
-            if isinstance(href := child.attrGet("href"), str):
-                destinations.add(href)
-    return frozenset(destinations)
-
-
-def _markdown_link_destinations(markdown: str) -> set[str]:
-    """Destinations after CommonMark unescapes punctuation and HTML entities."""
-    return set(_parsed_markdown_link_destinations(markdown))
-
-
-def _attempt_report_legacy_guide_links(
-    path: str, markdown: str, legacy_guides: set[str]
-) -> set[str]:
-    """Fail closed on any canonical legacy-guide link in an attempt artifact."""
-    filename = path.rsplit("/", maxsplit=1)[-1]
-    is_attempt_report = (
-        "-impl-report-" in filename
-        or "-verify-report-" in filename
-        or ATTEMPT_REPORT_HEADING.search(markdown) is not None
-    )
-    if not is_attempt_report:
-        return set()
-    destinations = {
-        match.group(1) for match in ATTEMPT_MARKDOWN_PATH.finditer(markdown)
-    } | _markdown_link_destinations(markdown)
-    resolved_paths = {
-        resolved
-        for destination in destinations
-        if (resolved := _canonical_attempt_path(destination, report_path=path))
-        is not None
-    }
-    return {
-        legacy_guide for legacy_guide in legacy_guides if legacy_guide in resolved_paths
-    }
-
-
-def _migration_legacy_first_guides(predecessors: set[str]) -> set[str]:
-    """The one guide member of a three-root migration predecessor package."""
-    return {
-        predecessor
-        for predecessor in predecessors
-        if not GOAL_DOC_PATTERN.fullmatch(predecessor)
-        and not PARENT_CYCLE_PATH.fullmatch(predecessor)
-    }
-
-
-def _require_unique_active_migration_successors(
-    artifacts: Mapping[str, str],
-) -> dict[str, set[GoalPackageIdentity]]:
-    """Fail closed when any immutable predecessor has two active successor packages.
-
-    Each predecessor path is a key, rather than the rendered three-path row as one
-    opaque key. A later artifact therefore cannot evade the guard by dropping one
-    legacy path while still claiming to replace another member of the old package.
-    """
-    paths_by_predecessor: dict[str, dict[GoalPackageIdentity, set[str]]] = {}
-    legacy_first_guides: set[str] = set()
-    for path, markdown in artifacts.items():
-        predecessor_rows = MIGRATION_PREDECESSOR_ROW.findall(markdown)
-        if not predecessor_rows:
-            continue
-        if len(predecessor_rows) != 1:
-            raise GoalPackageResolutionBlocked(
-                f"BLOCKED: {path} must carry exactly one Migration predecessor row"
-            )
-        active_states = [
-            state for state in MIGRATION_ACTIVE_STATE_ROWS if state in markdown
-        ]
-        if len(active_states) != 1:
-            raise GoalPackageResolutionBlocked(
-                f"BLOCKED: {path} must declare exactly one active successor state"
-            )
-        predecessors = re.findall(r"`([^`]+)`", predecessor_rows[0])
-        if len(predecessors) != 3 or len(set(predecessors)) != 3:
-            raise GoalPackageResolutionBlocked(
-                f"BLOCKED: {path} must name exactly three distinct migration predecessors"
-            )
-        legacy_first_guides.update(_migration_legacy_first_guides(set(predecessors)))
-        surface = _migration_surface(path, markdown)
-        identity = _read_goal_package_identity(markdown, surface=surface)
-        self_identity_attribute = {
-            "goal doc": "goal_doc",
-            "first guide": "first_guide",
-            "parent cycle": "parent_cycle",
-        }[surface]
-        if getattr(identity, self_identity_attribute) != path:
-            raise GoalPackageResolutionBlocked(
-                f"BLOCKED: active successor root surface does not self-identify: {path}"
-            )
-        for predecessor in predecessors:
-            paths_by_predecessor.setdefault(predecessor, {}).setdefault(
-                identity, set()
-            ).add(path)
-
-    for path, markdown in artifacts.items():
-        attempted_legacy_guides = _attempt_report_legacy_guide_links(
-            path, markdown, legacy_first_guides
-        )
-        if attempted_legacy_guides:
-            raise GoalPackageResolutionBlocked(
-                "BLOCKED: legacy first guide has implementation or verification evidence: "
-                f"{path} names {', '.join(sorted(attempted_legacy_guides))}"
-            )
-
-    successors_by_predecessor: dict[str, set[GoalPackageIdentity]] = {}
-    for predecessor, packages in paths_by_predecessor.items():
-        if len(packages) != 1:
-            raise GoalPackageResolutionBlocked(
-                "BLOCKED: Migration predecessor has multiple active successor packages: "
-                f"{predecessor}"
-            )
-        identity, root_paths = next(iter(packages.items()))
-        expected_root_paths = {
-            identity.goal_doc,
-            identity.first_guide,
-            identity.parent_cycle,
-        }
-        if root_paths != expected_root_paths:
-            raise GoalPackageResolutionBlocked(
-                "BLOCKED: active successor package must contain exactly its three root "
-                f"surfaces for migration predecessor: {predecessor}"
-            )
-        successors_by_predecessor[predecessor] = {identity}
-    return successors_by_predecessor
-
-
-MIGRATION_PREDECESSOR_MARKER = "**Migration predecessor:**"
-
-
-def goal_sweep_corpus(staged: frozenset[str] | None) -> dict[str, str]:
-    """The `docs/impl-guides/*.md` texts the successor sweep judges, by path.
-
-    Whole with no staged subject; narrowed to the pinned LCR roots plus every
-    staged `docs/impl-guides/*.md` path otherwise (see the IMPL-6 note where the
-    sweep calls this).
-    """
-    if staged is None:
-        candidate_paths = sorted((ROOT / "docs" / "impl-guides").glob("*.md"))
-    else:
-        required = set(LCR_LEGACY_PACKAGE_PATHS.values()) | set(
-            LCR_SUCCESSOR_PACKAGE_PATHS.values()
-        )
-        wanted = {
-            record
-            for record in staged
-            if record.startswith("docs/impl-guides/") and record.endswith(".md")
-        } | required
-        candidate_paths = sorted(
-            ROOT / record for record in wanted if (ROOT / record).is_file()
-        )
-    return {
-        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
-        for path in candidate_paths
-    }
-
-
-def migration_verdict(artifacts: Mapping[str, str]) -> str:
-    """The successor reader's verdict over `artifacts`: `admitted`, or its refusal."""
-    try:
-        _require_unique_active_migration_successors(artifacts)
-    except GoalPackageResolutionBlocked as refusal:
-        return str(refusal)
-    return "admitted"
 
 
 def _goal_package_labels(surface: str) -> dict[str, str]:
@@ -764,35 +466,14 @@ def _fenced_block_after_heading(markdown: str, heading_text: str) -> str:
     raise AssertionError(f"no fenced block follows the {heading_text!r} heading")
 
 
-def _tracked_goal_docs() -> list[str] | None:
-    """Tracked `docs/impl-guides/*-goal.md` paths, or None with no Git work tree.
-
-    The subject set a worst-case substitution is derived from — never a list of
-    filenames someone remembers to update. A goal-doc committed next month with a
-    longer path or a wider `BC-n` becomes the new worst case the moment it exists,
-    with no edit owed here (this repository's most-recorded guard defect is exactly
-    the opposite: a sweep that only ever names the files that happen to be short
-    today).
-    """
-    records = tracked_markdown_records()
-    if records is None:
-        return None
-    return [record for record in records if GOAL_DOC_PATTERN.fullmatch(record)]
-
-
 def _tracked_goal_condition_artifacts() -> list[str] | None:
     """Tracked emitted `docs/impl-guides/*-goal-condition.txt` paths, or None with no
     Git work tree.
 
     IV-04: `tracked_markdown_records()` runs `git ls-files -z -- '*.md'`, so it
-    cannot supply this `.txt` subject set — bolting this class onto it either finds
-    nothing (a silent pass) or forces widening a helper five other modules depend
-    on. This repeats that helper's own `-z` shape instead (never line splitting;
-    CLAUDE.md documents why: a space or non-ASCII path is silently mangled),
-    against every tracked path, filtered by a compiled path pattern — the
-    `_tracked_goal_docs` shape above. Derived, not listed: an emitted artifact
-    committed next month becomes the new subject the moment it exists, with no
-    edit owed here.
+    cannot supply this `.txt` subject set. This repeats that helper's own `-z` shape
+    instead (never line splitting; CLAUDE.md documents why: a space or non-ASCII path
+    is silently mangled), filtered by a compiled path pattern.
     """
     listed = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "-z", "--", "docs/impl-guides/*"],
@@ -808,27 +489,86 @@ def _tracked_goal_condition_artifacts() -> list[str] | None:
     ]
 
 
-def _worst_case_substitutions(goal_docs: list[str]) -> dict[str, str]:
-    longest_path = max(goal_docs, key=len)
+def goal_doc_substitutions(goal_docs: Mapping[str, str]) -> dict[str, str]:
+    """The template substitutions a set of goal docs ``{path: text}`` implies.
 
-    max_bc = 0
-    for record in goal_docs:
-        text = (ROOT / record).read_text(encoding="utf-8")
-        for match in BC_ID.finditer(text):
-            max_bc = max(max_bc, int(match.group(1)))
+    The longest path and the widest `BC-n` the documents carry, plus a non-default
+    two-digit plan and its literal next attempt. A pure function of its input, so the
+    worst case it prices is the one its caller hands it.
+    """
+    if not goal_docs:
+        raise AssertionError("no goal doc to derive template substitutions from")
+    max_bc = max(
+        (
+            int(match.group(1))
+            for text in goal_docs.values()
+            for match in BC_ID.finditer(text)
+        ),
+        default=0,
+    )
     if not max_bc:
         raise AssertionError(
-            "no BC-n business-acceptance-criterion id in any tracked goal-doc"
+            "no BC-n business-acceptance-criterion id in the goal doc(s) "
+            f"{sorted(goal_docs)}"
         )
-
     return {
-        "{GOAL-DOC PATH}": longest_path,
+        "{GOAL-DOC PATH}": max(goal_docs, key=len),
         "{BC-1..BC-n}": f"BC-1..BC-{max_bc}",
         # Price a non-default two-digit plan and the literal next attempt rather
         # than silently reintroducing the old fixed five-round wording.
         "{N}": "12",
         "{N + 1}": "13",
     }
+
+
+def gate_goal_doc_substitutions() -> dict[str, str]:
+    """Substitutions from the one goal doc this gate reads (D2-A / D3-A).
+
+    The staged goal doc in the staged-role gate, else the newest tracked goal doc by
+    its own minute stamp — never a MAX over the historical goal-doc corpus.
+    """
+    records = tracked_markdown_records()
+    if records is None:
+        raise unittest.SkipTest("no Git work tree; cannot enumerate tracked goal docs")
+    selected = gate_document_subjects(
+        [(record, record) for record in records if GOAL_DOC_PATTERN.fullmatch(record)],
+        role="goal doc (docs/impl-guides/*-goal.md)",
+        staged=staged_subject_paths(),
+    )
+    return goal_doc_substitutions(
+        {record: (ROOT / record).read_text(encoding="utf-8") for record, _ in selected}
+    )
+
+
+def filled_condition_defects(
+    template: str, substitutions: Mapping[str, str]
+) -> list[str]:
+    """What is wrong with ``template`` once ``substitutions`` fill it, or ``[]``."""
+    filled = template
+    for placeholder, value in substitutions.items():
+        filled = filled.replace(placeholder, value)
+    defects = [
+        f"the template gained a placeholder this test does not fill: {leftover}"
+        for leftover in re.findall(r"\{[^}]*\}", filled)
+    ]
+    if len(filled) >= GOAL_CONDITION_CHAR_BOUND:
+        defects.append(
+            f"the filled condition string is {len(filled)} chars against a "
+            f"{GOAL_CONDITION_CHAR_BOUND}-char bound, substituting "
+            f"{dict(substitutions)!r}. A template this close to (or over) the ceiling "
+            "is the finding landing, not a reason to loosen the substitution."
+        )
+    return defects
+
+
+def goal_condition_artifact_defect(record: str, text: str) -> str | None:
+    """The bound an emitted condition string breaches, or ``None``."""
+    if len(text) < GOAL_CONDITION_CHAR_BOUND:
+        return None
+    return (
+        f"{record} is {len(text)} chars against the {GOAL_CONDITION_CHAR_BOUND}-char "
+        "bound `/goal` enforces on the emitted condition string"
+    )
 
 
 class GoalConditionLengthContractTests(unittest.TestCase):
@@ -846,41 +586,15 @@ class GoalConditionLengthContractTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_filled_condition_template_stays_under_the_bound(self) -> None:
-        # IMPL-6: the worst case is a MAX over every tracked goal-doc, not a
-        # per-artifact reading — narrowing it to one staged doc would silently
-        # understate the true worst case (this repository's recorded guard-defect
-        # shape). This floor stays ungated, exactly like the report-reader's own
-        # `sweeping_the_whole_corpus()`-guarded floors: it runs whole in the
-        # whole-tree gate and is skipped, worded, in the staged gate.
-        if not sweeping_the_whole_corpus():
-            self.skipTest(
-                "the worst-case substitution is a MAX over the whole tracked "
-                "goal-doc corpus and cannot be narrowed to one staged artifact "
-                "without understating it; this floor runs in the whole-tree gate"
-            )
-        goal_docs = _tracked_goal_docs()
-        if not goal_docs:
-            self.skipTest("no tracked goal-doc to derive worst-case substitutions from")
-        substitutions = _worst_case_substitutions(goal_docs)
+        # D2-A / D3-A: the substitutions come from the one goal doc this gate reads
+        # (the staged one, else the newest), never a MAX over the historical corpus.
+        substitutions = gate_goal_doc_substitutions()
+        self.assertEqual(filled_condition_defects(self.template, substitutions), [])
         filled = self.template
         for placeholder, value in substitutions.items():
             filled = filled.replace(placeholder, value)
-        leftover = re.findall(r"\{[^}]*\}", filled)
-        self.assertEqual(
-            leftover,
-            [],
-            f"the template gained a placeholder this test does not fill: {leftover}",
-        )
         self.assertIn("card/non-converging subject/paperwork gate,", filled)
         self.assertNotIn("binarną pętlę", filled)
-        self.assertLess(
-            len(filled),
-            GOAL_CONDITION_CHAR_BOUND,
-            f"the filled condition string is {len(filled)} chars against a "
-            f"{GOAL_CONDITION_CHAR_BOUND}-char bound, substituting {substitutions!r}. "
-            "A template this close to (or over) the ceiling is the finding landing, "
-            "not a reason to loosen the substitution — record the measured figure.",
-        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bloated_filled_template_is_caught(self) -> None:
@@ -888,56 +602,47 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         it is not this repository's recorded guard-defect shape 2 (a sweep that only
         ever sees already-clean subjects). `references/goal-loop.md` on disk is never
         touched — this pads a copy of the fence content held in a local variable."""
-        bloated = self.template + ("padding " * 600)
-        for placeholder, value in {
-            "{GOAL-DOC PATH}": "x" * 200,
-            "{BC-1..BC-n}": "BC-1..BC-99",
-            "{N}": "5",
-            "{N + 1}": "6",
-            "{K}": "2",
-        }.items():
-            bloated = bloated.replace(placeholder, value)
-        self.assertGreater(len(bloated), GOAL_CONDITION_CHAR_BOUND)
+        substitutions = goal_doc_substitutions(
+            {"docs/impl-guides/" + "x" * 200 + "-goal.md": "BC-1 .. BC-99"}
+        )
+        self.assertEqual(substitutions["{BC-1..BC-n}"], "BC-1..BC-99")
+        self.assertEqual(
+            len(
+                filled_condition_defects(
+                    self.template + "padding " * 600, substitutions
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            filled_condition_defects("{UNFILLED}", substitutions),
+            ["the template gained a placeholder this test does not fill: {UNFILLED}"],
+        )
+        with self.assertRaisesRegex(AssertionError, "no BC-n"):
+            goal_doc_substitutions({"docs/impl-guides/x-goal.md": "no criteria"})
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_tracked_goal_condition_artifacts_stay_under_the_bound(self) -> None:
         """IV-04: the class the finding named — an *emitted* condition string, not
-        the template above. `grep -rn "goal-condition" tests/` returned zero
-        matches before this test existed; this is that sweep."""
+        the template above. D2-A / D3-A: it reads one artifact, the staged one in
+        the staged-role gate, else the newest tracked one by its own minute stamp."""
         artifacts = _tracked_goal_condition_artifacts()
         if artifacts is None:
             self.skipTest(
                 "no Git work tree; cannot enumerate emitted goal-condition artifacts"
             )
-        # IMPL-6: the "pattern still matches" floor is a property of the sweep
-        # itself, so it stays ungated (whole-tree only); the per-artifact loop
-        # below is narrowed to the bound staged subject.
-        if sweeping_the_whole_corpus():
-            self.assertGreater(
-                len(artifacts),
-                0,
-                "no tracked docs/impl-guides/*-goal-condition.txt artifact found — a "
-                "pattern that quietly stopped matching must fail here, not pass on "
-                "nothing",
+        artifacts = [
+            record
+            for record, _ in gate_document_subjects(
+                [(record, record) for record in artifacts],
+                role="emitted goal-condition artifact "
+                "(docs/impl-guides/*-goal-condition.txt)",
+                staged=staged_subject_paths(),
             )
-        staged = staged_subject_paths()
-        if staged is not None:
-            artifacts = [record for record in artifacts if record in staged]
-            if not artifacts:
-                self.skipTest(
-                    f"staged subject {sorted(staged)} names no tracked "
-                    "docs/impl-guides/*-goal-condition.txt artifact this sweep can "
-                    "speak about"
-                )
+        ]
         for record in artifacts:
             text = (ROOT / record).read_text(encoding="utf-8")
-            self.assertLess(
-                len(text),
-                GOAL_CONDITION_CHAR_BOUND,
-                f"{record} is {len(text)} chars against the "
-                f"{GOAL_CONDITION_CHAR_BOUND}-char bound `/goal` enforces on the "
-                "emitted condition string",
-            )
+            self.assertIsNone(goal_condition_artifact_defect(record, text))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bloated_tracked_artifact_would_be_caught(self) -> None:
@@ -947,8 +652,14 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         only ever sees already-clean subjects. No committed artifact under `docs/`
         is read-modified; this pads a copy of the template held in a local
         variable, exactly as `test_a_bloated_filled_template_is_caught` does above."""
-        bloated = self.template + ("padding " * 600)
-        self.assertGreater(len(bloated), GOAL_CONDITION_CHAR_BOUND)
+        record = "docs/impl-guides/x-goal-condition.txt"
+        self.assertIsNone(goal_condition_artifact_defect(record, self.template))
+        self.assertEqual(
+            goal_condition_artifact_defect(record, "x" * GOAL_CONDITION_CHAR_BOUND),
+            f"{record} is {GOAL_CONDITION_CHAR_BOUND} chars against the "
+            f"{GOAL_CONDITION_CHAR_BOUND}-char bound `/goal` enforces on the emitted "
+            "condition string",
+        )
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_char_bound_has_exactly_one_home(self) -> None:
@@ -1314,8 +1025,14 @@ class GoalConditionLengthContractTests(unittest.TestCase):
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_unattempted_lcr_package_has_an_explicit_canonical_successor(self) -> None:
-        """LCR-05: repair package shape by reissuing, never rewriting 11:55 history."""
+    def test_the_unattempted_package_migration_rule_is_published_by_every_owner(
+        self,
+    ) -> None:
+        """LCR-05: repair package shape by reissuing, never rewriting history.
+
+        The product half of the retired pinned-package test: the migration rule is
+        stated by `goal-loop.md` and the three delivery skills that act on it.
+        """
         goal_loop = " ".join(self.goal_loop_text.split())
         planner = " ".join(
             (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -1344,598 +1061,6 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self.assertIn(
             "only a successor migration may replace an unattempted legacy package",
             verifier,
-        )
-
-        expected = GoalPackageIdentity(
-            goal_doc=LCR_SUCCESSOR_PACKAGE_PATHS["goal doc"],
-            first_guide=LCR_SUCCESSOR_PACKAGE_PATHS["first guide"],
-            parent_cycle=LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
-            severity_floor="low",
-            start_profile="default",
-        )
-        successor = {
-            surface: (ROOT / path).read_text(encoding="utf-8")
-            for surface, path in LCR_SUCCESSOR_PACKAGE_PATHS.items()
-        }
-        self.assertEqual(
-            _resolve_goal_package_surfaces(
-                successor, surfaces=FIRST_GENERATION_SURFACES
-            ),
-            expected,
-        )
-        successor_card_sources = re.findall(
-            r"^\*\*Source:\*\*\s+`([^`]+#LCR-\d+)`\s*$",
-            successor["first guide"],
-            re.MULTILINE,
-        )
-        expected_card_sources = {
-            f"docs/audits/latest-changes-review-20260816-0922.md#LCR-{number:02d}"
-            for number in range(1, 12)
-        }
-        self.assertEqual(set(successor_card_sources), expected_card_sources)
-        self.assertEqual(
-            len(successor_card_sources),
-            len(expected_card_sources),
-            "the successor guide must carry each original LCR source exactly once",
-        )
-        for surface, text in successor.items():
-            with self.subTest(surface=surface):
-                self.assertEqual(text.count("**Migration predecessor:**"), 1)
-                for legacy_path in LCR_LEGACY_PACKAGE_PATHS.values():
-                    self.assertIn(f"`{legacy_path}`", text)
-                state_row = (
-                    "**Status:** active successor; predecessor package superseded before any attempt"
-                    if surface == "parent cycle"
-                    else "**Migration state:** active successor; predecessor is unattempted and never executable"
-                )
-                self.assertIn(state_row, text)
-
-        legacy = {
-            surface: (ROOT / path).read_text(encoding="utf-8")
-            for surface, path in LCR_LEGACY_PACKAGE_PATHS.items()
-        }
-        with self.assertRaisesRegex(
-            GoalPackageResolutionBlocked,
-            r"BLOCKED: .* must carry exactly one (Goal doc|First guide|Parent cycle) value",
-        ):
-            _resolve_goal_package_surfaces(legacy, surfaces=FIRST_GENERATION_SURFACES)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_lcr_successor_execution_plan_has_single_tier_waves_and_serial_handoff(
-        self,
-    ) -> None:
-        """The active guide cannot reintroduce a mixed runtime wave or unsafe ownership."""
-        guide = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["first guide"]).read_text(
-            encoding="utf-8"
-        )
-        plan = section_body(guide, "## Execution plan")
-
-        table_rows = re.findall(
-            r"^\|\s*(\d+)\s*\|\s*[^|]+\|\s*[^|]+\|\s*[^|]+\|\s*"
-            r"(economy|standard|high)\s*\|\s*(default|promoted)\s*\|",
-            plan,
-            re.MULTILINE,
-        )
-        wave_assignments = {
-            int(wave): (tier, profile) for wave, tier, profile in table_rows
-        }
-        self.assertEqual(len(table_rows), len(wave_assignments))
-        self.assertEqual(
-            wave_assignments,
-            {
-                1: ("standard", "default"),
-                2: ("high", "default"),
-                3: ("high", "default"),
-                4: ("high", "default"),
-            },
-        )
-
-        workstreams_by_wave: dict[int, list[str]] = {}
-        current_wave: int | None = None
-        current_workstream: list[str] | None = None
-
-        def flush_workstream() -> None:
-            nonlocal current_workstream
-            if current_wave is not None and current_workstream is not None:
-                workstreams_by_wave.setdefault(current_wave, []).append(
-                    " ".join(current_workstream)
-                )
-            current_workstream = None
-
-        for line in plan.splitlines():
-            if heading := re.match(r"^### Guide execution wave (\d+)\b", line):
-                flush_workstream()
-                current_wave = int(heading.group(1))
-            elif line.startswith(("- **Agent ", "- **Orchestrator ")):
-                flush_workstream()
-                current_workstream = [line.strip()]
-            elif (
-                current_workstream is not None
-                and line.startswith("  ")
-                and line.strip()
-            ):
-                current_workstream.append(line.strip())
-            else:
-                flush_workstream()
-        flush_workstream()
-
-        expected_workstreams = {
-            "A": (
-                "launched",
-                2,
-                "IMPL-01",
-                "high",
-                frozenset(
-                    {
-                        "references/review-cycle-phase-contract.py",
-                        "references/prototype-delivery-phase-machine.md",
-                        "tests/test_review_cycle_phase_contract.py",
-                    }
-                ),
-            ),
-            "B": (
-                "orchestrator",
-                3,
-                "IMPL-02",
-                "high",
-                frozenset(
-                    {
-                        "AGENTS.md",
-                        "CLAUDE.md",
-                        "impl-guide/SKILL.md",
-                        "impl-verify/SKILL.md",
-                        "references/goal-loop.md",
-                        "references/review-cycle-change-entry.md",
-                        "references/runtime-execution.md",
-                        "review-cycle/SKILL.md",
-                        "start-impl/SKILL.md",
-                        "tests/test_goal_loop_contract.py",
-                        "tests/test_review_cycle_change_brief_contract.py",
-                        "tests/test_runtime_execution_contract.py",
-                    }
-                ),
-            ),
-            "C": (
-                "launched",
-                1,
-                "IMPL-03",
-                "standard",
-                frozenset(
-                    {
-                        "tests/contract_support.py",
-                        "tests/test_report_content_contract.py",
-                        "tests/test_runtime_execution_contract.py",
-                    }
-                ),
-            ),
-            "D": (
-                "launched",
-                1,
-                "IMPL-04",
-                "standard",
-                frozenset(
-                    {
-                        "tests/fixtures/skill-behaviour/context-budget.json",
-                        "tests/fixtures/skill-behaviour/families.json",
-                        "tests/fixtures/skill-behaviour/routing-briefs.json",
-                        "tests/test_skill_behaviour.py",
-                        "tests/test_skill_payload_budget.py",
-                        "tools/skill_payload_budget.py",
-                    }
-                ),
-            ),
-        }
-        actual_workstreams: dict[str, tuple[str, int, str, str, frozenset[str]]] = {}
-        entry_pattern = re.compile(
-            r"^- \*\*((?:Agent \d+)|Orchestrator) — Workstream ([A-D]):.*?\*\* — "
-            r"(IMPL-\d+) — files: (.*?) — complexity: [SML] — reasoning: "
-            r"(economy|standard|high)( — execution: orchestrator-owned sequential)?$"
-        )
-        for wave, workstreams in workstreams_by_wave.items():
-            for workstream_entry in workstreams:
-                match = entry_pattern.match(workstream_entry)
-                self.assertIsNotNone(match, workstream_entry)
-                assert match is not None
-                actor, workstream, card, file_list, tier, execution = match.groups()
-                actor_kind = "orchestrator" if actor == "Orchestrator" else "launched"
-                paths = frozenset(re.findall(r"`([^`]+)`", file_list))
-                self.assertTrue(paths, f"Workstream {workstream} has no owned paths")
-                self.assertTrue(
-                    all("*" not in path for path in paths),
-                    f"Workstream {workstream} uses a non-exact file pattern",
-                )
-                self.assertEqual(
-                    execution,
-                    " — execution: orchestrator-owned sequential"
-                    if actor_kind == "orchestrator"
-                    else None,
-                )
-                actual_workstreams[workstream] = (
-                    actor_kind,
-                    wave,
-                    card,
-                    tier,
-                    paths,
-                )
-
-        self.assertEqual(actual_workstreams, expected_workstreams)
-        for workstream, (_, wave, _, tier, _) in actual_workstreams.items():
-            with self.subTest(workstream=workstream):
-                self.assertEqual((tier, "default"), wave_assignments[wave])
-
-        paths_by_wave: dict[int, set[str]] = {}
-        path_owners: dict[str, set[str]] = {}
-        for workstream, (_, wave, _, _, paths) in actual_workstreams.items():
-            overlap = paths_by_wave.setdefault(wave, set()) & paths
-            self.assertEqual(
-                overlap,
-                set(),
-                f"concurrent wave {wave} has overlapping ownership: {overlap}",
-            )
-            paths_by_wave[wave].update(paths)
-            for path in paths:
-                path_owners.setdefault(path, set()).add(workstream)
-
-        self.assertEqual(
-            {path: owners for path, owners in path_owners.items() if len(owners) > 1},
-            {"tests/test_runtime_execution_contract.py": {"B", "C"}},
-        )
-        self.assertLess(actual_workstreams["C"][1], actual_workstreams["B"][1])
-
-        reserved_paths = {"AGENTS.md", "CLAUDE.md"}
-        self.assertEqual(actual_workstreams["B"][0], "orchestrator")
-        self.assertTrue(reserved_paths <= actual_workstreams["B"][-1])
-        for workstream, (actor, _, _, _, paths) in actual_workstreams.items():
-            if actor == "launched":
-                with self.subTest(launched_workstream=workstream):
-                    self.assertEqual(reserved_paths & paths, set())
-
-        self.assertIn("one deliberate serial handoff", plan)
-        self.assertIn("orchestrator-owned and sequential, never a launched agent", plan)
-        self.assertIn("It is never owned by two live agents.", " ".join(plan.split()))
-
-        shared_directory = section_body(
-            (ROOT / "references/runtime-execution.md").read_text(encoding="utf-8"),
-            "## Shared working directory",
-        )
-        for path in reserved_paths:
-            with self.subTest(shared_directory_reserved_path=path):
-                self.assertIn(f"`{path}`", shared_directory)
-
-        parent_plan = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]).read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("`2 + 3 = 5` sessions", parent_plan)
-        self.assertIn("orchestrator-owned IMPL-02", parent_plan)
-        self.assertIn("three launched card workstreams", parent_plan)
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_lcr_successor_run_plan_has_one_activated_direct_driver_package(
-        self,
-    ) -> None:
-        """The executable successor cannot degrade into a metadata-only plan."""
-        plan_path = ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]
-        plan = plan_path.read_text(encoding="utf-8")
-        activation = section_body(plan, "## Goal package and activation")
-        required_sections = (
-            "## Scope",
-            "## Steps",
-            "## Runtime checkpoints",
-            "## Delivery phase snapshot",
-            "## Goal package and activation",
-            "## Termination",
-            "## Open set at emission",
-            "## Operator gates",
-            "## Cost",
-            "## Iteration ledger — one row per open-set observation, printed into the reply as it runs",
-        )
-        for heading in required_sections:
-            with self.subTest(heading=heading):
-                self.assertEqual(plan.count(heading), 1)
-
-        self.assertIn("**Execution mode:** run", plan)
-        self.assertIn("**Loop driver:** direct phase driver", plan)
-        self.assertIn("**Goal loop available:** no", plan)
-        self.assertIn(
-            "Review Cycle **activates the direct phase driver\nnow**", activation
-        )
-        self.assertIn("without another\noperator prompt", activation)
-        matches = re.findall(
-            r"^~~~text\n(.*?)^~~~$", activation, re.MULTILINE | re.DOTALL
-        )
-        self.assertEqual(
-            len(matches), 1, "the successor plan needs one exact condition"
-        )
-        condition = matches[0]
-        self.assertLess(len(condition), GOAL_CONDITION_CHAR_BOUND)
-        self.assertNotRegex(condition, re.compile(r"\{[^}]+\}"))
-        for token in (
-            "Goal jest niedostępny",
-            "bezpośredni phase driver",
-            LCR_SUCCESSOR_PACKAGE_PATHS["goal doc"],
-            LCR_SUCCESSOR_PACKAGE_PATHS["first guide"],
-            LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
-            "references/prototype-delivery-phase-machine.md",
-            "references/review-cycle-phase-contract.py",
-            "begin_implementation_attempt",
-            "/start-impl",
-            "/impl-verify <current-guide> <exact-impl-report>",
-            "references/untrusted-content.md",
-            "O(n)",
-            "left(n)",
-            "entered(n)",
-            "/outcome-review",
-            "BC-1..BC-4",
-            "state=success",
-            "state=BLOCKED",
-            "proposed decision row (`rejected`, `discharged` lub `landed`)",
-            "version bump",
-            "scope change",
-            "decision-needed card",
-            "recurrence/non-convergence",
-        ):
-            with self.subTest(condition_token=token):
-                self.assertIn(token, condition)
-
-        exact_target_refs = [
-            f"docs/audits/latest-changes-review-20260816-0922.md#LCR-{number:02d}"
-            for number in range(1, 12)
-        ]
-        snapshot = section_body(plan, "## Delivery phase snapshot")
-        self.assertIn("O(0): exact ordered 213-ref output", snapshot)
-        self.assertIn("left(0): []", snapshot)
-        self.assertIn("entered(0): []", snapshot)
-        for ref in exact_target_refs:
-            with self.subTest(snapshot_ref=ref):
-                self.assertIn(ref, snapshot)
-
-        # IMPL-6: 636 files live under docs/impl-guides/ at this writing, and
-        # re-globbing and re-reading all of them on every staged-gate dispatch is
-        # exactly the whole-corpus cost this guide exists to remove. The pinned
-        # LCR legacy and successor roots below are always required — the
-        # assertions that follow depend on them being present in the corpus fed
-        # to `_require_unique_active_migration_successors` — so when a staged
-        # subject is bound, the corpus this test reads narrows to exactly those
-        # required roots plus whatever `docs/impl-guides/*.md` path was staged,
-        # never the full directory. This still exercises the real check a newly
-        # staged guide is judged by: if the staged file's own "**Migration
-        # predecessor:**" row conflicted with one of the pinned predecessors
-        # below, `_require_unique_active_migration_successors` would raise here,
-        # unguarded, exactly as it does today over the full corpus.
-        all_impl_guide_artifacts = goal_sweep_corpus(staged_subject_paths())
-        migration_artifacts = {
-            path: markdown
-            for path, markdown in all_impl_guide_artifacts.items()
-            if MIGRATION_PREDECESSOR_MARKER in markdown
-        }
-        successors = _require_unique_active_migration_successors(
-            all_impl_guide_artifacts
-        )
-        expected_identity = GoalPackageIdentity(
-            goal_doc=LCR_SUCCESSOR_PACKAGE_PATHS["goal doc"],
-            first_guide=LCR_SUCCESSOR_PACKAGE_PATHS["first guide"],
-            parent_cycle=LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
-            severity_floor="low",
-            start_profile="default",
-        )
-        for predecessor in LCR_LEGACY_PACKAGE_PATHS.values():
-            with self.subTest(predecessor=predecessor):
-                self.assertEqual(successors[predecessor], {expected_identity})
-
-        # These are the real successor roots, copied in memory. Making every surface
-        # agree on an invalid value must still block before a migration can activate.
-        for attribute, invalid_value in {
-            "goal_doc": "../outside-goal.md",
-            "first_guide": "docs/impl-guides/not-a-guide.md",
-            "parent_cycle": STANDALONE_PARENT_CYCLE,
-            "severity_floor": "urgent",
-            "start_profile": "standard",
-        }.items():
-            invalid_migration = {
-                path: (
-                    _replace_goal_package_value(
-                        markdown,
-                        surface=_migration_surface(path, markdown),
-                        attribute=attribute,
-                        previous=getattr(expected_identity, attribute),
-                        replacement=invalid_value,
-                    )
-                    if path in migration_artifacts
-                    else markdown
-                )
-                for path, markdown in all_impl_guide_artifacts.items()
-            }
-            with (
-                self.subTest(
-                    migration_invalid_attribute=GOAL_PACKAGE_LABELS[attribute],
-                    migration_invalid_value=invalid_value,
-                ),
-                self.assertRaisesRegex(
-                    GoalPackageResolutionBlocked,
-                    rf"BLOCKED:.*{re.escape(GOAL_PACKAGE_LABELS[attribute])}",
-                ),
-            ):
-                _require_unique_active_migration_successors(invalid_migration)
-
-        legacy_guide = LCR_LEGACY_PACKAGE_PATHS["first guide"]
-        legacy_guide_name = PurePosixPath(legacy_guide).name
-        encoded_legacy_guide_name = legacy_guide_name.replace("-", "%2D")
-        escaped_legacy_guide = legacy_guide.replace("-", r"\-")
-        entity_legacy_guide = legacy_guide.replace("/", "&#x2F;").replace("-", "&#45;")
-        for report_path, report_markdown in {
-            "docs/impl-guides/synthetic-legacy-impl-report-20260816-1315.md": (
-                "# Implementation Report — synthetic legacy attempt\n\n"
-                f"- **Source guide:** `{legacy_guide}`\n"
-            ),
-            "docs/impl-guides/synthetic-legacy-verify-report-20260816-1315.md": (
-                "# Implementation Verification Report — synthetic legacy attempt\n\n"
-                f"- **Impl guides:** `{legacy_guide}`, `docs/impl-guides/other-impl-guide.md`\n"
-            ),
-            "docs/impl-guides/synthetic-relative-legacy-impl-report-20260816-1315.md": (
-                "# Implementation Report — synthetic legacy attempt\n\n"
-                f"- **Source guide:** [legacy](./{legacy_guide})\n"
-            ),
-            "docs/impl-guides/synthetic-basename-legacy-verify-report-20260816-1315.md": (
-                "# Implementation Verification Report — synthetic legacy attempt\n\n"
-                f"- **Impl guides:** [legacy]({legacy_guide_name})\n"
-            ),
-            "docs/impl-guides/synthetic-frontmatter-legacy-attempt.md": (
-                "---\nkind: synthetic\n---\n\n"
-                "  # Implementation Report — synthetic legacy attempt\n\n"
-                f"- **Source guide:** [legacy](./{encoded_legacy_guide_name})\n"
-            ),
-            "docs/impl-guides/synthetic-escaped-link-legacy-attempt.md": (
-                "# Implementation Report — synthetic legacy attempt\n\n"
-                f"- **Source guide:** [legacy]({escaped_legacy_guide})\n"
-            ),
-            "docs/impl-guides/synthetic-entity-link-legacy-attempt.md": (
-                "# Implementation Report — synthetic legacy attempt\n\n"
-                f"- **Source guide:** [legacy]({entity_legacy_guide})\n"
-            ),
-        }.items():
-            attempted_legacy_artifacts = dict(all_impl_guide_artifacts)
-            attempted_legacy_artifacts[report_path] = report_markdown
-            with (
-                self.subTest(legacy_attempt_report=report_path),
-                self.assertRaisesRegex(
-                    GoalPackageResolutionBlocked,
-                    r"BLOCKED: legacy first guide has implementation or verification evidence",
-                ),
-            ):
-                _require_unique_active_migration_successors(attempted_legacy_artifacts)
-
-        duplicate_identity = replace(
-            expected_identity,
-            goal_doc="docs/impl-guides/duplicate-successor-goal.md",
-            first_guide="docs/impl-guides/duplicate-successor-impl-guide.md",
-            parent_cycle="docs/impl-guides/review-cycle-delivery-20260816-1315.md",
-        )
-        duplicate_artifacts = dict(all_impl_guide_artifacts)
-        predecessor_row = ", ".join(
-            f"`{path}`" for path in LCR_LEGACY_PACKAGE_PATHS.values()
-        )
-        for surface, root_path in {
-            "goal doc": duplicate_identity.goal_doc,
-            "first guide": duplicate_identity.first_guide,
-            "parent cycle": duplicate_identity.parent_cycle,
-        }.items():
-            state_row = (
-                "**Status:** active successor; predecessor package superseded before any attempt"
-                if surface == "parent cycle"
-                else "**Migration state:** active successor; predecessor is unattempted and never executable"
-            )
-            duplicate_artifacts[root_path] = (
-                _render_goal_package_identity(
-                    duplicate_identity, surface=surface, generation="duplicate"
-                )
-                + f"\n**Migration predecessor:** {predecessor_row}\n{state_row}\n"
-            )
-        with self.assertRaisesRegex(
-            GoalPackageResolutionBlocked,
-            r"BLOCKED: Migration predecessor has multiple active successor packages",
-        ):
-            _require_unique_active_migration_successors(duplicate_artifacts)
-
-        for marker in ("-", "*", "+", "1.", "1)"):
-            listed_duplicate_artifacts = dict(duplicate_artifacts)
-            for root_path in {
-                duplicate_identity.goal_doc,
-                duplicate_identity.first_guide,
-                duplicate_identity.parent_cycle,
-            }:
-                listed_duplicate_artifacts[root_path] = listed_duplicate_artifacts[
-                    root_path
-                ].replace(
-                    "**Migration predecessor:",
-                    f"{marker} **Migration predecessor:",
-                    1,
-                )
-            with (
-                self.subTest(migration_predecessor_list_marker=marker),
-                self.assertRaisesRegex(
-                    GoalPackageResolutionBlocked,
-                    r"BLOCKED: Migration predecessor has multiple active successor packages",
-                ),
-            ):
-                _require_unique_active_migration_successors(listed_duplicate_artifacts)
-
-        same_tuple_clone = dict(all_impl_guide_artifacts)
-        cloned_parent_path = "docs/impl-guides/review-cycle-delivery-20260816-1315.md"
-        same_tuple_clone[cloned_parent_path] = (
-            _render_goal_package_identity(
-                expected_identity, surface="parent cycle", generation="same-tuple clone"
-            )
-            + f"\n**Migration predecessor:** {predecessor_row}\n"
-            "**Status:** active successor; predecessor package superseded before any attempt\n"
-        )
-        with self.assertRaisesRegex(
-            GoalPackageResolutionBlocked,
-            r"BLOCKED: active successor root surface does not self-identify",
-        ):
-            _require_unique_active_migration_successors(same_tuple_clone)
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_only_the_pinned_lcr_roots_carry_a_migration_predecessor_row(
-        self,
-    ) -> None:
-        """The condition under which the narrowed sweep judges a new path as the
-        whole sweep does (OP-01 of `…-1616-verifier-gate-reuse-effect.md`).
-
-        Another artifact can move a path's verdict only through a Migration
-        predecessor row: the rows supply the legacy first guides an attempt report
-        may not name and the predecessors a second successor may not claim. The
-        narrowed read holds every pinned root, so while no other artifact carries a
-        row the two reads judge any new path alike. Checked per path, so the staged
-        gate refuses the first artifact that would break it.
-        """
-        pinned = set(LCR_LEGACY_PACKAGE_PATHS.values()) | set(
-            LCR_SUCCESSOR_PACKAGE_PATHS.values()
-        )
-        carriers = {
-            path
-            for path, markdown in goal_sweep_corpus(staged_subject_paths()).items()
-            if MIGRATION_PREDECESSOR_MARKER in markdown
-        }
-        self.assertEqual(set(), carriers - pinned)
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_narrowed_sweep_judges_a_new_report_as_the_whole_sweep_does(
-        self,
-    ) -> None:
-        """OP-01: the report roles run the successor sweep staged and narrowed; for a
-        new report path its verdict over the narrowed read equals the whole one."""
-        report = (
-            "docs/impl-guides/new-impl-guide-20991231-2359-impl-report-20991231-2359.md"
-        )
-        whole = goal_sweep_corpus(None)
-        narrowed = goal_sweep_corpus(frozenset({report}))
-        self.assertLess(len(narrowed), len(whole))
-        legacy = LCR_LEGACY_PACKAGE_PATHS["first guide"]
-        verdicts = {}
-        for label, text in {
-            "clean": (
-                "# Implementation Report — new\n\n- **Source guide:** "
-                "`docs/impl-guides/new-impl-guide-20991231-2359.md`\n"
-            ),
-            "naming the legacy first guide": (
-                f"# Implementation Report — new\n\n- **Source guide:** `{legacy}`\n"
-            ),
-        }.items():
-            readings = [
-                migration_verdict({**corpus, report: text})
-                for corpus in (whole, narrowed)
-            ]
-            with self.subTest(report=label):
-                self.assertEqual(readings[0], readings[1])
-            verdicts[label] = readings[0]
-        # The reading discriminates: the two reports are not judged alike.
-        self.assertEqual(
-            {
-                "clean": "admitted",
-                "naming the legacy first guide": "BLOCKED: legacy first guide has "
-                f"implementation or verification evidence: {report} names {legacy}",
-            },
-            verdicts,
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -2046,20 +1171,11 @@ class GoalConditionLengthContractTests(unittest.TestCase):
     def test_filled_delivery_condition_delegates_every_transition_to_phase_machine(
         self,
     ) -> None:
-        # IMPL-6: same MAX-over-the-whole-corpus shape as
-        # `test_the_filled_condition_template_stays_under_the_bound` above; see
-        # that test for why this cannot be narrowed to one staged goal-doc.
-        if not sweeping_the_whole_corpus():
-            self.skipTest(
-                "the worst-case substitution is a MAX over the whole tracked "
-                "goal-doc corpus and cannot be narrowed to one staged artifact "
-                "without understating it; this floor runs in the whole-tree gate"
-            )
-        goal_docs = _tracked_goal_docs()
-        if not goal_docs:
-            self.skipTest("no tracked goal-doc to derive substitutions from")
+        # D2-A / D3-A: filled from the one goal doc this gate reads, as
+        # `test_the_filled_condition_template_stays_under_the_bound` is.
+        substitutions = gate_goal_doc_substitutions()
         filled = self.template
-        for placeholder, value in _worst_case_substitutions(goal_docs).items():
+        for placeholder, value in substitutions.items():
             filled = filled.replace(placeholder, value)
         collapsed = " ".join(filled.split())
 
@@ -2152,95 +1268,6 @@ class PackageIntakeTargetFindingsTests(unittest.TestCase):
         self.assertIn(
             "An uncarded open finding stays only in `global_open_set` until its decision-register row assigns it",
             package_intake,
-        )
-
-
-class LcrOpenSetBaselineContractTests(unittest.TestCase):
-    """The emitted delivery plan keeps its exact global O(0), not a count claim."""
-
-    @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_successor_plan_persists_the_canonical_emission_open_set(self) -> None:
-        # IMPL-6: the two live artifacts this test can speak about, so a staged
-        # subject naming neither is a worded skip rather than a whole re-read of
-        # `_open_refs_at_commit`'s pinned historical commit (unaffected by any
-        # currently staged file — it re-derives history, not today's tree).
-        relevant_paths = frozenset(
-            {
-                LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
-                LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH,
-            }
-        )
-        staged = staged_subject_paths()
-        if staged is not None and not (staged & relevant_paths):
-            self.skipTest(
-                f"staged subject {sorted(staged)} names no O(0) baseline artifact "
-                f"this sweep can speak about ({sorted(relevant_paths)})"
-            )
-        plan = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]).read_text(
-            encoding="utf-8"
-        )
-        baseline = (ROOT / LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH).read_text(
-            encoding="utf-8"
-        )
-        expected_prefix = "\n".join(
-            (
-                "# O(0) open-set baseline — latest-changes Review Cycle remediation",
-                "",
-                f"**Cycle plan:** `{LCR_SUCCESSOR_PACKAGE_PATHS['parent cycle']}`",
-                "**Emission commit:** "
-                f"`{LCR_SUCCESSOR_OPEN_SET_EMISSION_COMMIT}` — validated package anchor",
-                "**Command:** `python3 references/finding_guard.py open --root .`",
-                "**Canonical form:** one exact `path#ID` finding identity per line, "
-                "in the command's order, encoded as UTF-8 with one terminal newline.",
-                "**Open ref count:** 213",
-                f"**SHA-256:** `{LCR_SUCCESSOR_OPEN_SET_SHA256}` — of the exact "
-                "newline-delimited identity payload below",
-                "",
-                "This companion is the immutable O(0) evidence for the parent Cycle plan. "
-                "It records every",
-                "global open identity at package emission; no count, prose summary, or "
-                "later re-derived state",
-                "substitutes for this baseline.",
-                "",
-                "## Exact O(0) finding identities",
-                "",
-                "```text",
-                "",
-            )
-        )
-        self.assertTrue(
-            baseline.startswith(expected_prefix),
-            "the baseline metadata and its one raw identity payload must remain exact",
-        )
-        self.assertTrue(baseline.endswith("```\n"))
-        payload = baseline.removeprefix(expected_prefix).removesuffix("```\n")
-        self.assertNotEqual(
-            payload,
-            baseline,
-            "the companion must have exactly one fenced identity payload",
-        )
-        self.assertTrue(payload.endswith("\n"))
-        baseline_refs = payload.splitlines()
-        canonical_refs = _open_refs_at_commit(LCR_SUCCESSOR_OPEN_SET_EMISSION_COMMIT)
-
-        self.assertEqual(len(baseline_refs), 213)
-        self.assertEqual(len(set(baseline_refs)), 213)
-        self.assertEqual(baseline_refs, canonical_refs)
-        self.assertEqual(
-            hashlib.sha256(payload.encode("utf-8")).hexdigest(),
-            LCR_SUCCESSOR_OPEN_SET_SHA256,
-        )
-        self.assertIn(
-            "| O(0) baseline | "
-            f"`{LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH}`; immutable ordered "
-            f"213-ref identity payload with SHA-256 `{LCR_SUCCESSOR_OPEN_SET_SHA256}` |",
-            plan,
-        )
-        self.assertIn(
-            "O(0): exact ordered 213-ref output at emission is persisted in "
-            f"{LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH}; "
-            f"SHA-256={LCR_SUCCESSOR_OPEN_SET_SHA256}",
-            plan,
         )
 
 
@@ -3291,65 +2318,6 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     ),
                     [],
                 )
-
-
-@gate_scope(WHOLE_TREE_SCOPE)
-class MarkdownLinkDestinationCacheTests(unittest.TestCase):
-    """IMPL-07: the memoized parse answers identically and hands out no shared state.
-
-    IMPL-6 (`…-0800-gate-readers-run-whole-impl-guide-…md#IMPL-6`): declared
-    `whole-tree`, not `corpus-sweep`, on a measured demonstration rather than an
-    assertion. All four tests below feed `_markdown_link_destinations` /
-    `_parsed_markdown_link_destinations` nothing but literal strings held in
-    `MARKDOWN` or typed inline — none reads `ROOT`, a tracked path, or any file
-    from disk. Measured: `grep -n "ROOT\\|read_text\\|Path(" ` over this class's
-    body returns nothing. A staged artifact's content therefore cannot change
-    what any of these four tests assert — mutating a real tracked file, staged
-    or not, leaves every one of them byte-for-byte the same, because none of
-    them ever looks at one. The card's own escape hatch for this class
-    ("unless you can show their verdict cannot change when a file is staged —
-    and if you show that, record the demonstration rather than asserting it")
-    is what authorizes this declaration; the class name still carries the
-    corpus-shaped subject (link destinations across tracked Markdown) that
-    `_markdown_link_destinations` computes for *other*, real, live callers
-    elsewhere in this module — this class merely unit-tests the memoization
-    primitive those callers share, with synthetic input.
-    """
-
-    MARKDOWN: ClassVar[str] = (
-        "See [guide](docs/impl-guides/a.md) and [report](./docs/audits/b.md).\n"
-    )
-
-    def test_equal_text_yields_equal_destinations_across_calls(self) -> None:
-        # A separately built, equal string: the cache must key on value, so two
-        # artifacts whose text is identical share one parse regardless of path.
-        rebuilt = "".join(self.MARKDOWN)
-        self.assertIsNot(rebuilt, self.MARKDOWN)
-        first = _markdown_link_destinations(self.MARKDOWN)
-        second = _markdown_link_destinations(rebuilt)
-        self.assertEqual(first, second)
-        self.assertEqual(first, {"docs/impl-guides/a.md", "./docs/audits/b.md"})
-
-    def test_mutating_a_result_cannot_corrupt_a_later_call(self) -> None:
-        first = _markdown_link_destinations(self.MARKDOWN)
-        first.add("docs/audits/injected.md")
-        first.discard("docs/impl-guides/a.md")
-        self.assertEqual(
-            _markdown_link_destinations(self.MARKDOWN),
-            {"docs/impl-guides/a.md", "./docs/audits/b.md"},
-        )
-
-    def test_distinct_text_is_parsed_on_its_own_terms(self) -> None:
-        self.assertEqual(
-            _markdown_link_destinations("[x](docs/audits/c.md)"),
-            {"docs/audits/c.md"},
-        )
-        self.assertEqual(_markdown_link_destinations(""), set())
-
-    def test_the_retained_parse_result_is_immutable(self) -> None:
-        self.assertIsInstance(
-            _parsed_markdown_link_destinations(self.MARKDOWN), frozenset
-        )
 
 
 @gate_scope(WHOLE_TREE_SCOPE)

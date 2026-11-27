@@ -42,7 +42,12 @@ from typing import Any
 from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
-from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tests.gate_scope import (
+    PROSE_CONTRACT_SUBJECT,
+    assertion_subject,
+    gate_document_subjects,
+    staged_subject_paths,
+)
 
 from tools import round_close, tier_honouring
 from tools import evidence_retention
@@ -3952,17 +3957,33 @@ class LauncherEndRetentionTests(unittest.TestCase):
 
 
 class RenderedGuideHeadingsTests(unittest.TestCase):
-    """`F-64`: the staged-role gate reads no heading distinctness; this does."""
+    """`F-64`: the staged-role gate reads no heading distinctness; this does.
+
+    It reads one guide (operator decision D3-A): the staged guide when a gate binds
+    one, else the newest implementation guide by its own minute stamp.
+    """
+
+    def test_distinct_card_headings_are_accepted_and_a_repeat_is_named(self) -> None:
+        text = "### IMPL-1: First card\n\nbody\n\n### IMPL-2: Second card\n\nbody\n"
+        headings = subject.card_headings(text)
+        self.assertEqual(["IMPL-1", "IMPL-2"], list(headings))
+        self.assertEqual({}, subject.repeated_card_headings(text, list(headings)))
+        repeated = text.replace("Second card", "First card")
+        self.assertTrue(
+            subject.repeated_card_headings(
+                repeated, list(subject.card_headings(repeated))
+            )
+        )
 
     def test_the_newest_stamped_guide_carries_distinct_card_headings(self) -> None:
         guides = [
-            path
+            (path.relative_to(ROOT).as_posix(), path)
             for path in (ROOT / "docs" / "impl-guides").glob("*.md")
             if GUIDE_STAMP.search(path.name)
         ]
-        self.assertTrue(guides, "no stamped guide to read")
-        stamp = GUIDE_STAMP.search
-        newest = max(guides, key=lambda path: stamp(path.name).group(1, 2))  # type: ignore[union-attr]
+        ((_, newest),) = gate_document_subjects(
+            guides, role="implementation guide", staged=staged_subject_paths()
+        )
         text = newest.read_text(encoding="utf-8")
         headings = subject.card_headings(text)
         self.assertTrue(headings, f"{newest.name} carries no cards")

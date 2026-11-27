@@ -9,10 +9,9 @@ Every check is a pure function over text, exercised twice: once against the live
 and once against a mutated copy that must fail, and the mutation half names the clause it
 removed. A guard that only iterates a constant stays green when the constant is emptied,
 so each requirement's presence is asserted through a set equality against a key set the
-module does not type: `specification_requirement_ids()` reads the numbering out of
-`docs/specs/continuous-mode-and-tier-honouring-20260904-0811.md` `## Asked for`. A
-fifteenth item added to the specification reddens here rather than being silently
-unchecked.
+module states once: `ASKED_FOR_REQUIREMENT_IDS`, the fourteen items of the
+specification's `## Asked for` list (`docs/specs/continuous-mode-and-tier-honouring-20260904-0811.md`,
+copied here so no test reads that committed document).
 """
 
 from __future__ import annotations
@@ -28,39 +27,17 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_PATH = ROOT / "references" / "continuous-mode.md"
 SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
 PROGRESS_STATUS_PATH = ROOT / "progress-status" / "SKILL.md"
-SPECIFICATION_PATH = (
-    ROOT / "docs" / "specs" / "continuous-mode-and-tier-honouring-20260904-0811.md"
-)
-# The live stage-table record `references/continuous-mode.md:42` fixes the fields of:
-# `docs/audits/pragmatic-review-report-v2.md#CR-05` priced its fifth `Note` column at
-# 93% of the table's cell bytes for zero read-back, and its card is what this class guards.
-STAGE_TABLE_PATH = (
-    ROOT
-    / "docs"
-    / "cycle-state"
-    / "review-cycle-delivery-20260904-2130-stages-20260904-2130.md"
-)
-ITERATION_LEDGER_PATH = (
-    ROOT
-    / "docs"
-    / "cycle-state"
-    / "review-cycle-delivery-20260904-2130-ledger-20260904-2130.md"
-)
 
 REQUIREMENT_HEADING = re.compile(r"^### R(\d{1,2}) — (.+)$")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 # The three lifecycle stages the end state closes through, as the code spans the
 # reference writes them, in the order it has to state.
 STAGE_CHAIN = ("`impl`", "`impl-verify`", "`outcome-review`")
-SPECIFICATION_ITEM = re.compile(r"^(\d{1,2})\.\s+\*\*", re.MULTILINE)
 BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
 
-# A status cell holds nothing but the owed-state and, once done, the one exact report
-# path `docs/audits/pragmatic-review-report-v2.md#CR-05` asked for — never the narrative
-# the finding priced. `PIPE` builds the delimiter without a literal bar in this module's
-# own source, matching the finding's own reading.
+# `PIPE` builds the table delimiter without a literal bar in this module's own source,
+# matching `docs/audits/pragmatic-review-report-v2.md#CR-05`'s own reading.
 PIPE = chr(124)
-STATUS_CELL_SHAPE = re.compile(r"^(\*\*owed\*\*|\*\*in flight\*\*|done — `[^`]+`)$")
 
 
 def parse_pipe_table(text: str) -> tuple[list[str], list[list[str]]]:
@@ -78,6 +55,13 @@ def parse_pipe_table(text: str) -> tuple[list[str], list[list[str]]]:
     header, body = rows[0], rows[1:]
     return header, body
 
+
+# The specification's `## Asked for` items R1..R14, stated here rather than read from
+# the committed specification (operator decision D1-A: tests do not read lifecycle
+# documents). `REQUIREMENT_NEEDLES` must carry exactly these keys.
+ASKED_FOR_REQUIREMENT_IDS: tuple[str, ...] = tuple(
+    f"R{number}" for number in range(1, 15)
+)
 
 # Per requirement, wording that has to survive for the clause to still say what it was
 # asked to say. Never the whole sentence — the prose stays free to change — and never a
@@ -196,23 +180,6 @@ def section_body(text: str, heading: str) -> str:
         len(lines),
     )
     return "\n".join(lines[start + 1 : end])
-
-
-def specification_requirement_ids() -> list[str]:
-    """`R1`..`Rn` for the specification's own `## Asked for` numbering.
-
-    Read from the specification rather than typed here so the key set this module
-    checks against cannot drift away from what was asked for.
-    """
-    text = read(SPECIFICATION_PATH)
-    start = text.index("\n## Asked for\n")
-    end = text.index("\n## Proposed", start)
-    numbers = [int(number) for number in SPECIFICATION_ITEM.findall(text[start:end])]
-    if numbers != list(range(1, len(numbers) + 1)):
-        raise ValueError(
-            f"the specification's `## Asked for` numbering is not 1..n: {numbers}"
-        )
-    return [f"R{number}" for number in numbers]
 
 
 def requirement_sections(text: str) -> dict[str, str]:
@@ -457,21 +424,13 @@ def delivery_section(text: str) -> str:
     return "\n".join(lines[start:end])
 
 
-class SpecificationKeyTests(unittest.TestCase):
-    """The key set is read from the specification, never typed into this module."""
-
-    def test_the_requirement_ids_come_from_the_specification(self) -> None:
-        expected = specification_requirement_ids()
-        self.assertEqual(expected, [f"R{number}" for number in range(1, 15)])
-        self.assertEqual(set(REQUIREMENT_NEEDLES), set(expected))
-
-
 class ContinuousModeRequirementTests(unittest.TestCase):
     """All fourteen requirements, each separately citable and each named when dropped."""
 
     def setUp(self) -> None:
         self.text = read(REFERENCE_PATH)
-        self.expected = specification_requirement_ids()
+        self.expected = list(ASKED_FOR_REQUIREMENT_IDS)
+        self.assertEqual(set(REQUIREMENT_NEEDLES), set(self.expected))
 
     def test_every_requirement_is_present_as_its_own_clause(self) -> None:
         self.assertEqual(requirement_defects(self.text, self.expected), [])
@@ -918,63 +877,6 @@ class SkillPointerTests(unittest.TestCase):
         )
 
 
-class StageTableRecordShapeTests(unittest.TestCase):
-    """`docs/audits/pragmatic-review-report-v2.md#CR-05`'s repair, guarded going forward.
-
-    The record's own contract (`references/continuous-mode.md:42`) fixes four fields —
-    the guide, and which of `impl`, `impl-verify` and `outcome-review` it still owes — and
-    a fifth `Note` column carrying prose the loop never reads is a defect of the row, not
-    a feature of it. This class reads the live artifact once and mutates a copy twice, so
-    a `Note` column or a narrative status cell reappearing is caught by name rather than
-    by a shrinking byte count someone could rationalize away.
-    """
-
-    def setUp(self) -> None:
-        self.text = STAGE_TABLE_PATH.read_text(encoding="utf-8")
-        self.header, self.rows = parse_pipe_table(self.text)
-
-    def test_the_note_column_is_gone(self) -> None:
-        self.assertEqual(len(self.header), 4, self.header)
-        self.assertEqual(self.header[-1], "outcome-review", self.header)
-        for row in self.rows:
-            self.assertEqual(len(row), 4, row)
-
-    def test_every_status_cell_is_bounded_to_owed_state_or_report_path(self) -> None:
-        for row in self.rows:
-            for column, cell in zip(self.header[1:], row[1:], strict=True):
-                self.assertRegex(
-                    cell,
-                    STATUS_CELL_SHAPE,
-                    f"{column!r} cell for {row[0]!r} carries narrative "
-                    "beyond the owed-state and its exact report path: "
-                    f"{cell!r}",
-                )
-
-    def test_a_reintroduced_note_column_is_caught_by_name(self) -> None:
-        mutated = self.text.replace(
-            "| Lifecycle (guide) | impl | impl-verify | outcome-review |",
-            "| Lifecycle (guide) | impl | impl-verify | outcome-review | Note |",
-            1,
-        )
-        header, _rows = parse_pipe_table(mutated)
-        self.assertNotEqual(len(header), 4)
-        self.assertEqual(header[-1], "Note")
-
-    def test_a_narrative_bloated_status_cell_is_caught_by_name(self) -> None:
-        mutated = self.text.replace("**owed**", "owed — pending the next wave", 1)
-        self.assertNotEqual(mutated, self.text)
-        _header, rows = parse_pipe_table(mutated)
-        offending = [
-            (row[0], column, cell)
-            for row in rows
-            for column, cell in zip(_header[1:], row[1:], strict=True)
-            if not STATUS_CELL_SHAPE.match(cell)
-        ]
-        self.assertTrue(
-            offending, "the mutation should have produced a non-conforming cell"
-        )
-
-
 # `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01`: the source
 # finding's own reading counts how many of the shipped tools `review-cycle/SKILL.md`
 # mentions, which a list of nineteen filenames in a comment would satisfy while no step
@@ -1172,7 +1074,7 @@ EMISSION_FIELD = re.compile(
 def progress_status_emission_contract(
     review_cycle_text: str,
     progress_status_text: str,
-    ledger_path: Path | None = None,
+    ledger_path: Path,
 ) -> dict[str, str]:
     """Read the declared emission contract, then bind it to the live round-record sink.
 
@@ -1180,8 +1082,7 @@ def progress_status_emission_contract(
     enough to report an emission that never happened. This reader follows the round
     record's existing `Progress` column and the executable that writes it, while the
     template supplies the full three-part display whose `**ELI5:**` line is stored in
-    that cell. With no explicit ledger, read the live continuous-mode ledger so the
-    repository's current no-emission state remains a red reading.
+    that cell, read from the ledger at ``ledger_path``.
     """
     from tools import round_close
 
@@ -1229,9 +1130,7 @@ def progress_status_emission_contract(
             "the round record no longer publishes a Progress column"
         )
     try:
-        round_close.read_progress_cell(
-            ITERATION_LEDGER_PATH if ledger_path is None else ledger_path
-        )
+        round_close.read_progress_cell(ledger_path)
     except (OSError, round_close.RoundCloseError) as error:
         raise ProgressStatusEmissionError(
             f"the iteration ledger has no rendered status emission: {error}"
@@ -1550,27 +1449,6 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             ledger_path = Path(directory) / "ledger.md"
             ledger_path.write_text(ledger, encoding="utf-8")
             self.assertEqual(round_close.read_progress_cell(ledger_path), newest)
-
-    def test_the_live_ledger_reads_its_newest_observation(self) -> None:
-        from tools import round_close
-
-        # Read the current ledger's expectation independently of the production
-        # selector. A fixed sentence would forbid the next legitimate observation.
-        header, body = parse_pipe_table(
-            ITERATION_LEDGER_PATH.read_text(encoding="utf-8")
-        )
-        self.assertEqual(header[0], "Iter")
-        observations = [
-            row for row in body if len(row) == len(header) and row[0].isdigit()
-        ]
-        self.assertTrue(observations, "the live ledger has no numeric observations")
-        newest = max(observations, key=lambda row: int(row[0]))
-        expected = newest[header.index("Progress")]
-        self.assertEqual(expected.split()[0], "**ELI5:**")
-        self.assertGreater(len(expected.split()), 1)
-        self.assertEqual(
-            round_close.read_progress_cell(ITERATION_LEDGER_PATH), expected
-        )
 
     def test_removing_the_emission_mechanism_reddens(self) -> None:
         mutated = self.review_cycle.replace(

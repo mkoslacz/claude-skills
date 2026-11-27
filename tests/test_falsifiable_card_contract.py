@@ -66,7 +66,9 @@ from tests.gate_scope import (
     PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
+    artifact_minute_stamp,
     assertion_subject,
+    gate_document_subjects,
     gate_scope,
     gate_scope_load_tests,
     narrow_to_staged_subject,
@@ -449,6 +451,17 @@ def read_how_defect(command: str) -> str | None:
                         return f"unbalanced bracket or quote in the -c payload: {error}"
                 break
     return None
+
+
+#: Pinned fixture documents kept under `docs/` for the finding guard's discovery test.
+#: They carry a far-future minute stamp (`…-20990101-0000.md`) on purpose, so they are
+#: never a role's newest document: a one-document check skips the directory.
+PINNED_FIXTURE_DIRECTORY = "/d2-fixtures/"
+
+
+def is_pinned_fixture_document(record: str) -> bool:
+    """True for a tracked pinned fixture under `docs/`, never a lifecycle artifact."""
+    return PINNED_FIXTURE_DIRECTORY in f"/{record}"
 
 
 def read_how_cells(text: str) -> list[tuple[int, str]]:
@@ -2942,9 +2955,9 @@ class ExecutableReadHowTests(unittest.TestCase):
     Mixed subjects: most of this class's parser unit tests exercise `read_how_command`
     / `read_how_defect` against synthetic strings (`whole-tree`, the class default);
     the prose obligation reads the live `references/review-lifecycle.md`
-    (`staged-artifact`); and the committed-corpus sweep walks every tracked `docs/`
-    report (`corpus-sweep`, narrowed to the staged subject) — each overrides the
-    class default on its own method.
+    (`staged-artifact`); and the one-document check reads the staged `docs/`
+    document, else the newest committed one (`corpus-sweep`, operator decisions D2-A
+    and D3-A) — each overrides the class default on its own method.
 
     `IMPL-28` obliged an author to show the reading *discriminates*; it never
     obliged the reading to run. A report the same round committed carries
@@ -2983,32 +2996,6 @@ class ExecutableReadHowTests(unittest.TestCase):
         "load_fixture('context-budget.json')",
         "load_fixture('context-budget.json\")')",
     )
-
-    # Every command-shaped `Read how` in the committed corpus that does not parse,
-    # counted per file at `5782123478359b0d19bf2f83ee9c9c8617aea3e3` over 621
-    # command-shaped cells of 982. A committed report is immutable, so a file's
-    # count can move only if the sweep itself changes: the ceiling is also a floor
-    # and equality catches both a new defect and an entry that has gone stale.
-    CORPUS_DEFECTS = {
-        "docs/audits/code-review-report-v12.md": 2,
-        "docs/audits/operator-decisions-20260818-2130-v11-v12-backlog.md": 1,
-        "docs/audits/operator-decisions-20260819-0940-delivery-chain-backlog.md": 9,
-        "docs/audits/operator-findings-20260818-1335-card-source-shorthand.md": 1,
-        "docs/audits/operator-findings-20260819-1044-gate-economy-and-node-pin.md": 2,
-        "docs/audits/operator-findings-20260819-1120-observable-rules-live-in-prompts.md": 1,
-        "docs/audits/operator-findings-20260819-2009-falsifiable-card-contract.md": 1,
-        "docs/audits/operator-findings-20260819-2233-naming-adoption.md": 1,
-        "docs/audits/operator-findings-20260830-1244-learning-ingest.md": 1,
-        "docs/audits/operator-findings-20260901-1043-flow-speed-gaps.md": 2,
-        "docs/audits/operator-findings-20260901-1850-wave-axis-and-per-card-tier.md": 1,
-        "docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-20260901-0002.md": 1,
-        "docs/audits/outcome-review-operator-findings-20260831-1050-report-commit-grammar-20260831-1906.md": 1,
-        "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md": 1,
-        "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256.md": 3,
-        "docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158-verify-report-20260807-0015.md": 1,
-        "docs/learnings/session-learnings-20260827-1202-admission-and-release.md": 1,
-        "docs/learnings/session-learnings-20260901-0013-plumbrule-goal-loop-cost.md": 2,
-    }
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -3112,63 +3099,37 @@ class ExecutableReadHowTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_committed_command_shaped_reading_parses(self) -> None:
+        # One document per gate (operator decisions D2-A and D3-A): the staged
+        # `docs/` document, else the newest committed one by its own minute stamp.
+        # An older report is immutable history and is never this check's subject,
+        # so the recorded per-report census of pre-existing defects is gone with it.
         records = tracked_records("docs")
         if records is None:
             self.skipTest("no Git work tree: the committed corpus cannot be derived")
-        records = [record for record in records if record.endswith(".md")]
-        narrowed = [
-            record
-            for record, _ in narrow_to_staged_subject(
-                [(record, record) for record in records], staged_subject_paths()
+        subjects = gate_document_subjects(
+            [
+                (record, record)
+                for record in records
+                if record.endswith(".md") and not is_pinned_fixture_document(record)
+            ],
+            role="docs/ Markdown document",
+            staged=staged_subject_paths(),
+        )
+        defects = [
+            f"{record}:{line}: {defect}"
+            for record, _ in subjects
+            for line, cell in read_how_cells(
+                (ROOT / record).read_text(encoding="utf-8")
             )
+            if (command := read_how_command(cell)) is not None
+            and (defect := read_how_defect(command)) is not None
         ]
-        if not narrowed:
-            self.skipTest(
-                "the staged subject names no tracked docs/*.md report; "
-                f"{type(self).__name__} has nothing to narrow onto"
-            )
-        measured: dict[str, int] = {}
-        commands = 0
-        for record in narrowed:
-            text = (ROOT / record).read_text(encoding="utf-8")
-            for _, cell in read_how_cells(text):
-                command = read_how_command(cell)
-                if command is None:
-                    continue
-                commands += 1
-                if read_how_defect(command) is not None:
-                    measured[record] = measured.get(record, 0) + 1
-        # The non-vacuity floor and the full-corpus equality read the ungated
-        # corpus; see `sweeping_the_whole_corpus`. In the staged gate this class's
-        # own subject is the narrowed record set, so the expected baseline is that
-        # same set's slice of the recorded defects — never the whole dictionary,
-        # which would redden on every staged report the dictionary does not name.
-        if sweeping_the_whole_corpus():
-            self.assertGreater(
-                commands,
-                0,
-                "no committed `Read how` cell was read as a command, so the sweep "
-                "proves nothing about the corpus",
-            )
-            self.assertEqual(
-                measured,
-                self.CORPUS_DEFECTS,
-                "a committed `Read how` command no longer matches the recorded "
-                "pre-existing defects: a new report carries a reading that cannot "
-                "run, or a recorded entry has gone stale",
-            )
-        else:
-            expected = {
-                record: count
-                for record, count in self.CORPUS_DEFECTS.items()
-                if record in narrowed
-            }
-            self.assertEqual(
-                measured,
-                expected,
-                "the staged report's own `Read how` commands no longer match the "
-                "recorded pre-existing defects for the staged subject",
-            )
+        self.assertEqual(
+            defects,
+            [],
+            "the newest (or staged) document carries a `Read how` command that "
+            "cannot run",
+        )
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -3757,9 +3718,9 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
 
     Scope, deliberately: the reader is never pointed at the committed report corpus.
     The rule is prospective and reaches no row committed before it landed, so every
-    tracked report is out of subject by construction, and the module's census idiom
-    (`ExecutableReadHowTests.CORPUS_DEFECTS`) would only record a pre-rule number
-    that this round's own artifacts then move. Its live subject is the shipped
+    tracked report is out of subject by construction, and a per-report census of
+    pre-existing defects would only record a pre-rule number that this round's own
+    artifacts then move. Its live subject is the shipped
     `references/review-lifecycle.md` — the file that carries the rule — beside
     synthetic rows in both dispositions.
     """
@@ -4168,17 +4129,24 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
                     self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
 
     def test_target_report_wins_when_path_also_exists_in_toolkit_root(self) -> None:
-        path = (
-            "docs/audits/operator-findings-20261015-0015-delivery-speed-and-quality.md"
-        )
+        # Both roots are synthetic: the toolkit root carries the same path with other
+        # bytes, so a reader resolving the staged path against it would be called with
+        # the toolkit's text instead of the target's.
+        path = "docs/audits/operator-findings-20991231-2359-both-roots.md"
         text = "# target wins\n"
-        self.assertTrue((ROOT / path).is_file())
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as toolkit_directory,
+            tempfile.TemporaryDirectory() as directory,
+        ):
+            toolkit = Path(toolkit_directory)
+            (toolkit / path).parent.mkdir(parents=True)
+            (toolkit / path).write_text("# toolkit copy\n", encoding="utf-8")
             target = Path(directory)
             report = target / path
             report.parent.mkdir(parents=True)
             report.write_text(text, encoding="utf-8")
             with (
+                mock.patch(f"{__name__}.ROOT", toolkit),
                 mock.patch(
                     f"{__name__}.staged_subject_paths",
                     return_value=frozenset({path}),
@@ -4236,10 +4204,6 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
 class PositiveControlReadingTests(unittest.TestCase):
     """IMPL-28 / OP-11 — bespoke after-values declare a positive control."""
 
-    SOURCE_REPORT = (
-        ROOT
-        / "docs/audits/operator-findings-20261019-0412-delegation-readiness-and-cost.md"
-    )
     BESPOKE = "`python3 -c 'print(1)'`"
     VALUE = "At base: old; after this finding: observed output"
 
@@ -4252,42 +4216,6 @@ class PositiveControlReadingTests(unittest.TestCase):
                 f"| `docs/audits/review.md#OP-99` | reachability | {read_how} | {value} |",
                 "",
             )
-        )
-
-    def test_op11_reading_returns_its_five_recorded_verdicts(self) -> None:
-        rows = {
-            finding.rsplit("#", 1)[-1].strip("`"): (read_how, value)
-            for finding, read_how, value in expected_effect_rows(
-                self.SOURCE_REPORT.read_text(encoding="utf-8")
-            )
-        }
-        op37_read_how, op37_value = rows["OP-37"]
-        op38_read_how, op38_value = rows["OP-38"]
-        op37_after = AFTER_FINDING_VALUE.search(op37_value)
-        self.assertIsNotNone(op37_after)
-        assert op37_after is not None
-        after_value = op37_after.group("after").strip().strip("`")
-        stand_in = "minimal _collection_reached_head stand-in"
-        declared = f"{op37_read_how}; positive control: {stand_in} → {after_value}"
-        wrong = (
-            f"{op37_read_how}; positive control: {stand_in} → classifies ['w1', 'w2']"
-        )
-        cases = (
-            (op37_read_how, op37_value),
-            (op38_read_how, op38_value),
-            (declared, op37_value),
-            (wrong, op37_value),
-            (
-                "`python3 tools/skill_payload_budget.py`",
-                "At x: 1 B; after this finding: 2 B",
-            ),
-        )
-        self.assertEqual(
-            [
-                positive_control_defect(read_how, value) is not None
-                for read_how, value in cases
-            ],
-            [True, True, False, True, False],
         )
 
     def test_empty_or_mismatched_control_fields_are_defects(self) -> None:
@@ -4496,41 +4424,39 @@ class NegativeControlKeyCoverageTests(unittest.TestCase):
     Two halves, the shape every card in this module shares. The prose half (no
     override, the class default) reads the live `references/review-lifecycle.md`
     for the sentence it must state. The mechanical half exercises
-    `negative_control_key_coverage_defects` against the round-8 `IV-01` row's
-    own two cells, read out of that immutable committed report by exact path
-    rather than retyped here — retyping risks a transcription the report itself
-    would never carry — against the same row with the unreached key named, and
-    against a synthetic control that moves every key. Each mechanical test
-    overrides the default with `whole-tree`, because its subject is the reader
-    itself.
+    `negative_control_key_coverage_defects` against a synthetic row of the round-8
+    `IV-01` shape — two printed keys, a declared control that moves only one of
+    them — against the same row with the unreached key named, and against a
+    synthetic control that moves every key. Each mechanical test overrides the
+    default with `whole-tree`, because its subject is the reader itself.
 
-    Scope, deliberately: the reader is never pointed at the committed report
-    corpus as a sweep. The rule is prospective and reaches no row committed
-    before it landed, so the round-8 report is read once, by exact ref, as the
-    one fixture that motivated the rule — never as the first member of a swept
-    set that would only record a pre-rule number.
+    Scope, deliberately: the reader is never pointed at a committed report. The
+    rule is prospective and reaches no row committed before it landed.
     """
 
     LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
     HEADING = "## Expected effects"
-    ROUND_8_VERIFY_REPORT = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-"
-        "20260906-0836-verify-report-20260906-0948.md"
+    # The `IV-01` shape: the reading prints two keys, and its declared negative
+    # control substitutes an input that moves only the second, so the first key
+    # reads the same under the control as at emission and the control never reached
+    # it.
+    UNREACHED_KEY = "sweep_admits_a_single_selection_lifecycle_glob"
+    IV01_SHAPED_READ_HOW = (
+        "``python3 -c \"print({'sweep_admits_a_single_selection_lifecycle_glob': "
+        "True, 'live_single_selection_sites': 2})\"`` — run from the repository "
+        "root. proxy: the second key counts call sites by a regular expression; "
+        "negative control: an unrelated module in place of the subject -> "
+        "``{'sweep_admits_a_single_selection_lifecycle_glob': True, "
+        "'live_single_selection_sites': 0}``, executed at emission"
+    )
+    IV01_SHAPED_VALUE = (
+        "``{'sweep_admits_a_single_selection_lifecycle_glob': True, "
+        "'live_single_selection_sites': 2}``"
     )
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
-        (cls.iv01_finding, cls.iv01_read_how, cls.iv01_value) = next(
-            row
-            for row in expected_effect_full_rows(
-                cls.ROUND_8_VERIFY_REPORT.read_text(encoding="utf-8")
-            )
-            if row[0].strip("`").endswith("#IV-01")
-        )
 
     def rule(self, text: str) -> str:
         bullets = [
@@ -4570,19 +4496,20 @@ class NegativeControlKeyCoverageTests(unittest.TestCase):
             self.rule(without)
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_8_iv01_row_is_flagged(self) -> None:
-        table = self.table(self.iv01_read_how, self.iv01_value)
-        defects = negative_control_key_coverage_defects(table)
-        self.assertEqual(len(defects), 1, defects)
-        self.assertIn("sweep_admits_a_single_selection_lifecycle_glob", defects[0])
+    def test_a_control_that_never_moves_a_printed_key_is_flagged(self) -> None:
+        table = self.table(self.IV01_SHAPED_READ_HOW, self.IV01_SHAPED_VALUE)
+        self.assertEqual(
+            negative_control_key_coverage_defects(table),
+            [
+                "`docs/audits/review.md#CR-01`: declared negative control never "
+                f"moved `{self.UNREACHED_KEY}`"
+            ],
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_control_naming_its_unreached_key_passes(self) -> None:
-        named = (
-            self.iv01_read_how
-            + "; unreached: `sweep_admits_a_single_selection_lifecycle_glob`"
-        )
-        table = self.table(named, self.iv01_value)
+        named = self.IV01_SHAPED_READ_HOW + f"; unreached: `{self.UNREACHED_KEY}`"
+        table = self.table(named, self.IV01_SHAPED_VALUE)
         self.assertEqual(negative_control_key_coverage_defects(table), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4926,79 +4853,63 @@ def control_key_scope_defects(blocks: list[tuple[str, str]]) -> list[str]:
 # guides exist. A guide written after the rule landed that repeats round 8's echo shape
 # would redden nothing. The rule commit is `a3cf542` — the round-9 guide that plans
 # `control_key_scope_defects` and `impl-guide/SKILL.md`'s control-key sentence into
-# existence; a guide added at or before it is a pre-rule fixture (the round-8 guide is
-# the one that must be flagged), and every guide added after it is swept and must be
-# clean.
+# existence. The check reads one guide (operator decisions D2-A and D3-A): the newest
+# by its own minute stamp, which must be clean; it never sweeps the older guides. A
+# guide stamped at or before the rule commit's own minute (`CONTROL_KEY_RULE_STAMP`,
+# the commit time of `a3cf542`, which adds the round-9 guide stamped that same minute)
+# was written before the rule existed, so the check skips it by name instead of
+# falling back to an older guide. The guide's own stamp decides that without a Git
+# history walk: a guide cannot be committed before it is written.
 CONTROL_KEY_RULE_COMMIT = "a3cf542"
+CONTROL_KEY_RULE_STAMP = "202609061013"
 
 # OP-01 (`docs/audits/operator-findings-20261013-1616-verifier-gate-reuse-effect.md`):
 # a report's name extends its guide's (`…-impl-guide-<stamp>-impl-report-<stamp>.md`),
 # so the `*-impl-guide-*.md` these sweeps once listed matched every implementation and
 # verification report too, and a whole-tree sweep judged reports no report role's
 # staged gate runs. The pathspec ends at the guide's own stamp, so Git lists guide
-# names only, for the sweep and its pre/post partition alike.
+# names only.
 GUIDE_PATHSPEC = (
     "docs/impl-guides/*-impl-guide-"
     "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].md"
 )
 
 
-def _paths_added_before(
-    boundary: str, pathspec: str, root: Path = ROOT
-) -> set[str] | None:
-    """Repository-relative *pathspec* matches whose adding commit is *boundary* or
-    an ancestor of it. None when history cannot be read (a shallow clone, or a
-    boundary that does not resolve) rather than an invented empty set.
+def newest_post_rule_guide(rule_commit: str, rule_stamp: str) -> list[tuple[str, str]]:
+    """The one guide a guide-content check reads: the newest tracked guide.
 
-    A tracked path's *adding* commit is the oldest `--diff-filter=A` record for
-    it: `git log` walks newest-first, so the last assignment `added[record] =
-    commit` makes as the loop runs to completion is the oldest one.
+    `(path, text)`, read through `tests.gate_scope.gate_document_subjects` (operator
+    decisions D2-A and D3-A). A newest guide stamped at or before *rule_stamp* — the
+    minute of *rule_commit* — predates the rule and raises `SkipTest` naming it; an
+    older guide is never read in its place.
     """
-    ancestors = subprocess.run(
-        ["git", "-C", str(root), "rev-list", boundary],
-        check=False,
-        capture_output=True,
-        text=True,
+
+    records = tracked_records(GUIDE_PATHSPEC)
+    if records is None:
+        raise unittest.SkipTest("no Git work tree: the guide corpus cannot be derived")
+    predates = frozenset(
+        record
+        for record in records
+        if (artifact_minute_stamp(record) or "") <= rule_stamp
     )
-    log = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "log",
-            "--diff-filter=A",
-            "--format=%H",
-            "--name-only",
-            "-z",
-            "--",
-            pathspec,
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
+    selected = gate_document_subjects(
+        [(record, record) for record in records],
+        role="implementation guide",
+        staged=None,
+        predates=predates,
+        boundary=f"rule commit {rule_commit} (stamp {rule_stamp})",
     )
-    if ancestors.returncode or log.returncode:
-        return None
-    ancestor_commits = set(ancestors.stdout.split())
-    added: dict[str, str] = {}
-    commit: str | None = None
-    for token in log.stdout.split("\0"):
-        record = token.strip("\n")
-        if not record:
-            continue
-        if re.fullmatch(r"[0-9a-f]{40}", record):
-            commit = record
-        elif commit is not None:
-            added[record] = commit
-    return {record for record, sha in added.items() if sha in ancestor_commits}
+    return [
+        (record, (ROOT / record).read_text(encoding="utf-8")) for record, _ in selected
+    ]
 
 
 def control_key_scope_corpus_defects(records: list[tuple[str, str]]) -> list[str]:
     """`path#card:key` for every echoed control key across a guide corpus.
 
     *records* is `(path, text)` pairs. This is the one mechanism both the live
-    post-rule sweep below and its own fixture test share, so a synthetic
-    post-rule guide exercises the identical code the live sweep runs — never a
+    newest-guide check below and its own fixture test share, so a synthetic
+    post-rule guide exercises the identical code the live check runs — never a
     second, only-tested-in-isolation copy of the same idea.
     """
     defects: list[str] = []
@@ -5203,25 +5114,22 @@ def pinned_literal_key_defects(blocks: list[tuple[str, str]]) -> list[str]:
 
 
 # The same split the control-key rule above already carries: `pinned_literal_key_defects`
-# is unconditional on any block handed to it, while the corpus sweep binds only guides
-# whose adding commit is not an ancestor of this rule's own boundary. That boundary is
-# `d885d8b`, round 17's base — the tree carrying the round-16 guide this rule measures.
-# A guide added at or before it is a pre-rule fixture (round-16 `IMPL-1` is the one that
-# must be flagged), and every guide added after it is swept and must be clean. Without
-# the split the first whole-tree run would redden on committed immutable guides,
-# including the very card the finding measures. The post-rule set is therefore empty at
-# the rule commit itself and grows with the next round, so the sweep below carries no
-# non-emptiness floor; the synthetic-guide test beside it is what proves the sweep
-# mechanism reddens rather than measuring nothing.
+# is unconditional on any block handed to it, while the live check reads only the
+# newest guide, and only when it was written after this rule's boundary. That boundary
+# is `d885d8b`, round 17's base — the commit adding the round-17 guide, at the minute
+# `PINNED_LITERAL_RULE_STAMP` records; a guide stamped at or before it predates the rule
+# and skips by name. The synthetic-guide test beside it is what proves the check
+# reddens rather than measuring nothing.
 PINNED_LITERAL_RULE_COMMIT = "d885d8b"
+PINNED_LITERAL_RULE_STAMP = "202609080242"
 
 
 def pinned_literal_key_corpus_defects(records: list[tuple[str, str]]) -> list[str]:
     """`path#card:key …` for every pinned-literal reading key across a guide corpus.
 
     *records* is `(path, text)` pairs. Same single-mechanism shape as
-    `control_key_scope_corpus_defects` above: the live post-rule sweep and its own
-    fixture test share this one function rather than a second copy of the idea.
+    `control_key_scope_corpus_defects` above: the live newest-guide check and its
+    own fixture test share this one function rather than a second copy of the idea.
     """
 
     defects: list[str] = []
@@ -5577,9 +5485,7 @@ class DoDBulletScopeTests(unittest.TestCase):
     Scope, deliberately: the reader is never pointed at the committed guide corpus.
     The rule is prospective — the guides of rounds 1 and 2 are immutable and stay as
     they are — so sweeping them would only record a pre-rule number that this round's
-    own artifacts then move, and the module's census idiom
-    (`ExecutableReadHowTests.CORPUS_DEFECTS`) exists for sweeps that are not in that
-    position.
+    own artifacts then move.
     """
 
     # Round 1, `…-2155.md#IMPL-1`: `codex_grants` counts a filtered comprehension over
@@ -5686,22 +5592,22 @@ class DoDBulletScopeTests(unittest.TestCase):
         self.assertEqual(population_count_keys("`not a command"), set())
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_every_card_of_this_rounds_own_guide_is_readable(self) -> None:
+    def test_every_card_of_a_guide_is_readable(self) -> None:
         # A floor on the extractor, not on the guides: `card_blocks` must still find
         # cards and `card_reading_command` must still find their readings, or the
-        # reader above would be admitting everything by finding nothing. `F-30`
-        # measured the prior selector here — a name-prefix glob excluding only
-        # `verify-report` — reading this same round's own implementation report as
-        # the guide, because `-` sorts before `.` and the report's name extends the
-        # guide's own prefix. The exact path cannot make that mistake.
-        guide = (
-            ROOT
-            / "docs"
-            / "impl-guides"
-            / "operator-findings-20260906-0418-boundary-package-impl-guide-20260906-0421.md"
+        # reader above would be admitting everything by finding nothing.
+        guide = "\n".join(
+            [
+                "# A synthetic guide",
+                "",
+                self.card(self.OWN_FILE_READING, self.OWN_FILE_BULLET),
+                self.card(self.ROUND_TWO_READING, self.ROUND_TWO_BULLET).replace(
+                    "### IMPL-1:", "### IMPL-2:"
+                ),
+            ]
         )
-        blocks = card_blocks(guide.read_text(encoding="utf-8"))
-        self.assertGreater(len(blocks), 1)
+        blocks = card_blocks(guide)
+        self.assertEqual([card for card, _ in blocks], ["IMPL-1", "IMPL-2"])
         self.assertTrue(
             all(card_reading_command(block) is not None for _, block in blocks)
         )
@@ -6026,42 +5932,11 @@ class ControlKeyScopeTests(unittest.TestCase):
     Two halves, the same shape as `DoDBulletScopeTests` above. The prose half (no
     override, the class default) reads the live `impl-guide/SKILL.md` for the
     sentence it must state. The mechanical half exercises `control_key_scope_defects`
-    against the round-8 guide's own two broken cells, held here by exact committed
-    path rather than as an inlined fixture string — the file is immutable lifecycle
-    evidence, read as data and never edited — against this guide's own two cells as
-    the positive proof the rule does not indict a legitimate control, and against a
-    synthetic card whose control reads an unrelated reference file as the negative
-    control. Each reader test overrides the default with `whole-tree`, because its
-    subject is the reader itself.
+    against synthetic cards — one whose `control` key echoes a sibling key, the
+    round-8 shape, and one whose control reads an unrelated reference file as the
+    negative control. Each reader test overrides the default with `whole-tree`,
+    because its subject is the reader itself; the live check reads the newest guide.
     """
-
-    ROUND_8_GUIDE = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-20260906-0836.md"
-    )
-    THIS_GUIDE = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-"
-        "20260906-0836-verify-report-20260906-0948-impl-guide-20260906-1013.md"
-    )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_8_fixture_cells_are_flagged(self) -> None:
-        blocks = card_blocks(self.ROUND_8_GUIDE.read_text(encoding="utf-8"))
-        defects = control_key_scope_defects(blocks)
-        self.assertEqual(
-            defects,
-            ["IMPL-2:control_alias_pair_today", "IMPL-5:control_glob_present_today"],
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_this_guides_own_cells_are_clean(self) -> None:
-        blocks = card_blocks(self.THIS_GUIDE.read_text(encoding="utf-8"))
-        self.assertEqual(control_key_scope_defects(blocks), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_control_key_reading_an_unrelated_reference_file_is_not_flagged(
@@ -6093,38 +5968,12 @@ class ControlKeyScopeTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_8_guide_is_classified_pre_rule(self) -> None:
-        before = _paths_added_before(CONTROL_KEY_RULE_COMMIT, GUIDE_PATHSPEC)
-        if before is None:
-            self.skipTest(
-                "no Git work tree: pre/post-rule guides cannot be partitioned"
-            )
-        record = self.ROUND_8_GUIDE.relative_to(ROOT).as_posix()
-        self.assertIn(
-            record,
-            before,
-            "the round-8 guide is no longer classified pre-rule, so the boundary moved",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_post_rule_guide_is_swept_and_clean(self) -> None:
-        records = tracked_records(GUIDE_PATHSPEC)
-        if records is None:
-            self.skipTest("no Git work tree: the guide corpus cannot be derived")
-        before = _paths_added_before(CONTROL_KEY_RULE_COMMIT, GUIDE_PATHSPEC)
-        if before is None:
-            self.skipTest(
-                "no Git work tree: pre/post-rule guides cannot be partitioned"
-            )
-        post = [record for record in records if record not in before]
-        self.assertGreater(
-            len(post),
-            0,
-            "the post-rule guide set is empty, so the sweep below measures nothing",
+        # The newest guide only (operator decisions D2-A and D3-A); its name is kept
+        # because the receipt-role census names it.
+        sources = newest_post_rule_guide(
+            CONTROL_KEY_RULE_COMMIT, CONTROL_KEY_RULE_STAMP
         )
-        sources = [
-            (record, (ROOT / record).read_text(encoding="utf-8")) for record in post
-        ]
         self.assertEqual(control_key_scope_corpus_defects(sources), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -6172,31 +6021,12 @@ class PinnedLiteralKeyTests(unittest.TestCase):
     override, the class default) reads the live `references/review-lifecycle.md` for
     the forward half of the discrimination obligation and `impl-guide/SKILL.md` for
     the planner's per-key check. The mechanical half exercises
-    `pinned_literal_key_defects` against round 16's own `IMPL-1`, held by exact
-    committed path rather than as an inlined fixture string — the file is immutable
-    lifecycle evidence, read as data and never edited — against the round-8 guide and
-    round 16's other nine cards as the negative controls that must stay unflagged, and
-    against synthetic cards for the two ways a mention is not a pin. Each reader test
-    overrides the default with `whole-tree`, because its subject is the reader itself.
+    `pinned_literal_key_defects` against synthetic cards of round 16's `IMPL-1` shape
+    — a step ordering the compared literal left in place — and against the ways a
+    mention is not a pin. Each reader test overrides the default with `whole-tree`,
+    because its subject is the reader itself; the live check reads the newest guide.
     """
 
-    ROUND_16_GUIDE = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260907-2340-round-16-package-impl-guide-20260908-0007.md"
-    )
-    ROUND_8_GUIDE = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-20260906-0836.md"
-    )
-    ROUND_16_DEFECT = (
-        "IMPL-1:hardcoded_owner_literals compares 'orchestrator:integration', which "
-        "this card's own instructions order left in place; no correct repair moves "
-        "this key"
-    )
     SYNTHETIC_READING = (
         '`python3 -c "import pathlib;'
         "t=pathlib.Path('tools/round_close.py').read_text();"
@@ -6221,16 +6051,6 @@ class PinnedLiteralKeyTests(unittest.TestCase):
                 "",
             ]
         )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_16_fixture_cell_is_flagged(self) -> None:
-        blocks = card_blocks(self.ROUND_16_GUIDE.read_text(encoding="utf-8"))
-        self.assertEqual(pinned_literal_key_defects(blocks), [self.ROUND_16_DEFECT])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_8_guides_cells_are_clean(self) -> None:
-        blocks = card_blocks(self.ROUND_8_GUIDE.read_text(encoding="utf-8"))
-        self.assertEqual(pinned_literal_key_defects(blocks), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_step_ordering_the_literal_replaced_is_not_flagged(self) -> None:
@@ -6292,34 +6112,12 @@ class PinnedLiteralKeyTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_16_guide_is_classified_pre_rule(self) -> None:
-        before = _paths_added_before(PINNED_LITERAL_RULE_COMMIT, GUIDE_PATHSPEC)
-        if before is None:
-            self.skipTest(
-                "no Git work tree: pre/post-rule guides cannot be partitioned"
-            )
-        record = self.ROUND_16_GUIDE.relative_to(ROOT).as_posix()
-        self.assertIn(
-            record,
-            before,
-            "the round-16 guide is no longer classified pre-rule, so the boundary "
-            "moved and the sweep now condemns an immutable committed artifact",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_post_rule_guide_is_swept_and_clean(self) -> None:
-        records = tracked_records(GUIDE_PATHSPEC)
-        if records is None:
-            self.skipTest("no Git work tree: the guide corpus cannot be derived")
-        before = _paths_added_before(PINNED_LITERAL_RULE_COMMIT, GUIDE_PATHSPEC)
-        if before is None:
-            self.skipTest(
-                "no Git work tree: pre/post-rule guides cannot be partitioned"
-            )
-        post = [record for record in records if record not in before]
-        sources = [
-            (record, (ROOT / record).read_text(encoding="utf-8")) for record in post
-        ]
+        # The newest guide only (operator decisions D2-A and D3-A); its name is kept
+        # because the receipt-role census names it.
+        sources = newest_post_rule_guide(
+            PINNED_LITERAL_RULE_COMMIT, PINNED_LITERAL_RULE_STAMP
+        )
         self.assertEqual(pinned_literal_key_corpus_defects(sources), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -6327,7 +6125,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
         """Falsification: the sweep mechanism itself, not only the underlying
         `pinned_literal_key_defects`, reddens on a synthetic post-rule guide whose
         step orders the literal its own reading compares left in place — which is
-        what keeps the empty post-rule set above from being a vacuous pass."""
+        what keeps a clean newest guide above from being a vacuous pass."""
         card = self.card(
             "1. Rename the owner everywhere except `tools/round_close.py`, defaulting "
             "there to `orchestrator:integration` so the wave path is unchanged."
@@ -6390,7 +6188,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class GuidePathspecTests(unittest.TestCase):
-    """OP-01: both guide sweeps, and the partition they share, list guide names only.
+    """OP-01: both guide checks list guide names only, never a report.
 
     `whole-tree`: the subject is the pathspec itself, read by real Git in a scratch
     repository whose guides and reports share one name stem.
@@ -6427,7 +6225,7 @@ class GuidePathspecTests(unittest.TestCase):
             git("init", "-q")
             git("config", "user.email", "fixture@example.invalid")
             git("config", "user.name", "fixture")
-            boundary = commit(before)
+            commit(before)
             commit(after)
 
             def listed(pathspec: str) -> set[str]:
@@ -6438,9 +6236,6 @@ class GuidePathspecTests(unittest.TestCase):
                 before | after, listed("docs/impl-guides/*-impl-guide-*.md")
             )
             self.assertEqual({f"{stem}.md", f"{replan}.md"}, listed(GUIDE_PATHSPEC))
-            self.assertEqual(
-                {f"{stem}.md"}, _paths_added_before(boundary, GUIDE_PATHSPEC, root)
-            )
 
 
 # --- OP-10 (round-13 package): a reading that did not execute is not a value ---------
@@ -6527,38 +6322,37 @@ def recorded_reading_defects(text: str) -> list[str]:
 class NonExecutingReadingTests(unittest.TestCase):
     """OP-10 — a `Value at emission` that did not execute is refused by name."""
 
-    ROUND_12_VERIFICATION = (
-        ROOT
-        / "docs"
-        / "impl-guides"
-        / "operator-findings-20260906-1952-round-12-package-impl-guide-"
-        "20260906-2147-verify-report-20260907-0845.md"
-    )
-
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_12_cells_are_the_fixtures(self) -> None:
-        """The committed cells, read as data and never edited.
+    def test_a_report_rerun_refuses_both_halves_of_the_rule(self) -> None:
+        """A verification report's re-run cells, synthetic and in the round-12 shape.
 
-        `OP-10` names the two that carry a non-zero exit. The reader finds two
-        more of the same class in the same immutable report — `(exit 0, no
-        stdout)` — because the rule is "exited non-zero **or** printed nothing",
-        and a reading that printed nothing leaves the verifier exactly as little
-        to compare against. All four are pinned, so narrowing the rule to the
-        exit half alone reddens here.
+        The rule is "exited non-zero **or** printed nothing": `(exit 1, no stdout)`
+        is refused with its status quoted, `(exit 0, no stdout)` is refused for the
+        absent output alone, and a printed value is not. Narrowing the rule to the
+        exit half alone reddens the second expectation.
         """
-        defects = recorded_reading_defects(
-            self.ROUND_12_VERIFICATION.read_text(encoding="utf-8")
+        report = "\n".join(
+            [
+                "### IMPL-1: A card whose re-run exited non-zero",
+                "",
+                "**Reading (guide cell, re-run at HEAD):** `(exit 1, no stdout)`",
+                "",
+                "### IMPL-2: A card whose re-run printed nothing",
+                "",
+                "**Reading (guide cell, re-run at HEAD):** `(exit 0, no stdout)`",
+                "",
+                "### IMPL-3: A card whose re-run printed its value",
+                "",
+                "**Reading (guide cell, re-run at HEAD):** ``{'present': True}``",
+                "",
+            ]
         )
         self.assertEqual(
-            defects,
+            recorded_reading_defects(report),
             [
-                "card IMPL-25 records `(exit 0, no stdout)` as its "
-                "`Value at emission`, which is a refusal and not a value",
-                "card IMPL-51 records `(exit 1, no stdout)` as its "
+                "card IMPL-1 records `(exit 1, no stdout)` as its "
                 "`Value at emission`, which is a refusal and not a value (exit 1)",
-                "card IMPL-53 records `(exit 1, no stdout)` as its "
-                "`Value at emission`, which is a refusal and not a value (exit 1)",
-                "card IMPL-73 records `(exit 0, no stdout)` as its "
+                "card IMPL-2 records `(exit 0, no stdout)` as its "
                 "`Value at emission`, which is a refusal and not a value",
             ],
         )
@@ -6774,25 +6568,28 @@ class FindingReferenceMintingTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_lifecycle_artifact_carries_a_three_digit_reference(self) -> None:
+        # One document per gate (operator decisions D2-A and D3-A): the staged
+        # lifecycle artifact, else the newest committed guide or audit by its own
+        # minute stamp. `impl-guide/SKILL.md` names this test as the reader of
+        # `mint_finding_reference`, so its name is kept.
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked artifacts")
-        paths = [
-            record
-            for record in records
-            if record.startswith(("docs/audits/", "docs/impl-guides/"))
-        ]
-        if sweeping_the_whole_corpus():
-            self.assertGreater(len(paths), 100, "the sweep found suspiciously few")
-        else:
-            paths = [
-                record for record in paths if Path(record) in staged_subject_paths()
-            ]
+        subjects = gate_document_subjects(
+            [
+                (record, record)
+                for record in records
+                if record.startswith(("docs/audits/", "docs/impl-guides/"))
+                and not is_pinned_fixture_document(record)
+            ],
+            role="lifecycle artifact under docs/audits/ or docs/impl-guides/",
+            staged=staged_subject_paths(),
+        )
         self.assertEqual(
             three_digit_reference_defects(
                 [
                     (record, (ROOT / record).read_text(encoding="utf-8"))
-                    for record in paths
+                    for record, _ in subjects
                 ]
             ),
             [],

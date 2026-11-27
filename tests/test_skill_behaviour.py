@@ -105,7 +105,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, NotRequired, TypedDict
+from typing import Any
 
 from tests.gate_scope import (
     BEHAVIOURAL_SUBJECT,
@@ -163,180 +163,6 @@ CONDITION_MARKERS = frozenset(
 
 
 GUARD = load_guard("finding_guard_behaviour")
-
-LCR_11_AUDIT = ROOT / "docs" / "audits" / "latest-changes-review-20260816-0922.md"
-
-
-class DeliveryRemeasurement(TypedDict):
-    previous_ceiling_bytes: NotRequired[int]
-    previous_measured_max_bytes: int
-    current_measured_max_bytes: int
-    delta_bytes: int
-    component_deltas: dict[str, int]
-
-
-DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
-    "LCR-11": {
-        "previous_measured_max_bytes": 93_709,
-        "current_measured_max_bytes": 94_758,
-        "delta_bytes": 1_049,
-        "component_deltas": {
-            "references/runtime-execution.md": 983,
-            "impl-verify/SKILL.md": 66,
-        },
-    },
-    "post-LCR runtime/resume": {
-        "previous_measured_max_bytes": 94_758,
-        "current_measured_max_bytes": 95_258,
-        "delta_bytes": 500,
-        "component_deltas": {"post-LCR runtime/resume remediation": 500},
-    },
-    "CR-33/CR-16": {
-        "previous_measured_max_bytes": 95_258,
-        "current_measured_max_bytes": 95_966,
-        "delta_bytes": 708,
-        "component_deltas": {
-            "final autonomous-cycle contract consolidation": 633,
-            "references/review-lifecycle.md": 82,
-            "CR-16 conditional citations of references/severity-mapping.md": 154,
-            "review-cycle/SKILL.md's own non-normative-prose trim": -161,
-        },
-    },
-    # IMPL-29: the first transition where the delivery maximum changes hands, so one
-    # component is the handover itself. impl-guide sat 50 B *below* review-cycle at the
-    # round's base commit, and a maximum-to-maximum delta has to carry that gap or the
-    # component arithmetic would not sum to what the two recorded figures differ by.
-    "IMPL-29": {
-        "previous_measured_max_bytes": 95_966,
-        "current_measured_max_bytes": 100_252,
-        "delta_bytes": 4_286,
-        "component_deltas": {
-            "references/review-lifecycle.md": 2_540,
-            "references/memory-schema.md": 1_502,
-            "references/runtime-execution.md": 302,
-            "references/operator-intake-research.md": 10,
-            "impl-guide/SKILL.md": -18,
-            "the delivery maximum changing hands from review-cycle to impl-guide": -50,
-        },
-    },
-    # IMPL-06 (falsifiable card contract): a single-component transition, and the
-    # cleanest possible demonstration of why this file is measured against four
-    # families at once — one paragraph in `references/review-lifecycle.md` moves
-    # review, delivery, experience and memory by exactly the same 375 B and moves
-    # design by nothing at all.
-    "IMPL-06": {
-        "previous_measured_max_bytes": 100_252,
-        "current_measured_max_bytes": 100_627,
-        "delta_bytes": 375,
-        "component_deltas": {"references/review-lifecycle.md": 375},
-    },
-    # Wave 2 of the falsifiable card contract: the maximum changes hands a second
-    # time, impl-guide -> impl-verify. Only the new maximum's own growth and the gap
-    # it had to close appear; impl-guide's +779 B and start-impl's +2,000 B land in
-    # neither, because a maximum-to-maximum delta measures the maximum.
-    "falsifiable card contract wave 2": {
-        "previous_measured_max_bytes": 100_627,
-        "current_measured_max_bytes": 102_358,
-        "delta_bytes": 1_731,
-        "component_deltas": {
-            "impl-verify/SKILL.md": 2_422,
-            "the delivery maximum changing hands from impl-guide to impl-verify": -691,
-        },
-    },
-    # Cycle A integrates its four serial waves and two new skills. impl-verify stays
-    # the maximum, so every component is an actual mandatory-path change rather than
-    # a handover offset.
-    "Cycle A integration": {
-        "previous_measured_max_bytes": 102_358,
-        "current_measured_max_bytes": 108_283,
-        "delta_bytes": 5_925,
-        "component_deltas": {
-            "references/review-lifecycle.md": 2_740,
-            "references/runtime-execution.md": 2_478,
-            "impl-verify/SKILL.md": 512,
-            "references/untrusted-content.md": 195,
-        },
-    },
-    # Review Cycle economics B6 changes the maximum from impl-verify to impl-guide.
-    # Whole-block detail was first extracted to a conditional on-demand reference and
-    # payload trimmed below target; the remaining shared lifecycle/runtime growth is
-    # binding, while the handover offset prices the old 948 B gap exactly.
-    "Review Cycle economics B6": {
-        "previous_ceiling_bytes": 111_000,
-        "previous_measured_max_bytes": 108_283,
-        "current_measured_max_bytes": 115_952,
-        "delta_bytes": 7_669,
-        "component_deltas": {
-            "impl-guide/SKILL.md": 1_049,
-            "references/review-lifecycle.md": 1_398,
-            "references/runtime-execution.md": 6_170,
-            "the delivery maximum changing hands from impl-verify to impl-guide": -948,
-        },
-    },
-    # Default-optimization B0 adds mandatory V3 shadow-envelope evidence to the two
-    # shared references. impl-guide remains the maximum, so the delta is the two files
-    # themselves and the existing ceiling stays because the new maximum does not breach it.
-    "Default-optimization B0 V3 shadow envelope": {
-        "previous_ceiling_bytes": 128_000,
-        "previous_measured_max_bytes": 115_952,
-        "current_measured_max_bytes": 122_184,
-        "delta_bytes": 6_232,
-        "component_deltas": {
-            "references/review-lifecycle.md": 786,
-            "references/runtime-execution.md": 5_446,
-        },
-    },
-    # B1/B2 adds the V3 reader/gate candidate contract and the compact transport plus
-    # grouping procedure. The delivery maximum remains impl-guide and remains below the
-    # existing ceiling, so its receipt is another re-measurement, not a re-floor.
-    "latest": {
-        "previous_ceiling_bytes": 128_000,
-        "previous_measured_max_bytes": 122_184,
-        "current_measured_max_bytes": 123_375,
-        "delta_bytes": 1_191,
-        "component_deltas": {
-            "references/review-lifecycle.md": 945,
-            "impl-guide/SKILL.md": 246,
-        },
-    },
-}
-
-
-def delivery_remeasurement_rationale_defects(rationale: str) -> list[str]:
-    """Return every delivery history fact a single rationale failed to carry.
-
-    `current_remeasure` and `latest_remeasurement_rationale` are independently
-    user-facing evidence. Concatenating them let one silently borrow an old delta from
-    the other, so each one must say every retained transition and component itself.
-    """
-    defects: list[str] = []
-    for label, record in DELIVERY_REMEASUREMENT_HISTORY.items():
-        previous = record["previous_measured_max_bytes"]
-        current = record["current_measured_max_bytes"]
-        delta = record["delta_bytes"]
-        transition = f"{previous:,} -> {current:,} B"
-        # `:+,` (not a literal `+` prefix) so a shrinking round's negative delta
-        # renders `-16 B` rather than the double-signed `+-16 B` a bare prefix would
-        # produce; every delta measured before IMPL-09/CR-16 happened to be positive,
-        # where both spellings agree, which is why this was never a live bug until now.
-        delta_literal = f"{delta:+,} B"
-        if transition not in rationale:
-            defects.append(f"{label}: missing transition {transition}")
-        if delta_literal not in rationale:
-            defects.append(f"{label}: missing delta {delta_literal}")
-        for component, component_delta in record["component_deltas"].items():
-            component_literal = f"{component_delta:+,} B"
-            component_and_delta = re.compile(
-                rf"(?:{re.escape(component)}.{{0,96}}{re.escape(component_literal)}|"
-                rf"{re.escape(component_literal)}.{{0,96}}{re.escape(component)})"
-            )
-            if not component_and_delta.search(rationale):
-                defects.append(
-                    f"{label}: missing component arithmetic "
-                    f"{component} {component_literal}"
-                )
-    return defects
-
 
 B0_CONTEXT_REMEASUREMENT_KEYS = {
     "review": "b0_shadow_envelope_remeasurement",
@@ -975,8 +801,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT = (
 _FIXTURE_CEILING_CACHE: dict[str, dict[str, int]] = {}
 
 
-def fixture_ceilings_at_commit(commit: str) -> dict[str, int]:
-    """Each family's `ceiling_bytes` as the fixture recorded it at `commit`."""
+def fixture_ceilings_at_commit(commit: str, root: Path | None = None) -> dict[str, int]:
+    """Each family's `ceiling_bytes` as the fixture recorded it at `commit`.
+
+    `root` defaults to the module's `ROOT` at call time, which the writer's
+    `reader_at` rebinds; a test passes its own temporary repository. The cache is
+    keyed by commit alone, which is sound because a commit names its content.
+    """
     cached = _FIXTURE_CEILING_CACHE.get(commit)
     if cached is not None:
         return cached
@@ -986,7 +817,7 @@ def fixture_ceilings_at_commit(commit: str) -> dict[str, int]:
             "show",
             f"{commit}:tests/fixtures/skill-behaviour/context-budget.json",
         ],
-        cwd=ROOT,
+        cwd=ROOT if root is None else root,
         text=True,
         capture_output=True,
         timeout=30,
@@ -1003,7 +834,7 @@ def fixture_ceilings_at_commit(commit: str) -> dict[str, int]:
 _FIXTURE_MAXIMA_CACHE: dict[str, dict[str, int]] = {}
 
 
-def fixture_maxima_at_commit(commit: str) -> dict[str, int]:
+def fixture_maxima_at_commit(commit: str, root: Path | None = None) -> dict[str, int]:
     """Each family's `measured_max_bytes` as the fixture recorded it at `commit`.
 
     Two-occurrence WARNING: this mirrors `fixture_ceilings_at_commit` above,
@@ -1019,7 +850,7 @@ def fixture_maxima_at_commit(commit: str) -> dict[str, int]:
             "show",
             f"{commit}:tests/fixtures/skill-behaviour/context-budget.json",
         ],
-        cwd=ROOT,
+        cwd=ROOT if root is None else root,
         text=True,
         capture_output=True,
         timeout=30,
@@ -1040,6 +871,7 @@ def context_remeasurement_defects(
     require_live_maximum: bool,
     successor_keys: dict[str, str] | None = None,
     successor_ceiling_commit: str | None = None,
+    root: Path | None = None,
 ) -> list[str]:
     """Validate a context receipt and, when requested, its live continuation.
 
@@ -1121,9 +953,9 @@ def context_remeasurement_defects(
                         f"{family}: successor receipt does not continue this receipt"
                     )
             else:
-                in_force = fixture_ceilings_at_commit(successor_ceiling_commit).get(
-                    family
-                )
+                in_force = fixture_ceilings_at_commit(
+                    successor_ceiling_commit, root
+                ).get(family)
                 if successor.get("previous_ceiling_bytes") != in_force:
                     defects.append(
                         f"{family}: successor records "
@@ -1374,8 +1206,18 @@ def cutover_context_remeasurement_rationale_defects(
     return defects
 
 
-def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate retained green-control history and the current live receipt."""
+def green_control_context_remeasurement_defects(
+    budget: dict[str, Any],
+    *,
+    root: Path | None = None,
+    base_commit: str | None = None,
+) -> list[str]:
+    """Validate retained green-control history and the current live receipt.
+
+    The flow-speed receipt's ceiling-in-force is read at `base_commit` (default
+    `FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT`, read at call time) in `root`
+    (default the module's `ROOT`), so a test can bind both to a repository it built.
+    """
     defects = context_remeasurement_defects(
         budget,
         keys=GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS,
@@ -1518,7 +1360,12 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
             keys=V4_CONTRACTS_CONTEXT_REMEASUREMENT_KEYS,
             require_live_maximum=False,
             successor_keys=FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS,
-            successor_ceiling_commit=FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT,
+            successor_ceiling_commit=(
+                FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT
+                if base_commit is None
+                else base_commit
+            ),
+            root=root,
         )
     )
     defects.extend(
@@ -2843,7 +2690,9 @@ PROVENANCE_COMMIT = re.compile(r"\b[0-9a-f]{40}\b")
 INSTALLED_SKILL_COUNT = re.compile(r"(\d+) installed skills")
 
 
-def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
+def fixture_provenance_defects(
+    budget: dict[str, Any], root: Path | None = None
+) -> list[str]:
     """IV-13's third half: the fixture's own provenance had gone stale unread.
 
     `measured_at_commit` named a 2026-08-26 commit and "29 installed skills" while
@@ -2863,6 +2712,7 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
     that differs from the value the fixture carried at the named commit describes
     the same drift a moved ceiling does and is refused the same way.
     """
+    root = ROOT if root is None else root
     defects: list[str] = []
     recorded = str(budget.get(MEASURED_AT_COMMIT) or "")
     commits = set(PROVENANCE_COMMIT.findall(recorded))
@@ -2874,7 +2724,7 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
     commit = commits.pop()
     resolved = subprocess.run(
         ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
-        cwd=ROOT,
+        cwd=root,
         text=True,
         capture_output=True,
         timeout=30,
@@ -2886,7 +2736,7 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
             "repository; a commit typed from memory is not provenance"
         ]
     match = INSTALLED_SKILL_COUNT.search(recorded)
-    live_skills = len(list(ROOT.glob("*/SKILL.md")))
+    live_skills = len(list(root.glob("*/SKILL.md")))
     if match is None:
         defects.append(
             f"{MEASURED_AT_COMMIT} must record how many skills were installed when it "
@@ -2906,8 +2756,8 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
         for family, spec in budget.get("families", {}).items()
     }
     try:
-        at_commit = fixture_ceilings_at_commit(commit)
-        at_commit_maxima = fixture_maxima_at_commit(commit)
+        at_commit = fixture_ceilings_at_commit(commit, root)
+        at_commit_maxima = fixture_maxima_at_commit(commit, root)
     except subprocess.CalledProcessError:
         return defects + [
             f"{MEASURED_AT_COMMIT} names {commit[:7]}, which carries no "
@@ -2950,19 +2800,6 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
             "one of them silently describes an older tree"
         )
     return defects
-
-
-def current_remeasure_component_defects(budget: dict[str, Any]) -> list[str]:
-    """IMPL-4: re-derive `current_remeasure`'s own per-file arithmetic.
-
-    `fixture_provenance_defects` above checks the provenance commit, the skill
-    count and the ceilings in force; it never reads a figure inside the entry, so
-    a claim can credit the wrong file (`F-89`) and every gate stays green. The
-    byte derivation is delegated to `tools.context_budget_rerecord`, the module
-    that already carries `Measurement.paths` and `measure_commit`, so this reader
-    adds no second copy of that arithmetic.
-    """
-    return context_budget_rerecord.narrative_component_defects(ROOT, budget)
 
 
 class ContextRemeasureWriterTests(unittest.TestCase):
@@ -3144,6 +2981,42 @@ def headroom_rule_defects(budget: dict[str, Any]) -> list[str]:
     return defects
 
 
+CONTEXT_BUDGET_FIXTURE = "tests/fixtures/skill-behaviour/context-budget.json"
+
+
+def commit_files(repository: Path, files: dict[str, str | None], message: str) -> str:
+    """Write (``None`` deletes) files in a test-owned repository and commit them.
+
+    The provenance and receipt readers take a commit; these tests build that commit
+    themselves instead of naming one from this repository's history.
+    """
+    git = context_budget_rerecord.git
+    if not (repository / ".git").exists():
+        repository.mkdir(parents=True, exist_ok=True)
+        git(repository, "init", "-q")
+    for name, text in files.items():
+        path = repository / name
+        if text is None:
+            path.unlink()
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(repository, "add", "-A")
+    git(
+        repository,
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "user.name=test",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message,
+    )
+    return git(repository, "rev-parse", "HEAD").decode().strip()
+
+
 class ContextCostTests(unittest.TestCase):
     """Property 3 — per-invocation byte cost against the ceilings in the fixture."""
 
@@ -3151,6 +3024,112 @@ class ContextCostTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.families = load_fixture("families.json")["families"]
         cls.budget = load_fixture("context-budget.json")
+        directory = tempfile.TemporaryDirectory(prefix="flow-speed-base-")
+        cls.addClassCleanup(directory.cleanup)
+        # The flow-speed receipts' ceiling-in-force reader names one commit. A
+        # repository built here supplies it: its one commit records, as each
+        # family's ceiling, the figure that family's receipt names as the ceiling
+        # before it. The mutation tests below then move a receipt away from it.
+        cls.base_repository = Path(directory.name) / "repository"
+        base = copy.deepcopy(cls.budget)
+        for spec in base["families"].values():
+            spec["ceiling_bytes"] = spec["flow_speed_remeasurement"][
+                "previous_ceiling_bytes"
+            ]
+        cls.base_commit = commit_files(
+            cls.base_repository,
+            {CONTEXT_BUDGET_FIXTURE: json.dumps(base)},
+            "flow-speed receipt base",
+        )
+
+    def green_control_defects(self, budget: dict[str, Any]) -> list[str]:
+        return green_control_context_remeasurement_defects(
+            budget, root=self.base_repository, base_commit=self.base_commit
+        )
+
+    def provenance_world(self) -> tuple[Path, dict[str, Any]]:
+        """A two-skill repository whose one commit carries the fixture a budget names.
+
+        Returns the repository and a budget whose provenance pair names that commit,
+        its skill count and its recorded ceilings and maxima — the clean control
+        every mutation below departs from.
+        """
+        directory = tempfile.TemporaryDirectory(prefix="fixture-provenance-")
+        self.addCleanup(directory.cleanup)
+        repository = Path(directory.name) / "repository"
+        families = {
+            "review": {"ceiling_bytes": 1_000, "measured_max_bytes": 600},
+            "memory": {"ceiling_bytes": 2_000, "measured_max_bytes": 1_500},
+        }
+        commit = commit_files(
+            repository,
+            {
+                "alpha/SKILL.md": "# alpha\n",
+                "beta/SKILL.md": "# beta\n",
+                CONTEXT_BUDGET_FIXTURE: json.dumps({"families": families}),
+            },
+            "measured tree",
+        )
+        budget = {
+            MEASURED_AT_COMMIT: f"measured on the tree of {commit} — 2 installed skills",
+            CURRENT_REMEASURE: f"re-measured at {commit}",
+            "families": copy.deepcopy(families),
+        }
+        self.assertEqual(fixture_provenance_defects(budget, repository), [])
+        return repository, budget
+
+    def component_world(self) -> tuple[Path, dict[str, Any], dict[str, str]]:
+        """Two families whose maxima share one reference, and a two-commit window.
+
+        The window's first commit touches the fixture, so it is the predecessor
+        `narrative_component_defects` measures from; the second grows the shared
+        reference by 5 B and `alpha/SKILL.md` by 3 B. The returned budget's newest
+        `current_remeasure` entry claims exactly that, and the returned claims map
+        each moved path to its literal claim text.
+        """
+        directory = tempfile.TemporaryDirectory(prefix="component-window-")
+        self.addCleanup(directory.cleanup)
+        repository = Path(directory.name) / "repository"
+        skill = "# {name}\n\nRead `references/shared.md`.\n"
+        alpha = skill.format(name="alpha")
+        commit_files(
+            repository,
+            {
+                "tests/fixtures/skill-behaviour/families.json": json.dumps(
+                    {
+                        "families": {
+                            "first": {"skills": ["alpha"]},
+                            "second": {"skills": ["beta"]},
+                        }
+                    }
+                ),
+                "alpha/SKILL.md": alpha,
+                "beta/SKILL.md": skill.format(name="beta"),
+                "references/shared.md": "x" * 10,
+                CONTEXT_BUDGET_FIXTURE: "{}",
+            },
+            "window start",
+        )
+        head = commit_files(
+            repository,
+            {"alpha/SKILL.md": alpha + "yyy", "references/shared.md": "x" * 15},
+            "window end",
+        )
+        size = len(alpha.encode())
+        claims = {
+            "alpha/SKILL.md": f"`alpha/SKILL.md` +3 B ({size:,} -> {size + 3:,})",
+            "references/shared.md": "`references/shared.md` +5 B (10 -> 15)",
+        }
+        budget = {
+            MEASURED_AT_COMMIT: f"measured on the tree of {head}",
+            CURRENT_REMEASURE: "an older entry `references/shared.md` +9 B (1 -> 10)"
+            "  ||  " + "; ".join(claims.values()),
+            "families": {
+                "first": {"measured_max_skill": "alpha"},
+                "second": {"measured_max_skill": "beta"},
+            },
+        }
+        return repository, budget, claims
 
     def test_every_family_has_a_recorded_ceiling(self) -> None:
         self.assertEqual(set(self.budget["families"]), set(self.families))
@@ -3164,171 +3143,138 @@ class ContextCostTests(unittest.TestCase):
     ) -> None:
         self.assertEqual(headroom_acknowledgement_defects(self.budget), [])
 
-    def test_the_fixture_provenance_resolves_and_tracks_its_own_ceilings(self) -> None:
-        """IV-13: the provenance pair, read rather than recited.
-
-        IV-04: this used to pin the *presence* of one known defect — the live
-        fixture's `measured_at_commit` naming round 18's wave head while all
-        four families' `measured_max_bytes` had already moved past it at
-        round 19's own re-record — so the assertion broke the moment that
-        drift was repaired: the F-80/F-91 shape, a test failing *because* the
-        repair worked. It now reads a relation instead of the literal `1`,
-        derived from `fixture_maxima_at_commit` — the same primitive
-        `fixture_provenance_defects` itself calls — rather than from the
-        function under test. Only the direction a real repair can produce is
-        asserted both ways (no drift -> no defect); the other direction is
-        bounded rather than equated, because it is also the direction a
-        green-control probe forces the reader itself to answer `[]` without
-        touching the fixture, to check this assertion no longer hard-codes
-        the drift's presence. Closing the drift itself is still the next
-        context-budget re-record (the integration writer's own step,
-        `references/worker-execution-protocol.md`'s "Hazards for the
-        writers" #2): `measured_at_commit` is deliberately hand-authored
-        prose `apply()` never touches, not a field this test repairs.
-        """
-        commit = PROVENANCE_COMMIT.findall(str(self.budget[MEASURED_AT_COMMIT]))[0]
-        at_commit_maxima = fixture_maxima_at_commit(commit)
-        live_maxima = {
-            family: spec["measured_max_bytes"]
-            for family, spec in self.budget["families"].items()
-        }
-        moved = sorted(
-            family
-            for family, size in live_maxima.items()
-            if at_commit_maxima.get(family) != size
-        )
-        defects = fixture_provenance_defects(self.budget)
-        self.assertLessEqual(len(defects), 1, defects)
-        if not moved:
-            self.assertEqual(defects, [], defects)
-        if defects:
-            self.assertIn("moved measured_max_bytes", defects[0])
-            for family in moved:
-                self.assertIn(family, defects[0])
-
     def test_a_moved_ceiling_or_a_stale_skill_count_reddens_the_provenance(
         self,
     ) -> None:
-        moved = copy.deepcopy(self.budget)
+        repository, budget = self.provenance_world()
+        moved = copy.deepcopy(budget)
         moved["families"]["review"]["ceiling_bytes"] += 1_000
-        defects = fixture_provenance_defects(moved)
+        defects = fixture_provenance_defects(moved, repository)
         self.assertTrue(any("moved ceiling" in defect for defect in defects), defects)
+        self.assertTrue(any("review" in defect for defect in defects), defects)
+
+        counted = copy.deepcopy(budget)
+        counted[MEASURED_AT_COMMIT] = re.sub(
+            INSTALLED_SKILL_COUNT, "3 installed skills", counted[MEASURED_AT_COMMIT]
+        )
+        (defect,) = fixture_provenance_defects(counted, repository)
+        self.assertIn("records 3 installed skills; 2 are installed", defect)
+
+        uncounted = copy.deepcopy(budget)
+        uncounted[MEASURED_AT_COMMIT] = re.sub(
+            INSTALLED_SKILL_COUNT, "", uncounted[MEASURED_AT_COMMIT]
+        )
+        (defect,) = fixture_provenance_defects(uncounted, repository)
+        self.assertIn("'NN installed skills'; 2 are", defect)
 
     def test_a_moved_measured_max_bytes_reddens_the_provenance_too(self) -> None:
         """IV-02: the same coupling, extended from ceilings to maxima."""
-        moved = copy.deepcopy(self.budget)
+        repository, budget = self.provenance_world()
+        moved = copy.deepcopy(budget)
         moved["families"]["review"]["measured_max_bytes"] += 1_000
-        defects = fixture_provenance_defects(moved)
-        self.assertTrue(
-            any(
-                "moved measured_max_bytes" in defect and "review" in defect
-                for defect in defects
-            ),
-            defects,
-        )
+        (defect,) = fixture_provenance_defects(moved, repository)
+        self.assertIn("review moved measured_max_bytes", defect)
 
-        counted = copy.deepcopy(self.budget)
-        live_skills = len(list(ROOT.glob("*/SKILL.md")))
-        counted[MEASURED_AT_COMMIT] = re.sub(
-            INSTALLED_SKILL_COUNT,
-            f"{live_skills + 1} installed skills",
-            counted[MEASURED_AT_COMMIT],
-            count=1,
-        )
-        self.assertTrue(
-            any(
-                "installed skills" in defect
-                for defect in fixture_provenance_defects(counted)
-            )
-        )
-
-        unnamed = copy.deepcopy(self.budget)
+        unnamed = copy.deepcopy(budget)
         unnamed[CURRENT_REMEASURE] = "no commit here"
-        self.assertTrue(
-            any(
-                CURRENT_REMEASURE in defect
-                for defect in fixture_provenance_defects(unnamed)
-            )
-        )
+        (defect,) = fixture_provenance_defects(unnamed, repository)
+        self.assertIn(CURRENT_REMEASURE, defect)
 
-        typed = copy.deepcopy(self.budget)
+        typed = copy.deepcopy(budget)
         typed[MEASURED_AT_COMMIT] = "measured at 0" + "0" * 39
-        (defect,) = fixture_provenance_defects(typed)
+        (defect,) = fixture_provenance_defects(typed, repository)
         self.assertIn("does not resolve", defect)
 
-    def test_the_newest_current_remeasure_entry_re_derives_clean(self) -> None:
-        """IMPL-4: the live fixture's own entry already carries the round-18
-        correction (`e766534`), so the re-derivation must pass without a figure
-        being edited."""
-        self.assertEqual(current_remeasure_component_defects(self.budget), [])
+        two = copy.deepcopy(budget)
+        two[MEASURED_AT_COMMIT] += " and " + "0" * 40
+        (defect,) = fixture_provenance_defects(two, repository)
+        self.assertIn("exactly one full 40-character commit", defect)
+
+        bare = commit_files(
+            repository, {CONTEXT_BUDGET_FIXTURE: None}, "fixture removed"
+        )
+        fixtureless = copy.deepcopy(budget)
+        fixtureless[MEASURED_AT_COMMIT] = f"measured at {bare} — 2 installed skills"
+        fixtureless[CURRENT_REMEASURE] = f"re-measured at {bare}"
+        (defect,) = fixture_provenance_defects(fixtureless, repository)
+        self.assertIn("carries no context-budget.json", defect)
 
     def test_a_credited_file_swapped_with_the_one_that_actually_moved_reddens(
         self,
     ) -> None:
         """F-89's own shape: invert which of two named files carries the delta.
 
-        The two files and their claimed figures are read from the entry the reader
-        actually parses — `component_claims` over the NEWEST `current_remeasure`
-        entry; a one-file change adds a measured unchanged control. Hard-coded literals
-        made this test silently
-        vacuous the first time a round re-recorded: the strings still existed
-        further down the accumulated narrative, so `str.replace` succeeded, but the
-        reader had moved on to a newer entry and the mutation reached nothing.
-        Round 21's re-record is where that was measured.
+        The window and both claims are built here, so the control is clean by
+        construction and the mutation is known to reach the entry the reader
+        parses — the NEWEST `current_remeasure` entry, never an older one that
+        carries the same text further down the accumulated narrative.
         """
-        claims = context_budget_rerecord.component_claims(
-            str(self.budget.get(CURRENT_REMEASURE) or "")
-        )
-        movers = sorted(
-            (path, before, after)
-            for path, (before, after) in claims.items()
-            if after != before
-        )
-        self.assertTrue(movers, f"the newest entry claims no moving input: {claims}")
-        control = copy.deepcopy(self.budget)
-        if len(movers) == 1:
-            # A one-file repair is valid. Supply a measured unchanged input as the
-            # second control claim, then misattribute the real delta to it below.
-            commit = PROVENANCE_COMMIT.findall(str(control[MEASURED_AT_COMMIT]))[0]
-            measured = context_budget_rerecord.measure_commit(ROOT, commit)
-            path, size = next(
-                (path, size)
-                for spec in control["families"].values()
-                for path, size in sorted(
-                    measured.paths[spec["measured_max_skill"]].items()
-                )
-                if path not in claims
+        repository, budget, claims = self.component_world()
+        narrative = context_budget_rerecord.narrative_component_defects
+        self.assertEqual(narrative(repository, budget), [])
+        size = len((repository / "alpha/SKILL.md").read_bytes()) - 3
+
+        mutated = copy.deepcopy(budget)
+        mutated[CURRENT_REMEASURE] = (
+            str(mutated[CURRENT_REMEASURE])
+            .replace(
+                claims["alpha/SKILL.md"],
+                claims["alpha/SKILL.md"]
+                .replace("+3 B", "+5 B")
+                .replace(f"-> {size + 3:,})", f"-> {size + 5:,})"),
             )
-            control[CURRENT_REMEASURE] += f"; `{path}` +0 B ({size:,} -> {size:,})"
-            movers.append((path, size, size))
-        self.assertEqual(current_remeasure_component_defects(control), [])
-        (first, first_before, first_after), (second, second_before, second_after) = (
-            movers[0],
-            movers[1],
+            .replace(
+                claims["references/shared.md"], "`references/shared.md` +3 B (10 -> 13)"
+            )
         )
-        mutated = copy.deepcopy(control)
-        entry = str(mutated[CURRENT_REMEASURE])
-        # Swap which file carries which delta, leaving both claims well-formed.
-        # Round 29 re-record: the second mover shrank (references/review-areas.md
-        # -346 B), so the sign is formatted as the tool writes it, never a literal `+`.
-        entry = entry.replace(
-            f"`{first}` {first_after - first_before:+,} B "
-            f"({first_before:,} -> {first_after:,})",
-            f"`{first}` +0 B ({first_after:,} -> {first_after:,})",
-        ).replace(
-            f"`{second}` {second_after - second_before:+,} B "
-            f"({second_before:,} -> {second_after:,})",
-            f"`{second}` {first_after - first_before:+,} B "
-            f"({second_before:,} -> {second_before + first_after - first_before:,})",
+        self.assertNotEqual(mutated[CURRENT_REMEASURE], budget[CURRENT_REMEASURE])
+        defects = narrative(repository, mutated)
+        self.assertTrue(any("alpha/SKILL.md" in defect for defect in defects), defects)
+        self.assertTrue(
+            any("references/shared.md" in defect for defect in defects), defects
         )
-        self.assertNotEqual(
-            entry, str(control[CURRENT_REMEASURE]), "the swap reached no claim"
+
+        # The shared half: a reference read by both families' maxima that moved
+        # must be named, even when every claim the entry does make is right.
+        unnamed = copy.deepcopy(budget)
+        unnamed[CURRENT_REMEASURE] = claims["alpha/SKILL.md"]
+        (defect,) = narrative(repository, unnamed)
+        self.assertIn("references/shared.md moved +5 B", defect)
+        self.assertIn("on 2 families' own mandatory path", defect)
+
+    def test_the_component_window_needs_a_parent_that_touched_the_fixture(
+        self,
+    ) -> None:
+        """The window's start is derived from Git, so a commit without one is named."""
+        repository, budget, _ = self.component_world()
+        narrative = context_budget_rerecord.narrative_component_defects
+        git = context_budget_rerecord.git
+        start = git(repository, "rev-list", "--max-parents=0", "HEAD").decode().strip()
+        orphan = copy.deepcopy(budget)
+        orphan[MEASURED_AT_COMMIT] = f"measured on the tree of {start}"
+        self.assertEqual(
+            narrative(repository, orphan),
+            [f"{CURRENT_REMEASURE}: {start[:7]} has no resolvable parent"],
         )
-        mutated[CURRENT_REMEASURE] = entry
-        defects = current_remeasure_component_defects(mutated)
-        self.assertNotEqual(defects, [])
-        self.assertTrue(any(first in defect for defect in defects), defects)
-        self.assertTrue(any(second in defect for defect in defects), defects)
+
+        fixtureless = repository.parent / "fixtureless"
+        commit_files(fixtureless, {"README": "r\n"}, "no fixture yet")
+        head = commit_files(fixtureless, {"README": "s\n"}, "still none")
+        unanchored = copy.deepcopy(budget)
+        unanchored[MEASURED_AT_COMMIT] = f"measured on the tree of {head}"
+        self.assertEqual(
+            narrative(fixtureless, unanchored),
+            [
+                f"{CURRENT_REMEASURE}: no commit touched "
+                f"{context_budget_rerecord.FIXTURE} before {head[:7]}"
+            ],
+        )
+
+        # Naming no commit, or two, is the provenance reader's defect, not this one's.
+        for named in ("no commit", f"{start} and {head}"):
+            ambiguous = copy.deepcopy(budget)
+            ambiguous[MEASURED_AT_COMMIT] = f"measured on the tree of {named}"
+            self.assertEqual(narrative(repository, ambiguous), [])
 
     def test_every_ceiling_clears_the_floor_its_own_headroom_rule_states(self) -> None:
         """IV-12: the fixture's stated rule, read against the fixture's own numbers."""
@@ -3598,51 +3544,16 @@ class ContextCostTests(unittest.TestCase):
                     )
                 )
 
-    def test_the_flow_speed_receipt_continues_the_v4_contracts_receipt(self) -> None:
-        """Each new record carries the retained receipt forward instead of rewriting it.
-
-        IV-13: the maximum is carried forward from the predecessor, because a
-        transition is by definition measured from where the last one ended. The
-        ceiling is not, and reading it from the predecessor's copy is what let three
-        families record a ceiling nine to fourteen thousand bytes below the one
-        actually in force for as long as the chain ran. It is read from the fixture at
-        this receipt's own base commit instead, through Git.
-        """
-        in_force = fixture_ceilings_at_commit(
-            FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT
-        )
-        for family, record in FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY.items():
-            with self.subTest(family=family):
-                retained = V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY[family]
-                self.assertEqual(
-                    record["previous_measured_max_bytes"],
-                    retained["current_measured_max_bytes"],
-                )
-                self.assertEqual(
-                    record["previous_ceiling_bytes"],
-                    in_force[family],
-                    f"{family}'s flow-speed receipt records "
-                    f"{record['previous_ceiling_bytes']:,} B as the ceiling before it; "
-                    f"the fixture at "
-                    f"{FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT[:7]} records "
-                    f"{in_force[family]:,} B",
-                )
-                self.assertEqual(
-                    record["current_measured_max_bytes"]
-                    - record["previous_measured_max_bytes"],
-                    record["delta_bytes"],
-                )
-                self.assertEqual(
-                    sum(record["component_deltas"].values()), record["delta_bytes"]
-                )
-
     def test_the_previous_receipts_stale_ceiling_copy_reddens_the_live_receipt(
         self,
     ) -> None:
-        """The falsifying case: the exact number the chain used to carry forward."""
-        in_force = fixture_ceilings_at_commit(
-            FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT
-        )
+        """The falsifying case: the exact number the chain used to carry forward.
+
+        IV-13: a successor's `previous_ceiling_bytes` is compared with the ceilings
+        its base commit's own fixture records, read through Git, never with the
+        predecessor's copy. The base commit is one this class built.
+        """
+        in_force = fixture_ceilings_at_commit(self.base_commit, self.base_repository)
         for family in ("review", "delivery", "experience"):
             with self.subTest(family=family):
                 stale = V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY[family][
@@ -3653,10 +3564,12 @@ class ContextCostTests(unittest.TestCase):
                 mutated["families"][family]["flow_speed_remeasurement"][
                     "previous_ceiling_bytes"
                 ] = stale
-                defects = green_control_context_remeasurement_defects(mutated)
+                defects = self.green_control_defects(mutated)
                 self.assertTrue(
                     any(
-                        family in defect and "base commit" in defect
+                        family in defect
+                        and "base commit" in defect
+                        and self.base_commit[:7] in defect
                         for defect in defects
                     ),
                     defects,
@@ -3706,130 +3619,9 @@ class ContextCostTests(unittest.TestCase):
                 mutated = copy.deepcopy(self.budget)
                 mutation(mutated)
                 self.assertTrue(
-                    green_control_context_remeasurement_defects(mutated),
+                    self.green_control_defects(mutated),
                     "a broken flow-speed transition, component or handover must "
                     "invalidate the live receipt",
-                )
-
-    def test_delivery_remeasurement_delta_matches_structured_component_arithmetic(
-        self,
-    ) -> None:
-        """LCR-11: retain the audited history, not merely self-consistent sums."""
-        delivery = self.budget["families"]["delivery"]
-        records = {
-            "latest": delivery["b2_transport_grouping_remeasurement"],
-            "Default-optimization B0 V3 shadow envelope": delivery[
-                "latest_remeasurement"
-            ],
-            "Review Cycle economics B6": delivery[
-                "review_cycle_economics_b6_remeasurement"
-            ],
-            "Cycle A integration": delivery["cycle_a_integration_remeasurement"],
-            "falsifiable card contract wave 2": delivery[
-                "falsifiable_card_contract_wave_2_remeasurement"
-            ],
-            "IMPL-06": delivery["impl_06_remeasurement"],
-            "IMPL-29": delivery["impl_29_remeasurement"],
-            "CR-33/CR-16": delivery["cr_33_cr_16_remeasurement"],
-            "post-LCR runtime/resume": delivery[
-                "post_lcr_runtime_resume_remeasurement"
-            ],
-            "LCR-11": delivery["lcr_11_remeasurement"],
-        }
-        for label, expected in DELIVERY_REMEASUREMENT_HISTORY.items():
-            with self.subTest(remeasurement=label):
-                remeasurement = records[label]
-                self.assertEqual(remeasurement, expected)
-                previous = expected["previous_measured_max_bytes"]
-                current = expected["current_measured_max_bytes"]
-                delta = expected["delta_bytes"]
-                components = expected["component_deltas"]
-                self.assertEqual(current - previous, delta)
-                self.assertEqual(sum(components.values()), delta)
-
-        # The live receipt is the chain's last link, not the retained green-control
-        # receipt: this round's admission-and-effort edits moved delivery past it, and
-        # pinning this to an older receipt would rewrite dated measurement history.
-        self.assertEqual(
-            delivery["measured_max_bytes"],
-            FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
-                "current_measured_max_bytes"
-            ],
-        )
-        # B5 changes the live delivery maximum again, impl-guide -> impl-verify. The
-        # retained B2 chain ends at its own historical maximum; B5's separate receipt
-        # carries this handover and the live assertion below prevents either record from
-        # silently becoming a stale ceiling bump.
-        live_max = max(self.families["delivery"]["skills"], key=invocation_bytes)
-        self.assertEqual(
-            delivery["measured_max_skill"],
-            live_max,
-            f"the live delivery maximum is {live_max} at "
-            f"{invocation_bytes(live_max)} B, while the fixture records "
-            f"{delivery['measured_max_skill']}; record the handover with its arithmetic",
-        )
-        self.assertEqual(
-            invocation_bytes(delivery["measured_max_skill"]),
-            delivery["measured_max_bytes"],
-            "the recorded delivery maximum must still be the live maximum's value",
-        )
-
-        audit = read(LCR_11_AUDIT)
-        for evidence in (
-            "The baseline was 93,709 B, so the actual mandatory-path delta is 1,049 B",
-            "`runtime-execution.md` +983 B",
-            "`impl-verify/SKILL.md` +66 B",
-            "compare 93,709 → 94,758 and component file sizes",
-        ):
-            with self.subTest(audit_evidence=evidence):
-                self.assertIn(evidence, audit)
-
-        # The chain is derived over every consecutive pair in the recorded order, not
-        # over two named pairs: a round that inserts a transition between two existing
-        # ones (IMPL-29 did) would otherwise leave its own continuity unchecked while
-        # the named assertions still passed.
-        ordered = list(DELIVERY_REMEASUREMENT_HISTORY.items())
-        self.assertGreaterEqual(len(ordered), 3, "the retained history lost records")
-        # `strict=False`: the pairing is deliberately one shorter than the history.
-        pairs = zip(ordered, ordered[1:], strict=False)
-        for (earlier_label, earlier), (later_label, later) in pairs:
-            with self.subTest(chain=f"{earlier_label} -> {later_label}"):
-                self.assertEqual(
-                    later["previous_measured_max_bytes"],
-                    earlier["current_measured_max_bytes"],
-                    f"the {later_label} record must begin at the {earlier_label} "
-                    "maximum",
-                )
-        self.assertEqual(
-            ordered[0][0],
-            "LCR-11",
-            "the chain must still start at the audited LCR-11 maximum",
-        )
-        self.assertEqual(ordered[-1][0], "latest")
-        rationales = {
-            "current remeasure": self.budget["current_remeasure"],
-            "delivery latest remeasurement": delivery["latest_remeasurement_rationale"],
-        }
-        for rationale_name, rationale in rationales.items():
-            with self.subTest(rationale=rationale_name):
-                self.assertEqual(
-                    delivery_remeasurement_rationale_defects(rationale),
-                    [],
-                    f"{rationale_name} must independently carry every retained "
-                    "delivery remeasurement transition and component arithmetic",
-                )
-
-        # Mutation control: the other rationale remains clean, but removing a
-        # historical transition from either one must fail that one on its own.
-        historical_transition = "93,709 -> 94,758 B"
-        for rationale_name, rationale in rationales.items():
-            mutated = rationale.replace(historical_transition, "history omitted", 1)
-            with self.subTest(rationale_mutation=rationale_name):
-                self.assertNotEqual(mutated, rationale)
-                self.assertTrue(
-                    delivery_remeasurement_rationale_defects(mutated),
-                    "the mutation must fail independently instead of borrowing the "
-                    "transition from the other documented rationale",
                 )
 
     def test_b0_remeasurement_receipts_preserve_arithmetic_and_continuity(self) -> None:
@@ -3857,12 +3649,17 @@ class ContextCostTests(unittest.TestCase):
     ) -> None:
         """IMPL-03: the successor receipt, checked against today's bytes.
 
+        Every retained receipt, its canonical rationale and the live receipt's
+        maximum are read from the current fixture and the current tree; the one
+        ceiling-in-force read goes to the base commit this class built, so nothing
+        here reads this repository's history.
+
         The delivery row carries both changed mandatory-path files: runtime-execution.md
         grew 1,416 B while the jointly budgeted impl-verify trim reduced its file by 87 B.
         The review maximum sees only the shared runtime reference; the other families do
         not move. This is a successor receipt, not a rewrite of the retained history.
         """
-        self.assertEqual(green_control_context_remeasurement_defects(self.budget), [])
+        self.assertEqual(self.green_control_defects(self.budget), [])
         delivery = self.budget["families"]["delivery"][
             "piece1_admission_effort_remeasurement"
         ]
@@ -3896,7 +3693,7 @@ class ContextCostTests(unittest.TestCase):
                 mutated = copy.deepcopy(self.budget)
                 mutation(mutated)
                 self.assertTrue(
-                    green_control_context_remeasurement_defects(mutated),
+                    self.green_control_defects(mutated),
                     "changing a green-control transition or component must invalidate "
                     "the live receipt",
                 )
@@ -3912,7 +3709,7 @@ class ContextCostTests(unittest.TestCase):
                     f"{rationale} A further 500 B trim was performed."
                 )
                 self.assertTrue(
-                    green_control_context_remeasurement_defects(mutated),
+                    self.green_control_defects(mutated),
                     "an appended fictional trim must reject even while the no-trim "
                     "phrase remains present",
                 )
@@ -4072,7 +3869,7 @@ class ContextCostTests(unittest.TestCase):
                         "moving a ceiling is an operator decision, not a receipt defect",
                     )
                     self.assertEqual(
-                        green_control_context_remeasurement_defects(mutated),
+                        self.green_control_defects(mutated),
                         [],
                         "the live receipt must not read a ceiling either",
                     )
