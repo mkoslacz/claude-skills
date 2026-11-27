@@ -12,16 +12,19 @@ finding; this file owns the inputs, the three checks, the recording and the meas
 - Every dependency manifest and lock file at that commit (`composer.json`,
   `composer.lock`, `package.json`, its lock file, `pubspec.yaml`, `pubspec.lock`, `pyproject.toml`,
   …).
-- For a card, its `Reuse:` line and the reason its Context gives for a new module.
+- For a card, its `Reuse:` line and the reason its Context gives for a new module, the path of a new file beside that module, and the layout rule and source per `references/canonical-layout.md`.
 
 ## Checks
 
 Run each check over every type, constant, enum case, helper, service and module in the subject,
 and every inline literal (a spacing, size, font size or colour) whose value a token or constant holds.
 Read the repository outside the subject's module first: a module that already diverges is never the
-rule, and the host code outside it is.
+rule, and the host code outside it is. Judge and record a tree's layout under
+`references/canonical-layout.md`, never against the tree itself. That reference's severity rule
+governs layout departures; this file's `## Recording` severity applies to every other miss.
 
-1. **Conventions.** Naming, with its role suffix; structure and layering; the framework's
+1. **Conventions.** Naming, with its role suffix; structure and layering, including where each file
+   and directory lives; the framework's
    configuration conventions, such as routes declared in configuration with their API contract,
    and cache and log pools of the existing infrastructure; error and logging handling.
 2. **Existing code.** No existing enum, constant, helper or service already holds the value or

@@ -1,0 +1,25 @@
+# Canonical source layout
+
+Read this file only when a step that cites it applies. That step keeps its subject and finding prefix; this file owns the layout rule, its reading, and the recording of departures.
+
+## The rule
+
+At the reviewed commit, identify the stack from its dependency manifests. Read the structure guidance published by the stack's maintainer. Record the page URL, access date, and its own version or last-updated line; quote the recommended organization and compare at the granularity the guidance uses: a directory tree, layers, or build modules. Reviews have web access. If the page cannot be read, the check fails by name with its URL and the reason. Do not use memory, secondary summaries, or a fallback reading.
+
+A departure named with a reason is not a finding when that reason is present in the repository's documented conventions or, for a card, in its Context. Those are the existing convention-fit inputs. Describing the current layout is not a reason; the layout must follow what is declared.
+
+When the maintainer recommends no organization, or specifies only file conventions read by its framework, use the repository's declared structure as the rule. If none is declared, the missing declaration is the departure.
+
+## Reading
+
+At the reviewed commit, use `git ls-files` to census each top-level source directory, recording its tracked-file count and the role the rule assigns it.
+
+From paths alone, answer four questions: where presentation code lives; where data code lives; where code shared across features lives versus code for one feature; and where code for one build variant lives. Directories with the same role side by side form one answer. A question has no single answer if no directory answers it or if the relevant files sit among directories assigned another role.
+
+Where the rule gives a dependency direction between layers, count imports that run against it.
+
+For a subject that adds a file or directory, record where the rule places that role and where the subject put it. If the host already keeps that role in one place, use that place (G-316).
+
+## Recording
+
+For each unrecorded departure kind, write one finding of the citing skill. List the affected directories and their file counts, and cite the maintainer's page URL and access date. The finding is medium when any of the four questions has no single answer, and low otherwise (G-314). Its expected effect reads the census or the import count.
