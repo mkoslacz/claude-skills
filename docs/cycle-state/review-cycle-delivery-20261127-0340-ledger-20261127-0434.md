@@ -5,3 +5,9 @@
 | Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | package | `93301523af3fc25a1427a332f941076d655d51b5aeacd340d3fece4961cd3ba7` · 65 | — (first observation) | — (first observation) | `docs/audits/pragmatic-review-report-v112.md#CR-02`, `docs/audits/pragmatic-review-report-v113.md#CR-01` | `docs/impl-guides/pragmatic-review-report-v112-impl-guide-20261127-0340.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
+
+## Internal dispatch cost
+
+| Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| docs/impl-guides/pragmatic-review-report-v112-impl-guide-20261127-0340.md | initial | 1 | 0 | planned | 1 | Agent 2 | c30-hi-w1 | launch:a9eafb6d56f1b59c5d4caec08130414456592fc22532ea2572649c24a06adb1a |
