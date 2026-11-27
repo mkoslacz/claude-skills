@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261126-2225-canonical-layout-impl-guide-20261127-0010.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-cl-w1 | launch:ecaf9df7277aaf1418594d70688b9c5fbaa01a7a96412f7722d26378034e487c |
+| docs/impl-guides/operator-findings-20261126-2225-canonical-layout-impl-guide-20261127-0010.md | docs/impl-guides/operator-findings-20261126-2225-canonical-layout-impl-guide-20261127-0010-verify-report-20261127-0220.md | 1 | 0 | planned | 1 | Agent 1 | c30-cl-r2-w1 | launch:577df8f72368040d9b6dd6b107b779c6ae3ad2c8a14b76959404a55353cd706b |
