@@ -4169,6 +4169,7 @@ def report_commit_error(record: str, commit: str, *, root: Path = ROOT) -> str |
     return None
 
 
+@functools.lru_cache(maxsize=32)
 def git_regular_file_blob(commit: str, target: str, *, root: Path = ROOT) -> bytes:
     """Read one regular repository file at an exact report result commit."""
     if git_output("cat-file", "-t", commit, root=root) != "commit\n":
