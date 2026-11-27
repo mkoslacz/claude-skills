@@ -447,7 +447,7 @@ judgment; a formatting refusal stays with that author and does not launch anothe
 - **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
   execution/verdict owners; fallback/escalation}
 - **Cost vector:** {independent token, spend, wall clock, and coordination evidence; runtime-only
-  token/spend may be literal `unavailable`; retain all local counts and prompt/context bytes}
+  token/spend may be literal `unavailable`; retain local counts; `prompt/context bytes: N B`}
 - **Managed-probe capacity evidence:** {three limits, conservative estimate/method, observed
   pre/post bytes, live-owner concurrency, result/refusal | `not applicable`}
 - **Managed-probe owner closeout:** {exact verifier owner and JSON closeout}

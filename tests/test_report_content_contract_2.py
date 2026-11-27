@@ -6628,6 +6628,17 @@ class CostVectorPredicateTests(unittest.TestCase):
                 self.assertIsNone(cost_vector_defect(field))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_impl_verify_template_row_filled_with_a_number_is_clean(self) -> None:
+        # `pragmatic-review-report-v114.md#CR-01`: a verifier that read "retain ...
+        # prompt/context bytes" wrote "prompt bytes 35,477", which the gate refused.
+        text = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        surface = report_metadata_surface("impl-verify", text)
+        row = report_metadata_row(surface, "Cost vector")
+        field = cost_vector_field(row.replace(" N B", " 35,477 B"))
+        assert field is not None
+        self.assertIsNone(cost_vector_defect(field))
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_report_only_quoting_the_field_in_a_table_carries_no_field(self) -> None:
         # The finding report and this package's guide both do exactly this. A whole-file
         # substring sweep counts them as carriers; reading the bullet does not.
