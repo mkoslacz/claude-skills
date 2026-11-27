@@ -6564,8 +6564,12 @@ class DeliveryPhaseMachine:
         *,
         decision_closures: tuple[TargetIVDecisionClosure, ...] = (),
         unchanged_scope: tuple[UnchangedScopeEvidence, ...] = (),
+        remeasurement: bool = False,
     ) -> BlockedHandover | None:
         """Accept a fresh verification; ``decision_closures`` covers its omissions.
+
+        ``remeasurement`` re-measures the dirty chain head's own implementation
+        report: no new attempt and no delivery round, the same checks otherwise.
 
         A held IV this verification does not carry is admissible only when a
         committed operator decision closed it before the verification ran.
@@ -6581,7 +6585,7 @@ class DeliveryPhaseMachine:
             unchanged_scope, boundary="accept_verification unchanged scope"
         )
         if not exact_closures:
-            return self._accept_verification(evidence, exact_unchanged)
+            return self._accept_verification(evidence, exact_unchanged, remeasurement)
         evidence = _normalise_verification_evidence(
             evidence,
             boundary="accept_verification",
@@ -6596,19 +6600,21 @@ class DeliveryPhaseMachine:
             )
         return self._released_before(
             exact_closures,
-            lambda: self._accept_verification(evidence, exact_unchanged),
+            lambda: self._accept_verification(evidence, exact_unchanged, remeasurement),
         )
 
     def _accept_verification(
         self,
         evidence: VerificationEvidence,
         unchanged_scope: tuple[UnchangedScopeEvidence, ...] = (),
+        remeasurement: bool = False,
     ) -> BlockedHandover | None:
         evidence = _normalise_verification_evidence(
             evidence,
             boundary="accept_verification",
         )
-        if self.phase is not Phase.VERIFY or self._latest_implementation is None:
+        expected = Phase.VERIFY_DIRTY if remeasurement else Phase.VERIFY
+        if self.phase is not expected or self._latest_implementation is None:
             raise TransitionViolation(
                 "verification requires a new accepted implementation report"
             )
@@ -6627,7 +6633,12 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "verification must name the exact latest implementation report"
             )
-        if evidence.implementation_order <= self._last_verified_implementation_order:
+        if (
+            evidence.implementation_order != self._last_verified_implementation_order
+            if remeasurement
+            else evidence.implementation_order
+            <= self._last_verified_implementation_order
+        ):
             raise EvidenceViolation(
                 "verification requires implementation evidence newer than the chain head"
             )

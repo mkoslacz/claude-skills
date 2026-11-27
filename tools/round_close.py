@@ -5314,6 +5314,18 @@ def _attempt_report(
     successor of a matching report that keeps its Source and adds no
     supplement is not followed here.
     """
+    # A verification reusing the report its previous head verified re-measures
+    # that attempt, whose Source names the head it was written against.
+    walked: set[str] = set()
+    while previous not in {None, "none"} and canonical_ref(str(previous)) not in walked:
+        walked.add(canonical_ref(str(previous)))
+        earlier = _committed_text(root, str(previous))[1]
+        earlier_source = BACKTICKED.findall(_field(earlier, "Source") or "")
+        if len(earlier_source) != 3 or canonical_ref(
+            earlier_source[1]
+        ) != canonical_ref(named):
+            break
+        previous = _unquoted(_field(earlier, "Previous verification-chain head"))
     expected = [guide_id, canonical_ref(previous or "none")]
     reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
     path, text = _committed_text(root, named)
@@ -6533,7 +6545,13 @@ def resume_machine(
                             "resume: effect verification needs a fresh independent owner"
                         )
                     outcome_history.used_owners.add(owner)
-    rounds = [link[4] for segment in segments for link in segment.links]
+    # A re-measurement reuses its predecessor's implementation: no new round.
+    rounds = [
+        link[4]
+        for segment in segments
+        for earlier, link in zip((None, *segment.links), segment.links, strict=False)
+        if earlier is None or canonical_ref(earlier[2]) != canonical_ref(link[2])
+    ]
     completed = rounds[-1] if rounds else baseline
     prospective = _prospective_observation is not None
     ledger_spent = spent
@@ -6679,11 +6697,34 @@ def resume_machine(
     # Per card, the verification that last measured it `verified` and its commit.
     last_verified: dict[str, tuple[str, str | None]] = {}
     history_head = git(root, "resume/head", "rev-parse", "HEAD")
-    verification_by_round = {
-        number: report
-        for segment in segments
-        for report, _, _, _, number in segment.links
-    }
+    verification_by_round: dict[int, str] = {}
+    remeasured_by_round: dict[int, list[str]] = {}
+    for segment in segments:
+        for report, _, _, _, number in segment.links:
+            if number in verification_by_round:
+                remeasured_by_round.setdefault(number, []).append(report)
+            verification_by_round.setdefault(number, report)
+    # An observation replays after the last re-measurement of its round its
+    # first write follows; one not yet committed, after the last.
+    after_remeasurement: dict[int, int] = {}
+    for observation in observations[1:]:
+        later = remeasured_by_round.get(observation["delivery_round"], [])
+        if observation["phase"] == "implement" or not later:
+            continue
+        iteration = int(observation.get("original_iteration", observation["iteration"]))
+        try:
+            row_commit = _row_commit(
+                root, history_head, ledger=ledger_path, iteration=iteration
+            )
+        except RoundCloseError:
+            row_commit = None
+        after_remeasurement[int(observation["iteration"])] = sum(
+            row_commit is None
+            or _is_ancestor(
+                root, _adding_commit(root, history_head, report), row_commit
+            )
+            for report in later
+        )
     inside_round: set[int] = set()
     for observation in observations[1:]:
         if observation["phase"] == "implement":
@@ -6729,9 +6770,14 @@ def resume_machine(
                 "history after a stop is contradictory"
             )
 
-    def replay_observations(where: int, number: int) -> None:
+    def replay_observations(where: int, number: int, remeasurement: int = 0) -> None:
         nonlocal observation_commit
         for observation in observations[1:]:
+            if (
+                after_remeasurement.get(int(observation["iteration"]), 0)
+                != remeasurement
+            ):
+                continue
             observation_round = observation["delivery_round"]
             if (
                 observation["phase"] == "implement"
@@ -6955,8 +7001,24 @@ def resume_machine(
                         f"resume: target-IV replan {segment.physical} from {segment.source_head_physical}: {error}"
                     ) from error
         replay_observations(where, spent_before)
+        previous_link: tuple[str, int, int] | None = None
         for report, verify_text, implementation, impl_text, number in segment.links:
             refuse_after_stop(f"delivery round {number}")
+            remeasurement = (
+                previous_link[2] + 1
+                if previous_link is not None
+                and previous_link[0] == canonical_ref(implementation)
+                else 0
+            )
+            if (
+                previous_link is not None
+                and remeasurement
+                and number != previous_link[1]
+            ):
+                raise RoundCloseError(
+                    f"resume: re-measurement {report} must keep its implementation's delivery round"
+                )
+            previous_link = (canonical_ref(implementation), number, remeasurement)
             if segment.source_outcome is not None:
                 guide_commit = _adding_commit(root, history_head, segment.physical)
                 impl_commit = _adding_commit(root, history_head, implementation)
@@ -7004,24 +7066,29 @@ def resume_machine(
                         _adding_commit(root, history_head, implementation),
                     )
                 )
-            blocked = machine.begin_implementation_attempt(
-                guide=segment.guide_id,
-                attempted_cards=selection,
-                measurement_corrections=corrections,
-                parked_cards=parked_cards,
+            blocked = (
+                None
+                if remeasurement
+                else machine.begin_implementation_attempt(
+                    guide=segment.guide_id,
+                    attempted_cards=selection,
+                    measurement_corrections=corrections,
+                    parked_cards=parked_cards,
+                )
             )
             if blocked is not None:
                 raise RoundCloseError("resume: " + blocked.render())
             prior_head = machine.pointers.verification_chain_head
-            machine.accept_implementation(
-                contract.ImplementationEvidence(
-                    report=canonical_ref(implementation),
-                    guide=segment.guide_id,
-                    order=number,
-                    attempted_cards=selection,
-                    feedback_verification=prior_head,
+            if not remeasurement:
+                machine.accept_implementation(
+                    contract.ImplementationEvidence(
+                        report=canonical_ref(implementation),
+                        guide=segment.guide_id,
+                        order=number,
+                        attempted_cards=selection,
+                        feedback_verification=prior_head,
+                    )
                 )
-            )
             target_ivs = _verification_ivs(
                 guard, verify_text, report, segment.guide_id, aliases
             )
@@ -7060,6 +7127,7 @@ def resume_machine(
                     remeasured_cards=_remeasured_cards(check, selection),
                 ),
                 decision_closures=closures,
+                remeasurement=bool(remeasurement),
                 unchanged_scope=_unchanged_scope_evidence(
                     contract,
                     root,
@@ -7105,7 +7173,7 @@ def resume_machine(
                         "terminal": blocked.render(),
                     }
                 )
-            replay_observations(where, number)
+            replay_observations(where, number, remeasurement)
             spent_before = number
     if acts:
         raise RoundCloseError(

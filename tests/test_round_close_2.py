@@ -3775,5 +3775,212 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
             self.assertEqual(0, drive(*argv)[0])
 
 
+class RemeasurementResumeTests(unittest.TestCase):
+    """A verification that re-measures the implementation report its head verified.
+
+    CLAUDE.md "Lifecycle" names this the closure path for a card a later round
+    repaired: `impl-verify` on the original guide a second time, reusing the
+    implementation report its predecessor consumed. Measured on the 16.12.29
+    unattended-start cycle: its committed `…-verify-report-20261127-1033.md`
+    (previous head `…-2335`, the same implementation report) stopped `resume`
+    at "implementation guide or feedback differs from verification".
+    """
+
+    def setUp(self) -> None:
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root, self.guide = helper, helper.root, helper.guide
+        source = helper.fixture.SOURCE
+        self.op1, self.op2 = f"{source}#OP-01", f"{source}#OP-02"
+        self.iv1 = f"{helper.verification}#IV-01"
+        head = self.root / helper.verification
+        head.write_text(
+            head.read_text().replace(
+                "| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+                "| IV-01 | IMPL-2 | medium | rejected measurement |",
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| IV-01 | Blocker | ⚠️ med. | IMPL-2 | `src/path.py` | external blocker | re-measure |",
+            )
+        )
+        for number, delivery, refs in (
+            (0, 3, [self.op1, self.op2]),
+            (1, 4, [self.op2, self.iv1]),
+        ):
+            self.snapshot(number, delivery, refs)
+        helper.commit()
+
+    def snapshot(self, number: int, delivery: int, refs: list[str]) -> Path:
+        path = (
+            self.root
+            / subject.EVIDENCE_ROOT
+            / f"round-{delivery}"
+            / f"{self.helper.ledger.stem}-open-refs-{number}.json"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            canonical_json(
+                {
+                    "schema": "round-close-open-refs-v1",
+                    "iteration": number,
+                    "delivery_round": delivery,
+                    "digest": subject.open_set_digest(refs),
+                    "cardinality": len(refs),
+                    "refs": sorted(refs),
+                }
+            )
+        )
+        return path
+
+    def remeasure(
+        self, *, implementation: str, previous: str, stamp: str, delivery: int = 4
+    ) -> str:
+        """Write and commit one verification of ``implementation`` after ``previous``."""
+        helper, guide = self.helper, self.guide
+        report = f"docs/impl-guides/first-guide-verify-report-20260101-{stamp}.md"
+        text = (self.root / helper.verification).read_text()
+        head, _, _ = text.partition("## Card verification")
+        package = head.split("**Previous verification-chain head:**")[0]
+        package = package.replace(
+            f"**Source:** `{guide}`, `{helper.impl}`, `none`",
+            f"**Source:** `{guide}`, `{implementation}`, `{previous}`",
+        ).replace(
+            "**Delivery round:** 4 of 50", f"**Delivery round:** {delivery} of 50"
+        )
+        (self.root / report).write_text(
+            package
+            + f"- **Previous verification-chain head:** `{previous}`\n"
+            + head.split("**Previous verification-chain head:** `none`\n", 1)[1]
+            + f"""## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#IMPL-1` | verified | re-measured unchanged |
+| `{guide}#IMPL-2` | verified | re-measured after the external blocker cleared |
+
+## Carried target IVs
+| Finding | Card |
+|---|---|
+| `{self.iv1}` | `{guide}#IMPL-2` |
+
+## Handoff
+- Source: `{guide}`
+- Scope: `{guide}#IMPL-1`, `{guide}#IMPL-2`, `{self.iv1}`
+- State: `verified`
+- Evidence: `fixture`
+- Next: `none`
+"""
+        )
+        helper.commit()
+        return report
+
+    def observe(self) -> tuple[int, str, str]:
+        """Write O(2) after the re-measurement: OP-02 left, IV-01 still carried."""
+        previous = self.snapshot(1, 4, [self.op2, self.iv1])
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return drive(
+                "observe", "--root", str(self.root), "--ledger", str(self.helper.ledger),
+                "--guide", self.guide, "--iter", "2", "--delivery-round", "4",
+                "--phase", "verify", "--round-cost", "1", "--progress", "fixture",
+                "--gate", "none", "--terminator", "none", "--previous", str(previous),
+                "--target-subset", self.iv1,
+            )  # fmt: skip
+
+    def resume(self, verification: str) -> dict[str, Any]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return subject.resume_machine(
+                root=self.root,
+                guide=self.guide,
+                verification=verification,
+                ledger=self.helper.ledger,
+            )[1]
+
+    def test_resume_replays_a_remeasurement_without_spending_a_delivery_round(
+        self,
+    ) -> None:
+        helper = self.helper
+        report = self.remeasure(
+            implementation=helper.impl, previous=helper.verification, stamp="1200"
+        )
+        with self.assertRaisesRegex(subject.RoundCloseError, "write O\\(2\\)"):
+            self.resume(report)
+        observed = self.observe()
+        self.assertEqual(0, observed[0], observed[2])
+        helper.commit()
+        result = self.resume(report)
+        self.assertEqual(
+            (
+                "verify dirty",
+                report,
+                [4, 4],
+                4,
+                [f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"],
+                [self.iv1],
+                2,
+            ),
+            (
+                result["phase"],
+                result["verification_head"],
+                result["guide_chain"][0]["rounds"],
+                result["spent_rounds"],
+                sorted(result["verified"]),
+                result["open_target_ivs"],
+                result["ledger_iteration"],
+            ),
+        )
+
+    def test_a_remeasurement_keeps_its_implementations_delivery_round(self) -> None:
+        helper = self.helper
+        report = self.remeasure(
+            implementation=helper.impl,
+            previous=helper.verification,
+            stamp="1200",
+            delivery=5,
+        )
+        code, _, err = self.observe()
+        self.assertEqual(
+            (
+                1,
+                [
+                    f"round close blocked: resume: re-measurement {report} "
+                    "must keep its implementation's delivery round"
+                ],
+            ),
+            (code, err.strip().splitlines()[-1:]),
+        )
+
+    def test_reusing_an_implementation_the_chain_moved_past_still_refuses(
+        self,
+    ) -> None:
+        helper = self.helper
+        later = "docs/impl-guides/first-guide-impl-report-20260101-1130.md"
+        implemented = (self.root / helper.impl).read_text()
+        (self.root / later).write_text(
+            implemented.split("\n## Superseded report", 1)[0]
+            .replace(
+                f"**Source:** `{self.guide}`, `none`",
+                f"**Source:** `{self.guide}`, `{helper.verification}`",
+            )
+            .replace("**Delivery round:** 4 of 50", "**Delivery round:** 5 of 50")
+            + implemented.split("## Handoff", 1)[0][:0]
+            + "\n## Handoff\n- Source: `" + self.guide + "`\n- Scope: `"
+            + self.guide + "#IMPL-2`\n- State: `implemented`\n"
+            "- Evidence: `fixture`\n- Next: `none`\n"
+        )  # fmt: skip
+        helper.commit()
+        moved = self.remeasure(
+            implementation=later, previous=helper.verification, stamp="1200", delivery=5
+        )
+        stale = self.remeasure(
+            implementation=helper.impl, previous=moved, stamp="1300", delivery=4
+        )
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.resume(stale)
+        self.assertEqual(
+            "resume: implementation guide or feedback differs from verification",
+            str(raised.exception),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
