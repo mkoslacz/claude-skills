@@ -19,6 +19,7 @@ import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
@@ -32,6 +33,7 @@ from tools.worker_terminal_record import (  # noqa: E402
     _ancestor,
     _writer_provenance,
     committed_report_errors,
+    scoped_read,
 )
 
 
@@ -299,13 +301,28 @@ def _dispatch_binding_errors(
         return errors
     from tools.context_packet import committed_artifact_path
 
-    for row in exact_rows:
-        path = str(row["path"])
+    def read(path: str) -> subprocess.CompletedProcess[bytes]:
         physical = committed_artifact_path(root, expected_base, path)
-        result = subprocess.run(
+        return subprocess.run(
             ["git", "-C", str(root), "show", f"{expected_base}:{physical}"],
             check=False,
             capture_output=True,
+        )
+
+    def shown(result: subprocess.CompletedProcess[bytes]) -> bool:
+        return result.returncode == 0
+
+    for row in exact_rows:
+        path = str(row["path"])
+        # A shown blob fixes both the physical name and its bytes at a full SHA.
+        result = (
+            scoped_read(
+                ("dispatch-source", str(root), expected_base, path),
+                partial(read, path),
+                shown,
+            )
+            if re.fullmatch(r"[0-9a-f]{40}", expected_base)
+            else read(path)
         )
         if result.returncode:
             errors.append(

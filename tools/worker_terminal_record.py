@@ -17,9 +17,11 @@ import re
 import subprocess
 import sys
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any, cast
 
 # The shipped CLI is invoked both as ``python -m tools.worker_terminal_record``
 # and by its file path.  In the latter form Python puts ``tools/`` (not the
@@ -63,7 +65,49 @@ FULL_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
 _PROVENANCE_SUCCESS_MAXSIZE = 128
 _provenance_successes: OrderedDict[tuple[object, ...], None] = OrderedDict()
-_READ_MEMO: dict[tuple[object, ...], subprocess.CompletedProcess[bytes]] | None = None
+_READ_MEMO: dict[tuple[object, ...], Any] | None = None
+
+
+@contextmanager
+def read_scope() -> Iterator[None]:
+    """Share full-object-ID Git answers across one read-only operation.
+
+    Only an operation that writes nothing to Git opens one: inside it no object
+    a read found can be pruned, so a stored answer is the one Git would give
+    again. A scope already open is reused, so a nested reader shares its
+    caller's answers; the outermost scope closes it, on an exception too.
+    """
+    global _READ_MEMO
+    if _READ_MEMO is not None:
+        yield
+        return
+    _READ_MEMO = {}
+    try:
+        yield
+    finally:
+        _READ_MEMO = None
+
+
+def scoped_read[T](
+    key: tuple[object, ...],
+    read: Callable[[], T],
+    keep: Callable[[T], bool] = lambda _value: True,
+) -> T:
+    """Answer ``read`` once per open read scope; outside one, always read.
+
+    The caller passes only a read whose every revision is a full SHA, so its
+    answer is fixed by immutable objects. An answer ``keep`` rejects, and a read
+    that raises, is never stored: a refusal is re-read and refuses again.
+    """
+    memo = _READ_MEMO
+    if memo is None:
+        return read()
+    if key in memo:
+        return cast(T, memo[key])
+    value = read()
+    if keep(value):
+        memo[key] = value
+    return value
 
 
 def clear_writer_provenance_cache() -> None:
@@ -235,7 +279,8 @@ def _memoized_git_bytes(
     key = (root.resolve(), *arguments)
     if key not in _READ_MEMO:
         _READ_MEMO[key] = _git_bytes(root, *arguments)
-    return _READ_MEMO[key]
+    result: subprocess.CompletedProcess[bytes] = _READ_MEMO[key]
+    return result
 
 
 def lifecycle_record(path: str) -> bool:
@@ -644,7 +689,8 @@ def _memoized_identity_git(
     key = ("identity", root.resolve(), *arguments)
     if key not in _READ_MEMO:
         _READ_MEMO[key] = _identity_git(root, *arguments)
-    return _READ_MEMO[key]
+    result: subprocess.CompletedProcess[bytes] = _READ_MEMO[key]
+    return result
 
 
 def _regular_blob(root: Path, commit: str, path: str) -> str | None:

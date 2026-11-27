@@ -48,7 +48,7 @@ from tools import context_packet, implementation_authorship, report_preflight
 from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
-from tools.worker_terminal_record import CommittedReport
+from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -159,17 +159,35 @@ def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
     return result.stdout
 
 
-def _read_step(step: str, argv: Sequence[str], *, strip: bool = True) -> str:
-    """Read Git evidence without starting a round workflow step."""
-    result = subprocess.run(list(argv), capture_output=True, text=True, check=False)
+def _read_step(
+    step: str, argv: Sequence[str], *, strip: bool = True, objects: bool = False
+) -> str:
+    """Read Git evidence without starting a round workflow step.
+
+    ``objects`` says every revision in ``argv`` is a full SHA, so an open read
+    scope may answer it again (`worker_terminal_record.scoped_read`).
+    """
+
+    def read() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(list(argv), capture_output=True, text=True, check=False)
+
+    result = scoped_read(("text", *argv), read, _succeeded) if objects else read()
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
         raise RoundCloseError(f"{step}: exit {result.returncode}: {detail}")
     return result.stdout.strip() if strip else result.stdout
 
 
-def _read_git(root: Path, step: str, *arguments: str) -> str:
-    return _read_step(step, ["git", "-C", str(root), *arguments])
+def _read_git(root: Path, step: str, *arguments: str, objects: bool = False) -> str:
+    return _read_step(step, ["git", "-C", str(root), *arguments], objects=objects)
+
+
+def _succeeded(result: subprocess.CompletedProcess[Any]) -> bool:
+    return result.returncode == 0
+
+
+def _full_shas(*revisions: str) -> bool:
+    return all(FULL_SHA.fullmatch(revision) for revision in revisions)
 
 
 def git(root: Path, step: str, *arguments: str) -> str:
@@ -222,10 +240,15 @@ def _require_capture_owner(value: str) -> str:
 
 
 def _is_ancestor(root: Path, commit: str, head: str) -> bool:
-    result = subprocess.run(
-        ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, head],
-        capture_output=True,
-        check=False,
+    argv = ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, head]
+
+    def read() -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(argv, capture_output=True, check=False)
+
+    result = (
+        scoped_read(("bytes", *argv), read, lambda done: done.returncode in {0, 1})
+        if _full_shas(commit, head)
+        else read()
     )
     if result.returncode not in {0, 1}:
         raise RoundCloseError(
@@ -1932,10 +1955,13 @@ def _committed_blob(root: Path, head: str, path: str, *, label: str) -> bytes:
     candidate = Path(path)
     if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != ".md":
         raise RoundCloseError(f"{label}: {path!r} is not a safe Markdown path")
-    result = subprocess.run(
-        ["git", "-C", str(root), "show", f"{head}:{path}"],
-        capture_output=True,
-        check=False,
+    argv = ["git", "-C", str(root), "show", f"{head}:{path}"]
+
+    def read() -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(argv, capture_output=True, check=False)
+
+    result = (
+        scoped_read(("bytes", *argv), read, _succeeded) if _full_shas(head) else read()
     )
     if result.returncode:
         raise RoundCloseError(f"{label}: {path} is unavailable at {head}")
@@ -2742,12 +2768,50 @@ def _committed_text(root: Path, value: str) -> tuple[str, str]:
     staged = _PROSPECTIVE_GUIDE.get()
     if staged is not None and staged[0] == physical:
         return staged
-    head = _read_git(root, "resume/head", "rev-parse", "HEAD")
-    blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
-    status = _read_git(root, "resume/status", "status", "--porcelain", "--", physical)
+    read = _head_and_status(root, physical)
+    if read is None:
+        head = _read_git(root, "resume/head", "rev-parse", "HEAD")
+        blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
+        status = _read_git(
+            root, "resume/status", "status", "--porcelain", "--", physical
+        )
+    else:
+        head, status = read
+        blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
     if blob != path.read_bytes() or status:
         raise RoundCloseError(f"resume: {physical} has uncommitted changes")
     return physical, blob.decode("utf-8")
+
+
+def _head_and_status(root: Path, physical: str) -> tuple[str, str] | None:
+    """HEAD and ``physical``'s porcelain status lines, from one `git status`.
+
+    Porcelain v2 names HEAD's commit on its `# branch.oid` header and prints one
+    non-`#` line for each changed path v1 prints a line for. ``None`` — a failed
+    status, an unborn branch, any other header — sends the caller to the two
+    separate reads, so every refusal is still theirs, word for word.
+    """
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--no-ahead-behind",
+            "--",
+            physical,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = result.stdout.splitlines()
+    oid = next((line[13:] for line in lines if line.startswith("# branch.oid ")), "")
+    if result.returncode or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) is None:
+        return None
+    return oid, "\n".join(line for line in lines if not line.startswith("#"))
 
 
 def _verification_global_checks(contract: Any, text: str) -> Any:
@@ -4639,6 +4703,7 @@ def _history(root: Path, head: str, path: str) -> list[tuple[str, str]]:
         head,
         "--",
         path,
+        objects=_full_shas(head),
     ).split("\0"):
         lines = [line for line in chunk.splitlines() if line]
         if len(lines) >= 2:
@@ -4670,6 +4735,7 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
             "-M",
             "--diff-merges=first-parent",
             commit,
+            objects=_full_shas(commit),
         ).splitlines()
         if line.startswith("R") and line.split("\t")[-1] == name
     ]
@@ -5267,6 +5333,7 @@ def _head_texts(
             *folders,
         ],
         strip=False,
+        objects=_full_shas(head),
     )
     paths = sorted(
         path
@@ -5275,11 +5342,20 @@ def _head_texts(
     )
     if not paths:
         return {}
-    batch = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "--batch"],
-        input="".join(f"{head}:{path}\n" for path in paths).encode("utf-8"),
-        capture_output=True,
-        check=False,
+    request = "".join(f"{head}:{path}\n" for path in paths).encode("utf-8")
+
+    def read() -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            input=request,
+            capture_output=True,
+            check=False,
+        )
+
+    batch = (
+        scoped_read(("batch", str(root), request), read, _succeeded)
+        if _full_shas(head)
+        else read()
     )
     if batch.returncode:
         raise RoundCloseError(
@@ -6302,6 +6378,7 @@ def _prospective_ledger_text(
     return committed
 
 
+@read_scope()
 def resume_machine(
     *,
     root: Path,

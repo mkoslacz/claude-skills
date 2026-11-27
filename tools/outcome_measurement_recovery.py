@@ -121,10 +121,25 @@ def _physical(root: Path, commit: str, path: str) -> str:
     choices = {path, identity}
     if identity.startswith(("docs/audits/", "docs/impl-guides/")):
         choices.add(identity.replace("docs/", "docs/plumbrule/", 1))
+    # One listing answers every candidate; a name it was not asked for sends
+    # each candidate back to its own listing, exactly as before.
+    listed = round_close.git(
+        root, "outcome recovery/source", "ls-tree", "-z", commit, "--", *choices
+    )
+    entries = {
+        name: meta
+        for record in listed.split("\0")
+        if record
+        for meta, _, name in [record.partition("\t")]
+    }
     present = []
     for candidate in choices:
-        entry = round_close.git(
-            root, "outcome recovery/source", "ls-tree", commit, "--", candidate
+        entry = (
+            entries.get(candidate, "")
+            if entries.keys() <= choices
+            else round_close.git(
+                root, "outcome recovery/source", "ls-tree", commit, "--", candidate
+            )
         )
         if entry:
             _require(
@@ -516,6 +531,7 @@ def _repair(repair: dict[str, Any], *, live: bool) -> None:
             )
 
 
+@worker_terminal_record.read_scope()
 def _source_subject(root: Path, spec: dict[str, Any], *, live: bool) -> dict[str, Any]:
     if live or _SOURCE_SUBJECT_MEMO is None:
         return _source_subject_uncached(root, spec, live=live)

@@ -164,7 +164,7 @@ def _recover_safe_path(raw: str) -> str | None:
         return None
 
 
-def _git(root: Path, *argv: str) -> bytes:
+def _git(root: Path, *argv: str, stdin: bytes | None = None) -> bytes:
     environment = os.environ.copy()
     for name in (
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -191,6 +191,7 @@ def _git(root: Path, *argv: str) -> bytes:
             capture_output=True,
             timeout=60,
             env=environment,
+            input=stdin,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         _refuse(f"git {' '.join(argv)} unavailable: {error}", blocking=True)
@@ -260,7 +261,32 @@ def committed_artifact_path(root: Path, commit: str, path: str) -> str:
     return path
 
 
+def _exact_blob(root: Path, commit: str, path: str) -> bytes | None:
+    """``commit:path``'s bytes from one `cat-file --batch`, else ``None``.
+
+    When the exact path names a blob, `committed_artifact_path` keeps it,
+    `cat-file -t` says ``blob`` and `cat-file -p` prints exactly these bytes.
+    Anything else returns ``None``, and the three separate reads run and refuse
+    word for word as they always have.
+    """
+    try:
+        output = _git(root, "cat-file", "--batch", stdin=f"{commit}:{path}\n".encode())
+    except PacketRefused:
+        return None
+    header, newline, rest = output.partition(b"\n")
+    fields = header.split(b" ")
+    if not newline or len(fields) != 3 or fields[1] != b"blob":
+        return None
+    size = int(fields[2]) if fields[2].isdigit() else -1
+    if size < 0 or len(rest) != size + 1 or rest[size:] != b"\n":
+        return None
+    return rest[:size]
+
+
 def _blob_at(root: Path, commit: str, path: str) -> bytes:
+    exact = _exact_blob(root, commit, path)
+    if exact is not None:
+        return exact
     object_name = f"{commit}:{committed_artifact_path(root, commit, path)}"
     try:
         kind = _git(root, "cat-file", "-t", object_name).decode().strip()
