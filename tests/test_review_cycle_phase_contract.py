@@ -15298,6 +15298,50 @@ class BelowFloorIvTests(unittest.TestCase):
             (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
         )
 
+    def test_a_held_low_iv_a_later_downgrade_names_leaves_the_held_set(self) -> None:
+        """v120 CR-02: V2 downgrades CARD_A, which V1's held low IV names and V2 carries.
+
+        Target work like the fresh IV above, it leaves the held set, so the `observe`
+        ban that reads that set no longer refuses the subset retention requires, and
+        V3, which re-verifies CARD_A, does not file it below the floor again.
+        """
+        subject = self.subject()
+        self.verify(
+            subject,
+            CONTRACT.FindingSeverity.LOW,
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+            cards=frozenset({CARD_A}),
+        )
+        carried = {self.IV: frozenset({CARD_A})}
+        impl_3 = "docs/impl-guides/guide-impl-report-20260808-1204.md"
+        verify_3 = "docs/impl-guides/guide-verify-report-20260808-1205.md"
+        for report, impl, order, previous, outcomes in (
+            (VERIFY_2, IMPL_2, 2, VERIFY_1, {CARD_A: "partial", CARD_B: "partial"}),
+            (verify_3, impl_3, 3, VERIFY_2, {CARD_A: "verified", CARD_B: "verified"}),
+        ):
+            attempted = frozenset({CARD_B}) if order == 2 else CARDS
+            admit_and_accept_implementation(
+                subject, implementation(impl, order, attempted, previous)
+            )
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=report,
+                    guide=GUIDE,
+                    implementation_report=impl,
+                    implementation_order=order,
+                    previous_verification_report=previous,
+                    outcomes=outcomes,
+                    target_open_ivs=carried,
+                    global_checks=CHECKS,
+                    remeasured_cards=CARDS - attempted,
+                )
+            )
+            with self.subTest(report=report):
+                self.assertEqual(
+                    (CONTRACT.Phase.VERIFY_DIRTY, carried, frozenset()),
+                    (subject.phase, subject.open_target_ivs, subject.below_floor_ivs),
+                )
+
     def test_an_observation_omitting_a_below_floor_iv_fires_no_scope_gate(
         self,
     ) -> None:

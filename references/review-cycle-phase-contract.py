@@ -6823,6 +6823,8 @@ class DeliveryPhaseMachine:
                 self.cumulative_outcomes[card] = outcome
         self.open_target_ivs = dict(target_open_ivs)
         self._below_floor_ivs.update(below_floor)
+        for ref in target_open_ivs:  # a downgrade made a held row target work
+            self._below_floor_ivs.pop(ref, None)
         self._cycle_target_lineage = frozenset(
             self._cycle_target_lineage | frozenset(target_open_ivs)
         )
