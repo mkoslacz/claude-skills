@@ -15403,6 +15403,120 @@ class BelowFloorIvTests(unittest.TestCase):
         )
         self.assertNotIn(self.IV, subject.terminal_target_lineage)
 
+    def carry_low_beside(self, *at_floor: str) -> object:
+        """V1 holds this class's IV below the floor beside medium ``at_floor`` IVs.
+
+        V2 repairs CARD_B, carries all of them and emits a medium IV-03, and the
+        next observation targets exactly the target IVs, as `observe` must.
+        """
+        subject = self.subject()
+        medium = CONTRACT.FindingSeverity.MEDIUM
+        held = {ref: frozenset({CARD_B}) for ref in (self.IV, *at_floor)}
+        emitted = f"{VERIFY_2}#IV-03"
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=VERIFY_1,
+                guide=GUIDE,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous_verification_report=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                target_open_ivs=held,
+                global_checks=CHECKS,
+                iv_severities=tuple(
+                    CONTRACT.VerificationIVSeverity(
+                        ref=ref,
+                        severity=CONTRACT.FindingSeverity.LOW
+                        if ref == self.IV
+                        else medium,
+                    )
+                    for ref in held
+                ),
+            )
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=VERIFY_2,
+                guide=GUIDE,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous_verification_report=VERIFY_1,
+                outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                target_open_ivs={**held, emitted: frozenset({CARD_B})},
+                global_checks=CHECKS,
+                iv_severities=(
+                    CONTRACT.VerificationIVSeverity(ref=emitted, severity=medium),
+                ),
+            )
+        )
+        targets = frozenset({emitted, *at_floor})
+        subject.record_iteration(
+            CONTRACT.IterationSnapshot.derive(
+                iteration=1,
+                previous_open=subject.pointers.global_open_set,
+                current_open=targets | {self.IV},
+                target_subset=targets,
+            ),
+            entering_ref_accounting=entering_accounting(*sorted(targets | {self.IV})),
+        )
+        return subject
+
+    def replan(self, subject: object, carried: frozenset[str], *sources: str) -> None:
+        guide = "docs/impl-guides/below-floor-carry-iv-guide.md"
+        cards = {
+            f"{guide}#IMPL-0{number}": frozenset({ref})
+            for number, ref in enumerate(sources, start=1)
+        }
+        subject.accept_target_iv_guide(
+            evidence=CONTRACT.TargetIVReplanEvidence(
+                guide=guide,
+                source_reports=frozenset({VERIFY_2}),
+                card_sources=cards,
+                carried_target_ivs=carried,
+            ),
+            target_cards=frozenset(cards),
+            invocation_interface_cards=frozenset(),
+        )
+
+    def test_a_replan_reads_a_carried_below_floor_row_as_its_head_did(self) -> None:
+        """v120 CR-01: the head carries a held low IV; its replan cards IV-03 only."""
+        subject = self.carry_low_beside()
+        emitted = f"{VERIFY_2}#IV-03"
+        # V2's own carry table, as `round_close` reads it: the held row included.
+        self.replan(subject, frozenset({self.IV}), emitted)
+        self.assertEqual(
+            (frozenset({emitted}), frozenset({self.IV})),
+            (subject.target_findings, subject.below_floor_ivs),
+        )
+
+    def test_an_omitted_at_floor_carried_iv_still_refuses(self) -> None:
+        """Only a held row leaves the projection; an at-floor carried IV still binds.
+
+        Omitted from the head's projection, or from the replan's cards, it refuses.
+        """
+        at_floor, emitted = f"{VERIFY_1}#IV-02", f"{VERIFY_2}#IV-03"
+        subject = self.carry_low_beside(at_floor)
+        for carried, refusal in (
+            (
+                frozenset({self.IV}),
+                "target IV carry projection must equal the accepted original open IV refs",
+            ),
+            (
+                frozenset({self.IV, at_floor}),
+                "target IV replan target-card sources must cover every emitted target IV",
+            ),
+        ):
+            with self.subTest(refusal=refusal):
+                with self.assertRaises(CONTRACT.EvidenceViolation) as caught:
+                    self.replan(subject, carried, emitted)
+                self.assertEqual(refusal, str(caught.exception))
+        self.replan(subject, frozenset({self.IV, at_floor}), emitted, at_floor)
+        self.assertEqual(frozenset({emitted, at_floor}), subject.target_findings)
+
     def test_given_severity_rows_must_cover_every_emitted_iv(self) -> None:
         other = f"{VERIFY_1}#IV-02"
         with self.assertRaises(CONTRACT.EvidenceViolation) as caught:

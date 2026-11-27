@@ -6075,7 +6075,9 @@ class DeliveryPhaseMachine:
             # The head's carry table may predate a decision that closed one of
             # its refs; a decision closure has already released that IV.
             if (
-                evidence.carried_target_ivs - frozenset(self._decision_closures)
+                evidence.carried_target_ivs
+                - frozenset(self._decision_closures)
+                - frozenset(self._below_floor_ivs)  # a carried row held below the floor
                 != carried_targets
             ):
                 raise EvidenceViolation(
