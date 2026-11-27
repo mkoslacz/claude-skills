@@ -6,6 +6,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 | package | `93301523af3fc25a1427a332f941076d655d51b5aeacd340d3fece4961cd3ba7` · 65 | — (first observation) | — (first observation) | `docs/audits/pragmatic-review-report-v112.md#CR-02`, `docs/audits/pragmatic-review-report-v113.md#CR-01` | `docs/impl-guides/pragmatic-review-report-v112-impl-guide-20261127-0340.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
 | 1 | 1 | repair | `1f1bb03e542a50283fb57b95892cdd4ba1864157fadf51149284b794159a3b51` · 64 | `docs/audits/pragmatic-review-report-v113.md#CR-01` | **empty** | `docs/audits/pragmatic-review-report-v112.md#CR-02` | `docs/impl-guides/pragmatic-review-report-v112-impl-guide-20261127-0340.md` | 1 | **ELI5:** wave 1 of 1, 1 of 2 cards independently verified; 2 attempted; no round is running | none | none |
+| 2 | 2 | outcome | `aedc90ebe4bce49e90c33e423d55ac7cbaf68af279c3849ef581f76ca23534cd` · 62 | `docs/audits/operator-findings-20261126-1719-guardian-unattended.md#OP-02`, `docs/audits/pragmatic-review-report-v112.md#CR-02` | **empty** | **empty** | `docs/impl-guides/pragmatic-review-report-v112-impl-guide-20261127-0340.md` | 1 | **ELI5:** wave 1 of 1, 2 of 2 cards independently verified; 2 attempted; no round is running | none | none |
 
 ## Internal dispatch cost
 
