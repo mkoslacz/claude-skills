@@ -1028,6 +1028,85 @@ class EffectDecisionResumeTests(CycleTestCase):
         ):
             cycle.resume(outcomes=[outcome], outcome_accounting=accounting)
 
+    def shipped(self, *argv: str) -> tuple[int, str]:
+        """The shipped `round_close.py` CLI's exit status and stderr."""
+
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = subject.main(list(argv))
+        return code, err.getvalue()
+
+    def resume_then_observe(
+        self, cycle: Cycle, outcome: str, accounting: dict[str, Any], iteration: int
+    ) -> tuple[tuple[int, str], tuple[int, str], tuple[str, ...]]:
+        """`resume --outcome`, then the shipped `observe` of ``iteration``."""
+
+        path = cycle.root / ".git" / "accounting.json"
+        path.write_text(json.dumps(accounting), encoding="utf-8")
+        replay = ("--outcome", outcome, "--outcome-accounting", str(path))
+        resume = ("resume", "--root", str(cycle.root), "--guide", GUIDE, *replay)
+        resume += ("--verification", cycle.head or "", "--ledger", str(cycle.ledger))
+        refused = self.shipped(*resume)
+        previous = (
+            cycle.root
+            / subject.EVIDENCE_ROOT
+            / "round-1"
+            / f"ledger-open-refs-{iteration - 1}.json"
+        )
+        observed = self.shipped(
+            *("observe", "--root", str(cycle.root), "--ledger", str(cycle.ledger)),
+            *("--iter", str(iteration), "--delivery-round", "1", "--guide", GUIDE),
+            *("--phase", "verify-complete", "--round-cost", "1", "--gate", "PASS"),
+            *("--progress", "fixture", "--terminator", "none"),
+            *("--previous", str(previous), *replay),
+        )
+        return refused, observed, resume
+
+    def test_resume_before_the_omitting_observation_names_observe(self) -> None:
+        # cr-v4-cycle on 16.12.29: a decision closed the closing outcome's queued
+        # EFF-01, and `resume --outcome` refused without naming the next step.
+        cycle, outcome, accounting, effect, _ = self.emitted_effect()
+        cycle.add_effect_decision(effect)
+        refused, observed, resume = self.resume_then_observe(
+            cycle, outcome, accounting, 3
+        )
+        cycle.commit("O(3) omits decided EFF-01")
+        self.assertEqual(
+            [
+                (
+                    1,
+                    "round close blocked: resume/outcome: replay does not reconcile "
+                    "the current canonical open set; the open set changed since O(2); "
+                    "write O(3) with round_close.py observe first\n",
+                ),
+                (0, ""),
+                (0, ""),
+            ],
+            [refused, observed, self.shipped(*resume)],
+        )
+
+    def test_a_stalled_history_is_not_sent_to_observe(self) -> None:
+        cycle, outcome, accounting, effect, _ = self.emitted_effect()
+        cycle.observe(3, 1, {effect})
+        cycle.commit("O(3) holds EFF-01: a second empty left(n), so a stall")
+        cycle.add_effect_decision(effect)
+        refused, observed, _ = self.resume_then_observe(cycle, outcome, accounting, 4)
+        self.assertEqual(
+            [
+                (
+                    1,
+                    "round close blocked: resume/outcome: replay does not reconcile "
+                    "the current canonical open set\n",
+                ),
+                (
+                    1,
+                    "round close blocked: resume: O(4) follows the terminal stall "
+                    "stop; history after a stop is contradictory\n",
+                ),
+            ],
+            [refused, observed],
+        )
+
 
 class DischargedCardResumeTests(CycleTestCase):
     """`resume` replays a committed discharge at the observation that omits its Source."""

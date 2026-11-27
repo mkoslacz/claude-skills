@@ -7316,8 +7316,11 @@ def resume_machine(
     if not _effect_pending_only and any(
         own[ref] for ref in opened ^ machine.pointers.global_open_set
     ):
+        n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop or in observe
+        hint = f"; the open set changed since O({n}); write O({n + 1}) with round_close.py observe first"
         raise RoundCloseError(
             "resume/outcome: replay does not reconcile the current canonical open set"
+            + ("" if stopped or prospective else hint)
         )
     verified = sorted(
         card
