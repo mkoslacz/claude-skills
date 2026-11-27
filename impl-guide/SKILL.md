@@ -523,7 +523,7 @@ implementation.
 Mint every finding reference through one helper instead of formatting one by hand wherever a
 renderer needs one. The form is `{report}#OP-{n:02d}` — two digits, always — and
 `mint_finding_reference` in `tests/test_falsifiable_card_contract.py` is that helper; its reader
-refuses a three-digit `#OP-` reference anywhere in the guide and audit corpus, so a report's tenth
+refuses a three-digit `#OP-` reference in the staged or newest guide or audit, so a report's tenth
 finding can never reach a committed artifact as a three-digit ref.
 
 A card's `#### Context` may not assert a measurement unless `#### Reading at guide time` carries
