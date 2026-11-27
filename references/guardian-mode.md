@@ -71,7 +71,7 @@ Unless the request opts out (`## Opt-out`), and before procedure step 1:
   | `list-panes` | `tmux list-panes -t '=plumbrule-guardian-codex:' -F '#{pane_current_command} #{pane_current_path}'` |
   | `show-thread` | `tmux show-options -v -t '=plumbrule-guardian-codex:' @plumbrule-thread` |
   | `set-thread ID` | `tmux set-option -t '=plumbrule-guardian-codex:' @plumbrule-thread ID` |
-  | `spawn` | `tmux new-session -d -s plumbrule-guardian-codex -c {root} {bin}/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval} '{prompt}'` |
+  | `spawn` | `tmux new-session -d -s plumbrule-guardian-codex -c {root} {bin}/codex --model {model} -c model_reasoning_effort={effort} --sandbox {sandbox} --ask-for-approval {approval} --disable hooks '{prompt}'` |
   | `rename` | `tmux send-keys -t '=plumbrule-guardian-codex:' '/rename plumbrule-guardian-codex' Enter` |
   | `capture` | `tmux capture-pane -p -t '=plumbrule-guardian-codex:'` |
   | `queue` | `codex queue --thread ID --message TEXT` |

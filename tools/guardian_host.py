@@ -146,6 +146,8 @@ def _child_command(root: str, arguments: list[str]) -> list[str]:
             sandbox,
             "--ask-for-approval",
             approval,
+            "--disable",
+            "hooks",
             prompt,
         ]
     if command == "rename" and not values:

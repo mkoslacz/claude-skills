@@ -221,6 +221,8 @@ class GuardianHostTests(unittest.TestCase):
                         "workspace-write",
                         "--ask-for-approval",
                         "on-request",
+                        "--disable",
+                        "hooks",
                         prompt,
                     ]
                 ],
