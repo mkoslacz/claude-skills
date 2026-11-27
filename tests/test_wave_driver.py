@@ -5562,7 +5562,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
             self.assertEqual(scope["checks_ledger"], str(ledger))
             self.assertEqual(scope["pending_owner"], "final-integration")
             runner = [
-                "python3",
+                sys.executable,
                 str(ROOT / "tools" / "writer_checks.py"),
                 "--ledger",
                 str(ledger),
@@ -5570,11 +5570,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
             brief = Path(call["writer_dispatch"]["brief"]).read_text()
             self.assertEqual(
                 sorted(
-                    set(
-                        re.findall(
-                            r"`(python3 \S+/writer_checks\.py --ledger \S+)", brief
-                        )
-                    )
+                    set(re.findall(r"`(\S+ \S+/writer_checks\.py --ledger \S+)", brief))
                 ),
                 [shlex.join(runner)],
             )

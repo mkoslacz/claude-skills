@@ -181,6 +181,45 @@ class WriterChecksCase(unittest.TestCase):
         self.assertEqual(self.pending(), [])
 
 
+class RunnerInterpreterTests(WriterChecksCase):
+    def test_a_checks_python3_is_the_runners_interpreter_not_the_login_paths(
+        self,
+    ) -> None:
+        login_bin = self.scratch / "login-bin"
+        login_bin.mkdir()
+        login_python = login_bin / "python3"
+        login_python.write_text("#!/bin/sh\nprintf 'login\\n'\n", encoding="utf-8")
+        login_python.chmod(0o755)
+
+        runner_bin = self.scratch / "runner-bin"
+        runner_bin.mkdir()
+        runner_python = runner_bin / "python3"
+        runner_python.symlink_to(sys.executable)
+        path = os.pathsep.join(
+            filter(None, [str(login_bin), os.environ.get("PATH", "")])
+        )
+
+        with (
+            mock.patch.dict(os.environ, {"PATH": path}),
+            mock.patch.object(subject.sys, "executable", str(runner_python)),
+        ):
+            result = self.writer(
+                "run",
+                "--family",
+                "interpreter",
+                "--",
+                "python3",
+                "-c",
+                "print('runner')",
+                sandboxed=False,
+            )
+
+        lines = result.stdout.splitlines()
+        self.assertEqual(
+            (result.returncode, lines[0] if lines else None), (0, "runner")
+        )
+
+
 class KnownRefusalTests(WriterChecksCase):
     def test_a_known_denial_never_starts_the_family_that_needs_it(self) -> None:
         refused = self.server_check(

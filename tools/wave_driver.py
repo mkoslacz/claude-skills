@@ -1224,7 +1224,7 @@ def render_brief(
     scope = writer_test_scope(agent, brief)
     checks = shlex.join(
         [
-            "python3",
+            sys.executable,
             str(toolkit / "tools" / "writer_checks.py"),
             "--ledger",
             scope["checks_ledger"],

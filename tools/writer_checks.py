@@ -599,6 +599,10 @@ def run_check(
         "repeat": repeat,
         "at": _now(),
     }
+    check_path = os.pathsep.join(
+        filter(None, [os.path.dirname(sys.executable), os.environ.get("PATH")])
+    )
+    check_env = {**os.environ, "PATH": check_path}
     with _locked(ledger) as descriptor:
         events = _events(descriptor)
         for name in needs:
@@ -635,6 +639,7 @@ def run_check(
                 text=True,
                 errors="replace",
                 check=False,
+                env=check_env,
             )
         except OSError as error:
             output, returncode = f"{type(error).__name__}: {error}\n", 127
