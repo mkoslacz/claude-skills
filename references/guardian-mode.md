@@ -111,7 +111,7 @@ Unless the request opts out (`## Opt-out`), and before procedure step 1:
 - **Transcript and rollout location.**
   - A Claude transcript is `~/.claude/projects/*/{CLAUDE_CODE_SESSION_ID}.jsonl`.
   - A Codex rollout is `~/.codex/sessions/YYYY/MM/DD/rollout-*-{id}.jsonl`, or its `.zst` sibling. The toolkit's own reader, `rows` in `{root}/tools/codex_native.py`, decompresses that sibling.
-  - Read both only with bounded commands, under the rule `session-learnings` already applies.
+  - Read both only with bounded commands: `wc -c` first, then `rg -n --max-count 200 -- {pattern} {file}` on that one file, never `cat` (`{root}/session-learnings/SKILL.md` `## Evidence boundary`).
 - **Missing or conflicting readings.** Ask the operator and record the answer (D4-A).
 - **Off-scale effort.** An effort the launch call does not accept follows Step 2's off-scale rule verbatim (D4-A).
 - **Permission values.** A sandbox or approval value outside the live `codex --help` choices is printed verbatim as `guardian: unavailable — {value}`. The guardian is never spawned with a wider value than the cycle's.
