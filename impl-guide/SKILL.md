@@ -230,7 +230,7 @@ as lifecycle/routing authority.
 2. New code follows repo-wide conventions, not a module's own.
 3. Identify existing tests, CI/CD, linting — new code must pass through them.
 4. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (implementation preferences, scoping style, testing expectations) that shape how cards are written and grouped.
-5. Cite `docs/plumbrule/repo-conventions.md` in the triage notes when it exists; a card creating a module says in its Context why no existing library or component suffices.
+5. Cite `docs/plumbrule/repo-conventions.md` in the triage notes when it exists, and a new file's path follows `references/canonical-layout.md`; a card creating a module says in its Context why no existing library or component suffices.
 
 ### Step 3: Generate implementation cards
 
