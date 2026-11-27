@@ -784,7 +784,7 @@ def _owned_files_section(files: Sequence[str]) -> str:
     )
 
 
-def _corpus_sweep_run(command: str) -> bool:
+def _corpus_sweep_run(command: str, interpreter: str = "python3") -> bool:
     """A `python3 -m unittest` run naming the whole corpus module, positionally.
 
     unittest exits 0 only when every loaded test passed, so further module names
@@ -798,7 +798,7 @@ def _corpus_sweep_run(command: str) -> bool:
     expected = shlex.split(CORPUS_CHECK)
     names = argv[len(expected) - 1 :]
     return (
-        argv[: len(expected) - 1] == expected[:-1]
+        argv[: len(expected) - 1] in (expected[:-1], [interpreter, *expected[1:-1]])
         and expected[-1] in names
         and not any(name.startswith("-") for name in names)
     )
@@ -1296,7 +1296,9 @@ def _close_agent(
         final_sweeps = [
             row
             for row in rows
-            if row[1] == "test" and _corpus_sweep_run(row[2]) and row[6] == final_commit
+            if row[1] == "test"
+            and _corpus_sweep_run(row[2], spec["interpreter"])
+            and row[6] == final_commit
         ]
         if not final_sweeps or any(row[3] != "0" for row in final_sweeps):
             raise ValueError(

@@ -318,6 +318,52 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
             f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
         )
 
+    def test_a_corpus_row_started_on_the_recorded_interpreter_is_admitted(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            agent, original_table = _close_fixture(
+                Path(directory),
+                "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete",
+                cards=("IMPL-8", "IMPL-9"),
+            )
+            spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+            test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
+            test_module.parent.mkdir()
+            test_module.write_text("class Fixture: pass\n", encoding="utf-8")
+            original_rows = workflow_codex._table_rows(original_table)
+            final_commit = subprocess.check_output(
+                ["git", "-C", spec["worktree"], "rev-parse", "HEAD"], text=True
+            ).strip()
+            original_collect = workflow_codex.collect
+
+            def collect_test_delivery(spec_path):
+                receipt = original_collect(spec_path)
+                receipt["delivery_paths"] = ["tests/changed.py"]
+                receipt["no_delivery"] = False
+                return receipt
+
+            corpus = workflow_codex.CORPUS_CHECK.split()[1:]
+            other = str(Path(directory) / "other-bin" / "python3")
+            outcomes = []
+            with patch.object(
+                workflow_codex, "collect", side_effect=collect_test_delivery
+            ):
+                for interpreter in (spec["interpreter"], other):
+                    sweep = " ".join([interpreter, *corpus])
+                    row = ("IMPL-9", "test", sweep, "0", "PASS", final_commit)
+                    _write_table(
+                        spec["prefix"],
+                        [
+                            *(_row_line(line) for line in original_rows),
+                            _row_line((*row, final_commit)),
+                        ],
+                    )
+                    closed = workflow_codex.close_receipts({"agents": [agent]})
+                    outcomes.append((len(closed), len(closed.refusals)))
+
+        self.assertEqual(outcomes, [(1, 0), (0, 1)])
+
     def test_final_corpus_sweep_rejects_failure_and_earlier_measurement(self):
         with tempfile.TemporaryDirectory(
             dir=evidence_retention.provision_kind(ROOT, "scratch")
