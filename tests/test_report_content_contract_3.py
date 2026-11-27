@@ -45,6 +45,7 @@ from tests.test_report_content_contract import (
     tracked_report_corpus,
 )
 from typing import Any
+from unittest.mock import patch
 
 from tests import test_report_content_contract as shard_1
 from tests import test_report_content_contract_2 as shard_2
@@ -103,8 +104,8 @@ class ImplementationAuthorshipBindingTests(unittest.TestCase):
         from tools import implementation_authorship as authorship
 
         target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
-        subjects = implementation_authorship_subjects(root=target)
         staged = staged_subject_paths()
+        subjects = implementation_authorship_subjects(root=target, only=staged)
         if staged is not None:
             subjects = [(path, text) for path, text in subjects if path in staged]
             if not subjects:
@@ -175,12 +176,13 @@ class BoundDispatchReportTests(unittest.TestCase):
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_new_verification_reports_bind_the_actual_dispatch(self) -> None:
         target = Path(os.environ.get("LIFECYCLE_GATE_TARGET_ROOT", str(ROOT))).resolve()
-        post, _ = bound_dispatch_report_corpus(root=target)
         staged = staged_subject_paths()
+        post, _ = bound_dispatch_report_corpus(root=target, only=staged)
         if staged is not None:
             post = [(record, text) for record, text in post if record in staged]
             if not post:
                 self.skipTest("staged paths contain no prospective direct report")
+        self.enterContext(patch("tools.worker_terminal_record._READ_MEMO", {}))
         for record, text in post:
             with self.subTest(report=record):
                 self.assertEqual(

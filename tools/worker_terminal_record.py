@@ -636,6 +636,17 @@ def _identity_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[by
     )
 
 
+def _memoized_identity_git(
+    root: Path, *arguments: str
+) -> subprocess.CompletedProcess[bytes]:
+    if _READ_MEMO is None:
+        return _identity_git(root, *arguments)
+    key = ("identity", root.resolve(), *arguments)
+    if key not in _READ_MEMO:
+        _READ_MEMO[key] = _identity_git(root, *arguments)
+    return _READ_MEMO[key]
+
+
 def _regular_blob(root: Path, commit: str, path: str) -> str | None:
     """The object ID of ``path`` at ``commit`` when it is exactly one 100644 blob."""
     result = _identity_git(root, "ls-tree", "-z", commit, "--", path)
@@ -662,7 +673,10 @@ def _commit_list(root: Path, *arguments: str) -> list[str] | None:
 
 def _blob_commits(root: Path, commit: str, blob: str) -> list[str] | None:
     """List commits whose raw object-ID changes include ``blob``."""
-    result = _identity_git(
+    read = (
+        _identity_git if FULL_SHA.fullmatch(commit) is None else _memoized_identity_git
+    )
+    result = read(
         root,
         "log",
         "--root",
@@ -1009,7 +1023,7 @@ def _writer_provenance(
             candidate
             for candidate in bases
             if all(
-                _git_bytes(
+                _memoized_git_bytes(
                     root, "merge-base", "--is-ancestor", candidate, other
                 ).returncode
                 == 0
@@ -1027,7 +1041,7 @@ def _writer_provenance(
             candidate
             for candidate in card_bases
             if all(
-                _git_bytes(
+                _memoized_git_bytes(
                     root, "merge-base", "--is-ancestor", candidate, other
                 ).returncode
                 == 0
@@ -1041,7 +1055,7 @@ def _writer_provenance(
             candidate
             for candidate in card_bases
             if all(
-                _git_bytes(
+                _memoized_git_bytes(
                     root, "merge-base", "--is-ancestor", other, candidate
                 ).returncode
                 == 0

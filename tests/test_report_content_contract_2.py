@@ -2261,7 +2261,10 @@ def bound_dispatch_report_errors(
 
 
 def bound_dispatch_report_corpus(
-    *, root: Path = ROOT, boundary: str = BOUND_DISPATCH_REPORT_RULE_COMMIT
+    *,
+    root: Path = ROOT,
+    boundary: str = BOUND_DISPATCH_REPORT_RULE_COMMIT,
+    only: frozenset[str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Use stage-0 bytes in both artifact roots without reclassifying legacy reports."""
     inventory = indexed_report_inventory(
@@ -2284,7 +2287,8 @@ def bound_dispatch_report_corpus(
         [
             record
             for record in records
-            if _is_lifecycle_verification_report(record, texts[record])
+            if (only is None or record in only)
+            and _is_lifecycle_verification_report(record, texts[record])
         ],
         before,
         prefix="docs/",
@@ -2428,6 +2432,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
         self,
     ) -> None:
         post, _ = self.reports()
+        self.enterContext(patch("tools.worker_terminal_record._READ_MEMO", {}))
         for report, text in post:
             if direct_admission_discharged(report, text):
                 continue  # enumerated, reviewed, unrepairable; see the map above
@@ -4065,7 +4070,9 @@ class CanonicalPreAdmissionFixtureTests(unittest.TestCase):
         )
 
 
-def implementation_authorship_subjects(*, root: Path = ROOT) -> list[tuple[str, str]]:
+def implementation_authorship_subjects(
+    *, root: Path = ROOT, only: frozenset[str] | None = None
+) -> list[tuple[str, str]]:
     """Read prospective implementation reports from stage-0, in either artifact root."""
     from tools import implementation_authorship as authorship
 
@@ -4088,6 +4095,8 @@ def implementation_authorship_subjects(*, root: Path = ROOT) -> list[tuple[str, 
     records, texts = inventory
     selected = []
     for record in records:
+        if only is not None and record not in only:
+            continue
         text = texts[record]
         if "## Card results" not in GUARD._visible_lines(text):
             continue

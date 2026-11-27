@@ -24,6 +24,7 @@ and nothing here reaches it.
 import atexit
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -98,6 +99,54 @@ def install_developer_git_on_path() -> str | None:
 
 #: The directory this process prepended, or ``None`` when the ambient ``git`` was kept.
 GIT_SHIM_DIRECTORY = install_developer_git_on_path()
+
+
+#: `Popen` options `posix_spawn` cannot honour; a call passing any of them keeps `fork`.
+_FORK_ONLY_OPTIONS = frozenset(
+    {"close_fds", "cwd", "executable", "pass_fds", "preexec_fn", "process_group"}
+    | {"start_new_session", "user", "group", "extra_groups", "umask"}
+)
+
+
+def spawn_git_without_fork() -> bool:
+    """Start this process's bare-``git`` children through ``posix_spawn``, not ``fork``.
+
+    CPython forks unless the executable is a path and ``close_fds`` is false (macOS has
+    no ``POSIX_SPAWN_CLOSEFROM``), and a fork costs parent CPU in proportion to the
+    parent's resident set — measured here at 1.15 ms per ``git`` at 50 MB and 16.5 ms
+    at 1.5 GB, against 0.2 ms through ``posix_spawn``
+    (`docs/audits/tests-review-report-v4.md#CR-03`).  Only a list argv whose first
+    element is exactly ``git``, passing none of ``_FORK_ONLY_OPTIONS``, is changed:
+    ``executable`` becomes the ``git`` the call's own ``PATH`` resolves — the program
+    ``execvp`` would have run — and ``close_fds`` false.  The argv itself is untouched.
+    Every descriptor Python opens is non-inheritable (PEP 446), so the child still
+    receives only its standard streams.  Fails soft: off Darwin or without
+    ``posix_spawn``, nothing is changed.
+    """
+
+    if sys.platform != "darwin" or not getattr(subprocess, "_USE_POSIX_SPAWN", False):
+        return False
+    original = subprocess.Popen.__init__
+
+    def __init__(self, args, *positional, **options):  # type: ignore[no-untyped-def]
+        if (
+            not positional
+            and isinstance(args, list)
+            and args[:1] == ["git"]
+            and _FORK_ONLY_OPTIONS.isdisjoint(options)
+        ):
+            search = os.pathsep.join(os.get_exec_path(options.get("env")))
+            resolved = shutil.which("git", path=search)
+            if resolved is not None and os.path.isabs(resolved):
+                options.update(executable=resolved, close_fds=False)
+        original(self, args, *positional, **options)
+
+    subprocess.Popen.__init__ = __init__  # type: ignore[method-assign]
+    return True
+
+
+#: Whether this process's bare-``git`` children start through ``posix_spawn``.
+GIT_SPAWN_WITHOUT_FORK = spawn_git_without_fork()
 
 
 def isolate_host_gate_lock() -> str | None:
