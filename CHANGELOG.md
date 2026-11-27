@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.29] - 2026-11-27
+
+Evidence: pragmatic review [v117](docs/audits/pragmatic-review-report-v117.md) `CR-01` and `CR-02` (P1, G-340, G-341),
+a hotfix from 16.12.28 shipped ahead of the development branch's guardian work (now 16.12.30) at Mateusz's request
+(G-344). Reported by the consumer session `cr-v4-cycle` (NOP Flutter): an observation that named three below-floor
+IVs in its target subset promoted them silently, no verifier carried them, and the next observation refused the
+clean repair verification with no route out.
+
+### Fixed
+- `round_close.py observe` refuses a new target subset that names an IV held below the package floor; committed
+  history still promotes such an IV on replay (v117 CR-01).
+
+### Added
+- `round_close.py observe --demote <IV> --demote-reason <text>` returns an orchestrator-promoted below-floor IV that
+  no verifier carried: it writes the next observation row and one correction block, validated together through the
+  phase oracle, and spends no round (v117 CR-02).
+
 ## [16.12.28] - 2026-11-26
 
 Evidence: pragmatic review [v107](docs/audits/pragmatic-review-report-v107.md) `CR-01` and `CR-02` (P1, G-304), a
