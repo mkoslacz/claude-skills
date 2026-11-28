@@ -369,7 +369,6 @@ class PrExportTests(unittest.TestCase):
             add_reading_fixture(root)
             before = refs(root)
             for branch in (
-                "tool/export",
                 "codex/export",
                 "Claude/x",
                 "chatgpt/export",
@@ -382,6 +381,34 @@ class PrExportTests(unittest.TestCase):
                     self.assertEqual(status, 2)
                     self.assertEqual("forbidden marker" in stderr, True)
                     self.assertEqual(refs(root), before)
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_tool_substring_is_allowed_and_named_marker_still_refuses(self) -> None:
+        with synthetic_repository() as (root, base, _parent):
+            add_reading_fixture(root)
+            message = message_file(root)
+            before = refs(root)
+            allowed_status, _stdout, allowed_stderr = invoke_build(
+                root, base, "feature/toolbar", message
+            )
+            allowed_refs = refs(root)
+            self.assertEqual(allowed_status, 0)
+            self.assertEqual(allowed_stderr, "")
+            self.assertEqual(
+                allowed_refs,
+                tuple(sorted((*before, "refs/heads/feature/toolbar"))),
+            )
+
+            refused_status, refused_stdout, refused_stderr = invoke_build(
+                root, base, "feat/claude-x", message
+            )
+            self.assertEqual(refused_status, 2)
+            self.assertEqual(refused_stdout, "")
+            self.assertEqual(
+                refused_stderr,
+                "refused: branch name contains forbidden marker: claude\n",
+            )
+            self.assertEqual(refs(root), allowed_refs)
 
     @test_level(INTEGRATION_LEVEL)
     def test_existing_branch_without_update_refuses_without_writing(self) -> None:

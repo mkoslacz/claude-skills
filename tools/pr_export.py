@@ -49,7 +49,7 @@ LEAK_PATTERNS = {
     "evidence-path": re.compile(r"\.plumbrule/tmp\.noindex"),
     "finding-id": FINDING_ID_PATTERN,
 }
-BRANCH_MARKERS = ("tool", "codex", "claude", "chatgpt", "openclaw")
+BRANCH_MARKERS = ("codex", "claude", "chatgpt", "openclaw")
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
