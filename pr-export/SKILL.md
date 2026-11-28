@@ -1,11 +1,11 @@
 ---
 name: pr-export
-description: Build a clean local branch for a company PR from a private Plumbrule copy. Derive lifecycle cuts from the toolkit's readers, scan added lines for private leaks, preserve product documentation and tests, then review the export. No existing skill prepares this export branch. Never publish changes.
+description: Build a clean local branch for a company PR from a private Plumbrule copy. Derive lifecycle cuts from the toolkit's readers, scan added lines for private leaks, preserve product documentation and tests, then review the export. No existing skill prepares this export branch. Pushes or opens a PR only on the operator's explicit command, never with force.
 ---
 
 # Clean PR export
 
-## Open at planning
+## Start-up
 
 At the start, follow `references/version-display.md`; display target: the first line of the printed summary. Resolve `<resolved-toolkit>` from the real path of this skill directory.
 
@@ -25,7 +25,9 @@ This route prepares one local branch from a private copy. The tool derives its c
    Print every `cut`, `kept`, and `warnings` entry in full. Explain each cut reason and each warning's path, line, and kind. Keep product documentation and tests visible in `kept` for operator review.
 3. Ask the operator for a local branch name and commit message. Run `build` with the same root, base, and head, plus `--branch <name>` and `--message-file <file>`. Stop if it refuses; show every refusal. The tool writes Git objects and the local branch through a temporary index without changing the checkout, repository index, current branch, or remote configuration.
 4. Print the complete `kept` list again and run `git diff --stat <base>..<branch>`.
-5. Run `/latest-changes-review <base>..<branch>` for the exported code and its conventions. Invoke no other skill.
+5. Review exactly `git diff <base>..<branch>` for the exported code and its conventions:
+   - When `<base>` and `main` name the same commit, run `/latest-changes-review <branch>`. Its branch form reviews `main..<branch>`, the same range.
+   - Otherwise, review that diff in this session, using `<resolved-toolkit>/references/convention-fit.md` for the conventions. Invoke no other skill.
 6. Print these commands with the chosen values substituted:
 
    ```text

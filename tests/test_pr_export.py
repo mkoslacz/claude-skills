@@ -767,7 +767,14 @@ class PrExportSkillAndToolTextTests(unittest.TestCase):
             self.assertEqual("references/version-display.md" in skill, True)
             self.assertEqual("first line of the printed summary" in skill, True)
             self.assertEqual("references/untrusted-content.md" in skill, True)
-            self.assertEqual("/latest-changes-review" in skill, True)
+            review_arguments = [
+                line.split("/latest-changes-review ", 1)[1].split("`", 1)[0]
+                for line in skill.splitlines()
+                if "/latest-changes-review " in line
+            ]
+            self.assertEqual(review_arguments, ["<branch>"])
+            self.assertEqual("## Open at planning" in skill, False)
+            self.assertEqual("Never publish" in skill, False)
             self.assertEqual("git push -u origin <branch>" in skill, True)
             self.assertEqual("gh pr create" in skill, True)
             self.assertEqual((skill_path.parent / "references").is_symlink(), True)
