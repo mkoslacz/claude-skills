@@ -15,6 +15,7 @@ import inspect
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests import test_global_gate_resumption as gate
 from tests import test_round_close as base
 from tests.test_round_close import (
     ADMISSION_BLOCK,
@@ -3507,6 +3509,191 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             subject.correct_head(root=self.root, report=i7, output=self.root / output)
         self.assertEqual(str(raised.exception), refusal)
         self.assertFalse((self.root / output).exists())
+
+
+class RetriedPreAdmissionBlockTests(unittest.TestCase):
+    """A protected retry of a pre-admission-blocked attempt is that guide's one head.
+
+    Measured in a consumer: `…-verify-report-20261128-1855.md` was blocked before
+    admission and `…-2024.md` verified the same implementation report, both naming
+    `none`. `resume` reads `2024` alone, because it never walks a blocked report,
+    while observe, the chain-head preflight and progress counted two tips, so
+    `observe` refused and the only exit was deleting the committed `1855`.
+    """
+
+    BLOCK = gate.REPORT.format("verify", "1050")
+    FIXTURE = ROOT / "tests" / "fixtures" / "pre-admission" / "canonical-block.md"
+
+    def setUp(self) -> None:
+        self.chain = gate.Chain(self, cards=3)
+        self.chain.write({gate.IMPL1: self.chain.impl_text(1)})
+        self.commits = {"impl": self.chain.commit()}
+
+    def blocked(self, path: str = BLOCK, previous: str = "none") -> str:
+        """The shipped canonical block, for this chain's attempt and cards."""
+        cards = self.chain.cards
+        lines = []
+        for line in self.FIXTURE.read_text(encoding="utf-8").splitlines():
+            if "`docs/impl-guides/guide.md#IMPL-02` |" in line:
+                continue
+            first = "docs/impl-guides/guide.md#IMPL-01"
+            lines.extend(
+                [line.replace(first, card) for card in cards]
+                if first in line and line.startswith("|")
+                else [line]
+            )
+        text = "\n".join(lines).replace("a" * 40, self.commits["impl"]) + "\n"
+        text = text.replace(
+            "`docs/impl-guides/guide.md`, `docs/impl-guides/impl.md`, `none`",
+            f"`{gate.GUIDE}`, `{gate.IMPL1}`, `{previous}`",
+        ).replace(
+            "- Scope: `docs/impl-guides/guide.md#IMPL-01`, `docs/impl-guides/guide.md#IMPL-02`",
+            "- Scope: " + ", ".join(f"`{card}`" for card in cards),
+        )
+        self.chain.write({path: text})
+        return self.chain.commit()
+
+    def verified(self, path: str = gate.VERIFY1, impl: str = gate.IMPL1) -> str:
+        """A protected verification of ``impl`` naming `none`: IMPL-3 stays dirty."""
+        rows = "".join(
+            f"| {name} | PASS | {row.format(0, row[-1])} |\n"
+            for name, row in gate.CHECKS.items()
+        )
+        rows += (
+            "| holistic audit | PASS | See `## Holistic audit`; independent walk |\n"
+        )
+        verdicts = "".join(
+            f"| `{card}` | {'partial' if card.endswith('-3') else 'verified'} | fixture |\n"
+            for card in self.chain.cards
+        )
+        scope = ", ".join(f"`{card}`" for card in self.chain.cards)
+        text = gate.VERIFY_TEXT.format(
+            **self.chain.fields(1, None, None),
+            impl=impl,
+            rows=rows,
+            audit="Walk done.",
+            verdicts=verdicts,
+            finding="",
+        )
+        self.chain.write(
+            {path: text + gate.HANDOFF.format(gate.GUIDE, scope, "partial")}
+        )
+        return self.chain.commit()
+
+    def heads(self) -> tuple[str, str, str]:
+        """The chain tip as observe, the next report's preflight and progress read it."""
+        root, text = self.chain.root, (self.chain.root / gate.GUIDE).read_text()
+        readings = []
+        for read in (
+            lambda: subject._observation_verification_head(root, gate.GUIDE, text),
+            lambda: subject.expected_previous_head(
+                root, guide=gate.GUIDE, report=gate.IMPL2
+            ),
+        ):
+            try:
+                readings.append(str(read()))
+            except subject.RoundCloseError as error:
+                readings.append(str(error))
+        view = subject._progress_chain(root, gate.GUIDE, text)
+        return readings[0], readings[1], str(view.head or view.head_unavailable)
+
+    def resumed(self) -> tuple[list[str], list[str], int]:
+        self.chain.observe(None, targets=[self.chain.ops[2]])
+        self.chain.commit()
+        _machine, state = self.chain.resume()
+        return state["verified"], state["repair_selection"], state["spent_rounds"]
+
+    def test_a_protected_retry_of_a_blocked_attempt_is_the_one_chain_head(
+        self,
+    ) -> None:
+        self.blocked()
+        self.verified()
+        self.assertEqual((gate.VERIFY1,) * 3, self.heads())
+        cards = self.chain.cards
+        self.assertEqual((cards[:2], cards[2:], 1), self.resumed())
+
+    def test_a_restored_block_reads_as_if_never_deleted(self) -> None:
+        block = self.blocked()
+        verify = self.verified()
+        blob = (self.chain.root / self.BLOCK).read_bytes()
+        (self.chain.root / self.BLOCK).unlink()
+        self.chain.commit()
+        (self.chain.root / self.BLOCK).write_bytes(blob)
+        self.chain.commit()
+        self.assertEqual((gate.VERIFY1,) * 3, self.heads())
+        guard = ROOT / "references" / "finding_guard.py"
+        exits = [
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(guard),
+                    "check",
+                    "--root",
+                    str(self.chain.root),
+                    "--base",
+                    base_commit,
+                ],
+                capture_output=True,
+                check=False,
+            ).returncode
+            for base_commit in (block, verify, "HEAD")
+        ]
+        self.assertEqual([0, 0, 0], exits)
+        cards = self.chain.cards
+        self.assertEqual((cards[:2], cards[2:], 1), self.resumed())
+
+    def test_a_lone_block_stays_the_head_its_repair_names(self) -> None:
+        # start-impl's repair rule: a blocked head no verification retried yet.
+        self.blocked()
+        self.assertEqual((self.BLOCK,) * 3, self.heads())
+
+    def test_two_verdict_bearing_heads_still_fork(self) -> None:
+        later = gate.REPORT.format("verify", "1110")
+        other = gate.REPORT.format("impl", "1005")
+        fork = (
+            f"observe/lineage: {gate.GUIDE} has no unique committed verification-chain head",
+            f"preflight: {gate.GUIDE} has more than one verification-chain head: ",
+        )
+        cases = {
+            "two real verifications": lambda: (self.verified(), self.verified(later)),
+            "a block carrying a verdict": lambda: (
+                self.blocked(),
+                (self.chain.root / self.BLOCK).write_text(
+                    (self.chain.root / self.BLOCK)
+                    .read_text()
+                    .replace(
+                        "| not checked | Admission facts",
+                        "| verified | Admission facts",
+                        1,
+                    )
+                ),
+                self.verified(),
+            ),
+            "a block retried from another head": lambda: (
+                self.blocked(previous=gate.VERIFY3),
+                self.verified(),
+            ),
+            "a block after the verification": lambda: (
+                self.verified(),
+                self.blocked(gate.REPORT.format("verify", "1150")),
+            ),
+            "a block of another attempt": lambda: (
+                self.blocked(),
+                self.chain.write({other: self.chain.impl_text(1)}),
+                self.chain.commit(),
+                self.verified(impl=other),
+            ),
+        }
+        for name, build in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                build()
+                observe, preflight, progress = self.heads()
+                forks = "unavailable — the verification chain forks: "
+                self.assertEqual(
+                    (*fork, forks),
+                    (observe, preflight[: len(fork[1])], progress[: len(forks)]),
+                )
 
 
 class LegacySupersessionTests(unittest.TestCase):

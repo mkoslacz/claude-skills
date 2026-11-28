@@ -46,6 +46,10 @@ if __package__ in {None, ""}:
 
 from tools import context_packet, implementation_authorship, report_preflight
 from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
+from tools.pre_admission_report import (
+    pre_admission_blocked_report_errors,
+    selects_pre_admission_blocked_form,
+)
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
@@ -1592,6 +1596,7 @@ def observe(
 def _observation_verification_head(root: Path, guide: str, text: str) -> str | None:
     """Derive one committed guide-chain tip; ambiguity never selects a path."""
     own: dict[str, tuple[str, str | None]] = {}
+    reports: dict[str, str] = {}
     for path, report in _head_texts(root, LIFECYCLE_MARKDOWN).items():
         if not CARD_VERIFICATION.search(_unfenced(report)):
             continue
@@ -1599,6 +1604,9 @@ def _observation_verification_head(root: Path, guide: str, text: str) -> str | N
         if not sources or canonical_ref(sources[0]) != canonical_ref(guide):
             continue
         own[canonical_ref(path)] = (path, _previous_head(report))
+        reports[path] = report
+    for retried in _retried_blocks(reports):
+        del own[retried]
     tips = set(own) - {previous for _, previous in own.values() if previous}
     if len(tips) > 1 or (own and not tips):
         raise RoundCloseError(
@@ -5679,6 +5687,7 @@ def expected_previous_head(
     } | {guide_id}
     own: dict[str, str | None] = {}
     naming: dict[str, str | None] = {}
+    reports: dict[str, str] = {}
     for identity, path in physical.items():
         text = texts[path]
         visible = _unfenced(text)
@@ -5696,6 +5705,12 @@ def expected_previous_head(
             None,
         )
         if owner != guide_id:
+            continue
+        reports[path] = text
+    retried = _retried_blocks(reports)
+    for path, text in reports.items():
+        identity = canonical_ref(path)
+        if identity in retried:
             continue
         own[identity] = _previous_head(text)
         if _named_attempts(text) & attempt:
@@ -8362,6 +8377,35 @@ def _named_attempts(text: str) -> set[str]:
     return {canonical_ref(value) for value in values}
 
 
+def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
+    """One guide's pre-admission blocks that a later verification of the attempt retried.
+
+    A canonical `pre-admission-blocked-v1` report records no verdict, and
+    `resume` never walks it as a chain link. A later verification naming the
+    same attempt and the same previous head retries it, so the block is no
+    second chain tip. A report with verdicts is never dropped: two of those
+    still fork the chain.
+    """
+    blocked = {
+        path
+        for path, text in reports.items()
+        if selects_pre_admission_blocked_form(text)
+        and not pre_admission_blocked_report_errors(
+            text, require_missing_coordinate=False, require_receipt_call=False
+        )
+    }
+    return frozenset(
+        canonical_ref(path)
+        for path in blocked
+        if any(
+            _stamp(other) > _stamp(path)
+            and _named_attempts(text) & _named_attempts(reports[path])
+            and _previous_head(text) == _previous_head(reports[path])
+            for other, text in reports.items()
+        )
+    )
+
+
 def _attempt_feed(text: str) -> str | None:
     """The head an implementation report was fed by: a path, `none`, or None if unsaid.
 
@@ -8460,6 +8504,8 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
 
     def heads(segment: str) -> list[str]:
         own = verifications(segment)
+        retried = _retried_blocks({path: texts[path] for path in own})
+        own = [path for path in own if canonical_ref(path) not in retried]
         named = {_previous_head(texts[path]) for path in own}
         return sorted(
             (path for path in own if canonical_ref(path) not in named), key=_stamp
