@@ -611,12 +611,7 @@ def _source_subject_uncached(
     )
     goal = _field(verification, "Goal doc")
     goal_text = _blob(root, commit, goal)
-    roots = re.findall(r"`([^`]+\.md)`", _field(goal_text, "Source reports"))
-    if not roots:
-        roots = [
-            piece.strip("` ")
-            for piece in _field(goal_text, "Source reports").split(",")
-        ]
+    roots = round_close.goal_source_roots(_field(goal_text, "Source reports"))
     goal_roots = {round_close.canonical_ref(r) for r in roots}
     outcomes = spec["outcomes"]
     _require(

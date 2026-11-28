@@ -3012,6 +3012,55 @@ class NativeRecordRetentionTests(GitFixture):
         self.assertFalse(Path(first["record"]).exists())
         self.assertFalse(Path(self.calls[1]["record"]).exists())
 
+    def test_a_bare_agent_tool_transcript_is_no_workflow_writer_record(
+        self,
+    ) -> None:
+        # v125 CR-01: a writer launched by the plain Agent tool, even with the
+        # generated prompt verbatim and an explicit model and effort, leaves
+        # `subagents/agent-<id>.jsonl` and its meta, never a Workflow journal, so
+        # close-round retains nothing (start-impl, runtime-execution Step 1).
+        agents = self.directory / "subagents"
+        agents.mkdir()
+        for index, call in enumerate(self.calls, start=1):
+            identity = f"a{index:016x}"
+            rows = [
+                {
+                    "type": "user",
+                    "agentId": identity,
+                    "isSidechain": True,
+                    "timestamp": "2026-11-28T17:30:00Z",
+                    "message": {"role": "user", "content": call["arguments"]["prompt"]},
+                },
+                {
+                    "type": "assistant",
+                    "agentId": identity,
+                    "isSidechain": True,
+                    "timestamp": "2026-11-28T17:30:01Z",
+                    "effort": "high",
+                    "message": {
+                        "role": "assistant",
+                        "model": "claude-sonnet-5-5",
+                        "stop_reason": "end_turn",
+                        "content": [{"type": "text", "text": "done"}],
+                    },
+                },
+            ]
+            path = agents / f"agent-{identity}.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            path.with_suffix(".meta.json").write_text(
+                json.dumps(
+                    {"agentType": "general-purpose", "model": "claude-sonnet-5-5"}
+                )
+            )
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, r"WAVE_DRIVER_RETAIN: unreadable .*journal\.jsonl"
+        ):
+            subject.retain_workflow_records(self.run_dir, agents)
+        self.assertEqual(
+            [False] * len(self.calls),
+            [Path(call["record"]).exists() for call in self.calls],
+        )
+
     def test_retain_writes_the_delegated_launcher_to_its_stage_record_path(
         self,
     ) -> None:

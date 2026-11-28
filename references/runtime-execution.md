@@ -738,10 +738,11 @@ Inspect what this session actually exposes, in this order:
    one of them against the live session, not these sentences; parameter sets change without
    notice. Record evidence of the enumeration.
 
-   - Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
-     `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
-     orchestration, gated on an explicit user opt-in to multi-agent orchestration. Both `agent()`
-     options are optional there and inherit the session when omitted; a protected launch passes both.
+   - Claude Code exposes two: `Agent` — per-agent `model`, `effort` and isolation — and
+     `Workflow` — per-agent `model` and `effort`, needing multi-agent opt-in. A cycle launches
+     writers, signer, and verifier only as Workflow runs of the scripts `wave_driver.py` and
+     `report-kit` write. Unpassed `agent()` options inherit the session; protected launches pass
+     both.
    - Codex exposes per-agent model and effort selectors without workspace isolation. The measured
      native surface is `collaboration.spawn_agent` / `collaboration.wait_agent`; older sessions
      exposed `multi_agent_v1__spawn_agent` / `multi_agent_v1__wait_agent`. Verify the live names,

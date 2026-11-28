@@ -2132,7 +2132,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
     bc_ids = tuple(row.split("|", 2)[1].strip() for row in _bc_rows(goal))
     if bc_ids != tuple(package["business_criterion_ids"]):
         raise RoundCloseError("package: BC inventory differs from Goal rows")
-    roots = tuple(BACKTICKED.findall(_package_field(goal, "Source reports") or ""))
+    roots = goal_source_roots(_package_field(goal, "Source reports"))
     if roots != tuple(pointers["root_sources"]):
         raise RoundCloseError("package: ordered source roots differ from Goal")
     bound_surfaces = {goal_path, package["parent_cycle"]} & paths
@@ -2156,10 +2156,14 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
     if guide.errors:
         raise RoundCloseError("package: " + "; ".join(guide.errors))
     canonical = guard._canonical_artifact_path
-    if {card.key for card in guide.cards} != {
-        canonical(ref) for ref in facts["target_cards"]
-    }:
-        raise RoundCloseError("package: target cards differ from current guide")
+    guide_cards = {card.key for card in guide.cards}
+    target_cards = {canonical(ref) for ref in facts["target_cards"]}
+    if guide_cards != target_cards:
+        raise RoundCloseError(
+            "package: target cards differ from current guide: only in facts "
+            f"{sorted(target_cards - guide_cards)}, only in guide "
+            f"{sorted(guide_cards - target_cards)}"
+        )
     card_sources = {source for card in guide.cards for source in card.sources}
     target_findings = {canonical(ref) for ref in facts["target_findings"]}
     if card_sources != target_findings:
@@ -6539,8 +6543,7 @@ def resume_machine(
     ) != str(bound):
         raise RoundCloseError("resume: parent cycle Round bound differs from Goal")
     roots = tuple(
-        canonical_ref(p)
-        for p in BACKTICKED.findall(_field(goal_text, "Source reports") or "")
+        canonical_ref(p) for p in goal_source_roots(_field(goal_text, "Source reports"))
     )
     for source_path in roots:
         _committed_text(root, source_path)
@@ -7722,6 +7725,17 @@ REF_TOKEN = re.compile(r"docs/[^`\s|]+\.md#[A-Z]+-\d+")
 BACKTICKED = re.compile(r"`([^`]+)`")
 
 
+def goal_source_roots(value: str | None) -> tuple[str, ...]:
+    """A Goal's ordered `**Source reports:**` paths, backticked or bare.
+
+    `references/goal-loop.md` copies them from the first guide's bare `**Source:**`.
+    """
+    text = value or ""
+    return tuple(BACKTICKED.findall(text)) or tuple(
+        part.strip() for part in text.split(",") if part.strip()
+    )
+
+
 @dataclass(frozen=True)
 class ProgressRow:
     level: str
@@ -8865,7 +8879,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         )
     else:
         goal_text = artifact_file(root, goal_doc).read_text(encoding="utf-8")
-        roots = BACKTICKED.findall(_field(goal_text, "Source reports") or "")
+        roots = goal_source_roots(_field(goal_text, "Source reports"))
         outcomes = _tracked(
             root,
             "docs/audits/outcome-review-*.md",

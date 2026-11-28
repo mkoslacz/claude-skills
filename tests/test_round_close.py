@@ -7091,6 +7091,26 @@ class LedgerInitTests(GitFixture):
                 self.assertFalse((self.root / "docs" / "cycle-state").exists())
                 self.assertEqual("", git(self.root, "status", "--porcelain"))
 
+    def test_a_target_card_that_is_not_a_guide_card_is_refused_by_name(
+        self,
+    ) -> None:
+        # v125 CR-03: like target findings, the refusal names both sides, so a
+        # bare `IMPL-1` reads as what it is: not the exact `guide#IMPL-1` ref.
+        facts = self.package_facts(self.GUIDE, self.PLAN)
+        facts["target_cards"] = ["IMPL-1"]
+        self.save_facts(facts)
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round close blocked: package: target cards differ from current "
+                "guide: only in facts ['IMPL-1'], only in guide "
+                f"['{self.GUIDE}#IMPL-1']\n",
+            ),
+            self.init(),
+        )
+        self.assertFalse((self.root / "docs" / "cycle-state").exists())
+
     def test_a_refused_package_check_removes_every_file_the_init_created(self) -> None:
         extra = f"{self.SOURCE}#OP-02"
         cases = (
@@ -7153,6 +7173,39 @@ class LedgerInitTests(GitFixture):
         self.save_facts(facts)
         code, _, err = self.init()
         self.assertEqual(0, code, err)
+
+    def test_a_goal_whose_source_reports_are_bare_paths_opens_its_ledger(
+        self,
+    ) -> None:
+        # v125 CR-02: `references/goal-loop.md` copies the roots from the first
+        # guide's bare `**Source:**`; every Goal reader takes both spellings.
+        goal = self.root / (self.GUIDE[:-3] + "-goal.md")
+        goal.write_text(
+            goal.read_text(encoding="utf-8").replace(
+                f"**Source reports:** `{self.SOURCE}`",
+                f"**Source reports:** {self.SOURCE}",
+            ),
+            encoding="utf-8",
+        )
+        self.commit("a Goal in the template's bare form")
+        self.save_facts(self.package_facts(self.GUIDE, self.PLAN))
+        code, out, err = self.init()
+        self.assertEqual(
+            (0, [self.LEDGER, self.STAGES, self.SNAPSHOT]),
+            (code, json.loads(out)["staged"] if code == 0 else err),
+        )
+        self.assertEqual(
+            [(self.SOURCE,), (self.SOURCE, "docs/audits/b.md")] * 2,
+            [
+                subject.goal_source_roots(value)
+                for value in (
+                    self.SOURCE,
+                    f"{self.SOURCE}, docs/audits/b.md",
+                    f"`{self.SOURCE}`",
+                    f"`{self.SOURCE}`, `docs/audits/b.md`",
+                )
+            ],
+        )
 
     def test_an_ignored_output_is_refused_before_anything_is_written(self) -> None:
         (self.root / ".gitignore").write_text(

@@ -1392,7 +1392,11 @@ RETIRED_SINGULAR_CALL_FRAMING = "**The agent API.**"
 # file on purpose — a pinned vendor call name is a guard that rots the same way a
 # pinned model name would.
 LAUNCH_CALL_NAME = re.compile(r"`([A-Za-z][\w-]*)`\s*—\s*per-agent")
-NO_EFFORT_MARKER = re.compile(r"\*\*no\*\*\s*`effort`")
+# v125 CR-01: retired once the Agent tool took `effort` (measured on 2.1.332).
+RETIRED_NO_EFFORT_MARKER = re.compile(r"\*\*no\*\*\s*`effort`")
+CYCLE_LAUNCH_ROUTE = (
+    "only as Workflow runs of the scripts `wave_driver.py` and `report-kit`"
+)
 
 # IMPL-80: Step 1 discharged its enumeration obligation with one worked example while
 # the Step 2 tier-mapping table enumerates three runtimes, so a session on either of
@@ -7948,11 +7952,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             len(set(call_names)),
             f"a launch call name is enumerated more than once: {call_names}",
         )
-        self.assertRegex(
-            step_one,
-            NO_EFFORT_MARKER,
-            "no enumerated launch call is recorded as carrying no effort parameter",
-        )
+        # v125 CR-01: both Claude Code calls take `effort`, so the choice of call no
+        # longer drops a coordinate there; what a cycle may launch is its route.
+        self.assertNotRegex(step_one, RETIRED_NO_EFFORT_MARKER)
+        self.assertIn(CYCLE_LAUNCH_ROUTE, step_one)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_one_names_a_launch_call_for_every_mapped_runtime(self) -> None:
