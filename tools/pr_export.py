@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -17,8 +18,22 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from references import finding_guard
 from tools import evidence_retention, round_evidence
+
+
+def _load_finding_guard() -> Any:
+    # Loaded by path, as tools/report_preflight.py does: mypy checks
+    # references/ as top-level modules, so a package import names it twice.
+    path = Path(__file__).resolve().parents[1] / "references" / "finding_guard.py"
+    spec = importlib.util.spec_from_file_location("_pr_export_finding_guard", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+finding_guard = _load_finding_guard()
 
 
 UNCODED_CUT_ROOTS = {
