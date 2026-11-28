@@ -283,6 +283,16 @@ def _memoized_git_bytes(
     return result
 
 
+REFUSED_PATH_SAMPLE = 10
+
+
+def _path_sample(paths: Sequence[str]) -> str:
+    """The size of a refused path set and its first sorted paths."""
+    shown = ", ".join(paths[:REFUSED_PATH_SAMPLE]) or "none"
+    rest = len(paths) - REFUSED_PATH_SAMPLE
+    return f"({len(paths)}): {shown}" + (f", +{rest} more" if rest > 0 else "")
+
+
 def lifecycle_record(path: str) -> bool:
     return path.startswith(INTEGRATION_BOUNDARY)
 
@@ -1121,11 +1131,17 @@ def _writer_provenance(
     after = _commit_tree(root, admitted_head, "integration")
     changed = _tree_paths(before, after)
     union = set(produced)
-    if changed - union or any(
-        after.get(path) not in produced[path] for path in union - changed
-    ):
+    tree_only = sorted(changed - union)
+    union_only = sorted(
+        path for path in union - changed if after.get(path) not in produced[path]
+    )
+    if tree_only or union_only:
         raise WorkerReceiptError(
-            ["admitted tree changed paths differ from terminal writer union"]
+            [
+                "admitted tree changed paths differ from terminal writer union: "
+                f"only in the admitted tree {_path_sample(tree_only)}; "
+                f"only in the writer union {_path_sample(union_only)}"
+            ]
         )
     for path, entries in produced.items():
         if path not in unread and after.get(path) not in entries:

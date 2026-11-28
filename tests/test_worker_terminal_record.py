@@ -433,7 +433,11 @@ class NetZeroWriterUnionTests(unittest.TestCase):
 
         self.assertEqual(
             str(caught.exception),
-            "admitted tree changed paths differ from terminal writer union",
+            "admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (0): none; only in the writer union "
+            "(10): owned-0.txt, owned-1.txt, owned-2.txt, owned-3.txt, "
+            "owned-4.txt, owned-5.txt, owned-6.txt, owned-7.txt, owned-8.txt, "
+            "owned-9.txt",
         )
 
     def test_unattributed_commit_refuses_with_the_union_message(self) -> None:
@@ -450,7 +454,9 @@ class NetZeroWriterUnionTests(unittest.TestCase):
             validate_writer_provenance(history.root, [history.receipt()], admitted)
         self.assertEqual(
             str(caught.exception),
-            "admitted tree changed paths differ from terminal writer union",
+            "admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (1): unattributed.txt; only in the "
+            "writer union (0): none",
         )
 
     def test_dropped_union_path_without_a_restoring_writer_refuses(self) -> None:
@@ -474,7 +480,10 @@ class NetZeroWriterUnionTests(unittest.TestCase):
 
         self.assertEqual(
             str(caught.exception),
-            "admitted tree changed paths differ from terminal writer union",
+            "admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (0): none; only in the writer union "
+            "(9): owned-0.txt, owned-2.txt, owned-3.txt, owned-4.txt, "
+            "owned-5.txt, owned-6.txt, owned-7.txt, owned-8.txt, owned-9.txt",
         )
 
     def test_restoring_writer_with_a_third_value_does_not_excuse_the_path(self) -> None:
@@ -496,7 +505,9 @@ class NetZeroWriterUnionTests(unittest.TestCase):
             )
         self.assertEqual(
             str(caught.exception),
-            "admitted tree changed paths differ from terminal writer union",
+            "admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (0): none; only in the writer union "
+            "(1): owned-0.txt",
         )
 
     def test_unread_recorded_writers_do_not_excuse_net_zero_paths(self) -> None:
@@ -527,7 +538,11 @@ class NetZeroWriterUnionTests(unittest.TestCase):
             )
         self.assertEqual(
             str(caught.exception),
-            "admitted tree changed paths differ from terminal writer union",
+            "admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (0): none; only in the writer union "
+            "(10): owned-0.txt, owned-1.txt, owned-2.txt, owned-3.txt, "
+            "owned-4.txt, owned-5.txt, owned-6.txt, owned-7.txt, owned-8.txt, "
+            "owned-9.txt",
         )
 
     def test_replay_rereads_present_nonancestor_writer_pair_and_admits_restoration(
@@ -581,6 +596,43 @@ class NetZeroWriterUnionTests(unittest.TestCase):
         self.assertEqual(
             str(caught.exception),
             "writer 'writer-a' provenance changed paths differ from terminal commit",
+        )
+
+
+class UnionRefusalNamesBothSidesTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v127.md#CR-02`: the refusal names its paths."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.history = WriterHistory(Path(temporary.name))
+
+    def test_paths_only_in_the_admitted_tree_are_named_and_capped(self) -> None:
+        history = self.history
+        for name in ("extra-a.txt", "extra-b.txt"):
+            (history.root / name).write_text("integration only\n")
+        admitted = history.commit("an integration commit no collection covers")
+        anchor = {
+            "actual_changed_paths": [],
+            "cards": [],
+            "collector_status": "no-op",
+            "expected_base": history.base,
+            "final_head": history.base,
+            "owner": "anchor",
+            "schema": SCHEMA,
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+        }
+        with self.assertRaises(WorkerReceiptError) as caught:
+            validate_writer_provenance(
+                history.root, [anchor, history.receipt(report=True)], admitted
+            )
+        self.assertEqual(
+            str(caught.exception),
+            "admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (12): extra-a.txt, extra-b.txt, "
+            + ", ".join(f"owned-{number}.txt" for number in range(8))
+            + ", +2 more; only in the writer union (0): none",
         )
 
 

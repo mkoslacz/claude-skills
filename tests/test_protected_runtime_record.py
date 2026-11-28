@@ -3376,7 +3376,11 @@ class CommittedReportAdmissionTests(unittest.TestCase):
                 history.variant(
                     "writer-a", actual_changed_paths=["a.txt", "extra.txt"]
                 ),
-                ["admitted tree changed paths differ from terminal writer union"],
+                [
+                    "admitted tree changed paths differ from terminal writer union: "
+                    "only in the admitted tree (0): none; "
+                    "only in the writer union (1): extra.txt"
+                ],
             ),
             (
                 "a reachable writer head is re-read",

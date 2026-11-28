@@ -1810,43 +1810,41 @@ def launch(
     head = round_close.git(root, "terminal/head", "rev-parse", "HEAD")
     if spec["expected_base"] != head:
         raise ValueError("terminal owner: expected base is stale")
+    # Unbound gaps are the residue of a launch refused before its context was
+    # written: they are derived again from Git, never reused.
+    gap_dir = context.with_name(f"{context.stem}.gap-collections")
+    if not spec.get("gap_collections"):
+        shutil.rmtree(gap_dir, ignore_errors=True)
     collected = [json.loads(Path(path).read_text()) for path in spec["collected"]]
-    collected_head = None
-    if spec["collected"]:
+    try:
+        round_evidence.admitted_probe(root, collected, head)
+    except ValueError:
+        # launch-outcome's deriver fills each lifecycle-only (or landed) range
+        # between and after the given collections, and names any other range.
         from tools import wave_driver
 
-        collected_head = wave_driver._collection_reached_head(
-            root, [Path(path) for path in spec["collected"]]
-        )
-    if (
-        collected_head is not None
-        and collected_head != head
-        and round_close._is_ancestor(root, collected_head, head)
-    ):
-        from tools import worker_terminal_record
-
-        if worker_terminal_record.lifecycle_apart(root, collected_head, head):
-            gap_path = context.with_name(f"{context.stem}.gap-collection.json")
-            if gap_path.exists():
-                raise ValueError(
-                    f"terminal owner: gap collection already exists: {gap_path}"
-                )
-            gap_path = round_evidence.gap_collection(
-                root,
-                spec["guide"],
-                0,
-                collected_head,
-                head,
-                "orchestrator:terminal-gap",
-                gap_path,
+        given = [str(Path(path)) for path in spec["collected"]]
+        headed = [  # as before, a collection with no integration receipt is skipped
+            Path(path)
+            for path in given
+            if wave_driver._collection_reached_head(root, (Path(path),)) is not None
+        ]
+        gaps = [
+            str(path)
+            for path in wave_driver._outcome_collections_with_gaps(
+                root, headed, head, spec["guide"], 0, gap_dir
             )
-            spec["collected"] = [*spec["collected"], str(gap_path)]
-            spec["gap_collection"] = {
-                "path": str(gap_path),
-                "sha256": _digest(gap_path.read_text(encoding="utf-8")),
-            }
-            collected.append(json.loads(gap_path.read_text(encoding="utf-8")))
-    round_evidence.admitted_probe(root, collected, head)
+            if str(path) not in given
+        ]
+        if not gaps:
+            raise
+        spec["collected"] = [*given, *gaps]
+        spec["gap_collections"] = [
+            {"path": path, "sha256": _digest(Path(path).read_text("utf-8"))}
+            for path in gaps
+        ]
+        collected.extend(json.loads(Path(path).read_text()) for path in gaps)
+        round_evidence.admitted_probe(root, collected, head)
     tier = (
         "standard"
         if machine.terminal_package_context.start_profile == "promoted"
@@ -2069,8 +2067,13 @@ def collect(context: Path) -> dict[str, Any]:
 
     metadata = json.loads(context.read_text())
     require_external_terminal_outputs(context, metadata)
-    gap = metadata["terminal_owner"].get("gap_collection")
-    if gap is not None:
+    # A 16.12.37 context binds one trailing gap under the singular key.
+    spec = metadata["terminal_owner"]
+    gaps = [
+        *spec.get("gap_collections", ()),
+        *filter(None, [spec.get("gap_collection")]),
+    ]
+    for gap in gaps:
         path = Path(gap.get("path", ""))
         if (
             not path.is_file()

@@ -524,7 +524,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self._advance_with_lifecycle_tail()
         result, _ = self.dispatch()
         metadata = json.loads(self.context.read_text(encoding="utf-8"))
-        binding = metadata["terminal_owner"]["gap_collection"]
+        [binding] = metadata["terminal_owner"]["gap_collections"]
         gap_path = Path(binding["path"])
         self.assertTrue(gap_path.is_file())
         self.assertEqual(
@@ -546,11 +546,18 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.context.write_text(json.dumps(metadata), encoding="utf-8")
 
         with self.assertRaisesRegex(
-            ValueError, "admitted tree changed paths differ from terminal writer union"
+            ValueError,
+            "^WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
+            "src/product-after-collection.py$",
         ):
             subject.launch(self.context)
-        self.assertFalse(
-            self.context.with_name(f"{self.context.stem}.gap-collection.json").exists()
+        self.assertEqual(
+            [],
+            list(
+                self.context.with_name(f"{self.context.stem}.gap-collections").glob(
+                    "*.json"
+                )
+            ),
         )
 
     def test_terminal_collect_refuses_a_gap_collection_changed_after_launch(
@@ -562,7 +569,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
 
         def tamper_then_collect(context: Path) -> dict[str, Any]:
             metadata = json.loads(context.read_text(encoding="utf-8"))
-            gap_path = Path(metadata["terminal_owner"]["gap_collection"]["path"])
+            gap_path = Path(metadata["terminal_owner"]["gap_collections"][0]["path"])
             gap_path.write_text("{}\n", encoding="utf-8")
             return collect(context)
 

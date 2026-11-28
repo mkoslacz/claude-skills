@@ -538,7 +538,9 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
         code, _, errors = self.recover(replacement)
         self.assertEqual(1, code)
         self.assertEqual(
-            "round close blocked: admitted tree changed paths differ from terminal writer union\n",
+            "round close blocked: admitted tree changed paths differ from terminal writer union: "
+            "only in the admitted tree (1): docs/context/abort-diagnosis.md; "
+            "only in the writer union (0): none\n",
             errors,
         )
         self.assertFalse(self.claim_path.exists())
