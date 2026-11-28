@@ -4938,6 +4938,57 @@ def _decision_closures(
     return tuple(closures)
 
 
+def _closed_after_stop(
+    contract: Any,
+    root: Path,
+    machine: Any,
+    moved: frozenset[str],
+    decided: Mapping[str, list[tuple[str, str]]],
+    analysis: Any,
+    *,
+    reason: str,
+    ledger: str,
+    iteration: int,
+) -> tuple[Any, ...]:
+    """Held target refs a committed decision closed after the terminal stop.
+
+    No observation may follow a stop, so the live open set may differ from the
+    stopping O(n) only by held target refs leaving through a decision the
+    canonical reader admits, first written after that O(n). Nothing is recorded:
+    the stop stays the terminal truth. Any other difference closes nothing.
+    """
+    held = frozenset(machine.open_target_ivs) | effect_pending_refs(machine)
+    if not moved <= held:
+        return ()
+    closures = _decision_closures(
+        contract,
+        root,
+        moved,
+        decided,
+        analysis,
+        anchor=lambda head: head,
+        where=f"the open set after the terminal {reason} stop",
+    )
+    if {closure.ref for closure in closures} != moved:
+        return ()
+    head = git(root, "resume/head", "rev-parse", "HEAD")
+    stop = _row_commit(root, head, ledger=ledger, iteration=iteration)
+    for closure in closures:
+        added = _adding_commit(
+            root,
+            head,
+            artifact_file(root, closure.decision_report).relative_to(root).as_posix(),
+        )
+        if added == stop or not _is_ancestor(root, stop, added):
+            raise RoundCloseError(
+                f"resume: the open set after the terminal {reason} stop omits held "
+                f"target ref {closure.ref}, but its decision "
+                f"({closure.decision_report}) was not first written after {stop}, "
+                f"the commit that first wrote O({iteration}), which still holds it"
+            )
+    return closures
+
+
 def _card_closures(
     contract: Any,
     root: Path,
@@ -6598,15 +6649,38 @@ def resume_machine(
                 AFTER_HEAD,
             )
         historical_opened = snapshot_history[int(rows[-1][1][0])][0]
-    observations = _resume_observations(
-        ledger,
-        rows,
-        historical_opened,
-        aliases,
-        None
-        if snapshot_history is None
-        else {key: value[0] for key, value in snapshot_history.items()},
-    )
+    late_refusal: RoundCloseError | None = None
+    try:
+        observations = _resume_observations(
+            ledger,
+            rows,
+            historical_opened,
+            aliases,
+            None
+            if snapshot_history is None
+            else {key: value[0] for key, value in snapshot_history.items()},
+        )
+    except RoundCloseError as refusal:
+        # No O(n+1) may follow a terminal stop, so a target the newest row holds
+        # and a committed decision has closed since is read back into its set.
+        # Kept only if the replay stops there (`_closed_after_stop`).
+        late = (
+            frozenset(
+                canonical_ref(ref)
+                for ref in _ledger_refs(latest_row["exact target subset"])
+                if decided.get(analysis.canonical_finding(canonical_ref(ref)))
+            )
+            - historical_opened
+        )
+        if snapshot_history is not None or not late:
+            raise
+        try:
+            observations = _resume_observations(
+                ledger, rows, historical_opened | late, aliases
+            )
+        except RoundCloseError:
+            raise refusal from None
+        late_refusal = refusal
     from tools import observation_correction
 
     observations = observation_correction.project(
@@ -7326,9 +7400,31 @@ def resume_machine(
         for ref in opened | machine.pointers.global_open_set
     }
     outside = frozenset(ref for ref in opened if not own[ref])
-    if not _effect_pending_only and any(
-        own[ref] for ref in opened ^ machine.pointers.global_open_set
-    ):
+    moved = frozenset(
+        ref for ref in opened ^ machine.pointers.global_open_set if own[ref]
+    )
+    closed_after_stop = (
+        _closed_after_stop(
+            contract,
+            root,
+            machine,
+            moved,
+            decided,
+            analysis,
+            reason=str(stopped[0].stop_reason),
+            ledger=ledger_path,
+            iteration=int(
+                observations[-1].get(
+                    "original_iteration", observations[-1]["iteration"]
+                )
+            ),
+        )
+        if stopped and moved and (late_refusal or not _effect_pending_only)
+        else ()
+    )
+    if late_refusal is not None and not closed_after_stop:
+        raise late_refusal
+    if not _effect_pending_only and moved and not closed_after_stop:
         n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop or in observe
         hint = f"; the open set changed since O({n}); write O({n + 1}) with round_close.py observe first"
         raise RoundCloseError(
@@ -7429,6 +7525,9 @@ def resume_machine(
         "repair_selection": selection,
         "repair_invocation": repair_invocation,
         "open_target_ivs": sorted(machine.open_target_ivs),
+        "closed_after_stop": {
+            closure.ref: closure.decision_report for closure in closed_after_stop
+        },
         "open_below_floor_ivs": sorted(machine.below_floor_ivs & opened),
         "open_historical_ivs": sorted(machine._open_historical_ivs()),
         "historical_iv_copies": dict(sorted(aliases.items())),

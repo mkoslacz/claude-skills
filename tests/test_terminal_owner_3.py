@@ -384,6 +384,142 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse((self.records / "calls.json").exists())
         self.assertFalse(self.output.exists())
 
+    DECISION = "docs/audits/operator-decisions-20260101-1300.md"
+    STALE = (
+        "resume: O(3) cardinality/digest does not bind the reconstructed canonical "
+        "set; the open set changed since O(3); write O(4) with round_close.py "
+        "observe first"
+    )
+
+    def decide(self, ref: str) -> None:
+        """Commit one `rejected` decision row for ``ref``."""
+        (self.root / self.DECISION).write_text(
+            round_tests.decision_report(
+                ref, git(self.root, "rev-parse", "HEAD"), word="rejected"
+            )
+        )
+        self.fixture.commit()
+        self.refresh_head()
+
+    def assert_terminal_refuses(self, message: str) -> None:
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(
+            (1, [], f"round close blocked: {message}\n"), (status, lines, errors)
+        )
+        self.assertFalse((self.records / "calls.json").exists())
+        self.assertFalse(self.output.exists())
+
+    def test_a_decision_after_the_stall_keeps_the_stall_attestable(self) -> None:
+        # cr-v4-cycle on 16.12.34 (pragmatic v122 CR-01): the operator rejects the
+        # only held target IV after the stall. No O(4) may follow the stop, so
+        # resume reads the decision against the stopping O(3) and keeps the stall.
+        self.observe(2, 3, bound=5)
+        iv = f"{self.fixture.verification}#IV-01"
+        op = f"{self.fixture.fixture.SOURCE}#OP-02"
+        self.decide(iv)
+        code, out, err = round_tests.drive(
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.fixture.guide,
+            "--verification",
+            self.fixture.verification,
+            "--ledger",
+            str(self.fixture.ledger),
+        )
+        self.assertEqual((0, ""), (code, err))
+        result = json.loads(out)
+        self.assertEqual(
+            ("blocked", "stall", None, [iv], {iv: self.DECISION}),
+            (
+                result["phase"],
+                result["stop_reason"],
+                result["next_attempt"],
+                result["open_target_ivs"],
+                result["closed_after_stop"],
+            ),
+        )
+        previous = self.records / "open-refs-3.json"
+        previous.write_text(json.dumps({"refs": sorted({op, iv})}))
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round close blocked: resume: O(4) follows the terminal stall stop; "
+                "history after a stop is contradictory\n",
+            ),
+            round_tests.drive(
+                "observe",
+                "--root",
+                str(self.root),
+                "--ledger",
+                str(self.fixture.ledger),
+                "--iter",
+                "4",
+                "--delivery-round",
+                "4",
+                "--phase",
+                "operator decision after the stall",
+                "--guide",
+                self.fixture.guide,
+                "--target-subset",
+                op,
+                "--round-cost",
+                "no attempt: an operator decision row",
+                "--progress",
+                "fixture",
+                "--gate",
+                "none",
+                "--terminator",
+                "stall",
+                "--previous",
+                str(previous),
+            ),
+        )
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(0, status, errors)
+        self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")
+
+    def test_a_decided_target_that_is_no_held_iv_still_refuses(self) -> None:
+        self.observe(2, 3, bound=5)
+        self.decide(f"{self.fixture.fixture.SOURCE}#OP-02")
+        self.assert_terminal_refuses(self.STALE)
+
+    def test_a_ref_entering_after_the_stall_still_refuses(self) -> None:
+        self.observe(2, 3, bound=5)
+        self.decide(f"{self.fixture.verification}#IV-01")
+        adjudication = "docs/audits/reader-adjudication-fixture-20260101-1400.md"
+        (self.root / adjudication).write_text(
+            "# Reader Adjudication — fixture\n\n"
+            "**Parent cycle:** `none — standalone goal`\n"
+            "**Goal doc:** `docs/impl-guides/first-guide-goal.md`\n\n"
+            "## Findings\n\n| ID | Card | Severity | Problem |\n|---|---|---|---|\n"
+            "| IV-01 | IMPL-2 | medium | reader polls too briefly |\n\n"
+            "## Handoff\n- Source: `operator request`\n- Scope: IV-01\n"
+            "- State: `reviewed`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        self.assertEqual(
+            (f"{adjudication}#IV-01", f"{self.fixture.fixture.SOURCE}#OP-02"),
+            round_close.open_refs(self.root.resolve()),
+        )
+        self.assert_terminal_refuses(self.STALE)
+
+    def test_a_decision_the_stalling_row_still_holds_refuses(self) -> None:
+        # Committed before O(2) and O(3), which still hold IV-01: the decision
+        # does not follow the stop, so it rewrites the history before it.
+        iv = f"{self.fixture.verification}#IV-01"
+        self.decide(iv)
+        self.observe(2, 3, bound=5)
+        stop = git(self.root, "rev-parse", "HEAD")
+        self.assert_terminal_refuses(
+            "resume: the open set after the terminal stall stop omits held target "
+            f"ref {iv}, but its decision ({self.DECISION}) was not first written "
+            f"after {stop}, the commit that first wrote O(3), which still holds it"
+        )
+
 
 class TerminalOwnerLandedDecisionTests(unittest.TestCase):
     """A target IV a committed decision closed before the terminal, attested at HEAD.

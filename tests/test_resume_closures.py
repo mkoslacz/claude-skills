@@ -1090,21 +1090,29 @@ class EffectDecisionResumeTests(CycleTestCase):
         cycle.observe(3, 1, {effect})
         cycle.commit("O(3) holds EFF-01: a second empty left(n), so a stall")
         cycle.add_effect_decision(effect)
-        refused, observed, _ = self.resume_then_observe(cycle, outcome, accounting, 4)
+        resumed, observed, resume = self.resume_then_observe(
+            cycle, outcome, accounting, 4
+        )
+        # pragmatic v122 CR-01: no O(4) may follow the stop, so resume reads the
+        # decision against the stopping O(3) and keeps the stall.
         self.assertEqual(
             [
-                (
-                    1,
-                    "round close blocked: resume/outcome: replay does not reconcile "
-                    "the current canonical open set\n",
-                ),
+                (0, ""),
                 (
                     1,
                     "round close blocked: resume: O(4) follows the terminal stall "
                     "stop; history after a stop is contradictory\n",
                 ),
             ],
-            [refused, observed],
+            [resumed, observed],
+        )
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(0, subject.main(list(resume)))
+        result = json.loads(out.getvalue())
+        self.assertEqual(
+            ("blocked", "stall", {effect: DECISION}),
+            (result["phase"], result["stop_reason"], result["closed_after_stop"]),
         )
 
 
