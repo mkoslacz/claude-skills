@@ -160,9 +160,6 @@ class LayoutCensusTests(unittest.TestCase):
             f"lib/views/{chr(97 + index // 26)}{chr(97 + index % 26)}_view.dart"
             for index in range(25)
         ]
-        feature_names = [
-            f"{chr(97 + index // 26)}{chr(97 + index % 26)}" for index in range(25)
-        ]
         self.assertEqual(
             layout_census.census(unique_25),
             {
@@ -171,8 +168,8 @@ class LayoutCensusTests(unittest.TestCase):
                         "lib/views",
                         25,
                         ["size"],
-                        dict.fromkeys(sorted(feature_names), 1),
-                        0,
+                        {},
+                        25,
                     )
                 ]
             },
@@ -188,8 +185,8 @@ class LayoutCensusTests(unittest.TestCase):
                         "lib/views",
                         20,
                         ["size"],
-                        dict.fromkeys(sorted(feature_names[:19] + ["zz"]), 1),
-                        0,
+                        {},
+                        20,
                     )
                 ]
             },
@@ -291,9 +288,6 @@ class LayoutCensusTests(unittest.TestCase):
                 text=True,
                 check=False,
             )
-        feature_names = [
-            f"{chr(97 + index // 26)}{chr(97 + index % 26)}" for index in range(25)
-        ]
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(result.stdout),
@@ -303,8 +297,8 @@ class LayoutCensusTests(unittest.TestCase):
                         "lib/views",
                         25,
                         ["size"],
-                        dict.fromkeys(sorted(feature_names), 1),
-                        0,
+                        {},
+                        25,
                     )
                 ]
             },

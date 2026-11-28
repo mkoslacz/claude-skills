@@ -101,24 +101,24 @@ def census(paths: Iterable[str]) -> dict[str, list[FlatDirectory]]:
     for directory in sorted(direct):
         filenames = direct[directory]
         feature_counts: Counter[str] = Counter()
-        unkeyed = 0
         for filename in filenames:
             key = name_key(filename)
-            if key is None:
-                unkeyed += 1
-            else:
+            if key is not None:
                 feature_counts[key] += 1
 
-        features = dict(sorted(feature_counts.items()))
-        qualifying_counts = [
-            count
-            for count in features.values()
-            if count >= KEY_TRIGGER_MINIMUM_FILES_PER_FEATURE
-        ]
+        features = dict(
+            sorted(
+                (key, count)
+                for key, count in feature_counts.items()
+                if count >= KEY_TRIGGER_MINIMUM_FILES_PER_FEATURE
+            )
+        )
+        feature_files = sum(features.values())
+        unkeyed = len(filenames) - feature_files
         triggers: list[str] = []
         if (
-            len(qualifying_counts) >= KEY_TRIGGER_MINIMUM_FEATURES
-            and sum(qualifying_counts) / len(filenames) >= KEY_TRIGGER_MINIMUM_SHARE
+            len(features) >= KEY_TRIGGER_MINIMUM_FEATURES
+            and feature_files / len(filenames) >= KEY_TRIGGER_MINIMUM_SHARE
         ):
             triggers.append("keys")
         if (
