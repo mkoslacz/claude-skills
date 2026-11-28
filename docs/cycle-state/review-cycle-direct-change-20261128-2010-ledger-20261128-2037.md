@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261128-2007-flat-role-directories-impl-guide-20261128-2010.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-fl-w1 | launch:841159157fc6aaee2167b0122af80cc288a8b3877d1256af6eaf43da90d15046 |
+| docs/impl-guides/operator-findings-20261128-2007-flat-role-directories-impl-guide-20261128-2010.md | docs/impl-guides/operator-findings-20261128-2007-flat-role-directories-impl-guide-20261128-2010-verify-report-20261128-2355.md | 1 | 0 | planned | 1 | Agent 1 | c30-fl-r2-w1 | launch:d4059aed27fb3b2647d1bda014b5a0c31ffab6f6fc2c421f70b48b98a94c1c09 |
