@@ -1572,6 +1572,97 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         # Replaying the same committed bytes changes nothing: no cost or effect twice.
         self.assertEqual((0, out, err), self.public(paths["g1"], paths["v6"]))
 
+    # v121 CR-01: `/impl-guide` names a target-IV replan from its source
+    # verification, so every report of that guide carries `-verify-report-`.
+    TARGET_IV_REPLAN = (
+        "docs/impl-guides/first-guide-verify-report-20260101-1300"
+        "-impl-guide-20260101-1400.md"
+    )
+
+    def target_iv_replan_repair(self) -> tuple[dict[str, str], Path]:
+        """Round 7 repairs IMPL-4 of a canonically named replan and commits its report.
+
+        Returns the history and the repair-preflight attempt context collect re-reads.
+        """
+        from tools import round_evidence
+
+        paths = build_replan_history(
+            self.helper, bound=8, replan_guide=self.TARGET_IV_REPLAN
+        )
+        g1, v6 = paths["g1"], paths["v6"]
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            context = round_evidence.repair_preflight(
+                self.root.resolve(), g1, v6, self.helper.ledger, None, ["IMPL-4"]
+            )
+        self.assertEqual(
+            (True, [f"{g1}#IMPL-4"]),
+            (context["launch_admitted"], context["attempted_cards"]),
+        )
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        context_file = Path(scratch.name) / "attempt-context.json"
+        context_file.write_text(json.dumps(context))
+        package = "\n".join(
+            line
+            for line in (self.root / g1).read_text().splitlines()
+            if line.startswith("**") and not line.startswith("**Source:")
+        )
+        i7 = g1.removesuffix(".md") + "-impl-report-20260101-1700.md"
+        (self.root / i7).write_text(
+            f"# Implementation report\n**Delivery round:** 7 of 8\n"
+            f"**Source:** `{g1}`, `{v6}`\n{package}\n\n## Summary\n"
+            f"- **Previous verification-chain head:** `{v6}`\n"
+            "- **Wave gate exit status:** wave 1: 0 (marker present, log 12B)\n\n"
+            "## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{g1}#IMPL-4` | implemented | gap closed |\n\n"
+            f"## Handoff\n- Source: `{g1}`\n- Scope: `{g1}#IMPL-4`\n"
+            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        self.helper.commit()
+        paths["i7"] = i7
+        return paths, context_file
+
+    def test_a_target_iv_replan_s_repair_report_is_no_successor_verification(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        paths, context_file = self.target_iv_replan_repair()
+        g1, v6 = paths["g1"], paths["v6"]
+        _, result = self.resume(g1, v6)
+        self.assertEqual(
+            ("verify dirty", [f"{g1}#IMPL-4"], 7),
+            (result["phase"], result["dirty"], result["next_attempt"]),
+        )
+        code, _, err = self.public(g1, v6)
+        self.assertEqual((0, ""), (code, err))
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            round_evidence.repair_dispatch_context(
+                self.root.resolve(), g1, v6, None, ["IMPL-4"], context_file
+            )
+
+    def test_a_target_iv_replan_s_successor_verification_still_refuses(self) -> None:
+        paths, _ = self.target_iv_replan_repair()
+        g1, i6, v6, i7 = paths["g1"], paths["i6"], paths["v6"], paths["i7"]
+        v7 = g1.removesuffix(".md") + "-verify-report-20260101-1800.md"
+        (self.root / v7).write_text(
+            (self.root / v6)
+            .read_text()
+            .replace("**Delivery round:** 6 of 8", "**Delivery round:** 7 of 8")
+            .replace(f"`{i6}`", f"`{i7}`")
+            .replace(
+                "**Previous verification-chain head:** none",
+                f"**Previous verification-chain head:** `{v6}`",
+            )
+        )
+        self.helper.commit()
+        with self.assertRaises(subject.RoundCloseError) as refused:
+            self.resume(g1, v6)
+        self.assertEqual(
+            f"resume: supplied verification has a committed successor: {v7}",
+            str(refused.exception),
+        )
+
     def test_a_target_iv_replan_report_may_name_its_guide_s_own_source(self) -> None:
         """v94 CR-01: as an EFF replan's, a direct IV replan's reports name its Source."""
         results = []
@@ -2481,6 +2572,64 @@ class InitialContinuationTests(base.GitFixture):
             subject._attempt_report(
                 self.root, self.OLD, guide_id=self.GUIDE, previous=None
             )
+
+    # v121 CR-01: `/impl-guide` names a target-IV replan from its source
+    # verification, so every report of that guide carries `-verify-report-`.
+    TARGET_IV_STEM = (
+        "docs/impl-guides/src-impl-guide-20261001-0600-verify-report-20261001-0700"
+        "-impl-guide-20261001-0800"
+    )
+
+    def run_as_target_iv_replan(self, method: str) -> list[str]:
+        """One method of this class, every artifact named as a target-IV replan's."""
+        stem = self.TARGET_IV_STEM
+        shaped = type(
+            "TargetIVReplanContinuation",
+            (InitialContinuationTests,),
+            {
+                "GUIDE": f"{stem}.md",
+                "OLD": f"{stem}-impl-report-20261001-0900.md",
+                "NEW": f"{stem}-impl-report-20261001-1000.md",
+                "CHECK": f"{stem}-verify-report-20261001-1100.md",
+            },
+        )
+        result = unittest.TestResult()
+        shaped(method).run(result)
+        self.assertEqual(1, result.testsRun)
+        return [trace for _, trace in result.errors + result.failures]
+
+    def check_a_verification_refuses_the_amendment(self) -> None:
+        self.verify()
+        with self.assertRaises(self.budget.InnerRedispatchError) as refused:
+            self.grant()
+        self.assertEqual(
+            "INNER_REDISPATCH: initial attempt already has a verification; "
+            "use its exact feedback",
+            str(refused.exception),
+        )
+
+    def check_a_verification_refuses_the_continuation(self) -> None:
+        text = self.continued()
+        self.verify()
+        self.assertEqual(
+            ["continuation follows an existing guide verification"], self.errors(text)
+        )
+
+    def test_a_target_iv_replan_s_failed_report_is_no_verification(self) -> None:
+        self.assertEqual(
+            [],
+            self.run_as_target_iv_replan(
+                "test_public_preflight_progress_and_resume_reader_keep_one_attempt"
+            ),
+        )
+
+    def test_a_target_iv_replan_s_own_verification_still_refuses(self) -> None:
+        for method in (
+            "check_a_verification_refuses_the_amendment",
+            "check_a_verification_refuses_the_continuation",
+        ):
+            with self.subTest(method=method):
+                self.assertEqual([], self.run_as_target_iv_replan(method))
 
 
 class ReportMetadataRegionTests(unittest.TestCase):

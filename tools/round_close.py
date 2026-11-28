@@ -5096,6 +5096,21 @@ VERIFICATION_REPORT_PATTERNS = (
     "docs/impl-guides/*-verify-report-*.md",
     "docs/plumbrule/impl-guides/*-verify-report-*.md",
 )
+ROLE_GLOB = re.compile(r"\*-(impl-guide|impl-report|verify-report)-\*\.md")
+
+
+def _glob_role_admits(path: str, patterns: Sequence[str]) -> bool:
+    """A `*-<role>-*.md` glob admits only a path whose last role token is its role.
+
+    The glob alone is a substring test, and a target-IV replan guide's name
+    ends in its source verification's stem: `*-verify-report-*.md` matches that
+    guide and every implementation report of it too (v121 CR-01).
+    """
+    named = (ROLE_GLOB.fullmatch(pattern.rpartition("/")[2]) for pattern in patterns)
+    roles = {match[1] for match in named if match is not None}
+    return not roles or _role(path) in roles
+
+
 OUTCOME_REPORT_PATTERNS = (
     "docs/audits/outcome-review*.md",
     "docs/plumbrule/audits/outcome-review*.md",
@@ -5338,7 +5353,9 @@ def _head_texts(
     paths = sorted(
         path
         for path in listed.split("\0")
-        if path and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+        if path
+        and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+        and _glob_role_admits(path, patterns)
     )
     if not paths:
         return {}
@@ -5896,11 +5913,7 @@ def _guide_links(
 
 def _refuse_verification_successor(root: Path, head: str) -> None:
     requested_head = canonical_ref(head)
-    for candidate in _tracked(
-        root,
-        "docs/impl-guides/*-verify-report-*.md",
-        "docs/plumbrule/impl-guides/*-verify-report-*.md",
-    ):
+    for candidate in _tracked(root, *VERIFICATION_REPORT_PATTERNS):
         candidate_text = (root / candidate).read_text()
         if (
             canonical_ref(
@@ -7586,7 +7599,13 @@ def _tracked(root: Path, *patterns: str) -> list[str]:
     listed = run_step(
         "progress/ls-files", ["git", "-C", str(root), "ls-files", "-z", "--", *patterns]
     )
-    return sorted({path for path in listed.split("\0") if path})
+    return sorted(
+        {
+            path
+            for path in listed.split("\0")
+            if path and _glob_role_admits(path, patterns)
+        }
+    )
 
 
 def _guard_output(root: Path, command: str) -> str:

@@ -3983,6 +3983,7 @@ def build_replan_history(
     through_round_six: bool = True,
     holistic: bool = False,
     first_pass_head: str | None = None,
+    replan_guide: str = "docs/impl-guides/replan-impl-guide-20260101-1400.md",
 ) -> dict[str, str]:
     """The round 17 → 18 shape, reduced to the fewest artifacts that keep it.
 
@@ -3997,7 +3998,8 @@ def build_replan_history(
     decision is absent and the replan cards the adjudication IV instead, so its
     own verification closes it. ``first_pass_head`` is what round 6's report
     names as its previous head (a key of the returned paths, or `none`): the
-    Asystent `0608` defect names the replan source `v5`.
+    Asystent `0608` defect names the replan source `v5`. Round 6's reports are
+    named from ``replan_guide``, as `/start-impl` and `/impl-verify` name them.
     """
     decision = decision and not historical_card
     root, g0, source = helper.root, helper.guide, helper.fixture.SOURCE
@@ -4260,7 +4262,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
         helper.commit()
     if not with_replan_guide:
         return {"g0": g0, "v4": v4, "i5": i5, "v5": v5, "adjudication": adjudication}
-    g1 = "docs/impl-guides/replan-impl-guide-20260101-1400.md"
+    g1 = replan_guide
     historical_section = (
         f"\n### IMPL-5: Record the checked historical reader correction\n\n"
         f"**Source:** `{adj}`\n\n#### Scope\n- Files: `acceptance/probe.py`\n"
@@ -4318,7 +4320,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
     }
     if not through_round_six:
         return paths
-    i6 = "docs/impl-guides/replan-impl-guide-20260101-1400-impl-report-20260101-1500.md"
+    i6 = g1.removesuffix(".md") + "-impl-report-20260101-1500.md"
     historical_result = (
         f"\n| `{g1}#IMPL-5` | implemented | record-only: correction already checked |"
         if historical_card
@@ -4330,7 +4332,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
         else ""
     )
     historical_card_scope = f", `{g1}#IMPL-5`" if historical_card else ""
-    v6 = "docs/impl-guides/replan-impl-guide-20260101-1400-verify-report-20260101-1600.md"
+    v6 = g1.removesuffix(".md") + "-verify-report-20260101-1600.md"
     head6 = paths.get(first_pass_head or "", "none")
     (root / i6).write_text(
         f"""# Implementation report
