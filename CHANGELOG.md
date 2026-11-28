@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.37] - 2026-11-28
+
+Evidence: [`pragmatic-review-report-v126.md`](docs/audits/pragmatic-review-report-v126.md) (CR-01 landed, G-373) and
+[`pragmatic-review-report-v125.md`](docs/audits/pragmatic-review-report-v125.md) (CR-01..CR-03 landed, G-374).
+
+### Fixed
+- **After a stall, a decision closing a target-IV replan's source IV keeps the stop** (v126 CR-01). Accepting a
+  replan empties `open_target_ivs` and keeps the guide's Source IVs only as target refs, so the post-stop admission
+  did not count them as held and `resume` refused a committed rejection of such an IV. The IVs the stopping O(n)
+  targets are now held; a decision written before the stop, a row appended to an earlier report and an edit beside
+  a new decision still refuse.
+- **The Claude Code launch route is stated, not offered as a choice** (v125 CR-01). `references/runtime-execution.md`
+  Step 1 and `start-impl` now name the generated Workflow scripts (`wave_driver.py prepare`, `report-kit`'s signer,
+  `launch-verify`) as the only cycle launch route; a plain Agent-tool launch leaves no record a cycle reads.
+- **A Goal written from the template opens its ledger** (v125 CR-02): one helper, `goal_source_roots`, reads bare
+  and backticked `Source reports` at all four reader sites.
+- **The target-cards refusal names what differs** (v125 CR-03), like its sibling refusal.
+
 ## [16.12.36] - 2026-11-28
 
 Evidence: [`operator-findings-20261128-1253-conventions-and-pr-export.md`](docs/audits/operator-findings-20261128-1253-conventions-and-pr-export.md)
