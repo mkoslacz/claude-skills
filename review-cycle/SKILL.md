@@ -412,6 +412,7 @@ Every shipped tool needs a step.
 | Step of a round | Performed by |
 |---|---|
 | read open set and parked branches | `references/finding_guard.py open` |
+| read flat role directories in a layout reading or for a writer's new file | `<resolved-toolkit>/tools/layout_census.py` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
 | prepare a clean local PR export branch | `<resolved-toolkit>/tools/pr_export.py` |
 | register guardian folder trust and install its Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |

@@ -1,0 +1,153 @@
+"""Census flat repository directories by file-name families."""
+
+import json
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from pathlib import PurePosixPath
+import sys
+from typing import TypedDict
+
+
+# Twenty direct files comes from D5-A (G-371). Three occurrences follows
+# references/worker-execution-protocol.md, ### Step 3 ("3+ occurrences"); two
+# feature keys is "several", and the half share is the G-372 (5) coordinator default.
+SIZE_TRIGGER_FILES = 20
+KEY_TRIGGER_MINIMUM_FILES_PER_FEATURE = 3
+KEY_TRIGGER_MINIMUM_FEATURES = 2
+KEY_TRIGGER_MINIMUM_SHARE = 0.5
+# C-05's common role suffixes and prefixes (D6-A, G-372 (7)).
+ROLE_WORDS = (
+    "screen",
+    "page",
+    "view",
+    "widget",
+    "component",
+    "fragment",
+    "activity",
+    "controller",
+    "presenter",
+    "model",
+    "container",
+    "test",
+)
+
+
+class FlatDirectory(TypedDict):
+    directory: str
+    direct_files: int
+    triggers: list[str]
+    features: dict[str, int]
+    unkeyed: int
+
+
+def _name_words(stem: str) -> list[str]:
+    words: list[str] = []
+    word = ""
+
+    def finish() -> None:
+        nonlocal word
+        if word:
+            words.append(word.lower())
+            word = ""
+
+    for index, character in enumerate(stem):
+        if not character.isalnum():
+            finish()
+            continue
+        if word:
+            previous = word[-1]
+            next_character = stem[index + 1] if index + 1 < len(stem) else ""
+            if (
+                previous.isdigit() != character.isdigit()
+                or previous.islower()
+                and character.isupper()
+                or previous.isupper()
+                and character.isupper()
+                and next_character.islower()
+            ):
+                finish()
+        word += character
+    finish()
+    return words
+
+
+def name_key(basename: str) -> str | None:
+    """Return the first non-numeric name word after dropping edge role words."""
+    words = _name_words(basename.split(".", 1)[0])
+    while words and words[0] in ROLE_WORDS:
+        words.pop(0)
+    while words and words[-1] in ROLE_WORDS:
+        words.pop()
+    return next((word for word in words if not word.isdigit()), None)
+
+
+def census(paths: Iterable[str]) -> dict[str, list[FlatDirectory]]:
+    """Return the qualifying directories and their direct-file name counts."""
+    direct: dict[str, list[str]] = defaultdict(list)
+    for path in paths:
+        if path:
+            direct[PurePosixPath(path).parent.as_posix()].append(
+                PurePosixPath(path).name
+            )
+
+    directories_with_subdirectories: set[str] = set()
+    for directory in direct:
+        parent = PurePosixPath(directory)
+        while parent != PurePosixPath("."):
+            parent = parent.parent
+            directories_with_subdirectories.add(parent.as_posix())
+
+    flat: list[FlatDirectory] = []
+    for directory in sorted(direct):
+        filenames = direct[directory]
+        feature_counts: Counter[str] = Counter()
+        unkeyed = 0
+        for filename in filenames:
+            key = name_key(filename)
+            if key is None:
+                unkeyed += 1
+            else:
+                feature_counts[key] += 1
+
+        features = dict(sorted(feature_counts.items()))
+        qualifying_counts = [
+            count
+            for count in features.values()
+            if count >= KEY_TRIGGER_MINIMUM_FILES_PER_FEATURE
+        ]
+        triggers: list[str] = []
+        if (
+            len(qualifying_counts) >= KEY_TRIGGER_MINIMUM_FEATURES
+            and sum(qualifying_counts) / len(filenames) >= KEY_TRIGGER_MINIMUM_SHARE
+        ):
+            triggers.append("keys")
+        if (
+            len(filenames) >= SIZE_TRIGGER_FILES
+            and directory not in directories_with_subdirectories
+        ):
+            triggers.append("size")
+        if triggers:
+            flat.append(
+                {
+                    "directory": directory,
+                    "direct_files": len(filenames),
+                    "triggers": triggers,
+                    "features": features,
+                    "unkeyed": unkeyed,
+                }
+            )
+    return {"flat": flat}
+
+
+def main() -> int:
+    paths = []
+    for line in sys.stdin:
+        path = line.rstrip("\r\n")
+        if path:
+            paths.append(path)
+    print(json.dumps(census(paths)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

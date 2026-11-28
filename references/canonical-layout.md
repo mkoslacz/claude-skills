@@ -14,6 +14,8 @@ When the maintainer recommends no organization, or specifies only file conventio
 
 At the reviewed commit, use `git ls-files` to census each top-level source directory, recording its tracked-file count and the role the rule assigns it.
 
+Pipe `git ls-files` paths through `tools/layout_census.py` to list role directories with twenty or more direct files and no subdirectory (D5-A), or several name keys with at least three files each that together cover at least half the files; the latter uses the `references/worker-execution-protocol.md` `### Step 3` count, while its role words are the tool's role words. For each listed directory, judge its organization against the maintainer's rule; if that gives no organization, use the declared structure, or record the missing declaration in its finding (C-06).
+
 From paths alone, answer four questions: where presentation code lives; where data code lives; where code shared across features lives versus code for one feature; and where code for one build variant lives. Directories with the same role side by side form one answer. A question has no single answer if no directory answers it or if the relevant files sit among directories assigned another role.
 
 Where the rule gives a dependency direction between layers, count imports that run against it.
@@ -22,4 +24,4 @@ For a subject that adds a file or directory, record where the rule places that r
 
 ## Recording
 
-For each unrecorded departure kind, write one finding of the citing skill. List the affected directories and their file counts, and cite the maintainer's page URL and access date. The finding is medium when any of the four questions has no single answer, and low otherwise (G-314). Its expected effect reads the census or the import count.
+For each unrecorded departure kind, write one finding of the citing skill. List the affected directories and their file counts, and cite the maintainer's page URL and access date. The finding is medium when any of the four questions has no single answer, and low otherwise (G-314). For a listed directory, propose one subdirectory per name key the tool lists and a grouping by judgment for its unkeyed files; record the latter as judgment. Its expected effect reads the census or the import count.
