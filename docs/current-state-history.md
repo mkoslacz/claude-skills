@@ -75,7 +75,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   repository, and a read-only `round_close` replay asks Git each immutable question once. 16.12.32
   (hotfix, pragmatic v119 and v120): a target-IV replan of a head carrying a below-floor IV is admitted, and two
   refusals name their next step. 16.12.33 (hotfix, pragmatic v121): a target-IV replan
-  guide's implementation report is no longer read as a verification.
+  guide's implementation report is no longer read as a verification. 16.12.34 (pragmatic v119 CR-03):
+  draft preflight and the staged gate share one Probe results payload codec.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

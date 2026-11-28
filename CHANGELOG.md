@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.34] - 2026-11-28
+
+Evidence: [`pragmatic-review-report-v119.md`](docs/audits/pragmatic-review-report-v119.md) (CR-03 landed, G-363,
+Mateusz "D2-A").
+
+### Changed
+- **Draft preflight refuses a Probe results payload the staged gate would refuse, with the gate's own message**
+  (v119 CR-03). The canonical payload codec lived only in the gate's test module, so a verifier's own encoder
+  (padding kept, non-ASCII escaped) passed its preflight and was refused by the staged gate afterwards, costing a
+  whole protected rerun (measured once at 30 min; the fifth instance of the class). The codec now lives in
+  `tools/report_preflight.py`, the gate imports it, and `draft_errors` decodes each Payload cell of an
+  implementation or verification draft. Target equality and the replay at the report commit stay gate-only;
+  committed reports are not re-read. This supersedes G-222 for this class.
+
 ## [16.12.33] - 2026-11-28
 
 Evidence: [`pragmatic-review-report-v121.md`](docs/audits/pragmatic-review-report-v121.md) (CR-01 landed, G-361).
