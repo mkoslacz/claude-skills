@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261128-1253-conventions-and-pr-export-impl-guide-20261128-1302.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | c30-cp-w1 | launch:21067a86d60aea1b27f18897831e4039f5321a921539ebdeea269c1601795754 |
+| docs/impl-guides/operator-findings-20261128-1253-conventions-and-pr-export-impl-guide-20261128-1302.md | docs/impl-guides/operator-findings-20261128-1253-conventions-and-pr-export-impl-guide-20261128-1302-verify-report-20261128-1510.md | 1 | 0 | planned | 1 | Agent 2 | c30-cp-r2-w1 | launch:3bd88d52f8d7730ce5ad43e7ed30052bcfa1974a79d326a544d3aca90154d389 |
