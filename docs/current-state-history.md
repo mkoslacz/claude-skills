@@ -76,7 +76,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   (hotfix, pragmatic v119 and v120): a target-IV replan of a head carrying a below-floor IV is admitted, and two
   refusals name their next step. 16.12.33 (hotfix, pragmatic v121): a target-IV replan
   guide's implementation report is no longer read as a verification. 16.12.34 (pragmatic v119 CR-03):
-  draft preflight and the staged gate share one Probe results payload codec.
+  draft preflight and the staged gate share one Probe results payload codec. 16.12.35 (pragmatic v122 CR-01):
+  a committed decision after a terminal stop keeps the stop resumable and attestable.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

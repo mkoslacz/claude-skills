@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.35] - 2026-11-28
+
+Evidence: [`pragmatic-review-report-v122.md`](docs/audits/pragmatic-review-report-v122.md) (CR-01 landed, G-364).
+
+### Fixed
+- **A committed operator decision after a terminal stop no longer deadlocks the cycle** (v122 CR-01). After a
+  stall, an operator rejecting the held target made `observe` refuse (no observation may follow a stop) and
+  `resume` and `terminal` refuse (the stopping row no longer matched the live open set), so the cycle could be
+  neither resumed nor attested at its tip. `round_close.py` now admits a live open set that differs from the
+  stopping row only by held target refs (open target IVs, queued EFFs), each closed through a decision the
+  canonical reader admits and first written after that row: `resume` stays blocked on the stop and reports
+  `closed_after_stop`, and the terminal attests the stop. Nothing is recorded; every other post-stop change,
+  including a ref entering the open set, still refuses.
+
 ## [16.12.34] - 2026-11-28
 
 Evidence: [`pragmatic-review-report-v119.md`](docs/audits/pragmatic-review-report-v119.md) (CR-03 landed, G-363,
