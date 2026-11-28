@@ -46,6 +46,7 @@ from tools.report_preflight import (
     ProbePayloadEvidence,
     decode_probe_payload,
     encode_probe_payload,
+    probe_command_errors,
 )
 from tools.worker_terminal_record import CommittedReport
 
@@ -3822,7 +3823,7 @@ def report_payload_violations(
             )
         except ValueError as error:
             violations.append(f"row {row_number}: {error}")
-    return violations
+    return violations + probe_command_errors(text)
 
 
 @dataclass(frozen=True)

@@ -7097,6 +7097,10 @@ CENSUS_REPORTLESS_HELPERS = {
     ),
 }
 RECEIPT_ROLE_EXEMPTIONS = {
+    "tests/test_report_preflight.py::ProbeBatchReferenceTests": (
+        "renders a synthetic draft at the fixture `MechanicalReportDraftTests.REPORT_PATH`, "
+        "whose guide no tracked report names, so no committed report reaches its assertions"
+    ),
     "tests/test_report_content_contract_2.py::PreAdmissionBlockedVerificationReportsTests": (
         "substitutes a synthetic post- and pre-boundary corpus for the reader, so no "
         "tracked report reaches its assertions"

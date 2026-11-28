@@ -541,13 +541,12 @@ never replace or authorize omission of a compact row.
 Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
 Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
 Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
-`Command` is only that `run-probes` call, not the inner test command.
+`Command` is that `run-probes` call, not the inner test command. A batch writes
+``Probe batch `batch-1`: `<call>` `` once; its rows `batch-1 --spec <spec>`.
 `Reddened` is this run's baseline **set difference**, never the spec's
 `predicted_reddened_tests` or the tested row; mismatches: `## Expected effects`.
-Keep the exact invocation, not only `ran=`.
-A declared green control writes `—` alone: an empty set has none;
-a count is not one.
-Staged/untracked sets move with the index; name staged inputs: this report changes the tree.
+A declared green control writes `—` alone; a count is not one. Never re-run to shorten a row.
+Name staged inputs: they alter the index.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ## Falsifiability samples

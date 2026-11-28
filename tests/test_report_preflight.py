@@ -2075,3 +2075,135 @@ class CardCellReaderPreflightTests(unittest.TestCase):
         self.assertEqual(
             (done.returncode, json.loads(done.stdout)["errors"]), (1, [self.REFUSAL])
         )
+
+
+class ProbeBatchReferenceTests(unittest.TestCase):
+    """v128 CR-01: a batch row cites its own spec of the one declared batch run.
+
+    A protected verifier ran 98 probes in one 13-spec batch (2,015 s), then ran them
+    all again per card (1,801 s) only because each row's Command cell had to repeat
+    the batch's 13 `--spec` arguments: 134,064 B of the 335,855 B draft. The call is
+    now declared once and each row cites it, while preflight and the staged gate
+    still refuse a row bound to no declared run.
+    """
+
+    SPEC = ".plumbrule/verifier-specs/impl-{:02d}.json"
+    BATCH = "Probe batch `batch-1`: `python3 /t/references/scratch_workspace.py run-probes {specs} --json`"
+
+    def readings(
+        self, commands: list[str], prose: str = ""
+    ) -> tuple[list[str], list[str]]:
+        from tests import test_report_content_contract_2 as gate
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        payload = subject.encode_probe_payload(
+            subject.ProbePayloadEvidence(
+                after="",
+                before="",
+                new="return 0\n",
+                old="return 1\n",
+                target="src/a.py",
+            )
+        )
+        header = "| Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |"
+        rows = [
+            f"| `P-{n}` | `{MechanicalReportDraftTests.GUIDE}#IMPL-1` | `src/a.py` | "
+            f"`{payload}` | `{command}` | match | `test_a` |"
+            for n, command in enumerate(commands, start=1)
+        ]
+        facts = MechanicalReportDraftTests().facts()
+        facts["sections"]["Probe results"] = "\n".join(
+            [prose, "", header, "|" + "---|" * 7, *rows]
+        ).strip()
+        with patch.object(subject, "draft_errors", lambda *_args, **_kwargs: []):
+            text = subject.render_draft(
+                facts, artifact_path=MechanicalReportDraftTests.REPORT_PATH
+            )
+        preflight = subject.draft_errors(
+            text,
+            artifact_path=MechanicalReportDraftTests.REPORT_PATH,
+            role="verification",
+        )
+        staged = gate.report_payload_violations(
+            text, "verification", blob_reader=lambda *_args: b"def f():\n    return 1\n"
+        )
+        return preflight, staged
+
+    def batch(self, *numbers: int) -> str:
+        return self.BATCH.format(
+            specs=" ".join(f"--spec {self.SPEC.format(n)}" for n in numbers)
+        )
+
+    def cite(self, number: int) -> str:
+        return f"batch-1 --spec {self.SPEC.format(number)}"
+
+    def test_a_row_citing_its_spec_of_the_declared_batch_passes_both_readers(
+        self,
+    ) -> None:
+        self.assertEqual(
+            self.readings([self.cite(1), self.cite(2)], self.batch(1, 2)), ([], [])
+        )
+
+    def test_a_row_bound_to_no_declared_run_refuses_in_both_readers(self) -> None:
+        foreign = [
+            f"Probe results row 2: {self.SPEC.format(3)} is no --spec of a declared "
+            "Probe batch batch-1"
+        ]
+        undeclared = [
+            f"Probe results row 1: {self.SPEC.format(1)} is no --spec of a declared "
+            "Probe batch batch-1"
+        ]
+        self.assertEqual(
+            (
+                self.readings([self.cite(1), self.cite(3)], self.batch(1, 2)),
+                self.readings([self.cite(1)]),
+            ),
+            ((foreign, foreign), (undeclared, undeclared)),
+        )
+
+    def test_a_declaration_that_is_no_single_run_probes_call_refuses(self) -> None:
+        refusal = ["Probe batch batch-1: one `run-probes … --json` call each"]
+        inner = (
+            f"Probe batch `batch-1`: `python3 -m unittest --spec {self.SPEC.format(1)}`"
+        )
+        unbounded = self.batch(1).replace(" --json`", "`")
+        twice = f"{self.batch(1)}\n\n{self.batch(1)}"
+        self.assertEqual(
+            [
+                self.readings([self.cite(1)], prose)
+                for prose in (inner, unbounded, twice)
+            ],
+            [(refusal, refusal)] * 3,
+        )
+
+    def test_a_command_cell_in_any_other_form_is_left_unread(self) -> None:
+        full = self.batch(1, 2).split(": ", 1)[1].strip("`")
+        single = full.replace(f" --spec {self.SPEC.format(2)}", "")
+        self.assertEqual(
+            [self.readings([command] * 2) for command in (full, single, "echo x")],
+            [([], [])] * 3,
+        )
+
+    def test_the_verification_template_names_the_form_the_reader_admits(self) -> None:
+        text = (
+            Path(__file__).resolve().parents[1] / "impl-verify" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        section = text.rsplit("## Probe results", 1)[1].split("\n## ", 1)[0]
+        prose = " ".join(
+            line for line in section.splitlines() if not line.startswith("|")
+        )
+        declared = subject.re.search(r"``(Probe batch `batch-1`: `<call>`) ``", prose)
+        cited = subject.re.search(r"`(batch-1 --spec <spec>)`", prose)
+        assert declared is not None and cited is not None
+        call = self.batch(7).split(": ", 1)[1].strip("`")
+        self.assertEqual(
+            self.readings(
+                [cited[1].replace("<spec>", self.SPEC.format(7))],
+                declared[1].replace("<call>", call),
+            ),
+            ([], []),
+        )
+        self.assertEqual(
+            [s.strip() for s in prose.split(".") if "re-run" in s],
+            ["Never re-run to shorten a row"],
+        )

@@ -1508,6 +1508,58 @@ def probe_payload_errors(text: str) -> list[str]:
     return errors
 
 
+PROBE_BATCH_LINE = re.compile(r"(?:- )?Probe batch `(batch-\d+)`: `([^`]+)`")
+PROBE_BATCH_CELL = re.compile(r"`?(batch-\d+) --spec ([^`\s]+)`?")
+
+
+def probe_command_errors(text: str) -> list[str]:
+    """Each `## Probe results` Command cell naming a batch run its section never declared.
+
+    v128 CR-01: a batch's exact `run-probes` call is written once, as
+    ``Probe batch `batch-N`: `<call>` ``, and each of its rows writes
+    `batch-N --spec <its spec>`, so a batch of N specs no longer repeats N
+    `--spec` arguments in every row, and is never re-run to shorten them. The
+    row stays bound to the one declared run: an undeclared batch, a spec outside
+    it, a twice-declared batch and a call that is not `run-probes … --json`
+    refuse. A Command cell in any other form is not read here.
+    """
+    lines = _section(_visible(text), "## Probe results")
+    errors: list[str] = []
+    batches: dict[str, list[str]] = {}
+    for line in lines:
+        if (declared := PROBE_BATCH_LINE.fullmatch(line.strip())) is None:
+            continue
+        name, call = declared.groups()
+        argv = call.split()
+        runs = any(
+            word.endswith("scratch_workspace.py")
+            and argv[index + 1 : index + 2] == ["run-probes"]
+            for index, word in enumerate(argv)
+        )
+        if name in batches or not runs or "--json" not in argv:
+            errors.append(f"Probe batch {name}: one `run-probes … --json` call each")
+        batches[name] = [
+            argv[i + 1] for i, word in enumerate(argv[:-1]) if word == "--spec"
+        ]
+    rows = [_guard()._cells(line) for line in lines if line.startswith("|")]
+    if not rows or "Command" not in rows[0]:
+        return errors
+    column = rows[0].index("Command")
+    data = [
+        cells
+        for cells in rows[1:]
+        if not all(re.fullmatch(r":?-+:?", c) for c in cells)
+    ]
+    for number, cells in enumerate(data, start=1):
+        cited = PROBE_BATCH_CELL.fullmatch(cells[column] if column < len(cells) else "")
+        if cited is not None and cited[2] not in batches.get(cited[1], ()):
+            errors.append(
+                f"Probe results row {number}: {cited[2]} is no --spec of a declared "
+                f"Probe batch {cited[1]}"
+            )
+    return errors
+
+
 def draft_errors(
     text: str,
     *,
@@ -1558,7 +1610,9 @@ def draft_errors(
             attempted = []
     errors.extend(attempted)
     payloads = (
-        probe_payload_errors(text) if role in {"implementation", "verification"} else []
+        probe_payload_errors(text) + probe_command_errors(text)
+        if role in {"implementation", "verification"}
+        else []
     )
     # Committed history is immutable, so only a draft is refused (as above).
     if (
