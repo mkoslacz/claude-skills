@@ -413,6 +413,7 @@ Every shipped tool needs a step.
 |---|---|
 | read open set and parked branches | `references/finding_guard.py open` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
+| prepare a clean local PR export branch | `<resolved-toolkit>/tools/pr_export.py` |
 | register guardian folder trust and install its Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |

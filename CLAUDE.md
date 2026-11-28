@@ -145,6 +145,7 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | Group | Skill | Responsibility |
 |---|---|---|
 | unassigned | kickstart / learn-project | establish project structure and context |
+| unassigned | pr-export | prepare a clean local PR branch from a private copy |
 | review | extended-code-review / redo-code-review / latest-changes-review | full, delta, and fast code review |
 | review | pragmatic-review | subtractive review: whether a thing deserves to exist at all |
 | review | tests-review | the test suite as the subject: pyramid shape, flakiness, per-test cost, host reproducibility, lane assignment |
@@ -781,7 +782,7 @@ guard.
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather
   than failing eight assertions for the wrong reason.
-- 30 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
+- 31 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.

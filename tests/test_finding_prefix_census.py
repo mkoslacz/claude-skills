@@ -12,6 +12,16 @@ PREFIX_ALTERNATION = re.compile(r"\(\?:([A-Z]+(?:\|[A-Z]+){3,})\)")
 # IV is the reader adjudication's own column, not a source finding prefix.
 FINDING_PREFIX_EXCLUSIONS = {
     ("tools/reader_adjudications.py", "SOURCE_ID"): {"IV"},
+    # G-367 (10) selects CR/IV/OP/EFF; the exporter deliberately omits other classes.
+    ("tools/pr_export.py", "FINDING_ID_PATTERN"): {
+        "CONV",
+        "LCR",
+        "LEG",
+        "PR",
+        "PROD",
+        "UX",
+        "VAULT",
+    },
 }
 
 
@@ -88,6 +98,7 @@ def _census_errors(
 def _copy_sources(root: Path, destination: Path) -> None:
     for relative in (
         "tools/reader_adjudications.py",
+        "tools/pr_export.py",
         "references/finding_guard.py",
         "references/review-cycle-phase-contract.py",
     ):

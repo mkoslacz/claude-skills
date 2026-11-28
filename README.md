@@ -54,6 +54,7 @@ newcomer does not have to open that file first.
 | delivery | `progress-status` | one read-only table locating a guide: wave, rounds, cards done of total |
 | unassigned | `toolkit-help` | answer questions about the toolkit itself — which skill fits, what a lifecycle word means |
 | unassigned | `session-learnings` | measure one session's repeated work and write one evidence-only retrospective into the toolkit corpus |
+| unassigned | `pr-export` | prepare a clean local PR branch from a private copy |
 | delivery | `guide-me` | walk the operator through pending decisions and operator-side work, with consequences |
 | delivery | `ingest-learnings` | derive learning decisions from Markdown and promote eligible entries into an ordinary source report |
 | memory | `session-wrap-up` | end-of-session context preservation, memory routing, CLAUDE.md handoff |

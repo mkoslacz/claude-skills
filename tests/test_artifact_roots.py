@@ -85,6 +85,7 @@ NON_WRITER_SKILLS = {
     "learn-project/SKILL.md",
     "memory-curate/SKILL.md",
     "progress-status/SKILL.md",
+    "pr-export/SKILL.md",
     "session-learnings/SKILL.md",
     "session-wrap-up/SKILL.md",
     "toolkit-help/SKILL.md",
