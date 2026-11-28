@@ -1,5 +1,6 @@
 """Report-only repairs retain authorship before an independent verifier launches."""
 
+import base64
 import copy
 import ast
 import hashlib
@@ -1816,4 +1817,84 @@ class VerificationIVSeverityPreflightTests(unittest.TestCase):
             "resume: docs/impl-guides/fixture-verify-report.md#IV-01 Severity cell "
             "'⚠️ high' is not critical, medium or low",
             str(raised.exception),
+        )
+
+
+class ProbePayloadPreflightTests(unittest.TestCase):
+    """v119 CR-03: preflight refuses the Probe results payloads the staged gate refuses."""
+
+    COLUMNS = (
+        "Probe",
+        "Card",
+        "Target",
+        "Payload (old → new)",
+        "Command",
+        "Verdict",
+        "Reddened (set difference)",
+    )
+
+    def draft(self, payload: str) -> str:
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        facts = MechanicalReportDraftTests().facts()
+        facts["sections"]["Probe results"] = {
+            "columns": list(self.COLUMNS),
+            "rows": [
+                [
+                    "`PROBE-01`",
+                    f"`{MechanicalReportDraftTests.GUIDE}#IMPL-1`",
+                    "`src/a.py`",
+                    payload,
+                    "`python3 scratch_workspace.py run-probes`",
+                    "match",
+                    "`test_a`",
+                ]
+            ],
+        }
+        return subject.render_draft(
+            facts, artifact_path=MechanicalReportDraftTests.REPORT_PATH
+        )
+
+    def test_a_payload_the_gate_refuses_is_refused_before_publication(self) -> None:
+        # 2026-11-27, gu re-measurement 2: preflight admitted 15 payload cells written
+        # with the stdlib defaults (`=` kept, non-ASCII escaped), and the staged gate
+        # refused them, so the protected verifier ran again.
+        from tests import test_report_content_contract_2 as gate
+
+        def values(old: str, new: str) -> dict[str, str]:
+            return {
+                "after": "",
+                "before": "",
+                "new": new,
+                "old": old,
+                "target": "src/a.py",
+            }
+
+        def stdlib_cell(payload: dict[str, str]) -> str:
+            raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+            return f"`probe-payload:v1:{base64.urlsafe_b64encode(raw).decode()}`"
+
+        refusals = []
+        for payload in (values("return 1\n", "return 0\n"), values("x —\n", "y\n")):
+            with self.assertRaises(subject.DraftError) as raised:
+                self.draft(stdlib_cell(payload))
+            refusals.append(str(raised.exception))
+        canonical = gate.encode_probe_payload(
+            gate.ProbePayloadEvidence(**values("x —\n", "y\n"))
+        )
+        self.assertEqual(
+            (
+                refusals,
+                subject.probe_payload_errors(self.draft(f"`{canonical}`")),
+                gate.decode_probe_payload is subject.decode_probe_payload,
+            ),
+            (
+                [
+                    "Probe results row 1: payload suffix is not unpadded base64url",
+                    "Probe results row 1: payload JSON/base64url is not in its one "
+                    "canonical form",
+                ],
+                [],
+                True,
+            ),
         )

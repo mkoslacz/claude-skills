@@ -8,8 +8,6 @@ instead of this file's own.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import functools
 import hashlib
 import html
@@ -26,7 +24,7 @@ from tests.gate_scope import assertion_subject
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
@@ -43,6 +41,12 @@ from tools.probe_runner import Probe as RunnerProbe
 from tools.probe_runner import validate as runner_validate
 from tools.probe_runner import validate_probe_content as runner_validate_probe_content
 from tools import durable_projection, protected_runtime_record
+from tools.report_preflight import (
+    PAYLOAD_EVIDENCE_PREFIX,
+    ProbePayloadEvidence,
+    decode_probe_payload,
+    encode_probe_payload,
+)
 from tools.worker_terminal_record import CommittedReport
 
 from tests.test_report_content_contract import (
@@ -1134,133 +1138,10 @@ class LandedDecisionContractTests(unittest.TestCase):
         )
 
 
-PAYLOAD_EVIDENCE_PREFIX = "probe-payload:v1:"
-
-
-PAYLOAD_EVIDENCE_KEYS = ("after", "before", "new", "old", "target")
-
-
 PAYLOAD_EVIDENCE_RULE_COMMIT = "0345360d3c87241aa40aea5886496da4530468e3"
 
 
 VERIFICATION_REPORT_ROLE = re.compile(r"-verify-report-\d{8}-\d{4}\.md$")
-
-
-@dataclass(frozen=True)
-class ProbePayloadEvidence:
-    """The five strings encoded by one canonical inline probe payload."""
-
-    target: str
-    before: str
-    old: str
-    new: str
-    after: str
-
-    @property
-    def payload_old(self) -> bytes:
-        return (self.before + self.old + self.after).encode("utf-8")
-
-    @property
-    def payload_new(self) -> bytes:
-        return (self.before + self.new + self.after).encode("utf-8")
-
-
-def _canonical_payload_json(evidence: ProbePayloadEvidence) -> bytes:
-    values = {
-        "after": evidence.after,
-        "before": evidence.before,
-        "new": evidence.new,
-        "old": evidence.old,
-        "target": evidence.target,
-    }
-    return json.dumps(
-        values, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-
-
-def encode_probe_payload(evidence: ProbePayloadEvidence) -> str:
-    """Canonical report cell: unpadded base64url over canonical UTF-8 JSON."""
-    encoded = base64.urlsafe_b64encode(_canonical_payload_json(evidence)).decode(
-        "ascii"
-    )
-    return PAYLOAD_EVIDENCE_PREFIX + encoded.rstrip("=")
-
-
-def _repo_relative_target(value: str) -> bool:
-    if (
-        not value
-        or value in (".", "..")
-        or "\\" in value
-        or any(ord(character) < 32 or character == "`" for character in value)
-    ):
-        return False
-    path = PurePosixPath(value)
-    return (
-        not path.is_absolute()
-        and path.as_posix() == value
-        and all(part not in ("", ".", "..") for part in path.parts)
-    )
-
-
-def decode_probe_payload(cell: str) -> ProbePayloadEvidence:
-    """Decode only the lifecycle's exact v1 representation; reject lookalikes."""
-    rendered = cell.strip()
-    if rendered.startswith("`") or rendered.endswith("`"):
-        if not (rendered.startswith("`") and rendered.endswith("`")):
-            raise ValueError("payload has an unmatched Markdown code delimiter")
-        rendered = rendered[1:-1]
-    if not rendered.startswith(PAYLOAD_EVIDENCE_PREFIX):
-        raise ValueError("payload is absent or is not the canonical v1 representation")
-    suffix = rendered.removeprefix(PAYLOAD_EVIDENCE_PREFIX)
-    if not suffix or not re.fullmatch(r"[A-Za-z0-9_-]+", suffix):
-        raise ValueError("payload suffix is not unpadded base64url")
-    if len(suffix) % 4 == 1:
-        raise ValueError("payload suffix has an impossible base64url length")
-    padded = suffix + "=" * (-len(suffix) % 4)
-    try:
-        raw = base64.b64decode(padded, altchars=b"-_", validate=True)
-        decoded_text = raw.decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError) as error:
-        raise ValueError("payload suffix is not canonical UTF-8 base64url") from error
-
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"payload repeats JSON key {key!r}")
-            result[key] = value
-        return result
-
-    try:
-        values = json.loads(decoded_text, object_pairs_hook=unique_object)
-    except (json.JSONDecodeError, ValueError) as error:
-        raise ValueError("payload suffix is not canonical JSON") from error
-    if not isinstance(values, dict) or tuple(values) != PAYLOAD_EVIDENCE_KEYS:
-        raise ValueError(
-            f"payload JSON must carry exactly the ordered keys {PAYLOAD_EVIDENCE_KEYS!r}"
-        )
-    if any(not isinstance(values[key], str) for key in PAYLOAD_EVIDENCE_KEYS):
-        raise ValueError("every payload JSON value must be a string")
-    evidence = ProbePayloadEvidence(
-        target=values["target"],
-        before=values["before"],
-        old=values["old"],
-        new=values["new"],
-        after=values["after"],
-    )
-    try:
-        canonical = _canonical_payload_json(evidence)
-    except UnicodeEncodeError as error:
-        raise ValueError("payload contains a non-UTF-8 Unicode surrogate") from error
-    if raw != canonical or encode_probe_payload(evidence) != rendered:
-        raise ValueError("payload JSON/base64url is not in its one canonical form")
-    if not _repo_relative_target(evidence.target):
-        raise ValueError("payload target is not a safe repository-relative path")
-    if not evidence.payload_old:
-        raise ValueError("derived payload_old is empty")
-    if evidence.payload_old == evidence.payload_new:
-        raise ValueError("the derived replacement does not change bytes")
-    return evidence
 
 
 def replay_payload_errors(
