@@ -59,8 +59,14 @@ class TerminalOwnerStallTests(unittest.TestCase):
             "with IMPL-2 partial; no product success."
         )
 
-    def observe(self, *numbers: int, bound: int | None = None) -> None:
-        """Append observations of round 4 whose global left(n) is empty."""
+    def observe(
+        self, *numbers: int, bound: int | None = None, snapshots: bool = False
+    ) -> None:
+        """Append observations of round 4 whose global left(n) is empty.
+
+        ``snapshots`` also retains each row's `round-close-open-refs-v1` snapshot
+        in the row's own commit, as `observe` does for a live cycle.
+        """
         still_open = {
             f"{self.fixture.fixture.SOURCE}#OP-02",
             f"{self.fixture.verification}#IV-01",
@@ -84,6 +90,27 @@ class TerminalOwnerStallTests(unittest.TestCase):
                 "\n\n## A prose section", rows + "\n\n## A prose section"
             )
         )
+        for number in numbers if snapshots else ():
+            refs = sorted(still_open)
+            retained = (
+                self.root
+                / round_close.EVIDENCE_ROOT
+                / "round-4"
+                / f"{ledger.stem}-open-refs-{number}.json"
+            )
+            retained.parent.mkdir(parents=True, exist_ok=True)
+            retained.write_text(
+                round_close.canonical_json(
+                    {
+                        "schema": "round-close-open-refs-v1",
+                        "iteration": number,
+                        "delivery_round": 4,
+                        "digest": round_close.open_set_digest(refs),
+                        "cardinality": len(refs),
+                        "refs": refs,
+                    }
+                )
+            )
         if bound is not None:
             goal = self.root / "docs/impl-guides/first-guide-goal.md"
             goal.write_text(
@@ -385,11 +412,6 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     DECISION = "docs/audits/operator-decisions-20260101-1300.md"
-    STALE = (
-        "resume: O(3) cardinality/digest does not bind the reconstructed canonical "
-        "set; the open set changed since O(3); write O(4) with round_close.py "
-        "observe first"
-    )
 
     def decide(self, ref: str) -> None:
         """Commit one `rejected` decision row for ``ref``."""
@@ -481,14 +503,113 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(0, status, errors)
         self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")
 
+    def moved_after_stop(self, *refs: str) -> str:
+        """The refusal after a stop: no `observe` hint, since observe refuses there."""
+        return (
+            "resume: this cycle's open set moved after the terminal stall stop at "
+            f"O(3): {', '.join(sorted(refs))}; only a held target ref closed by a "
+            "decision first written after O(3) may leave, and no observation may "
+            "follow a stop"
+        )
+
+    UNRELATED = "docs/audits/code-review-report-v5.md"
+
+    def commit_unrelated_review(self) -> frozenset[str]:
+        """A whole-tree review outside this cycle, committed after the stop."""
+        findings = "".join(
+            f"| CR-0{n} | 3 | ⚠️ med. | `src/m{n}.py` | defect {n} | fix {n} |\n"
+            for n in (1, 2, 3)
+        )
+        (self.root / self.UNRELATED).write_text(
+            "# Code Review — v5\n\n## Findings\n\n"
+            "| ID | Area | Severity | Location | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|\n" + findings + "\n## Handoff\n"
+            "- Source: `operator request`\n- Scope: `CR-01`, `CR-02`, `CR-03`\n"
+            "- State: `reviewed`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        self.fixture.commit()
+        self.refresh_head()
+        return frozenset(f"{self.UNRELATED}#CR-0{n}" for n in (1, 2, 3))
+
+    def resume_after_stop(self) -> dict:
+        code, out, err = round_tests.drive(
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.fixture.guide,
+            "--verification",
+            self.fixture.verification,
+            "--ledger",
+            str(self.fixture.ledger),
+        )
+        self.assertEqual((0, ""), (code, err))
+        return json.loads(out)
+
     def test_a_decided_target_that_is_no_held_iv_still_refuses(self) -> None:
         self.observe(2, 3, bound=5)
-        self.decide(f"{self.fixture.fixture.SOURCE}#OP-02")
-        self.assert_terminal_refuses(self.STALE)
+        op = f"{self.fixture.fixture.SOURCE}#OP-02"
+        self.decide(op)
+        self.assert_terminal_refuses(self.moved_after_stop(op))
+
+    def test_an_unrelated_review_after_the_decision_keeps_the_stall_attestable(
+        self,
+    ) -> None:
+        # cr-v4-cycle on 16.12.35 (pragmatic v123 CR-01): after the stall the
+        # operator rejects the held IV, then an unrelated whole-tree review lands.
+        self.observe(2, 3, bound=5, snapshots=True)
+        iv = f"{self.fixture.verification}#IV-01"
+        self.decide(iv)
+        outside = self.commit_unrelated_review()
+        result = self.resume_after_stop()
+        self.assertEqual(
+            ("blocked", "stall", None, {iv: self.DECISION}, sorted(outside)),
+            (
+                result["phase"],
+                result["stop_reason"],
+                result["next_attempt"],
+                result["closed_after_stop"],
+                result["open_outside_cycle"],
+            ),
+        )
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(0, status, errors)
+        self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")
+
+    def test_an_unrelated_review_alone_keeps_the_stall_attestable(self) -> None:
+        self.observe(2, 3, bound=5, snapshots=True)
+        outside = self.commit_unrelated_review()
+        result = self.resume_after_stop()
+        self.assertEqual(
+            ("blocked", "stall", None, {}, sorted(outside)),
+            (
+                result["phase"],
+                result["stop_reason"],
+                result["next_attempt"],
+                result["closed_after_stop"],
+                result["open_outside_cycle"],
+            ),
+        )
+        status, lines, errors = self.public_claude_terminal()
+        self.assertEqual(0, status, errors)
+        self.assert_stall_terminal(json.loads(lines[0]), bound=5, budget="available")
+
+    def test_an_own_ref_leaving_beside_an_unrelated_review_still_refuses(
+        self,
+    ) -> None:
+        self.observe(2, 3, bound=5, snapshots=True)
+        self.commit_unrelated_review()
+        op = f"{self.fixture.fixture.SOURCE}#OP-02"
+        self.decide(op)
+        self.assert_terminal_refuses(self.moved_after_stop(op))
 
     def test_a_ref_entering_after_the_stall_still_refuses(self) -> None:
-        self.observe(2, 3, bound=5)
-        self.decide(f"{self.fixture.verification}#IV-01")
+        # An IV of this cycle entering refuses; an unrelated review beside it
+        # neither refuses nor masks it (pragmatic v123 CR-01).
+        self.observe(2, 3, bound=5, snapshots=True)
+        iv = f"{self.fixture.verification}#IV-01"
+        self.decide(iv)
+        outside = self.commit_unrelated_review()
         adjudication = "docs/audits/reader-adjudication-fixture-20260101-1400.md"
         (self.root / adjudication).write_text(
             "# Reader Adjudication — fixture\n\n"
@@ -502,10 +623,15 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.fixture.commit()
         self.refresh_head()
         self.assertEqual(
-            (f"{adjudication}#IV-01", f"{self.fixture.fixture.SOURCE}#OP-02"),
+            tuple(
+                sorted(
+                    {f"{adjudication}#IV-01", f"{self.fixture.fixture.SOURCE}#OP-02"}
+                    | outside
+                )
+            ),
             round_close.open_refs(self.root.resolve()),
         )
-        self.assert_terminal_refuses(self.STALE)
+        self.assert_terminal_refuses(self.moved_after_stop(f"{adjudication}#IV-01", iv))
 
     def test_a_decision_the_stalling_row_still_holds_refuses(self) -> None:
         # Committed before O(2) and O(3), which still hold IV-01: the decision

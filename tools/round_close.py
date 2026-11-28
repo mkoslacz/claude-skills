@@ -33,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial
@@ -6442,7 +6442,32 @@ def _prospective_ledger_text(
     return committed
 
 
+_LATE_READING: contextvars.ContextVar[list[tuple[RoundCloseError, list[Any]]]] = (
+    contextvars.ContextVar("round_close_late_reading")
+)
+
+
+@contextmanager
+def _late_reading_scope() -> Iterator[None]:
+    """A post-stop reading of the newest row stands only once its replay stops.
+
+    Until then the newest row's snapshot-less refusal stays the first truth, as
+    it was before any retry: whatever else the retried replay raises gives way.
+    """
+    held: list[tuple[RoundCloseError, list[Any]]] = []
+    token = _LATE_READING.set(held)
+    try:
+        yield
+    except Exception:
+        if held and not held[-1][1]:
+            raise held[-1][0] from None
+        raise
+    finally:
+        _LATE_READING.reset(token)
+
+
 @read_scope()
+@_late_reading_scope()
 def resume_machine(
     *,
     root: Path,
@@ -6649,6 +6674,10 @@ def resume_machine(
                 AFTER_HEAD,
             )
         historical_opened = snapshot_history[int(rows[-1][1][0])][0]
+    # An automatic terminator the oracle returns while replaying the ledger (a
+    # stall, a scope gate) is the cycle's own terminal truth, not a replay defect:
+    # it is kept with its real reason and nothing may follow it in the history.
+    stopped: list[Any] = []
     late_refusal: RoundCloseError | None = None
     try:
         observations = _resume_observations(
@@ -6661,26 +6690,39 @@ def resume_machine(
             else {key: value[0] for key, value in snapshot_history.items()},
         )
     except RoundCloseError as refusal:
-        # No O(n+1) may follow a terminal stop, so a target the newest row holds
-        # and a committed decision has closed since is read back into its set.
-        # Kept only if the replay stops there (`_closed_after_stop`).
-        late = (
-            frozenset(
-                canonical_ref(ref)
-                for ref in _ledger_refs(latest_row["exact target subset"])
-                if decided.get(analysis.canonical_finding(canonical_ref(ref)))
-            )
-            - historical_opened
-        )
-        if snapshot_history is not None or not late:
+        # No O(n+1) may follow a terminal stop, so the newest row is read as it
+        # was recorded: its own committed snapshot, or, for a ledger that retains
+        # none, the live set with each target it holds and a committed decision
+        # has closed since read back. Kept only if the replay stops there and the
+        # final reconcile moves no ref of this cycle but what `_closed_after_stop`
+        # admits; a ref outside the cycle never refuses there.
+        if snapshot_history is not None:
             raise
-        try:
-            observations = _resume_observations(
-                ledger, rows, historical_opened | late, aliases
+        retained = None
+        # Without a committed snapshot, the decided-target reading below.
+        if _prospective_observation is None:
+            with suppress(RoundCloseError):
+                retained = _historical_outcome_snapshots(root, ledger, rows[-1:])
+        if retained is not None:
+            stopping_set = retained[int(rows[-1][1][0])][0]
+        else:
+            late = (
+                frozenset(
+                    canonical_ref(ref)
+                    for ref in _ledger_refs(latest_row["exact target subset"])
+                    if decided.get(analysis.canonical_finding(canonical_ref(ref)))
+                )
+                - historical_opened
             )
+            if not late:
+                raise
+            stopping_set = historical_opened | late
+        try:
+            observations = _resume_observations(ledger, rows, stopping_set, aliases)
         except RoundCloseError:
             raise refusal from None
         late_refusal = refusal
+        _LATE_READING.get().append((refusal, stopped))
     from tools import observation_correction
 
     observations = observation_correction.project(
@@ -6851,10 +6893,6 @@ def resume_machine(
             )
         machine.GLOBAL_STALL_WINDOW = int(stall_window)
 
-    # An automatic terminator the oracle returns while replaying the ledger (a
-    # stall, a scope gate) is the cycle's own terminal truth, not a replay defect:
-    # it is kept with its real reason and nothing may follow it in the history.
-    stopped: list[Any] = []
     observation_commit = None
     # Each guide's own card -> Source mapping, read once for the card closures.
     segment_sources: dict[int, dict[str, tuple[str, ...]]] = {}
@@ -7422,8 +7460,16 @@ def resume_machine(
         if stopped and moved and (late_refusal or not _effect_pending_only)
         else ()
     )
-    if late_refusal is not None and not closed_after_stop:
+    if late_refusal is not None and not stopped:
         raise late_refusal
+    if late_refusal is not None and moved and not closed_after_stop:
+        n = int(rows[-1][1][0])
+        raise RoundCloseError(
+            f"resume: this cycle's open set moved after the terminal "
+            f"{stopped[0].stop_reason} stop at O({n}): {', '.join(sorted(moved))}; "
+            "only a held target ref closed by a decision first written after "
+            f"O({n}) may leave, and no observation may follow a stop"
+        )
     if not _effect_pending_only and moved and not closed_after_stop:
         n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop or in observe
         hint = f"; the open set changed since O({n}); write O({n + 1}) with round_close.py observe first"
