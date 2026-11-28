@@ -1,8 +1,9 @@
 # Convention fit
 
 Read this file only when a step that cites it applies. That step keeps its subject, which is one
-attempted card's new code, a diff's added code or the whole tree, and records each miss as its own
-finding; this file owns the inputs, the three checks, the recording and the measured cases.
+attempted card's new code (which its writer reads against these checks before writing it), a diff's
+added code or the whole tree, and records each miss as its own finding; this file owns the inputs,
+the three checks, the recording and the measured cases.
 
 ## Inputs
 

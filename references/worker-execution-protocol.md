@@ -241,6 +241,8 @@ If the pattern is absent, create it — that is the fix.
 ### Step 4: Implement
 
 1. **Read the existing code** in affected files. Understand context before changing anything.
+   When the card adds code, read `references/convention-fit.md` before writing it and hold that
+   code to its checks; the card's verifier runs the same checks.
 2. **If extracting a shared mechanism (3+ occurrences):**
    - First commit: behavior-preserving refactor — extract the shared code, migrate callsites. Nothing changes functionally.
    - Second commit: the actual fix in the shared code.
