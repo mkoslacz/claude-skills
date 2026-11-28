@@ -628,3 +628,163 @@ class ObservedGlobalGateTests(TestCase):
         self.assertEqual([], errors(verification, chain.root))
         unbound = errors(verification.replace(IMPL2, IMPL1), chain.root)
         self.assertIn("must bind the same act", "".join(unbound))
+
+
+NOT_RUN = "| quality gates | NOT RUN | The target declares no quality-gate block |\n"
+FAILED = "| quality gates | FAIL | `./check.sh` exit 1; stages 1/3 |\n"
+
+
+def quality_stop(chain: Chain, quality_row: str) -> str:
+    """Round 1 of three cards: IMPL-1/IMPL-2 verified, IMPL-3 partial."""
+    rows = "| full regression | PASS | `python3 -m unittest` exit 0; tests 4/4 |\n"
+    rows += quality_row
+    rows += "| holistic audit | PASS | See `## Holistic audit`; independent walk |\n"
+    verdicts = "".join(
+        f"| `{card}` | {'partial' if card == chain.cards[-1] else 'verified'} | x |\n"
+        for card in chain.cards
+    )
+    text = VERIFY_TEXT.format(
+        **chain.fields(1, None, None),
+        impl=IMPL1,
+        rows=rows,
+        audit="Walk done.",
+        verdicts=verdicts,
+        finding="",
+    )
+    scope = ", ".join(f"`{card}`" for card in chain.cards)
+    chain.write(
+        {
+            IMPL1: chain.impl_text(1),
+            VERIFY1: text + HANDOFF.format(GUIDE, scope, "partial"),
+        }
+    )
+    chain.commit()
+    chain.write({"check.sh": "#!/bin/sh\nruff check . && python3 -m unittest\n"})
+    return chain.commit()
+
+
+def kept_act(chain: Chain, stamp: str, number: int, gate: str, commit: str) -> str:
+    """An act keeping the blocked verdicts for a gate `commit` declares."""
+    extra = f"**Declared gate:** `{gate}`\n**Declared gate commit:** {commit}\n"
+    ref = chain.act(stamp, number, commit=False, failed="quality gates", extra=extra)
+    path = chain.root / ref.partition("#")[0]
+    scope = global_gate_resumption.SCOPE
+    path.write_text(path.read_text().replace(scope, global_gate_resumption.SCOPE_KEPT))
+    chain.commit()
+    return ref
+
+
+class KeptVerdictResumptionTests(TestCase):
+    def resumed(self, chain: Chain, act: str) -> dict:
+        chain.observe(act, targets=chain.ops[-1:])
+        chain.commit()
+        code, out, err = cli(
+            round_close,
+            f"resume --guide {GUIDE} --verification {VERIFY1}",
+            *("--root", chain.root, "--ledger", chain.ledger),
+            *("--global-gate-resumption", act),
+        )
+        self.assertEqual((0, ""), (code, err))
+        return json.loads(out)
+
+    def test_an_undeclared_quality_gate_keeps_the_blocked_verdicts(self) -> None:
+        chain = Chain(self, cards=3)
+        gate = quality_stop(chain, NOT_RUN)
+        state = self.resumed(chain, kept_act(chain, "1200", 1, "check.sh", gate))
+        self.assertEqual(
+            (chain.cards[:2], chain.cards[2:], 2, 1),
+            (
+                state["verified"],
+                state["repair_selection"],
+                state["next_attempt"],
+                state["spent_rounds"],
+            ),
+        )
+        self.assertEqual(
+            f"/start-impl {GUIDE} IMPL-3 {VERIFY1}", state["repair_invocation"]
+        )
+
+    def test_a_failed_quality_gate_keeps_the_wipe(self) -> None:
+        for row in (FAILED, NOT_RUN):
+            with self.subTest(row=row):
+                chain = Chain(self, cards=3)
+                gate = quality_stop(chain, row)
+                if row == FAILED:
+                    with self.assertRaisesRegex(ValueError, "a FAIL keeps the wipe"):
+                        chain.observe(kept_act(chain, "1200", 1, "check.sh", gate))
+                state = self.resumed(
+                    chain, chain.act("1300", 2, failed="quality gates")
+                )
+                self.assertEqual(
+                    ([], sorted(chain.cards)),
+                    (state["verified"], state["repair_selection"]),
+                )
+
+    def test_a_kept_act_must_bind_the_commit_that_adds_the_gate(self) -> None:
+        chain = Chain(self, cards=3)
+        gate = quality_stop(chain, NOT_RUN)
+        chain.act("1100", 9)  # any later commit adding no gate file
+        later = git(chain.root, "rev-parse", "HEAD")
+        for number, (path, commit) in enumerate(
+            (
+                ("ledger.md", gate),  # tracked when the report was blocked
+                ("check.sh", later),  # not the commit that adds it
+                ("check.sh", gate[:12]),  # not an exact commit
+                ("absent.sh", gate),  # never added
+            ),
+            start=1,
+        ):
+            with (
+                self.subTest(path=path, commit=commit),
+                self.assertRaisesRegex(ValueError, "one Declared gate path"),
+            ):
+                chain.observe(kept_act(chain, f"12{number:02d}", number, path, commit))
+        # Deleted after the stop and added again: absent when the report was blocked.
+        again = Chain(self, cards=3)
+        again.write({"check.sh": "#!/bin/sh\n"})
+        quality_stop(again, NOT_RUN)
+        (again.root / "check.sh").unlink()
+        again.commit()
+        again.write({"check.sh": "#!/bin/sh\nruff check .\n"})
+        readded = again.commit()
+        with self.assertRaisesRegex(ValueError, "one Declared gate path"):
+            again.observe(kept_act(again, "1300", 1, "check.sh", readded))
+        # A commit adding the gate off this history declares nothing here.
+        git(chain.root, "checkout", "-q", "-b", "side", f"{gate}~1")
+        chain.write({"check.sh": "#!/bin/sh\n"})
+        side = chain.commit()
+        git(chain.root, "checkout", "-q", "main")
+        with self.assertRaisesRegex(ValueError, "resumption/gate-order"):
+            chain.observe(kept_act(chain, "1400", 7, "check.sh", side))
+
+    def test_kept_verdicts_need_quality_gates_alone_and_dirty_work(self) -> None:
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "quality gates alone"):
+            evidence(kept_verdicts=True)
+        kept = evidence(failed_global_checks=("quality gates",), kept_verdicts=True)
+        clean = phase.machine(round_bound=5)
+        verify(clean, 1, (True, False, True), "verified")
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "need dirty work"):
+            clean.resume_global_gate(kept)
+        self.assertIs(CONTRACT.Phase.BLOCKED, clean.phase)
+        machine = phase.machine(round_bound=5)
+        verify(machine, 1, (True, False, True), "partial")
+        resumed = machine.resume_global_gate(kept)
+        self.assertEqual({}, machine.cumulative_outcomes)
+        self.assertEqual(
+            frozenset({phase.CARD_B}), resumed.required_implementation_cards()
+        )
+        attempt = phase.implementation(
+            phase.IMPL_2, 2, frozenset({phase.CARD_B}), phase.VERIFY_1
+        )
+        phase.admit_and_accept_implementation(resumed, attempt)
+        handover = resumed.accept_verification(
+            phase.verification(
+                report=phase.VERIFY_2,
+                implementation_report=phase.IMPL_2,
+                implementation_order=2,
+                previous=phase.VERIFY_1,
+                outcomes={phase.CARD_A: "not checked", phase.CARD_B: "verified"},
+                checks=CONTRACT.GlobalChecks(True, False, True),
+            )
+        )
+        self.assertEqual(("quality gates",), handover.failed_global_checks)

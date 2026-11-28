@@ -2659,6 +2659,8 @@ class GlobalGateResumption:
     implementation_order: int
     round_bound: int
     failed_global_checks: tuple[str, ...]
+    # Only a `quality gates` NOT RUN for a gate the act declares after the stop.
+    kept_verdicts: bool = False
 
     def __post_init__(self) -> None:
         _exact_terminal_label(self.decision, label="global-gate resumption decision")
@@ -2692,6 +2694,12 @@ class GlobalGateResumption:
         ):
             raise EvidenceViolation(
                 "global-gate resumption must name the failed global checks"
+            )
+        if type(self.kept_verdicts) is not bool or (
+            self.kept_verdicts and self.failed_global_checks != ("quality gates",)
+        ):
+            raise EvidenceViolation(
+                "global-gate resumption keeps verdicts only for quality gates alone"
             )
 
 
@@ -6426,8 +6434,10 @@ class DeliveryPhaseMachine:
     ) -> DeliveryPhaseMachine:
         """Create a new repair driver while preserving this terminal object.
 
-        One act continues one blocked report, never one guide; it imports no
-        verdict and spends the next existing delivery round under the bound.
+        One act continues one blocked report, never one guide, and spends the
+        next existing delivery round under the bound. It imports no verdict,
+        except that a ``kept_verdicts`` act (a quality gate declared after the
+        stop) accepts the blocked report as an ordinary dirty verification.
         """
         if type(evidence) is not GlobalGateResumption:
             raise EvidenceViolation(
@@ -6483,6 +6493,15 @@ class DeliveryPhaseMachine:
         resumed._sealed_terminal_attestation = None
         resumed._last_global_checks = None
         resumed._global_gate_resumptions[blocked.report] = evidence
+        if evidence.kept_verdicts:
+            # Every other check is reused; a fresh verification still runs all three.
+            resumed.phase = Phase.VERIFY
+            resumed._accept_verification(blocked, kept_blocked=True)
+            if resumed.phase is not Phase.VERIFY_DIRTY:
+                raise EvidenceViolation(
+                    "kept verdicts need dirty work, so a fresh verification follows"
+                )
+            return resumed
         resumed._global_gate_recovery_cards = frozenset(
             card
             for card in resumed.target_cards
@@ -6610,6 +6629,7 @@ class DeliveryPhaseMachine:
         evidence: VerificationEvidence,
         unchanged_scope: tuple[UnchangedScopeEvidence, ...] = (),
         remeasurement: bool = False,
+        kept_blocked: bool = False,
     ) -> BlockedHandover | None:
         evidence = _normalise_verification_evidence(
             evidence,
@@ -6651,8 +6671,11 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "verification must name the exact previous verification-chain head"
             )
-        self._require_fresh_artifact_path(evidence.report, kind="verification evidence")
-        if evidence.global_checks.missing:
+        if not kept_blocked:
+            self._require_fresh_artifact_path(
+                evidence.report, kind="verification evidence"
+            )
+        if evidence.global_checks.missing and not kept_blocked:
             self._blocked_global_verification = evidence
             handover = self.stop(
                 StopReason.GLOBAL_GATE,

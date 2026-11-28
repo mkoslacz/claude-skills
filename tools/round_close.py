@@ -7391,6 +7391,7 @@ def resume_machine(
                                 "implementation_order",
                                 "round_bound",
                                 "failed_global_checks",
+                                "kept_verdicts",
                             )
                         }
                     )

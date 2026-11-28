@@ -4,13 +4,16 @@ The act imports no verdict, spends the next existing delivery round under the
 unchanged bound, and the next fresh verification must pass every global check;
 it need not know why the gate failed. The two narrow kinds an earlier toolkit
 wrote are read through the same common fields. No discovery, event file,
-accepted verdict, or mutable lifecycle report is added.
+accepted verdict, or mutable lifecycle report is added. The one exception is
+``SCOPE_KEPT``: a `quality gates` NOT RUN whose gate file the act's exact
+commit first adds keeps the blocked report's verdicts.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -25,6 +28,7 @@ KINDS = (
     "report-readiness-global-gate-resumption-v1",
 )
 SCOPE = "same guide; all unverified cards; no imported verdicts"
+SCOPE_KEPT = "same guide; dirty cards; verdicts kept for a gate declared after the stop"
 GLOBAL_CHECKS = ("full regression", "quality gates", "holistic audit")
 
 
@@ -97,9 +101,10 @@ def read(root: Path, ref: str) -> dict[str, Any]:
     kind = field("Kind")
     if kind not in KINDS:
         refuse("unsupported Global-gate resumption act kind")
-    for label, expected in (("Status", "approved"), ("Scope", SCOPE)):
-        if field(label) != expected:
+    for label, expected in (("Status", ("approved",)), ("Scope", (SCOPE, SCOPE_KEPT))):
+        if field(label) not in expected:
             refuse(label + " differs from the Global-gate resumption contract")
+    kept = field("Scope") == SCOPE_KEPT
     named = field("Failed global checks", quoted=True).split(", ")
     if len(set(named)) != len(named) or set(named) - set(GLOBAL_CHECKS):
         refuse("Failed global checks must name distinct global checks")
@@ -117,8 +122,9 @@ def read(root: Path, ref: str) -> dict[str, Any]:
         "guide": close.canonical_ref(guide),
         "round_bound": int(bound_text),
         "failed_global_checks": tuple(c for c in GLOBAL_CHECKS if c in named),
+        "kept_verdicts": kept,
     }
-    report_text = ""
+    report_text = blocked_commit = ""
     for label, key in (
         ("Blocked verification", "report"),
         ("Latest implementation", "implementation_report"),
@@ -149,7 +155,7 @@ def read(root: Path, ref: str) -> dict[str, Any]:
             refuse(label + " committed bytes differ")
         record[key] = close.canonical_ref(physical)
         if key == "report":
-            report_text = current
+            report_text, blocked_commit = current, commit
     source = close.BACKTICKED.findall(close._field(report_text, "Source") or "")
     if len(source) != 3 or tuple(map(close.canonical_ref, source[:2])) != (
         record["guide"],
@@ -160,7 +166,57 @@ def read(root: Path, ref: str) -> dict[str, Any]:
     if order is None:
         refuse("blocked report has no delivery round")
     record["implementation_order"] = int(order[1])
+    if kept:
+        _check_kept_verdicts(
+            root, sections[0], report_text, blocked_commit, first_write
+        )
     return record
+
+
+def _check_kept_verdicts(
+    root: Path, act: str, report: str, blocked: str, first_write: str
+) -> None:
+    """A kept-verdict act names a NOT RUN quality gate and the commit adding it."""
+    from tools import round_close as close
+
+    guard = report_preflight._guard()
+    rows = [
+        guard._cells(line)
+        for line in report_preflight._section(
+            report_preflight._visible(report), "## Global checks"
+        )
+        if line.startswith("|")
+    ]
+    if not any(row[:2] == ["quality gates", "NOT RUN"] for row in rows):
+        raise close.RoundCloseError(
+            "global-gate resumption: kept verdicts need quality gates NOT RUN; "
+            "a FAIL keeps the wipe"
+        )
+    gate = re.findall(r"^\*\*Declared gate:\*\* `([^`\n]+)`$", act, re.MULTILINE)
+    commit = re.findall(r"^\*\*Declared gate commit:\*\* (\S+)$", act, re.MULTILINE)
+
+    def tracked(revision: str) -> bool:
+        argv = ["git", "-C", str(root), "cat-file", "-e", f"{revision}:{gate[0]}"]
+        return subprocess.run(argv, capture_output=True, check=False).returncode == 0
+
+    if (
+        len(gate) != 1
+        or len(commit) != 1
+        or close.FULL_SHA.fullmatch(commit[0]) is None
+        or gate[0].startswith(("/", "-"))
+        or ".." in Path(gate[0]).parts
+        or tracked(blocked)
+        or tracked(commit[0] + "^")
+        or not tracked(commit[0])
+    ):
+        raise close.RoundCloseError(
+            "global-gate resumption: kept verdicts need one Declared gate path "
+            "that the exact Declared gate commit adds after the blocked report"
+        )
+    for earlier, later in ((blocked, commit[0]), (commit[0], first_write)):
+        close.git(
+            root, "resumption/gate-order", "merge-base", "--is-ancestor", earlier, later
+        )
 
 
 def report_errors(text: str, root: Path) -> list[str]:
