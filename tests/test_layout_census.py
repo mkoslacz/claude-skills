@@ -92,6 +92,20 @@ class LayoutCensusTests(unittest.TestCase):
             "lib/views/hotel_detail_view.dart",
         ]
         self.assertEqual(layout_census.census(small), {"flat": []})
+        self.assertEqual(
+            layout_census.census(small + ["lib/views/hotel_edit_view.dart"]),
+            {
+                "flat": [
+                    entry(
+                        "lib/views",
+                        6,
+                        ["keys"],
+                        {"booking": 3, "hotel": 3},
+                        0,
+                    )
+                ]
+            },
+        )
 
         one_feature = [
             f"lib/views/booking_step{index}_view.dart" for index in range(1, 20)
@@ -166,6 +180,20 @@ class LayoutCensusTests(unittest.TestCase):
 
         unique_19 = unique_25[:19]
         self.assertEqual(layout_census.census(unique_19), {"flat": []})
+        self.assertEqual(
+            layout_census.census(unique_19 + ["lib/views/zz_view.dart"]),
+            {
+                "flat": [
+                    entry(
+                        "lib/views",
+                        20,
+                        ["size"],
+                        dict.fromkeys(sorted(feature_names[:19] + ["zz"]), 1),
+                        0,
+                    )
+                ]
+            },
+        )
         unique_25_subdir = unique_25 + ["lib/views/shared/divider.dart"]
         self.assertEqual(layout_census.census(unique_25_subdir), {"flat": []})
 

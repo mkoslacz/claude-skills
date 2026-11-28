@@ -20,7 +20,7 @@ From paths alone, answer four questions: where presentation code lives; where da
 
 Where the rule gives a dependency direction between layers, count imports that run against it.
 
-For a subject that adds a file or directory, record where the rule places that role and where the subject put it. If the host already keeps that role in one place, use that place (G-316).
+For a subject that adds a file or directory, record where the rule places that role and where the subject put it. If the host already keeps that role in one place, use that place (G-316). When the tool lists that place by either trigger with the new file included, the writer keeps the card's path, moves nothing and records the tool's line for that directory under `## Deviations from plan` (`references/worker-execution-protocol.md`).
 
 ## Recording
 
