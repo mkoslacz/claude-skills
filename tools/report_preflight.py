@@ -11,6 +11,7 @@ import binascii
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
@@ -1424,6 +1425,57 @@ def decode_probe_payload(cell: str) -> ProbePayloadEvidence:
     return evidence
 
 
+#: The report-cell rules' prospective boundary; the staged gate skips the rules
+#: where it does not resolve (a consumer repository), and so does preflight.
+REPORT_CELL_RULE_COMMIT = "98ac37b935189a79d9ef22d62a82faf3cee7bb7c"
+#: The staged gate's four card-cell readers live in `tests/`
+#: (`_prospective_report_cell_violations`), so preflight runs them in a child:
+#: importing `tests` puts a git shim on `PATH` and swaps the host-gate lock. Each of
+#: v70, v76, v109 and v131 lost one protected verifier run to a draft this preflight
+#: admitted and those readers refused.
+_CARD_CELL_READERS = """import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+from tests import test_report_content_contract
+from tests import test_report_content_contract_2 as gate
+text = sys.stdin.read()
+root = Path(sys.argv[1])
+print(json.dumps(gate._prospective_report_cell_violations(text, record=None, root=root)))
+"""
+
+
+def card_cell_reader_errors(text: str, *, root: Path) -> list[str]:
+    """The staged report-cell readers' refusals of a draft, where they apply."""
+    toolkit = str(Path(__file__).resolve().parents[1])
+    rule = f"{REPORT_CELL_RULE_COMMIT}^{{commit}}"
+    try:
+        known = subprocess.run(
+            ("git", "-C", str(root), "cat-file", "-e", rule),
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return []
+    if known.returncode != 0:
+        return []
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _CARD_CELL_READERS, str(root), toolkit],
+            input=text,
+            capture_output=True,
+            text=True,
+            cwd=toolkit,
+            timeout=300,
+            check=False,
+        )
+        errors = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        errors = None
+    if isinstance(errors, list) and all(isinstance(item, str) for item in errors):
+        return errors
+    return ["the staged card-cell readers did not run, so this draft is unchecked"]
+
+
 PROBE_PAYLOAD_COLUMN = "Payload (old → new)"
 
 
@@ -1516,6 +1568,12 @@ def draft_errors(
     ):
         payloads = []
     errors.extend(payloads)
+    if (
+        role in {"implementation", "verification"}
+        and root is not None
+        and _guard()._committed_history(root, artifact_path) is not True
+    ):
+        errors.extend(card_cell_reader_errors(text, root=root))
     # Admission refusal has its own complete non-semantic grammar: it cannot
     # claim Global checks or repeat the normal Source/Verification moment fields.
     # Selection alone never exempts content validation or the lifecycle checks.

@@ -1898,3 +1898,180 @@ class ProbePayloadPreflightTests(unittest.TestCase):
                 True,
             ),
         )
+
+
+class CardCellReaderPreflightTests(unittest.TestCase):
+    """v131 CR-01: preflight refuses the card Evidence cells the staged gate refuses."""
+
+    GUIDE_TEXT = (
+        "### IMPL-1: fixture\n\n#### Reading at guide time\n\n"
+        "Lead: `python3 -c \"print({'tool': True, 'rows': 1})\"`\n\n"
+        "#### What to do\n\n1. Fixture.\n"
+    )
+    REFUSAL = (
+        "docs/impl-guides/guide.md#IMPL-1: mapping output 1 disagrees with the guide "
+        "reading's complete key set; missing ['rows'], unexpected []"
+    )
+
+    def repository(self, *, on_boundary: bool) -> tuple[Path, str]:
+        """A synthetic guide in a repository on (or off) the report-cell boundary."""
+        directory = tempfile.TemporaryDirectory(prefix="card-cell-preflight-")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+
+        def git(*args: str) -> str:
+            return subprocess.run(
+                ["git", "-C", str(root), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                input="",
+            ).stdout.strip()
+
+        toolkit = Path(__file__).resolve().parents[1]
+        common = subprocess.run(
+            ["git", "-C", str(toolkit), "rev-parse", "--path-format=absolute"]
+            + ["--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        git("init", "-q")
+        parents: list[str] = []
+        if on_boundary:
+            known = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(toolkit),
+                    "cat-file",
+                    "-e",
+                    f"{subject.REPORT_CELL_RULE_COMMIT}^{{commit}}",
+                ],
+                capture_output=True,
+                check=False,
+            )
+            if known.returncode != 0 or not common:
+                self.skipTest(
+                    f"{subject.REPORT_CELL_RULE_COMMIT} does not resolve in this checkout"
+                )
+            alternates = root / ".git" / "objects" / "info" / "alternates"
+            alternates.write_text(f"{common}/objects\n", encoding="utf-8")
+            parents = ["-p", subject.REPORT_CELL_RULE_COMMIT]
+        guide = root / "docs" / "impl-guides" / "guide.md"
+        guide.parent.mkdir(parents=True)
+        guide.write_text(self.GUIDE_TEXT, encoding="utf-8")
+        # The readers take an uncommitted guide from the work tree; HEAD only places
+        # the repository on (or off) the boundary, so it commits an empty tree.
+        tree = git("write-tree")
+        head = git(
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            tree,
+            *parents,
+            "-m",
+            "fixture",
+        )
+        git("update-ref", "HEAD", head)
+        return root, head
+
+    def draft(self, head: str, lead: str) -> str:
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        facts = MechanicalReportDraftTests().facts()
+        facts["sections"]["Verification moment"]["fields"]["Commit"] = f"`{head}`"
+        for row in facts["sections"]["Global checks"]["rows"][:2]:
+            row[2] += f"; `{head}`"
+        facts["sections"]["Card verification"]["rows"][0][2] = (
+            f"read at `{head[:12]}`: lead `{lead}`"
+        )
+        return subject.render_draft(
+            facts, artifact_path=MechanicalReportDraftTests.REPORT_PATH
+        )
+
+    def preflight(self, text: str, root: Path) -> list[str]:
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        return subject.draft_errors(
+            text,
+            artifact_path=MechanicalReportDraftTests.REPORT_PATH,
+            role="verification",
+            root=root,
+        )
+
+    def test_a_cell_the_staged_readers_refuse_is_refused_before_publication(
+        self,
+    ) -> None:
+        from tests import test_report_content_contract as cells
+        from tests import test_report_content_contract_2 as gate
+
+        root, head = self.repository(on_boundary=True)
+        partial = self.draft(head, "{'tool': True}")
+        whole = self.draft(head, "{'tool': True, 'rows': 1}")
+        self.assertEqual(
+            (
+                gate._prospective_report_cell_violations(
+                    partial, record=None, root=root
+                ),
+                cells.card_result_reading_errors(partial, root=root),
+                subject.card_cell_reader_errors(partial, root=root),
+                self.preflight(partial, root),
+                self.preflight(whole, root),
+            ),
+            ([self.REFUSAL], [self.REFUSAL], [self.REFUSAL], [self.REFUSAL], []),
+        )
+
+    def test_a_target_the_rule_boundary_never_reached_runs_no_cell_reader(
+        self,
+    ) -> None:
+        # The staged gate skips there too: its corpus boundary does not resolve.
+        root, head = self.repository(on_boundary=False)
+        self.assertEqual(
+            subject.card_cell_reader_errors(self.draft(head, "{'tool': 1}"), root=root),
+            [],
+        )
+
+    def test_a_reader_child_that_does_not_answer_fails_closed(self) -> None:
+        unchecked = [
+            "the staged card-cell readers did not run, so this draft is unchecked"
+        ]
+        known = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="ImportError")
+        timeout = subprocess.TimeoutExpired(cmd="python3", timeout=300)
+        readings = []
+        for child in (failed, timeout):
+            with patch.object(subject.subprocess, "run", side_effect=[known, child]):
+                readings.append(subject.card_cell_reader_errors("x", root=Path(".")))
+        self.assertEqual(readings, [unchecked, unchecked])
+
+    def test_the_preflight_cli_runs_the_readers_in_script_mode(self) -> None:
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        toolkit = Path(__file__).resolve().parents[1]
+        root, head = self.repository(on_boundary=True)
+        draft = root.parent / f"{root.name}-draft.md"
+        self.addCleanup(draft.unlink, missing_ok=True)
+        draft.write_text(self.draft(head, "{'tool': True}"), encoding="utf-8")
+        environment = dict(os.environ)
+        kept = [
+            entry
+            for entry in environment.get("PYTHONPATH", "").split(os.pathsep)
+            if entry and Path(entry).resolve() != toolkit
+        ]
+        environment["PYTHONPATH"] = os.pathsep.join(kept)
+        done = subprocess.run(
+            [sys.executable, str(toolkit / "tools" / "round_close.py"), "preflight"]
+            + ["--root", str(root), "--draft", str(draft), "--role", "verification"]
+            + ["--artifact-path", MechanicalReportDraftTests.REPORT_PATH],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            env=environment,
+            check=False,
+        )
+        self.assertEqual(
+            (done.returncode, json.loads(done.stdout)["errors"]), (1, [self.REFUSAL])
+        )

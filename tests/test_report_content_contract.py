@@ -2068,7 +2068,7 @@ class StagedSubjectNarrowingTests(unittest.TestCase):
                 )
 
 
-REPORT_CELL_RULE_COMMIT = "98ac37b935189a79d9ef22d62a82faf3cee7bb7c"
+REPORT_CELL_RULE_COMMIT = report_preflight.REPORT_CELL_RULE_COMMIT
 
 
 CONFIRMATION_EVIDENCE_RULE_COMMIT = REPORT_CELL_RULE_COMMIT
@@ -7261,6 +7261,9 @@ def _literal_string_sequence(
     return tuple(values)
 
 
+DICT_MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear"})
+
+
 def _python_printed_dict_key_sets(command: str) -> list[frozenset[str]]:
     """Complete literal key sets printed by one inline ``python -c`` command."""
     try:
@@ -7295,6 +7298,23 @@ def _python_printed_dict_key_sets(command: str) -> list[frozenset[str]]:
             for target in targets:
                 if isinstance(target, ast.Name):
                     assignments[target.id] = statement.value
+    # A dict changed after its assignment (`o.update(...)`, `o[k] = v`, `o |= ...`)
+    # prints keys its literal does not promise, so its key set is not derivable
+    # (v131: the lead printed 11 keys where the literal named 3).
+    for node in ast.walk(tree):
+        changed = (
+            node.func.value
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in DICT_MUTATORS
+            else node.value
+            if isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load)
+            else node.target
+            if isinstance(node, ast.AugAssign)
+            else None
+        )
+        if isinstance(changed, ast.Name):
+            assignments.pop(changed.id, None)
     key_sets: list[frozenset[str]] = []
     for candidate in ast.walk(tree):
         if (
@@ -7393,12 +7413,27 @@ def card_result_reading_errors(
                     f"output(s) for {len(expected_key_sets)} complete dict reading(s) "
                     "in the guide"
                 )
-            for index, (mapping, expected_keys) in enumerate(
-                zip(mappings, expected_key_sets, strict=False), start=1
-            ):
-                carried_keys = frozenset(key for key in mapping if isinstance(key, str))
-                if carried_keys == expected_keys:
-                    continue
+            # Matched by key set, not position: the guide list holds only its
+            # derivable readings, while a cell quotes every reading and may quote a
+            # base value beside one (v131). A miss names the nearest unmatched output.
+            unmatched = [
+                (index, frozenset(key for key in mapping if isinstance(key, str)))
+                for index, mapping in enumerate(mappings, start=1)
+            ]
+            misses: list[frozenset[str]] = []
+            for expected_keys in expected_key_sets:
+                exact = [item for item in unmatched if item[1] == expected_keys]
+                if exact:
+                    unmatched.remove(exact[0])
+                else:
+                    misses.append(expected_keys)
+            for expected_keys in misses:
+                if not unmatched:
+                    break
+                index, carried_keys = max(
+                    unmatched,
+                    key=lambda item, wanted=expected_keys: len(item[1] & wanted),
+                )
                 missing_keys = sorted(expected_keys - carried_keys)
                 unexpected_keys = sorted(carried_keys - expected_keys)
                 errors.append(
@@ -8230,12 +8265,14 @@ class CardResultReadingTests(unittest.TestCase):
                 "{'alpha': True}, {'extra': 1}, {'more': 2}",
                 "{'extra': 1}, {'alpha': True}, {'more': 2}",
             )
-            errors = card_result_reading_errors(reordered, root=root)
+            self.assertEqual(card_result_reading_errors(reordered, root=root), [])
+            displaced = reordered.replace("{'alpha': True}", "{'alpha': 1, 'x': 2}")
+            errors = card_result_reading_errors(displaced, root=root)
             self.assertEqual(len(errors), 1, errors)
             self.assertTrue(
                 errors[0]
                 .split(": ", maxsplit=1)[1]
-                .startswith("mapping output 1 disagrees"),
+                .startswith("mapping output 2 disagrees"),
                 errors[0],
             )
 
@@ -8276,6 +8313,88 @@ class CardResultReadingTests(unittest.TestCase):
             errors = card_result_reading_errors(omitted, root=root)
             self.assertEqual(len(errors), 1, errors)
             self.assertIn("'state'", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_underivable_reading_quoted_first_displaces_no_guide_reading(
+        self,
+    ) -> None:
+        # v131: the guide's derivable list held only the lead; the cell quoted the
+        # source cell's output first and the lead's base value second.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            guide = root / "docs/impl-guides/g.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text(
+                "### IMPL-1: fixture\n\n#### Reading at guide time\n\n"
+                "Source: `python3 -c \"X={'a': 1};print({k: v for k, v in X.items()})\"`\n"
+                "Lead: `python3 -c \"print({'tool': True, 'rows': 1})\"`\n\n"
+                "#### What to do\n",
+                encoding="utf-8",
+            )
+            cells = {
+                order: _card_result_fixture(
+                    result_commit=f"`{'a' * 40}`",
+                    evidence=f"`{'a' * 7}`: {evidence}",
+                    heading=CARD_VERIFICATION_HEADING,
+                )
+                for order, evidence in (
+                    (
+                        "post then base",
+                        "source {'a': 1}; lead {'tool': True, 'rows': 1} "
+                        "(base {'tool': False, 'rows': 0})",
+                    ),
+                    (
+                        "source then base",
+                        "source {'a': 1}; lead base {'tool': False, 'rows': 0}",
+                    ),
+                    ("lead partial", "source {'a': 1}; lead {'tool': True}"),
+                )
+            }
+            self.assertEqual(
+                {
+                    order: card_result_reading_errors(cell, root=root)
+                    for order, cell in cells.items()
+                },
+                {
+                    "post then base": [],
+                    "source then base": [],
+                    "lead partial": [
+                        "docs/impl-guides/g.md#IMPL-1: mapping output 2 disagrees with "
+                        "the guide reading's complete key set; missing ['rows'], "
+                        "unexpected []"
+                    ],
+                },
+            )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_dict_changed_after_its_assignment_promises_no_key_set(self) -> None:
+        # v131: `o={...3 keys};o.update({...8 keys} if m else {});print(o)` printed
+        # 11 keys on the delivered tree, so its literal is no complete key set.
+        commands = {
+            shape: f"python3 -c \"o={{'tool': 1}};{change};print(o)\""
+            for shape, change in (
+                ("unchanged", "x=1"),
+                ("update", "o.update({'more': 2})"),
+                ("setdefault", "o.setdefault('more', 2)"),
+                ("subscript", "o['more']=2"),
+                ("augmented", "o|={'more': 2}"),
+                ("delete", "del o['tool']"),
+            )
+        }
+        self.assertEqual(
+            {
+                shape: _python_printed_dict_key_sets(command)
+                for shape, command in commands.items()
+            },
+            {
+                "unchanged": [frozenset({"tool"})],
+                "update": [],
+                "setdefault": [],
+                "subscript": [],
+                "augmented": [],
+                "delete": [],
+            },
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cyclic_command_aliases_are_bounded_and_unread(self) -> None:
