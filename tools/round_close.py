@@ -4979,8 +4979,10 @@ def _closed_after_stop(
     stopping O(n) only by held target refs leaving through a decision the
     canonical reader admits, first written after that O(n). Nothing is recorded:
     the stop stays the terminal truth. Any other difference closes nothing.
+    A target-IV replan holds its Source IVs as target refs, not `open_target_ivs`.
     """
     held = frozenset(machine.open_target_ivs) | effect_pending_refs(machine)
+    held |= {ref for ref in machine.pointers.target_open_refs if "#IV-" in ref}
     if not moved <= held:
         return ()
     closures = _decision_closures(

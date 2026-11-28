@@ -4131,5 +4131,153 @@ class RemeasurementResumeTests(unittest.TestCase):
         )
 
 
+class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
+    """A decision closing a target-IV replan's Source IV after the replay's stall.
+
+    szallas-cr-v5-cycle on 16.12.36 (pragmatic v126 CR-01): O(7) of a direct-only
+    target-IV replan stalled holding the replan's Source IV-03, and a new
+    operator-decisions report first written after O(7) rejected it. Accepting the
+    replan had moved IV-03 out of `open_target_ivs` into the guide's target refs,
+    so the post-stop reading held it as no target ref and refused.
+    """
+
+    FRESH = "docs/audits/operator-decisions-20260101-1800.md"
+    # The fixture's own landed decision, first written before the stop.
+    EARLY = "docs/audits/operator-decisions-20260101-1330.md"
+
+    def setUp(self) -> None:
+        helper = base.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper, self.root = helper, helper.root
+        self.paths = build_replan_history(
+            helper, bound=8, replan_guide=RoundCloseReplanResumeTests.TARGET_IV_REPLAN
+        )
+        self.iv = f"{self.paths['v4']}#IV-01"
+
+    def stall(self) -> str:
+        """O(6) and O(7) of round 6 leave nothing; each keeps its committed snapshot."""
+        ledger = self.helper.ledger
+        rows = "".join(
+            "\n"
+            + _ledger_row(
+                number, 6, "verify-complete", {self.iv}, set(), set(), self.paths["g1"]
+            )
+            for number in (6, 7)
+        )
+        ledger.write_text(
+            ledger.read_text().replace(
+                "\n\n## A prose section", rows + "\n\n## A prose section"
+            )
+        )
+        for number in (6, 7):
+            retained = (
+                self.root
+                / subject.EVIDENCE_ROOT
+                / "round-6"
+                / f"{ledger.stem}-open-refs-{number}.json"
+            )
+            retained.parent.mkdir(parents=True, exist_ok=True)
+            retained.write_text(
+                subject.canonical_json(
+                    {
+                        "schema": "round-close-open-refs-v1",
+                        "iteration": number,
+                        "delivery_round": 6,
+                        "digest": subject.open_set_digest([self.iv]),
+                        "cardinality": 1,
+                        "refs": [self.iv],
+                    }
+                )
+            )
+        self.helper.commit()
+        return git(self.root, "rev-parse", "HEAD")
+
+    def decide(self) -> None:
+        (self.root / self.FRESH).write_text(
+            decision_report(
+                self.iv, git(self.root, "rev-parse", "HEAD"), word="rejected"
+            )
+        )
+        self.helper.commit()
+
+    def append_to_early(self) -> None:
+        """Append a rejection row for the IV to the report first written before the stop."""
+        path = self.root / self.EARLY
+        path.write_text(
+            path.read_text()
+            .replace(
+                "\n\n## Handoff",
+                f"\n| `{self.iv}` | rejected | operator, fixture session | abandoned "
+                "after the stall | the reading turns again | | | |\n\n## Handoff",
+                1,
+            )
+            .replace("- Scope: `", f"- Scope: `{self.iv}`, `", 1)
+        )
+        self.helper.commit()
+
+    def resume(self) -> tuple[int, str, str]:
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return drive(
+                "resume",
+                "--root",
+                str(self.root),
+                "--guide",
+                self.paths["g1"],
+                "--verification",
+                self.paths["v6"],
+                "--ledger",
+                str(self.helper.ledger),
+            )
+
+    def stopped(self) -> tuple[Any, ...]:
+        code, out, err = self.resume()
+        self.assertEqual((0, ""), (code, err))
+        result = json.loads(out)
+        return (
+            result["phase"],
+            result["stop_reason"],
+            result["next_attempt"],
+            result["open_target_ivs"],
+            result["closed_after_stop"],
+        )
+
+    def not_after(self, stop: str, report: str) -> str:
+        return (
+            "round close blocked: resume: the open set after the terminal stall stop "
+            f"omits held target ref {self.iv}, but its decision ({report}) was not "
+            f"first written after {stop}, the commit that first wrote O(7), which "
+            "still holds it\n"
+        )
+
+    def test_a_decision_after_the_stall_closes_the_replans_source_iv(self) -> None:
+        self.stall()
+        self.assertEqual(("blocked", "stall", None, [], {}), self.stopped())
+        self.decide()
+        self.assertEqual(
+            ("blocked", "stall", None, [], {self.iv: self.FRESH}), self.stopped()
+        )
+
+    def test_a_decision_written_before_the_stall_refuses(self) -> None:
+        self.decide()
+        stop = self.stall()
+        self.assertEqual((1, "", self.not_after(stop, self.FRESH)), self.resume())
+
+    def test_a_row_appended_to_a_report_written_before_the_stall_refuses(
+        self,
+    ) -> None:
+        stop = self.stall()
+        self.append_to_early()
+        self.assertEqual((1, "", self.not_after(stop, self.EARLY)), self.resume())
+
+    def test_a_new_decision_beside_an_edit_of_an_earlier_report_refuses(
+        self,
+    ) -> None:
+        stop = self.stall()
+        self.decide()
+        self.append_to_early()
+        self.assertEqual((1, "", self.not_after(stop, self.EARLY)), self.resume())
+
+
 if __name__ == "__main__":
     unittest.main()
