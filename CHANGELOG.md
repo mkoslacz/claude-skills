@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.33] - 2026-11-28
+
+Evidence: [`pragmatic-review-report-v121.md`](docs/audits/pragmatic-review-report-v121.md) (CR-01 landed, G-361).
+
+### Fixed
+- **A target-IV replan guide's implementation report is no longer read as a verification** (v121 CR-01). Such a
+  guide is named after its source verification, so the `*-verify-report-*.md` glob also matched the guide and every
+  implementation report of it: after a committed repair report, `resume`, collect and every other reader of the
+  head refused with "supplied verification has a committed successor" (measured on a consumer cycle's round 4 at
+  16.12.32), and `inner_redispatch` amend and the continuation check refused the same way. `round_close`'s
+  `_tracked` and `_head_texts` now admit a `*-<role>-*.md` match only when the path's last role token is that role;
+  a real successor verification still refuses.
+
 ## [16.12.32] - 2026-11-28
 
 Evidence: [`pragmatic-review-report-v120.md`](docs/audits/pragmatic-review-report-v120.md) (CR-01, CR-02 landed,
