@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.36] - 2026-11-28
+
+Evidence: [`operator-findings-20261128-1253-conventions-and-pr-export.md`](docs/audits/operator-findings-20261128-1253-conventions-and-pr-export.md)
+(OP-01..OP-03 achieved, [closing outcome](docs/audits/outcome-review-operator-findings-20261128-1253-conventions-and-pr-export-20261128-1842.md)),
+[`pragmatic-review-report-v123.md`](docs/audits/pragmatic-review-report-v123.md) (CR-01 landed, G-368) and
+[`pragmatic-review-report-v124.md`](docs/audits/pragmatic-review-report-v124.md) (CR-01 landed, G-369).
+
+### Added
+- **`pr-export`: a clean PR branch for a company repository** (OP-03, operator decision D2-A, G-366/G-367).
+  `tools/pr_export.py` derives the Plumbrule paths to cut from the toolkit's own artifact-root and
+  lifecycle readers. It builds a **local** branch from the base with product changes only, through a temporary index,
+  writes commit messages without lifecycle IDs, refuses branch names carrying `codex`, `claude`, `chatgpt` or
+  `openclaw`, reads changed paths literally and runs a leak scan (absolute home paths, evidence/session links,
+  finding IDs). It prints what was cut, kept and warned about. The skill reviews exactly `<base>..<branch>`
+  and pushes or opens a PR only on an explicit operator command, never with force.
+
+### Changed
+- **Conventions up front** (OP-01/OP-02, operator decision D1-A, G-365): writers get `references/convention-fit.md`
+  through the worker brief before they code, and `impl-verify` checks per card for intent-revealing names,
+  new unnamed inline literals and unshared repeats.
+
+### Fixed
+- **After a terminal stop, a ref outside the cycle no longer blocks resume or terminal** (v123 CR-01). Resume
+  replays from the stopping row's committed snapshot; outside refs keep the stop, an own ref leaving through an
+  admitted post-stop decision keeps it, and any other own change refuses by name without the observe hint.
+- **A closing outcome measuring one finding on several Observables is readable** (v124 CR-01). Closing replay,
+  scoped replay and recovery refused any repeated finding ref in `## Measurements`; `round_close.measured_classes`
+  now gives each finding one class (its one non-achieved row, else `achieved`). An identical repeated row, one
+  Observable with two classes and two non-achieved rows for one finding still refuse.
+
 ## [16.12.35] - 2026-11-28
 
 Evidence: [`pragmatic-review-report-v122.md`](docs/audits/pragmatic-review-report-v122.md) (CR-01 landed, G-364).
