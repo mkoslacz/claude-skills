@@ -803,12 +803,31 @@ class Cycle:
         self.commit(f"round {number} reports")
         return verify
 
-    def add_effect_outcome(self) -> tuple[str, dict[str, Any]]:
-        """Commit a closing outcome that emits EFF-01 with exact provenance."""
+    def add_effect_outcome(
+        self, rows: tuple[tuple[str, str], ...] = (("not read", "product marker"),)
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Commit a closing outcome over OP-01's `(class, observable)` rows.
+
+        Its first non-achieved row emits EFF-01 with exact provenance; with none,
+        nothing is emitted and there is no accounting.
+        """
 
         path = "docs/audits/outcome-review-source-20260101-1600.md"
         effect = f"{path}#EFF-01"
         base = git(self.root, "rev-parse", "HEAD")
+        carried = next((row for row in rows if row[0] != "achieved"), None)
+        emitted = (
+            ""
+            if carried is None
+            else "\n## Findings\n\n"
+            "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"| EFF-01 | {carried[0]} | medium | `{OP_1}` | `{CARD_A}` | reading unavailable | obtain authorized reading |\n"
+            "\n## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            f"| `{effect}` | {carried[1]} | fixture read | unavailable |\n"
+        )
         self.write(
             path,
             "# Outcome review\n\n"
@@ -817,20 +836,19 @@ class Cycle:
             "## Measurements\n\n"
             "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
             "|---|---|---|---|---|---|\n"
-            f"| `{OP_1}` | not read | product marker | absent | unavailable | fixture read |\n"
-            "\n## Findings\n\n"
-            "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
-            "|---|---|---|---|---|---|---|\n"
-            f"| EFF-01 | not read | medium | `{OP_1}` | `{CARD_A}` | reading unavailable | obtain authorized reading |\n"
-            "\n## Expected effects\n\n"
-            "| Finding | Observable | Read how | Value at emission |\n"
-            "|---|---|---|---|\n"
-            f"| `{effect}` | product marker | fixture read | unavailable |\n"
+            + "".join(
+                f"| `{OP_1}` | {klass} | {observable} | absent | "
+                f"{'present' if klass == 'achieved' else 'unavailable'} | fixture read |\n"
+                for klass, observable in rows
+            )
+            + emitted
             + self.admission("closing-outcome", base)
-            + handoff(SOURCE, "open", "`EFF-01`"),
+            + handoff(SOURCE, "open", "none" if carried is None else "`EFF-01`"),
         )
         self.commit("publish closing outcome with EFF-01")
         self.effect_outcome = path
+        if carried is None:
+            return path, None
         provenance = [
             {
                 "path": report,
@@ -1114,6 +1132,125 @@ class EffectDecisionResumeTests(CycleTestCase):
             ("blocked", "stall", {effect: DECISION}),
             (result["phase"], result["stop_reason"], result["closed_after_stop"]),
         )
+
+
+class MeasuredClassesTests(unittest.TestCase):
+    """The one rule the closing, scoped and recovery readers share."""
+
+    def test_each_finding_gets_one_class_from_its_rows(self) -> None:
+        cases = {
+            "one row": ([(OP_1, "a", "A")], {OP_1: "A"}),
+            "unmet after achieved": (
+                [(OP_1, "a", "achieved"), (OP_1, "b", "A")],
+                {OP_1: "A"},
+            ),
+            "unmet before achieved": (
+                [(OP_1, "b", "C"), (OP_1, "a", "achieved")],
+                {OP_1: "C"},
+            ),
+            "two achieved": (
+                [(OP_1, "a", "achieved"), (OP_1, "b", "achieved")],
+                {OP_1: "achieved"},
+            ),
+            "two findings": (
+                [(OP_1, "a", "achieved"), (OP_2, "a", "B")],
+                {OP_1: "achieved", OP_2: "B"},
+            ),
+            "repeated row": ([(OP_1, "a", "achieved"), (OP_1, "a", "achieved")], None),
+            "one observable, two classes": (
+                [(OP_1, "a  b", "achieved"), (OP_1, "a b", "A")],
+                None,
+            ),
+            "two unmet": ([(OP_1, "a", "A"), (OP_1, "b", "A")], None),
+        }
+        for name, (rows, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(expected, subject.measured_classes(rows))
+
+
+class SeveralMeasurementRowsResumeTests(CycleTestCase):
+    """A closing outcome may measure one finding against several Observables.
+
+    Measured: the canonical-layout cycle's committed outcome holds OP-01's own
+    reading (`achieved`) beside the source's closing acceptance (`A`, EFF-01),
+    and 16.12.35 refused it as a duplicate (`pragmatic-review-report-v124.md`).
+    """
+
+    OWN, ACCEPTANCE = "product marker", "closing acceptance over a fresh review"
+
+    def outcome(
+        self, *rows: tuple[str, str]
+    ) -> tuple[Cycle, str, dict[str, Any] | None]:
+        cycle = self.cycle({CARD_A: (OP_1,)})
+        cycle.delivery(1, {CARD_A: "verified"}, touch=("src/1.py",))
+        cycle.observe(1, 1, set())
+        cycle.commit("O(1) after verification")
+        cycle.observe(2, 1, set())
+        cycle.commit("O(2) before closing outcome")
+        outcome, accounting = cycle.add_effect_outcome(rows)
+        return cycle, outcome, accounting
+
+    def test_an_achieved_row_beside_an_unmet_acceptance_queues_its_effect_and_a_rejection_completes(
+        self,
+    ) -> None:
+        cycle, outcome, accounting = self.outcome(
+            ("achieved", self.OWN), ("A", self.ACCEPTANCE)
+        )
+        effect = f"{outcome}#EFF-01"
+        pending = cycle.cli(outcomes=(outcome,), outcome_accounting=accounting)
+        self.assertEqual(
+            (False, [[effect]]),
+            (
+                pending["cycle_complete"],
+                [item["refs"] for item in pending["effect_pending"]],
+            ),
+        )
+        cycle.write(
+            DECISION,
+            "# Operator decisions — fixture\n\n## Finding decisions\n\n"
+            "| Finding | Decision | Confirmed by | Reason | Revisit when |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{effect}` | rejected | operator, fixture session | one combined "
+            "finding answers the acceptance | the acceptance is re-scoped |\n"
+            + handoff(outcome, "decided", f"`{effect}`"),
+        )
+        cycle.commit("reject EFF-01")
+        cycle.observe(3, 1, set())
+        cycle.commit("O(3) omits rejected EFF-01")
+        closed = cycle.cli(outcomes=(outcome,), outcome_accounting=accounting)
+        self.assertEqual(
+            (True, [], pending["spent_rounds"]),
+            (
+                closed["cycle_complete"],
+                closed["effect_pending"],
+                closed["spent_rounds"],
+            ),
+        )
+
+    def test_two_achieved_rows_on_distinct_observables_complete_without_an_effect(
+        self,
+    ) -> None:
+        cycle, outcome, accounting = self.outcome(
+            ("achieved", self.OWN), ("achieved", self.ACCEPTANCE)
+        )
+        self.assertIsNone(accounting)
+        closed = cycle.cli(outcomes=(outcome,))
+        self.assertEqual(
+            (True, []), (closed["cycle_complete"], closed["effect_pending"])
+        )
+
+    def test_a_repeated_row_or_two_unmet_rows_for_one_finding_refuse(self) -> None:
+        for rows in (
+            (("achieved", self.OWN), ("achieved", self.OWN)),
+            (("achieved", self.OWN), ("A", self.OWN)),
+            (("A", self.OWN), ("C", self.ACCEPTANCE)),
+        ):
+            with self.subTest(rows=rows):
+                cycle, outcome, accounting = self.outcome(*rows)
+                with self.assertRaisesRegex(
+                    AssertionError, "resume/outcome: duplicate measured finding"
+                ):
+                    cycle.cli(outcomes=(outcome,), outcome_accounting=accounting)
 
 
 class DischargedCardResumeTests(CycleTestCase):

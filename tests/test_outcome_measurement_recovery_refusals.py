@@ -647,6 +647,14 @@ class PartialSourceEligibilityRefusalTests(unittest.TestCase):
             "root outcome measurements contain a duplicate finding",
         )
 
+    def test_a_second_observable_for_one_finding_is_no_duplicate(self) -> None:
+        row = "| `docs/audits/root-2.md#OP-01` | achieved | product marker | absent | present | independent fixture read |\n"
+        extra = row.replace("product marker", "goal-level acceptance")
+        fixture = self.build_fixture(
+            lambda fx, text: self.replaced(text, row, row + extra)
+        )
+        recovery._source_subject(fixture.root, self.spec_for(fixture), live=False)
+
     def test_missing_exclusion_refuses(self) -> None:
         heading = (
             "\n## Excluded from measurement\n\n| Finding | Reason | Evidence |\n"

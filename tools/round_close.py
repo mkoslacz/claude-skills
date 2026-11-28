@@ -3311,6 +3311,27 @@ def _outcome_accounting(
     return result, sorted(paths), retained
 
 
+def measured_classes(rows: Iterable[tuple[str, str, str]]) -> dict[str, str] | None:
+    """Each measured finding's one class, from its `(ref, observable, class)` rows.
+
+    A finding may carry one `## Measurements` row per distinct Observable: its
+    source's Expected effects row, and an acceptance the source attaches to it.
+    Its class is its one non-achieved row's class, else `achieved`, so the one
+    `EFF-nn` row that carries it binds that row. Two rows with one Observable,
+    or two non-achieved rows for one finding, are a duplicate: ``None``.
+    """
+    classes: dict[str, str] = {}
+    observed: set[tuple[str, str]] = set()
+    for ref, observable, found in rows:
+        key = (ref, " ".join(observable.split()))
+        if key in observed or found != "achieved" != classes.get(ref, "achieved"):
+            return None
+        observed.add(key)
+        if found != "achieved" or ref not in classes:
+            classes[ref] = found
+    return classes
+
+
 def effect_pending_refs(machine: Any) -> frozenset[str]:
     """Name every ref the replayed phase machine still holds in its effect queue."""
 
@@ -3890,7 +3911,7 @@ def _replay_scoped_outcome(
         "| Finding |",
         step="resume/scoped-measurements",
     )
-    measured: dict[str, str] = {}
+    triples = []
     for _, row in measurement_rows:
         if (
             len(row) < 6
@@ -3900,10 +3921,10 @@ def _replay_scoped_outcome(
             raise RoundCloseError(
                 "resume/outcome: incomplete or unsupported scoped measurement"
             )
-        ref = canonical_ref(row[0].strip("`"))
-        if ref in measured:
-            raise RoundCloseError("resume/outcome: duplicate scoped measurement")
-        measured[ref] = row[1].strip("* `")
+        triples.append((canonical_ref(row[0].strip("`")), row[2], row[1].strip("* `")))
+    measured = measured_classes(triples)
+    if measured is None:
+        raise RoundCloseError("resume/outcome: duplicate scoped measurement")
     if set(measured) != set(finding_refs):
         raise RoundCloseError(
             "resume/outcome: scoped measurements must cover exactly scoped findings"
@@ -4171,7 +4192,7 @@ def _replay_outcome_group(
             "| Finding |",
             step="resume/outcome-measurements",
         )
-        measured = {}
+        triples = []
         for _, row in rows:
             if (
                 len(row) < 6
@@ -4181,10 +4202,12 @@ def _replay_outcome_group(
                 raise RoundCloseError(
                     "resume/outcome: incomplete or unsupported measurement"
                 )
-            ref = canonical_ref(row[0].strip("`"))
-            if ref in measured:
-                raise RoundCloseError("resume/outcome: duplicate measured finding")
-            measured[ref] = row[1].strip("* `")
+            triples.append(
+                (canonical_ref(row[0].strip("`")), row[2], row[1].strip("* `"))
+            )
+        measured = measured_classes(triples)
+        if measured is None:
+            raise RoundCloseError("resume/outcome: duplicate measured finding")
         scope = machine.current_closing_scope
         required = (
             set(scope.fresh_refs)

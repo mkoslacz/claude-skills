@@ -687,13 +687,15 @@ def _source_subject_uncached(
         }
         original_root_refs.update(root_selected)
         measured = _rows(text, "## Measurements", "| Finding |")
-        measured_refs = [
-            round_close.canonical_ref(row[0].strip("` ")) for row in measured
-        ]
+        classes = round_close.measured_classes(
+            (round_close.canonical_ref(row[0].strip("` ")), row[2], row[1].strip("* `"))
+            for row in (cells + ["", ""] for cells in measured)
+        )
         _require(
-            len(measured_refs) == len(set(measured_refs)),
+            classes is not None,
             "root outcome measurements contain a duplicate finding",
         )
+        measured_refs = list(classes or ())
         _require(
             set(measured_refs) == root_selected,
             "root outcome measurements are incomplete",
