@@ -69,7 +69,14 @@ def _git(
     env: dict[str, str] | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[bytes]:
-    command = ["git", "--no-optional-locks", "-C", str(root), *args]
+    command = [
+        "git",
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "-C",
+        str(root),
+        *args,
+    ]
     result = subprocess.run(command, capture_output=True, env=env, check=False)
     if check and result.returncode:
         detail = result.stderr.decode("utf-8", errors="replace").strip()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -313,6 +314,33 @@ class PrExportTests(unittest.TestCase):
                     ("src/session.py", 1, "session-link"),
                 ],
             )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_a_changed_path_with_pathspec_magic_is_read_literally(self) -> None:
+        with synthetic_repository() as (root, base, _parent):
+            write(root, "app/[id]/page.tsx", "export const x = 1\n")
+            write(root, "app/i/page.tsx", "// see /Users/someone\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "add pages")
+
+            result = pr_export.plan_export(root, base, "HEAD")
+            self.assertEqual(
+                sorted(
+                    (item["path"], item["line"], item["kind"])
+                    for item in result["warnings"]
+                ),
+                [("app/i/page.tsx", 1, "absolute-path")],
+            )
+
+            status, _stdout, stderr = invoke_build(
+                root, base, "feature/totals", message_file(root)
+            )
+            self.assertEqual(status, 0, stderr)
+            for path in ("app/[id]/page.tsx", "app/i/page.tsx"):
+                self.assertEqual(
+                    git(root, "rev-parse", f"feature/totals:{path}"),
+                    git(root, "rev-parse", f"HEAD:{path}"),
+                )
 
     @test_level(INTEGRATION_LEVEL)
     def test_rename_from_uncoded_root_is_two_paths(self) -> None:
@@ -707,7 +735,7 @@ class PrExportTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
-class ProseAssertionSubjectTests(unittest.TestCase):
+class PrExportSkillAndToolTextTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     @test_level(INTEGRATION_LEVEL)
     def test_uncoded_roots_are_bound_to_their_reader_files(self) -> None:
@@ -753,7 +781,12 @@ class ProseAssertionSubjectTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     @test_level(INTEGRATION_LEVEL)
     def test_tool_contains_no_remote_mutation_subcommands(self) -> None:
-        with synthetic_repository():
-            tool = (ROOT / "tools/pr_export.py").read_text(encoding="utf-8")
-            forbidden = ("'push'", "'fetch'", "'pull'", "'remote'")
-            self.assertEqual(sum(tool.count(item) for item in forbidden), 0)
+        tool = (ROOT / "tools/pr_export.py").read_text(encoding="utf-8")
+        forbidden = [
+            node.value
+            for node in ast.walk(ast.parse(tool))
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value in {"push", "fetch", "pull", "remote"}
+        ]
+        self.assertEqual(forbidden, [])
