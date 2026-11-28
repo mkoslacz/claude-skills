@@ -338,7 +338,7 @@ in-run fallback. Use
 - Are error responses consistent with the rest of the API
 
 #### 2f. Convention fit
-- When an attempted card adds code: conventions, existing code and declared libraries, per `references/convention-fit.md`; each miss an `IV-nn` naming the card.
+- When an attempted card adds code: every check of `references/convention-fit.md`; each miss an `IV-nn` naming the card.
 
 ### Step 3: Holistic consistency audit
 

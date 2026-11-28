@@ -3,7 +3,7 @@
 Read this file only when a step that cites it applies. That step keeps its subject, which is one
 attempted card's new code (which its writer reads against these checks before writing it), a diff's
 added code or the whole tree, and records each miss as its own finding; this file owns the inputs,
-the three checks, the recording and the measured cases.
+the four checks, the recording and the measured cases.
 
 ## Inputs
 
@@ -19,7 +19,8 @@ the three checks, the recording and the measured cases.
 ## Checks
 
 Run each check over every type, constant, enum case, helper, service and module in the subject,
-and every inline literal (a spacing, size, font size or colour) whose value a token or constant holds.
+every inline literal it adds whose value a token or constant holds (including spacing, size, font
+size or colour), and every other inline literal check 4 reads.
 Read the repository outside the subject's module first: a module that already diverges is never the
 rule, and the host code outside it is. Judge and record a tree's layout under
 `references/canonical-layout.md`, never against the tree itself. That reference's severity rule
@@ -35,6 +36,15 @@ governs layout departures; this file's `## Recording` severity applies to every 
 3. **Existing mechanism.** Nothing is built from scratch that the repository implements or a
    declared dependency provides: routing, rate limiting, a clock, a cache, an ORM, validation, an
    HTTP client, state management, security, an API layer, logging or notifications.
+4. **Readability.** Each new name states its role in the domain, never its type, position or a
+   private abbreviation, so a newcomer understands it at the call site without opening its definition.
+   A new literal whose meaning its site does not state, such as a threshold, limit, duration,
+   identifier or status string, gets a name: a constant, enum case or named argument. One value
+   with one meaning at three or more sites in the subject or across the subject and host is one
+   shared constant; use the count in `references/worker-execution-protocol.md` `### Step 3` rather
+   than stating another rule. Not a miss: `0`, `1`, `-1`, an empty string or collection, a literal
+   named at its site (a keyword argument, a constant's definition or an enum case), a test's own
+   input or expected value, and copy the repository's localisation owns.
 
 ## Recording
 
@@ -43,7 +53,7 @@ governs layout departures; this file's `## Recording` severity applies to every 
   `path:line`.
 - A symbol that misses several checks is one finding, not one per check.
 - For a whole-tree subject, one kind of miss in one module is one finding listing its symbols.
-- A duplication the citing skill already records (`impl-verify` 3a or a review's area 3) stays that
+- A miss the citing skill already records (`impl-verify` 3a or a review's area 1, 3 or 9) stays that
   finding, and this check cites it.
 - For a card, `impl-verify`'s per-card rules stay as they are: one `**Convention fit:**` line after
   the card's `**Architecture:**` line, holding `✅` or the card's `IV-nn` ids and each new symbol's
