@@ -137,6 +137,19 @@ class MeasurementCorrectionTests(unittest.TestCase):
             {f"{self.SOURCE}#OP-54", f"{self.SOURCE}#OP-26"},
         )
 
+    def test_a_moved_artifact_root_still_reads_every_cited_artifact(self) -> None:
+        """`docs/audits/pragmatic-review-report-v149.md#CR-01`: a cell names an identity.
+
+        After the artifacts move under `docs/plumbrule/`, the corrections table
+        still spells each one `docs/…`; every cited artifact is read at its one
+        physical file, never opened as written.
+        """
+        (self.root / "docs" / "plumbrule").mkdir()
+        for kind in ("audits", "impl-guides"):
+            evidence.git(self.root, "mv", f"docs/{kind}", f"docs/plumbrule/{kind}")
+        self.commit()
+        self.assertEqual(self.errors(), [])
+
     def test_performer_cannot_replace_adopted_reader_or_source(self) -> None:
         for old, new, message in (
             ("compare stable data |", "always pass |", "must quote"),

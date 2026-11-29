@@ -8018,9 +8018,13 @@ def _continued_initial_attempt(
             "blocked",
         }:
             raise RoundCloseError("continuation requires a failed initial report")
-        guide_text = _read_git(
-            root, "supersession/guide", "show", f"{original_head}:{guide}"
-        )
+        # The report's Source may spell its guide as either root's alias.
+        guide_blob = _blob_at(root, original_head, canonical_ref(guide))
+        if guide_blob is None:
+            raise RoundCloseError(
+                f"supersession/guide: {guide} is unavailable at {original_head}"
+            )
+        guide_text = guide_blob.decode("utf-8")
         if package != _resume_package_tuple(guide_text):
             raise RoundCloseError("continuation report differs from its guide package")
         bound = budget.limit_from_plan(guide_text)

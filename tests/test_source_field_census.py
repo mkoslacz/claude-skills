@@ -17,6 +17,7 @@ fails when a new site reads a Source value by another route.
 from __future__ import annotations
 
 import ast
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -261,6 +262,298 @@ def census(root: Path) -> tuple[list[str], list[str]]:
     return sorted(set(code_span)), sorted(set(line_readers))
 
 
+#: `docs/audits/pragmatic-review-report-v149.md#CR-01`. Every ref these readers hand
+#: back is an identity, written in either root's spelling or folded onto the bare
+#: `docs/<kind>/` one; it names a file only after the artifact-root mapping resolves it.
+REF_CALLS = frozenset(
+    {
+        "canonical_ref",
+        "_canonical_artifact_path",
+        "canonical_finding",
+        "_card_source_refs",
+        "_extract_refs",
+        "_scan_refs",
+        "_naming_mentions",
+        "_guide_cards",
+        "effective_attempted_cards",
+        "finding_identity_aliases",
+        "open_refs",
+        "source_entries",
+        "source_field",
+        "goal_source_roots",
+        "standalone_sources",
+        "_handoff_source",
+    }
+)
+#: Attributes holding identities (`Card.sources`, `Card.key`, `Artifact.ref_path`).
+REF_ATTRIBUTES = frozenset({"sources", "ref_path", "key"})
+#: Attributes holding a physical path by construction (`Artifact.path`, a resume
+#: chain segment's `physical`).
+PHYSICAL_ATTRIBUTES = frozenset({"path", "physical"})
+#: The physical resolvers: each maps an identity onto the one file under either root.
+#: `round_close.artifact_file` is the worktree reader every new site uses.
+PHYSICAL_RESOLVERS = {
+    "artifact_file": "round_close: the worktree file under either root, exactly one",
+    "_committed_text": "round_close: artifact_file, then the committed bytes",
+    "_blob_at": "round_close: an identity's bytes at a commit under either root",
+    "committed_artifact_path": "context_packet: the physical name at a commit",
+    "_physical": "outcome_measurement_recovery: the physical name at a commit",
+    "_blob": "outcome_measurement_recovery: _physical, then the bytes",
+    "_first_commit": "outcome_measurement_recovery: _physical, then its first write",
+}
+#: `finding_guard.parse_artifact` opens the path it is handed. Every other opener is
+#: derived per file: a function, method or nested loader whose `str` parameter
+#: reaches an unresolved open, matched where that file calls it by name.
+PATH_OPENERS = {"parse_artifact": 1}
+_STRING_METHODS = frozenset(
+    {
+        "as_posix",
+        "casefold",
+        "group",
+        "lower",
+        "lstrip",
+        "partition",
+        "removeprefix",
+        "removesuffix",
+        "replace",
+        "rpartition",
+        "rsplit",
+        "rstrip",
+        "split",
+        "strip",
+    }
+)
+_CARRYING_CALLS = frozenset(
+    {
+        "Path",
+        "PurePosixPath",
+        "frozenset",
+        "fromkeys",
+        "fspath",
+        "fullmatch",
+        "iter",
+        "list",
+        "match",
+        "next",
+        "reversed",
+        "search",
+        "set",
+        "sorted",
+        "str",
+        "tuple",
+    }
+)
+_FILE_READS = frozenset({"exists", "is_file", "open", "read_bytes", "read_text"})
+#: The toolkit code plus every staged gate reader module.
+PHYSICAL_CENSUS_FILES = (
+    "tools/*.py",
+    "references/*.py",
+    "tests/test_falsifiable_card_contract.py",
+    "tests/test_finding_guard.py",
+    "tests/test_finding_guard_2.py",
+    "tests/test_gate_reader_scope_contract.py",
+    "tests/test_goal_loop_contract.py",
+    "tests/test_lightweight_contract.py",
+    "tests/test_report_content_contract.py",
+    "tests/test_report_content_contract_2.py",
+    "tests/test_report_content_contract_3.py",
+    "tests/test_review_cycle_change_brief_contract.py",
+    "tests/test_runtime_execution_contract.py",
+)
+
+
+def _ref_bearing(node: ast.AST, tainted: set[str], aliases: set[str]) -> bool:
+    """Whether *node* evaluates to a lifecycle identity not yet resolved to a file."""
+    if isinstance(node, ast.Compare | ast.Lambda):
+        return False
+    if isinstance(node, ast.Call):
+        name = _call_name(node)
+        if name in PHYSICAL_RESOLVERS:
+            return False
+        if name in REF_CALLS or name in aliases:
+            return True
+        if isinstance(node.func, ast.Attribute) and name in _STRING_METHODS:
+            return _ref_bearing(node.func.value, tainted, aliases)
+        return name in _CARRYING_CALLS and any(
+            _ref_bearing(argument, tainted, aliases)
+            for argument in [*node.args, *(item.value for item in node.keywords)]
+        )
+    if isinstance(node, ast.Attribute):
+        if node.attr in PHYSICAL_ATTRIBUTES:
+            return False
+        if node.attr in REF_ATTRIBUTES:
+            return True
+    if isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp):
+        local = set(tainted)
+        for generator in node.generators:
+            if _ref_bearing(generator.iter, local, aliases):
+                local.update(
+                    sub.id
+                    for sub in ast.walk(generator.target)
+                    if isinstance(sub, ast.Name)
+                )
+        elements = (
+            [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+        )
+        return any(_ref_bearing(element, local, aliases) for element in elements)
+    if isinstance(node, ast.Name):
+        return node.id in tainted
+    return any(
+        _ref_bearing(child, tainted, aliases) for child in ast.iter_child_nodes(node)
+    )
+
+
+def _ref_aliases(nodes: list[ast.AST]) -> set[str]:
+    """Local names bound to an identity reader (`canonical = guard._canonical…`)."""
+    return {
+        target.id
+        for node in nodes
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Attribute | ast.Name)
+        and (
+            node.value.attr if isinstance(node.value, ast.Attribute) else node.value.id
+        )
+        in REF_CALLS
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+
+def _ref_names(nodes: list[ast.AST], aliases: set[str]) -> set[str]:
+    return _ref_names_from(nodes, set(), aliases)
+
+
+def _ref_names_from(
+    nodes: list[ast.AST], seed: set[str], aliases: set[str]
+) -> set[str]:
+    tainted = set(seed)
+    while True:
+        before = len(tainted)
+        for node in nodes:
+            pairs: list[tuple[ast.AST, ast.AST]] = []
+            if isinstance(node, ast.Assign):
+                pairs = [(target, node.value) for target in node.targets]
+            elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value:
+                pairs = [(node.target, node.value)]
+            elif isinstance(node, ast.For | ast.comprehension):
+                pairs = [(node.target, node.iter)]
+            for target, value in pairs:
+                if _ref_bearing(value, tainted, aliases):
+                    tainted.update(
+                        sub.id for sub in ast.walk(target) if isinstance(sub, ast.Name)
+                    )
+        if len(tainted) == before:
+            return tainted
+
+
+def _unresolved_opens(
+    nodes: list[ast.AST],
+    tainted: set[str],
+    aliases: set[str],
+    openers: dict[str, set[int]],
+) -> list[int]:
+    """Lines joining, reading or naming to Git an identity as if it were a file."""
+
+    def bearing(node: ast.AST) -> bool:
+        return _ref_bearing(node, tainted, aliases)
+
+    found: list[int] = []
+    for node in nodes:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            if bearing(node.right) and not bearing(node.left):
+                found.append(node.lineno)
+        elif isinstance(node, ast.JoinedStr):
+            found.extend(
+                node.lineno
+                for previous, part in zip(node.values, node.values[1:], strict=False)
+                if isinstance(previous, ast.Constant)
+                and str(previous.value).endswith(":")
+                and isinstance(part, ast.FormattedValue)
+                and bearing(part.value)
+            )
+        elif isinstance(node, ast.Call):
+            name = _call_name(node)
+            arguments = node.args
+            if (
+                any(
+                    position < len(arguments) and bearing(arguments[position])
+                    for position in openers.get(name or "", ())
+                )
+                or (
+                    isinstance(node.func, ast.Attribute)
+                    and name in _FILE_READS
+                    and bearing(node.func.value)
+                )
+                or (name == "open" and arguments and bearing(arguments[0]))
+                or any(
+                    isinstance(argument, ast.Constant)
+                    and argument.value == "--"
+                    and any(bearing(rest) for rest in arguments[index + 1 :])
+                    for index, argument in enumerate(arguments)
+                )
+            ):
+                found.append(node.lineno)
+    return found
+
+
+def physical_open_census(root: Path) -> list[str]:
+    """Sites opening a lifecycle identity as a path instead of resolving its file.
+
+    `CLAUDE.md`: "Alias folding belongs to identity comparisons and open-set
+    digests; Git reads use the uniquely resolved physical artifact path." A value
+    from the Source and card readers or an identity helper reaching a path join, a
+    file read, a `rev:path` object name, a `-- path` pathspec or a path opener
+    without passing a `PHYSICAL_RESOLVERS` call is one site.
+    """
+    paths = sorted(
+        {path for pattern in PHYSICAL_CENSUS_FILES for path in root.glob(pattern)}
+    )
+    found: set[str] = set()
+    for path in paths:
+        relative = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        scopes = [
+            (scope, _own_nodes(scope))
+            for name, scope in _scopes(tree)
+            if name not in PHYSICAL_RESOLVERS
+        ]
+        openers = {name: {position} for name, position in PATH_OPENERS.items()}
+        candidates = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name not in PHYSICAL_RESOLVERS
+        ]
+        while True:
+            before = sum(map(len, openers.values()))
+            for function in candidates:
+                nodes = _own_nodes(function)
+                aliases = _ref_aliases(nodes)
+                parameters = [
+                    item
+                    for item in [*function.args.posonlyargs, *function.args.args]
+                    if item.arg not in {"self", "cls"}
+                ]
+                for position, parameter in enumerate(parameters):
+                    if ast.unparse(parameter.annotation or ast.Constant(None)) != "str":
+                        continue
+                    tainted = _ref_names_from(nodes, {parameter.arg}, aliases)
+                    if _unresolved_opens(nodes, tainted, aliases, openers):
+                        openers.setdefault(function.name, set()).add(position)
+            if sum(map(len, openers.values())) == before:
+                break
+        for _, nodes in scopes:
+            aliases = _ref_aliases(nodes)
+            found.update(
+                f"{relative}:{line}"
+                for line in _unresolved_opens(
+                    nodes, _ref_names(nodes, aliases), aliases, openers
+                )
+            )
+    return sorted(
+        found, key=lambda site: (site.rpartition(":")[0], int(site.rpartition(":")[2]))
+    )
+
+
 class SourceFieldCensusTests(unittest.TestCase):
     def test_no_source_value_is_read_by_a_code_span_only_route(self) -> None:
         code_span, line_readers = census(ROOT)
@@ -317,6 +610,56 @@ class SourceFieldCensusTests(unittest.TestCase):
                     ["tools/planted.py:10"],
                 ),
                 census(planted),
+            )
+
+
+class PhysicalOpenCensusTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v149.md#CR-01`: identities open no file."""
+
+    def test_no_lifecycle_identity_is_opened_as_a_path(self) -> None:
+        self.assertEqual([], physical_open_census(ROOT))
+
+    def test_the_physical_census_sees_each_unresolved_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory)
+            (planted / "tools").mkdir()
+            (planted / "tools" / "planted.py").write_text(
+                "def cards(root, text):\n"
+                "    for card in _guide_cards(text):\n"
+                "        for ref in card.sources:\n"
+                '            (root / ref.rsplit("#", 1)[0]).read_text()\n'
+                "def feedback(root, text):\n"
+                '    head = source_field(text)[0].partition("#")[0]\n'
+                '    return _git_show_optional(root, f"HEAD:{head}")\n'
+                "def history(root, value):\n"
+                '    return git(root, "log", "--", canonical_ref(value))\n'
+                "class Reader:\n"
+                "    @staticmethod\n"
+                "    def read_target_file(target, relative: str):\n"
+                "        return (target / relative).read_text()\n"
+                "    @classmethod\n"
+                "    def opener(cls, target, text):\n"
+                "        for ref in source_entries(text):\n"
+                "            cls.read_target_file(target, ref)\n"
+                "            safe(target, ref)\n"
+                "def safe(target, relative: str):\n"
+                "    return artifact_file(target, relative).read_text()\n"
+                "def resolved(root, text, artifact):\n"
+                "    for card in _guide_cards(text):\n"
+                "        for ref in card.sources:\n"
+                "            artifact_file(root, ref).read_text()\n"
+                '            _blob_at(root, "HEAD", canonical_ref(ref))\n'
+                "    (root / artifact.path).read_text()\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [
+                    "tools/planted.py:4",
+                    "tools/planted.py:7",
+                    "tools/planted.py:9",
+                    "tools/planted.py:17",
+                ],
+                physical_open_census(planted),
             )
 
 
@@ -566,6 +909,29 @@ class TargetIVReplanFirstPassTests(redispatch.RedispatchFixture):
         guide = self.replan(HEAD)
         self.assertEqual(
             HEAD,
+            wave_driver._initial_target_iv_feedback(
+                self.root,
+                guide,
+                guide.read_text(),
+                {"feedback": "initial", "record": "ledger.md"},
+            ),
+        )
+
+    def test_an_alias_source_resolves_the_physical_first_pass_feedback(self) -> None:
+        """A replan Source spelled as `finding_guard open` prints it, files moved.
+
+        `docs/audits/pragmatic-review-report-v149.md#CR-01`: after the artifacts
+        moved under `docs/plumbrule/`, the guide's Source still names the folded
+        `docs/impl-guides/…` head; the first pass reads and returns the physical one.
+        """
+        self.replan(HEAD)
+        moved = self.root / "docs" / "plumbrule"
+        moved.mkdir(parents=True)
+        shutil.move(self.root / "docs" / "impl-guides", moved / "impl-guides")
+        self.commit()
+        guide = self.root / REPLAN.replace("docs/", "docs/plumbrule/", 1)
+        self.assertEqual(
+            HEAD.replace("docs/", "docs/plumbrule/", 1),
             wave_driver._initial_target_iv_feedback(
                 self.root,
                 guide,

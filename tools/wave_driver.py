@@ -1419,7 +1419,16 @@ def _initial_target_iv_feedback(
     source_refs = round_close.source_field(guide_text)
     if len(source_refs) != 1:
         return None
-    feedback = str(source_refs[0].partition("#")[0])
+    # The Source may spell the head as either root's alias; Git reads the one
+    # physical file (`docs/audits/pragmatic-review-report-v149.md#CR-01`).
+    try:
+        feedback = (
+            round_close.artifact_file(root, str(source_refs[0].partition("#")[0]))
+            .relative_to(root.resolve())
+            .as_posix()
+        )
+    except round_close.RoundCloseError:
+        return None
     feedback_text = _git_show_optional(root, f"HEAD:{feedback}")
     if not feedback_text or report_preflight.source_errors(
         feedback_text, "verification"

@@ -2094,18 +2094,18 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
                 f"not an exact repository-relative artifact: {path}"
             )
         if path not in loaded:
-            target = root / path
-            if target.is_symlink() or not target.resolve().is_relative_to(
-                root.resolve()
-            ):
+            # A cited path is an identity under either root; `artifact_file` reads
+            # its one contained file, and the guard refuses a symlinked artifact
+            # (`docs/audits/pragmatic-review-report-v149.md#CR-01`).
+            from tools.round_close import RoundCloseError, _committed_text
+
+            try:
+                physical, content = _committed_text(root, path)
+            except RoundCloseError as error:
                 raise RoundEvidenceError(
-                    f"correction evidence escapes the repository: {path}"
-                )
-            content = target.read_bytes().decode("utf-8")
-            if git(root, "show", f"HEAD:{path}").decode() != content:
-                raise RoundEvidenceError(
-                    f"correction evidence is not committed unchanged: {path}"
-                )
+                    f"correction evidence is not committed unchanged: {path}: {error}"
+                ) from error
+            target = root / physical
             defects: list[str] = []
             parsed = guard.parse_artifact(root, target, defects)
             if defects or parsed.errors:
@@ -2308,23 +2308,15 @@ def repair_measurement_corrections(
                 f"measurement repair needs an exact artifact: {path}"
             )
         if path not in loaded:
-            target = root / path
-            if not target.exists() and path.startswith(
-                ("docs/audits/", "docs/impl-guides/")
-            ):
-                target = root / path.replace("docs/", "docs/plumbrule/", 1)
-            if target.is_symlink() or not target.resolve().is_relative_to(
-                root.resolve()
-            ):
+            from tools.round_close import RoundCloseError, _committed_text
+
+            try:
+                actual, content = _committed_text(root, path)
+            except RoundCloseError as error:
                 raise RoundEvidenceError(
-                    f"measurement repair artifact escapes repository: {path}"
-                )
-            actual = target.relative_to(root).as_posix()
-            content = target.read_text()
-            if git(root, "show", f"HEAD:{actual}").decode() != content:
-                raise RoundEvidenceError(
-                    f"measurement repair evidence is not committed unchanged: {path}"
-                )
+                    f"measurement repair evidence is not committed unchanged: {path}: {error}"
+                ) from error
+            target = root / actual
             additions = (
                 git(root, "log", "--diff-filter=A", "--format=%H", "--", actual)
                 .decode()

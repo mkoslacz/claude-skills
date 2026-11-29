@@ -7872,16 +7872,23 @@ class StagedFindingClassTests(unittest.TestCase):
 
     @staticmethod
     def read_target_file(target: Path, relative: str) -> tuple[str | None, str | None]:
+        """Read a cited artifact at its physical path under either artifact root.
+
+        A card ref comes back from `_guide_cards` as its folded identity
+        (`docs/impl-guides/…`), and a Source may be written in either spelling, so
+        the file is resolved through `round_close.artifact_file`, never opened as
+        written (`docs/audits/pragmatic-review-report-v149.md#CR-01`).
+        """
+        from tools.round_close import RoundCloseError, artifact_file
+
         path = PurePosixPath(relative)
-        root = target.resolve()
         if path.is_absolute() or ".." in path.parts or "\\" in relative:
             return None, f"{relative} is not a readable file under the target root"
-        candidate = (root / Path(*path.parts)).resolve()
-        if not candidate.is_relative_to(root) or not candidate.is_file():
-            return None, f"{relative} is not a readable file under the target root"
         try:
-            return candidate.read_text(encoding="utf-8"), None
-        except OSError:
+            return artifact_file(target.resolve(), relative).read_text(
+                encoding="utf-8"
+            ), None
+        except (RoundCloseError, OSError, UnicodeDecodeError):
             return None, f"{relative} is not a readable file under the target root"
 
     @classmethod
@@ -8165,6 +8172,120 @@ class StagedFindingClassTests(unittest.TestCase):
                 (target / guide_path).write_text(missing, encoding="utf-8")
                 with self.assertRaisesRegex(AssertionError, "docs/audits/missing.md"):
                     self.test_staged_guides_check_class_scope_and_missing_sources()
+
+    def test_a_new_layout_target_opens_every_cited_artifact_under_its_root(
+        self,
+    ) -> None:
+        """`docs/audits/pragmatic-review-report-v149.md#CR-01`, all three staged routes.
+
+        In a target whose artifacts live under `docs/plumbrule/`, `_guide_cards`
+        returns a card's ref folded to `docs/impl-guides/…`, and a writer copying
+        `finding_guard open` writes that same alias. Either spelling must open the
+        physical file, for a staged guide, implementation report and verification
+        report alike; the folded path is an identity, never a file.
+        """
+        head = "docs/plumbrule/impl-guides/old-verify-report-20991231-2300.md"
+        guide_path = "docs/plumbrule/impl-guides/guide.md"
+        impl_path = "docs/plumbrule/impl-guides/implementation.md"
+        report_path = "docs/plumbrule/impl-guides/verify.md"
+        value = "3 instances: `src/a.py:2`, `src/b.py:2`, `src/c.py:2`; target: 0"
+        clause = f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3"
+        source = class_finding_report(
+            clause, f"`{CLASS_SWEEP}`", value, identifier="IV-01", path=head
+        )
+
+        def folded(path: str) -> str:
+            return path.replace("docs/plumbrule/", "docs/", 1)
+
+        for spelled in (head, folded(head)):
+            ref = f"{spelled}#IV-01"
+            guide = class_guide(
+                (ref,),
+                "`src/a.py`, `src/b.py`, `src/c.py`",
+                f"run `{CLASS_SWEEP}` and read 0",
+            )
+            guide_spelled = guide_path if spelled == head else folded(guide_path)
+            impl_spelled = impl_path if spelled == head else folded(impl_path)
+            implementation = (
+                f"**Source:** `{guide_spelled}`, `none`\n"
+                + class_implementation_report("0 instances", "none", finding_ref=ref)
+            )
+            verification = (
+                f"**Source:** `{guide_spelled}`, `{impl_spelled}`, `none`\n"
+                + class_verification_report(
+                    "verified",
+                    ("`src/d.py:1`", "0 instances", "1 instance: `src/d.py:1`"),
+                    finding_ref=ref,
+                )
+            )
+            routes = (
+                (
+                    guide_path,
+                    self.test_staged_guides_check_class_scope_and_missing_sources,
+                ),
+                (
+                    impl_path,
+                    self.test_staged_implementation_reports_check_writer_sweeps,
+                ),
+                (
+                    report_path,
+                    self.test_staged_verification_reports_have_class_and_control_readings,
+                ),
+            )
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory)
+                for relative, text in (
+                    (head, source),
+                    (guide_path, guide),
+                    (impl_path, implementation),
+                    (report_path, verification),
+                ):
+                    path = target / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
+                for staged, route in routes:
+                    with (
+                        self.subTest(spelled=spelled, staged=staged),
+                        mock.patch(
+                            f"{__name__}.staged_subject_paths",
+                            return_value=frozenset({staged}),
+                        ),
+                        mock.patch(
+                            "tests.test_runtime_execution_contract.artifact_target_root",
+                            return_value=target,
+                        ),
+                    ):
+                        route()
+
+    def test_a_new_layout_target_still_refuses_a_cited_artifact_it_lacks(
+        self,
+    ) -> None:
+        guide_path = "docs/plumbrule/impl-guides/guide.md"
+        missing = "docs/plumbrule/impl-guides/missing-verify-report-20991231-2300.md"
+        guide = class_guide(
+            (f"{missing}#IV-01",), "`src/a.py`", f"run `{CLASS_SWEEP}` and read 0"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            path = target / guide_path
+            path.parent.mkdir(parents=True)
+            path.write_text(guide, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({guide_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+                self.assertRaisesRegex(
+                    AssertionError,
+                    "docs/impl-guides/missing-verify-report-20991231-2300.md is not "
+                    "a readable file under the target root",
+                ),
+            ):
+                self.test_staged_guides_check_class_scope_and_missing_sources()
 
     def test_staged_implementation_report_checks_writer_resweep(self) -> None:
         guide_path = "docs/impl-guides/guide.md"
