@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.40] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v133.md`](docs/audits/pragmatic-review-report-v133.md) (CR-01 landed, G-382) and
+[`pragmatic-review-report-v134.md`](docs/audits/pragmatic-review-report-v134.md) (CR-01 landed, G-383).
+
+### Fixed
+- **A kept-verdict cycle's closing outcome admits its Declared gate commit** (v133 CR-01). The outcome and terminal gap
+  admitted only landed rows and inline-repair trailers, so every cycle resumed through a v129 kept-verdict act refused its
+  own gate commit. The gap now admits exactly that commit, by full SHA, once an active committed verification first written
+  after it binds the act; every other product commit still needs its own admission.
+- **The terminal's independent owner can run its own read_source_command** (v134 CR-01). The command named the venv
+  interpreter, a symlink whose real file lies outside the owner's sandbox read grant, so it exited 126; it now names the
+  resolved interpreter, and the sandbox is not widened.
+
 ## [16.12.39] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v132.md`](docs/audits/pragmatic-review-report-v132.md) (CR-01, CR-02 landed, G-381).
