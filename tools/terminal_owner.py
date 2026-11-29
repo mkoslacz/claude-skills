@@ -1792,6 +1792,27 @@ def launch(
     context: Path, *, socket: str | None = None, timeout: float = 3600
 ) -> dict[str, Any]:
     """Launch a fresh protected owner through its same-family native transport."""
+    try:
+        return _launch(context, socket=socket, timeout=timeout)
+    except BaseException:
+        # A refusal leaves no gap collection behind unless the context it wrote
+        # already binds them for collect and recovery.
+        try:
+            bound = json.loads(context.read_text())["terminal_owner"]
+            keep = bool(bound.get("gap_collections"))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            keep = False
+        if not keep:
+            shutil.rmtree(
+                context.with_name(f"{context.stem}.gap-collections"),
+                ignore_errors=True,
+            )
+        raise
+
+
+def _launch(
+    context: Path, *, socket: str | None = None, timeout: float = 3600
+) -> dict[str, Any]:
     from tools.terminal_recovery import validate_replacement
 
     metadata = json.loads(context.read_text())
@@ -1810,8 +1831,8 @@ def launch(
     head = round_close.git(root, "terminal/head", "rev-parse", "HEAD")
     if spec["expected_base"] != head:
         raise ValueError("terminal owner: expected base is stale")
-    # Unbound gaps are the residue of a launch refused before its context was
-    # written: they are derived again from Git, never reused.
+    # Unbound gaps (a killed launch's, or a 16.12.38 refusal's) are derived
+    # again from Git, never reused.
     gap_dir = context.with_name(f"{context.stem}.gap-collections")
     if not spec.get("gap_collections"):
         shutil.rmtree(gap_dir, ignore_errors=True)
@@ -1831,8 +1852,10 @@ def launch(
         ]
         gaps = [
             str(path)
+            # No guide: a cycle's ranges span its guides, and a target-IV replan
+            # guide is absent at every range before it (v132 CR-01).
             for path in wave_driver._outcome_collections_with_gaps(
-                root, headed, head, spec["guide"], 0, gap_dir
+                root, headed, head, "", 0, gap_dir
             )
             if str(path) not in given
         ]

@@ -581,6 +581,16 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             ),
         ):
             subject.launch(self.context)
+        # docs/audits/pragmatic-review-report-v132.md#CR-02: a refusal after the
+        # context bound its gaps keeps them for collect and recovery.
+        metadata = json.loads(self.context.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [True],
+            [
+                Path(gap["path"]).is_file()
+                for gap in metadata["terminal_owner"]["gap_collections"]
+            ],
+        )
 
     def test_claude_public_cli_result_gate_commit_handoff_and_idempotent_collect(self):
         self.claude_fixture()

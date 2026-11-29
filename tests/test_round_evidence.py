@@ -1608,6 +1608,48 @@ class RoundEvidenceTests(unittest.TestCase):
             {"alpha.txt"},
         )
 
+    def test_gap_cli_refusal_leaves_nothing_its_rerun_trips_on(self) -> None:
+        """`docs/audits/pragmatic-review-report-v132.md#CR-02`: no capture residue."""
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        (self.root / "docs/impl-guides/guide.md").write_text("# Guide\n")
+        (self.root / "alpha.txt").write_text("alpha integrated\n", encoding="utf-8")
+        head = self.commit("integrated alpha")
+        output_path = Path(self.directory.name) / "gaps" / "collection-gap.json"
+        output_path.parent.mkdir()
+        argv = (
+            "gap",
+            "--root",
+            str(self.root),
+            "--guide",
+            "docs/impl-guides/guide.md",
+            "--wave",
+            "0",
+            "--base",
+            self.base,
+            "--head",
+            head,
+            "--owner",
+            "orchestrator:fixture-gap",
+            "--output",
+            str(output_path),
+        )
+        with patch.object(
+            evidence,
+            "generate_round",
+            side_effect=evidence.RoundEvidenceError("fixture: refused range"),
+        ):
+            refused = self.cli(*argv)
+        left = sorted(path.name for path in output_path.parent.iterdir())
+        status, _stdout, stderr = self.cli(*argv)
+        self.assertEqual(
+            (
+                (1, "", "round evidence blocked: fixture: refused range\n"),
+                [],
+                (0, ""),
+            ),
+            (refused, left, (status, stderr)),
+        )
+
     def test_gap_cli_captures_and_collects_one_integration_only_range(self) -> None:
         guide = self.root / "docs/impl-guides/guide.md"
         guide.parent.mkdir(parents=True)
@@ -1688,6 +1730,25 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(collection_bytes, output_path.read_bytes())
         self.assertEqual(capture_bytes, capture_path.read_bytes())
+
+    def test_a_gap_collection_naming_no_guide_reads_no_plan(self) -> None:
+        """`docs/audits/pragmatic-review-report-v132.md#CR-01`: the terminal's gaps."""
+        (self.root / "alpha.txt").write_text("alpha integrated\n", encoding="utf-8")
+        head = self.commit("integrated alpha")
+        output_path = Path(self.directory.name) / "collection-gap.json"
+        with patch.object(evidence, "git", wraps=evidence.git) as calls:
+            evidence.gap_collection(
+                self.root, "", 0, self.base, head, "orchestrator:gap", output_path
+            )
+        collection = json.loads(output_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            ([], [head], [["alpha.txt"]]),
+            (
+                [call.args for call in calls.call_args_list if "show" in call.args],
+                [row["final_head"] for row in collection["receipts"]],
+                [row["actual_changed_paths"] for row in collection["receipts"]],
+            ),
+        )
 
     def cli(self, *arguments: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()

@@ -5579,7 +5579,8 @@ def gap_collection(
             raise RoundEvidenceError(f"gap collection checkout failed: {detail}")
         snapshot = capture(checkout, base, integration_owner=owner)
         capture_path.write_text(canonical_json(snapshot) + "\n", encoding="utf-8")
-        guide_text = git(root, "show", f"{head}:{guide_ref}").decode("utf-8")
+        # An integration-only collection reads no plan; the terminal names no guide.
+        guide_text = git(root, "show", f"{head}:{guide_ref}").decode() if guide else ""
         result = generate_round(
             root,
             guide_text,
@@ -5594,6 +5595,10 @@ def gap_collection(
         )
         output.write_text(canonical_json(result) + "\n", encoding="utf-8")
         return output
+    except BaseException:  # a refused range leaves nothing a rerun would trip on
+        capture_path.unlink(missing_ok=True)
+        output.unlink(missing_ok=True)
+        raise
     finally:
         shutil.rmtree(checkout, ignore_errors=True)
 

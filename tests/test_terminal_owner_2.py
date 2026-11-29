@@ -141,6 +141,68 @@ class TerminalOwnerReplanTests(unittest.TestCase):
         self.assertEqual(result, subject.collect(self.context))
 
 
+class ReplanChainTerminalGapTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v132.md#CR-01`: gaps over a two-guide chain.
+
+    The terminal is bound to the target-IV replan guide, as the consumer's was, and
+    a lifecycle-only range between collections ends before that guide exists.
+    """
+
+    admission_record = base.TerminalOwnerTests.admission_record
+    bind_context = base.TerminalOwnerTests.bind_context
+
+    def setUp(self) -> None:
+        TerminalOwnerReplanTests.setUp(self)
+
+    def test_a_range_before_the_replan_guide_exists_is_derived(self) -> None:
+        start, first, before, *_ = git(
+            self.root, "log", "--reverse", "--format=%H"
+        ).split()
+        head = git(self.root, "rev-parse", "HEAD")
+        listed = git(self.root, "ls-tree", "-r", "--name-only", before).split()
+        collected = []
+        for name, (start_at, end_at) in {
+            "round-of-first-guide": (start, first),
+            "rounds-of-replan-guide": (before, head),
+        }.items():
+            changed = git(
+                self.root, "diff", "--name-only", "--no-renames", start_at, end_at
+            ).split()
+            path = self.records / f"{name}.json"
+            workers = [
+                (f"orchestrator:{name}", "integration", start_at, end_at, changed)
+            ]
+            path.write_text(json.dumps(_collection(self.root, workers)))
+            collected.append(str(path))
+        metadata = json.loads(self.context.read_text())
+        metadata["terminal_owner"].update(expected_base=head, collected=collected)
+        self.context.write_text(json.dumps(metadata))
+        gap_dir = self.context.with_name(f"{self.context.stem}.gap-collections")
+        derived: list[str] = []
+
+        def admitted(*_args: object, **_kwargs: object) -> None:
+            derived.extend(sorted(path.name for path in gap_dir.glob("collection-*")))
+            raise ValueError(COLLECTION_ADMITTED)
+
+        with (
+            patch.object(round_evidence, "admit_capability", side_effect=admitted),
+            self.assertRaises(ValueError) as caught,
+        ):
+            subject.launch(self.context)
+        self.assertEqual(
+            (
+                (self.paths["g1"], False),
+                COLLECTION_ADMITTED,
+                ["collection-outcome-gap-1.json"],
+            ),
+            (
+                (metadata["terminal_owner"]["guide"], self.paths["g1"] in listed),
+                str(caught.exception),
+                derived,
+            ),
+        )
+
+
 class TerminalOwnerHeadCorrectionTests(unittest.TestCase):
     """F-01 on the public terminal: a replan's first-pass report corrected in place.
 
@@ -346,12 +408,15 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
         self.context.write_text(json.dumps(metadata))
 
     def launch_to_capability(self) -> str:
+        """Launch to the sentinel, keeping the gaps derived when admission passed."""
+        self.admitted_gaps: list[str] | None = None
+
+        def admitted(*_args: object, **_kwargs: object) -> None:
+            self.admitted_gaps = self.gaps()
+            raise ValueError(COLLECTION_ADMITTED)
+
         with (
-            patch.object(
-                round_evidence,
-                "admit_capability",
-                side_effect=ValueError(COLLECTION_ADMITTED),
-            ),
+            patch.object(round_evidence, "admit_capability", side_effect=admitted),
             self.assertRaises(ValueError) as caught,
         ):
             subject.launch(self.context)
@@ -361,14 +426,22 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
         directory = self.context.with_name(f"{self.context.stem}.gap-collections")
         return sorted(path.name for path in directory.glob("collection-*.json"))
 
+    def residue(self) -> list[str] | None:
+        """`docs/audits/pragmatic-review-report-v132.md#CR-02`: the gap directory."""
+        directory = self.context.with_name(f"{self.context.stem}.gap-collections")
+        if not directory.exists():
+            return None
+        return sorted(path.name for path in directory.iterdir())
+
     def test_the_lifecycle_range_between_rounds_is_derived(self) -> None:
         self.two_rounds(integration_between=False)
         self.assertEqual(
             (
                 COLLECTION_ADMITTED,
                 ["collection-outcome-gap-2.json", "collection-outcome-gap-5.json"],
+                None,
             ),
-            (self.launch_to_capability(), self.gaps()),
+            (self.launch_to_capability(), self.admitted_gaps, self.residue()),
         )
 
     def test_a_product_range_between_rounds_is_refused_by_its_paths(self) -> None:
@@ -377,16 +450,16 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
             (
                 "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
                 "app/r1_integration.txt",
-                [],
+                None,
             ),
-            (self.launch_to_capability(), self.gaps()),
+            (self.launch_to_capability(), self.residue()),
         )
 
     def test_a_capture_of_that_range_admits_the_cycle(self) -> None:
         self.two_rounds(integration_between=True, hand_gap=True)
         self.assertEqual(
             (COLLECTION_ADMITTED, ["collection-outcome-gap-6.json"]),
-            (self.launch_to_capability(), self.gaps()),
+            (self.launch_to_capability(), self.admitted_gaps),
         )
 
     def test_a_collection_without_an_integration_receipt_still_counts(self) -> None:
@@ -396,7 +469,7 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
                 COLLECTION_ADMITTED,
                 ["collection-outcome-gap-1.json", "collection-outcome-gap-4.json"],
             ),
-            (self.launch_to_capability(), self.gaps()),
+            (self.launch_to_capability(), self.admitted_gaps),
         )
 
     def test_a_refused_launch_leaves_no_residue_a_rerun_trips_on(self) -> None:
@@ -405,6 +478,20 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
         self.assertEqual(
             (COLLECTION_ADMITTED, first),
             (self.launch_to_capability(), self.launch_to_capability()),
+        )
+
+    def test_a_gap_refused_after_its_capture_leaves_no_residue(self) -> None:
+        # The consumer's 16.12.38 run 2 left `capture-outcome-gap-2.json` behind.
+        self.two_rounds(integration_between=False)
+        with patch.object(
+            round_evidence,
+            "generate_round",
+            side_effect=round_evidence.RoundEvidenceError("fixture: refused range"),
+        ):
+            refusal = self.launch_to_capability()
+        self.assertEqual(
+            ("WAVE_DRIVER_OUTCOME: fixture: refused range", None),
+            (refusal, self.residue()),
         )
 
 
