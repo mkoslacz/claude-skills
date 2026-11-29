@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.45] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v139.md`](docs/audits/pragmatic-review-report-v139.md) (CR-01 landed, G-389),
+[`pragmatic-review-report-v140.md`](docs/audits/pragmatic-review-report-v140.md) (no finding; G-388, Mateusz D7-A).
+
+### Fixed
+- **A repair round's final close hands over every wave's collection** (v139 CR-01). A multi-wave repair closed wave by wave
+  handed `launch-verify` only the last wave's `collect.json`, kept `--cards` and said the collections "already reach
+  --integration-base", so the handed command refused for missing card receipts. The handover now lists every wave's
+  collection in wave order, derived from the attempt's own run records, or names every earlier wave when a run is missing.
+
+### Decided
+- **The caretaker runs as `plumbrule-guardian`** (G-388): v140 found guardian detection by tmux name to be the recorded
+  contract; from its next start the caretaker session uses that name in the primary checkout, with no toolkit change.
+
 ## [16.12.44] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v138.md`](docs/audits/pragmatic-review-report-v138.md) (CR-01 landed, G-387).
