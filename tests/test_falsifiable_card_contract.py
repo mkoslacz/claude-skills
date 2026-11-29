@@ -7705,11 +7705,8 @@ class StagedFindingClassTests(unittest.TestCase):
     ) -> tuple[dict[str, str], list[str]]:
         refs = {
             ref
-            for line in report_preflight._section(
-                report_preflight._visible(guide_text), "## Cards"
-            )
-            if line.startswith("**Source:** ")
-            for ref in re.findall(r"`([^`]+#(?:CR|LCR|IV)-\d+)`", line)
+            for card in report_preflight._guide_cards(guide_text)
+            for ref in card.sources
         }
         sources: dict[str, str] = {}
         errors: list[str] = []
@@ -7731,7 +7728,9 @@ class StagedFindingClassTests(unittest.TestCase):
         errors: list[str] = []
         if not heading or not labels or len(source_tuples) != 1:
             return None, {}, [f"{role} report has no readable Source tuple"]
-        members = re.findall(r"`([^`]+)`", source_tuples[0])
+        from tools.round_close import source_entries
+
+        members = source_entries(source_tuples[0])
         if not members:
             return None, {}, [f"{role} report has no readable Source tuple"]
         guide_path = members[0].split("#", 1)[0]

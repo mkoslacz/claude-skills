@@ -1614,9 +1614,9 @@ def _observation_verification_head(root: Path, guide: str, text: str) -> str | N
         )
     if tips:
         return own[tips.pop()][0]
-    sources = BACKTICKED.findall(_field(text, "Source") or "")
-    if len(sources) == 1 and "#" not in sources[0]:
-        source, source_text = _committed_text(root, sources[0])
+    roots = source_field(text)
+    if len(roots) == 1 and "#" not in roots[0]:
+        source, source_text = _committed_text(root, roots[0])
         if _unquoted(_package_field(source_text, "Mode")) == "closing":
             return _unquoted(_package_field(source_text, "Closing report"))
         if CARD_VERIFICATION.search("\n".join(report_preflight._visible(source_text))):
@@ -2060,7 +2060,9 @@ def _visible_fields(text: str, label: str) -> list[str]:
     """
     visible = "\n".join(report_preflight._visible(text))
     return [
-        match.group("value").strip()
+        _continued_value(visible, match)
+        if label in SOURCE_FIELD_LABELS
+        else match.group("value").strip()
         for match in FIELD_VALUE.finditer(visible)
         if match.group("label").strip() == label
     ]
@@ -5520,7 +5522,7 @@ def _attempt_report(
     while previous not in {None, "none"} and canonical_ref(str(previous)) not in walked:
         walked.add(canonical_ref(str(previous)))
         earlier = _committed_text(root, str(previous))[1]
-        earlier_source = BACKTICKED.findall(_field(earlier, "Source") or "")
+        earlier_source = source_field(earlier)
         if len(earlier_source) != 3 or canonical_ref(
             earlier_source[1]
         ) != canonical_ref(named):
@@ -5543,8 +5545,7 @@ def _attempt_report(
     seen = {canonical_ref(path)}
     while True:
         corrects_head = [
-            canonical_ref(entry)
-            for entry in BACKTICKED.findall(_field(text, "Source") or "")
+            canonical_ref(entry) for entry in source_field(text)
         ] != expected
         successors = [
             candidate
@@ -5571,9 +5572,7 @@ def _attempt_report(
         adds_supplement = bool(
             _visible_fields(candidate_text, "Measurement repair supplement")
         ) and not _visible_fields(text, "Measurement repair supplement")
-        keeps_source = BACKTICKED.findall(
-            _field(candidate_text, "Source") or ""
-        ) == BACKTICKED.findall(_field(text, "Source") or "")
+        keeps_source = source_field(candidate_text) == source_field(text)
         if not corrects_head and not adds_supplement and keeps_source:
             # An explicit same-attempt successor that keeps a right Source and
             # adds no supplement is not this reader's correction: the named
@@ -5778,7 +5777,7 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
 
     root = root.resolve()
     old, text = _committed_text(root, report)
-    sources = BACKTICKED.findall(_field(text, "Source") or "")
+    sources = source_field(text)
     if len(sources) != 2 or superseded_report(text, strict=True) is not None:
         raise RoundCloseError(
             "correct-head: needs one implementation report that supersedes none"
@@ -5834,9 +5833,7 @@ def correct_supplement(
     root = root.resolve()
     old, text = _committed_text(root, report)
     source_fields = _visible_fields(text, "Source")
-    source_refs = (
-        BACKTICKED.findall(source_fields[0]) if len(source_fields) == 1 else []
-    )
+    source_refs = source_entries(source_fields[0]) if len(source_fields) == 1 else ()
     guide = source_refs[0] if len(source_refs) == 2 else ""
     guide_prefix = Path(old).name.rpartition("-impl-report-")[0] + "-impl-report-"
     if (
@@ -5958,7 +5955,7 @@ def _guide_links(
         if identity in seen:
             raise RoundCloseError("resume: cyclic verification chain")
         seen.add(identity)
-        source = BACKTICKED.findall(_field(verify_text, "Source") or "")
+        source = source_field(verify_text)
         if len(source) != 3 or canonical_ref(source[0]) != guide_id:
             raise RoundCloseError(
                 "resume: verification must name the exact current guide, implementation and previous head"
@@ -5980,12 +5977,10 @@ def _guide_links(
                 "resume: implementation belongs to another Goal package"
             )
         for report_text in (impl_text, verify_text):
-            declared_roots = _field(report_text, "Source reports")
+            declared_roots = _logical_field(report_text, "Source reports")
             if (
                 declared_roots is not None
-                and tuple(
-                    canonical_ref(ref) for ref in BACKTICKED.findall(declared_roots)
-                )
+                and tuple(canonical_ref(ref) for ref in source_entries(declared_roots))
                 not in accepted
             ):
                 raise RoundCloseError(
@@ -6050,7 +6045,7 @@ def _replan_predecessor(
     header = CARD_HEADING.split(
         "\n".join(report_preflight._visible(guide_text)), maxsplit=1
     )[0]
-    sources = BACKTICKED.findall(_package_field(header, "Source") or "")
+    sources = source_entries(_package_field(header, "Source"))
     if len(sources) != 1:
         return None
     head_physical, head_text = _committed_text(root, sources[0])
@@ -6078,7 +6073,7 @@ def _replan_predecessor(
         raise RoundCloseError(
             "resume: replan closing head is not a verification report"
         )
-    head_source = BACKTICKED.findall(_package_field(head_text, "Source") or "")
+    head_source = source_entries(_package_field(head_text, "Source"))
     if len(head_source) != 3:
         raise RoundCloseError(
             f"resume: replan source {head_physical} names no exact guide, implementation and previous head"
@@ -6156,10 +6151,7 @@ def _refuse_replan_forks(
         ):
             continue
         visible = "\n".join(report_preflight._visible(text))
-        sources = [
-            canonical_ref(ref)
-            for ref in BACKTICKED.findall(_field(visible, "Source") or "")
-        ]
+        sources = [canonical_ref(ref) for ref in source_field(visible)]
         if CARD_RESULTS.search(visible) and sources == [predecessor, head]:
             raise RoundCloseError(
                 f"resume: replan source {head} has a later attempt on its own guide: {candidate}"
@@ -6188,10 +6180,7 @@ def _refuse_successor_guide(
             continue
         if head_id.rpartition("/")[2] not in text:
             continue
-        sources = [
-            canonical_ref(ref)
-            for ref in BACKTICKED.findall(_field(visible, "Source") or "")
-        ]
+        sources = [canonical_ref(ref) for ref in source_field(visible)]
         if sources == [head_id]:
             if ledger_text is not None and candidate not in ledger_text:
                 continue
@@ -6228,7 +6217,7 @@ def _guide_segments(
         links: list[tuple[str, str, str, str, int]] = []
         if head is not None:
             head_physical, head_text = _committed_text(root, head)
-            head_source = BACKTICKED.findall(_field(head_text, "Source") or "")
+            head_source = source_field(head_text)
             if (
                 not segments
                 and predecessor is not None
@@ -6240,9 +6229,7 @@ def _guide_segments(
                     "docs/impl-guides/*-impl-report-*.md",
                     "docs/plumbrule/impl-guides/*-impl-report-*.md",
                 ):
-                    sources = BACKTICKED.findall(
-                        _field((root / candidate).read_text(), "Source") or ""
-                    )
+                    sources = source_field((root / candidate).read_text())
                     if sources and canonical_ref(sources[0]) == guide_id:
                         raise RoundCloseError(
                             f"resume: the replanned guide's first attempt {candidate} is "
@@ -6316,8 +6303,7 @@ def _refuse_effect_report_forks(
         if not (is_implementation or is_verification):
             continue
         sources = [
-            BACKTICKED.findall(value)
-            for value in report_preflight.standalone_sources(text)
+            source_entries(value) for value in report_preflight.standalone_sources(text)
         ]
         own_source = any(
             source and canonical_ref(source[0]) == guide_id for source in sources
@@ -6576,9 +6562,7 @@ def resume_machine(
         parent_text, "Round bound"
     ) != str(bound):
         raise RoundCloseError("resume: parent cycle Round bound differs from Goal")
-    roots = tuple(
-        canonical_ref(p) for p in goal_source_roots(_field(goal_text, "Source reports"))
-    )
+    roots = tuple(canonical_ref(p) for p in source_field(goal_text, "Source reports"))
     for source_path in roots:
         _committed_text(root, source_path)
     segments = _guide_segments(
@@ -6619,13 +6603,11 @@ def resume_machine(
     acts_by_ref = {act["decision"]: act for act in acts.values()}
     for ref, verify_text, implementation, impl_text in resumption_links:
         act = acts_by_ref[ref]
-        impl_source = tuple(
-            map(canonical_ref, BACKTICKED.findall(_field(impl_text, "Source") or ""))
-        )
+        impl_source = tuple(map(canonical_ref, source_field(impl_text)))
         verify_source = tuple(
             map(
                 canonical_ref,
-                BACKTICKED.findall(_field(verify_text, "Source") or ""),
+                source_field(verify_text),
             )
         )
         if impl_source != (act["guide"], act["report"]) or verify_source != (
@@ -7465,7 +7447,7 @@ def resume_machine(
         ):
             text = (root / candidate).read_text(encoding="utf-8")
             named = [
-                [canonical_ref(ref) for ref in BACKTICKED.findall(value)]
+                [canonical_ref(ref) for ref in source_entries(value)]
                 for value in report_preflight.standalone_sources(text)
             ]
             if feedback in named:
@@ -7760,15 +7742,27 @@ REF_TOKEN = re.compile(r"docs/[^`\s|]+\.md#[A-Z]+-\d+")
 BACKTICKED = re.compile(r"`([^`]+)`")
 
 
-def goal_source_roots(value: str | None) -> tuple[str, ...]:
-    """A Goal's ordered `**Source reports:**` paths, backticked or bare.
+def source_entries(value: str | None) -> tuple[str, ...]:
+    """The one grammar of a lifecycle Source value: its code spans, else its comma-split items.
 
-    `references/goal-loop.md` copies them from the first guide's bare `**Source:**`.
+    `impl-guide`'s template and `references/goal-loop.md` write a guide's
+    `**Source:**` bare; delivery reports write a backticked tuple. Every reader
+    of a guide, report, Goal or Handoff Source reads through here, so the two
+    surface forms can never mean different things to different readers
+    (`tests/test_source_field_census.py`).
     """
     text = value or ""
     return tuple(BACKTICKED.findall(text)) or tuple(
         part.strip() for part in text.split(",") if part.strip()
     )
+
+
+def goal_source_roots(value: str | None) -> tuple[str, ...]:
+    """A Goal's ordered `**Source reports:**` paths, backticked or bare.
+
+    `references/goal-loop.md` copies them from the first guide's bare `**Source:**`.
+    """
+    return source_entries(value)
 
 
 @dataclass(frozen=True)
@@ -7804,6 +7798,42 @@ def _field(text: str, label: str) -> str | None:
         if match.group("label").strip() == label:
             return match.group("value").strip()
     return None
+
+
+#: Field labels whose value is a lifecycle Source tuple, read as one logical field.
+SOURCE_FIELD_LABELS = frozenset({"Source", "Source reports"})
+
+
+def _continued_value(text: str, match: re.Match[str]) -> str:
+    """A FIELD_VALUE match's value plus its soft-wrapped continuation lines.
+
+    The continuation ends where `finding_guard` ends a card's Source group: a
+    blank line, a block opener, or the next bold field label.
+    """
+    guard = report_preflight._guard()
+    parts = [match.group("value").strip()]
+    for line in text[match.end() :].split("\n")[1:]:
+        if (
+            not line.strip()
+            or guard.BLOCK_OPENER.match(line)
+            or guard.CARD_FIELD.match(line)
+        ):
+            break
+        parts.append(line.strip())
+    return " ".join(part for part in parts if part)
+
+
+def _logical_field(text: str, label: str) -> str | None:
+    """`_field`'s first match plus its soft-wrapped continuation lines."""
+    for match in FIELD_VALUE.finditer(text):
+        if match.group("label").strip() == label:
+            return _continued_value(text, match)
+    return None
+
+
+def source_field(text: str, label: str = "Source") -> tuple[str, ...]:
+    """The entries of *text*'s first `**{label}:**` field, read as one logical field."""
+    return source_entries(_logical_field(text, label))
 
 
 def _unquoted(value: str | None) -> str | None:
@@ -7916,7 +7946,7 @@ def _continued_initial_attempt(
     """
     from tools import inner_redispatch as budget
 
-    sources = BACKTICKED.findall(_field(texts[old], "Source") or "")
+    sources = source_field(texts[old])
     if len(sources) != 2 or sources[1] != "none":
         return False
     guide = sources[0]
@@ -8152,10 +8182,7 @@ def _same_attempt(
         return _field(texts[report], RESULT_COMMIT_LABEL)
 
     def source(report: str) -> list[str]:
-        return [
-            canonical_ref(ref)
-            for ref in BACKTICKED.findall(_field(texts[report], "Source") or "")
-        ]
+        return [canonical_ref(ref) for ref in source_field(texts[report])]
 
     rounds = [DELIVERY_ROUND_FIELD.search(texts[report]) for report in (old, path)]
     if (
@@ -8167,7 +8194,7 @@ def _same_attempt(
         try:
             expected = expected_previous_head(
                 root,
-                guide=BACKTICKED.findall(_field(texts[old], "Source") or "")[0],
+                guide=source_field(texts[old])[0],
                 report=old,
             )
         except RoundCloseError as error:
@@ -8345,13 +8372,12 @@ def _first_fields(text: str) -> Mapping[str, str]:
 
 def _entries(value: str) -> list[str]:
     """A Source value's entries in order: backticked, else its comma-split items."""
-    named = [str(entry) for entry in BACKTICKED.findall(value)]
-    return named or [item.strip() for item in value.split(",") if item.strip()]
+    return list(source_entries(value))
 
 
 def _source_tuples(text: str) -> Iterator[list[str]]:
     """The bold `**Source:**` tuple, then the Handoff `- Source:` tuple."""
-    bold = _first_fields(text).get("Source")
+    bold = _logical_field(_unfenced(text), "Source")
     if bold is not None:
         yield _entries(bold)
     lines = _unfenced(text).splitlines()
@@ -8531,7 +8557,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
         )
 
     def replan_source(guide_text: str) -> str | None:
-        sources = _entries(_first_fields(guide_text).get("Source") or "")
+        sources = source_field(_unfenced(guide_text))
         source = sources[0].partition("#")[0] if len(sources) == 1 else ""
         if kinds.get(canonical_ref(source)) == "verify-report":
             return by_identity[canonical_ref(source)]
@@ -8623,7 +8649,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
 
     def dangling_source(guide_text: str) -> str | None:
         """A single Source that names a verification report nothing tracks."""
-        sources = _entries(_first_fields(guide_text).get("Source") or "")
+        sources = source_field(_unfenced(guide_text))
         source = sources[0].partition("#")[0] if len(sources) == 1 else ""
         if (
             _role(source) == "verify-report"
@@ -8945,7 +8971,7 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         )
     else:
         goal_text = artifact_file(root, goal_doc).read_text(encoding="utf-8")
-        roots = goal_source_roots(_field(goal_text, "Source reports"))
+        roots = source_field(goal_text, "Source reports")
         outcomes = _tracked(
             root,
             "docs/audits/outcome-review-*.md",

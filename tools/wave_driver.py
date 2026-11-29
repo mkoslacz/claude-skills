@@ -1396,9 +1396,7 @@ def _initial_target_iv_feedback(
         return None
     from tools import inner_redispatch, report_preflight, round_close
 
-    source_refs = round_close.BACKTICKED.findall(
-        round_close._field(guide_text, "Source") or ""
-    )
+    source_refs = round_close.source_field(guide_text)
     if len(source_refs) != 1:
         return None
     feedback = str(source_refs[0].partition("#")[0])
@@ -4069,11 +4067,11 @@ def integration_final_owner_for_commit(commit: str) -> str:
 def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
     """Read Markdown source paths in order using the progress reader's parser."""
 
-    from tools.round_close import _entries, _first_fields
+    from tools.round_close import _unfenced, source_field
 
     excluded = set(exclude)
     result: list[str] = []
-    for entry in _entries(_first_fields(guide).get("Source") or ""):
+    for entry in source_field(_unfenced(guide)):
         path = entry.partition("#")[0].strip()
         if (
             re.fullmatch(r"[A-Za-z0-9_./-]+\.md", path)

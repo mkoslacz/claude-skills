@@ -156,7 +156,7 @@ def read(root: Path, ref: str) -> dict[str, Any]:
         record[key] = close.canonical_ref(physical)
         if key == "report":
             report_text, blocked_commit = current, commit
-    source = close.BACKTICKED.findall(close._field(report_text, "Source") or "")
+    source = close.source_field(report_text)
     if len(source) != 3 or tuple(map(close.canonical_ref, source[:2])) != (
         record["guide"],
         record["implementation_report"],
@@ -231,13 +231,11 @@ def report_errors(text: str, root: Path) -> list[str]:
     root = root.resolve()
     try:
         ref = reference(text)
-        source = close.BACKTICKED.findall(close._field(text, "Source") or "")
+        source = close.source_field(text)
         if ref is None:
             if len(source) in (2, 3) and "-verify-report-" in source[-1]:
                 _, feedback = close._committed_text(root, source[-1])
-                feedback_sources = close.BACKTICKED.findall(
-                    close._field(feedback, "Source") or ""
-                )
+                feedback_sources = close.source_field(feedback)
                 if (
                     feedback_sources
                     and close.canonical_ref(feedback_sources[0])

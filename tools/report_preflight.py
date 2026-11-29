@@ -723,11 +723,12 @@ def _guide_cards(text: str) -> list[_GuideCard]:
     for position, (start, identifier) in enumerate(starts):
         end = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
         block = lines[start:end]
+        # finding_guard's own card reader: bare, wrapped, grouped and abbreviated
+        # Source refs read exactly as the lifecycle graph reads them.
         refs = tuple(
             ref
-            for line in block
-            if line.startswith("**Source:** ")
-            for ref in re.findall(r"`([^`]+#(?:CR|LCR|IV)-\d+)`", line)
+            for ref in _guard()._card_source_refs(block, [])
+            if ref.rpartition("#")[2].startswith(CLASS_ROW_PREFIXES)
         )
         cards.append(
             _GuideCard(
@@ -2450,11 +2451,7 @@ def verifier_readiness_errors(
     canonical = guard._canonical_artifact_path
     artifact, _ = guard._artifact_from_text(artifact_path, text)
     errors: list[str] = []
-    sources = [
-        line.removeprefix("**Source:** ")
-        for line in _visible(text)
-        if line.startswith("**Source:** ")
-    ]
+    sources = standalone_sources(text)
     if sources:
         try:
             source_tuple = _tuple(sources[0])

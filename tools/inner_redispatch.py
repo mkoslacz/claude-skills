@@ -780,9 +780,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     for candidate in round_close._head_texts(
         root, round_close.VERIFICATION_REPORT_PATTERNS
     ).values():
-        sources = round_close.BACKTICKED.findall(
-            round_close._field(candidate, "Source") or ""
-        )
+        sources = round_close.source_field(candidate)
         if sources and round_close.canonical_ref(
             sources[0]
         ) == round_close.canonical_ref(guide_path):
@@ -954,7 +952,7 @@ def eff_replan_feedback(root: Path, guide: str, guide_text: str, feedback: str) 
     from tools.report_preflight import _guard
 
     if not _feedback_source(
-        round_close.BACKTICKED.findall(round_close._field(guide_text, "Source") or ""),
+        round_close.source_field(guide_text),
         feedback,
     ):
         return False
@@ -1133,12 +1131,8 @@ def admit(
         root, guide_path, guide_text, feedback
     ):
         feedback_text = _git(root, "show", f"HEAD:{feedback}")
-        source = round_close.BACKTICKED.findall(
-            round_close._field(feedback_text, "Source") or ""
-        )
-        replan_source = round_close.BACKTICKED.findall(
-            round_close._field(guide_text, "Source") or ""
-        )
+        source = round_close.source_field(feedback_text)
+        replan_source = round_close.source_field(guide_text)
         if len(source) != 3 or (
             round_close.canonical_ref(source[0])
             != round_close.canonical_ref(guide_path)
@@ -1221,9 +1215,7 @@ def admit(
         if first is not None and round_close.canonical_ref(
             first
         ) != round_close.canonical_ref(guide_path):
-            sources = round_close.BACKTICKED.findall(
-                round_close._field(guide_text, "Source") or ""
-            )
+            sources = round_close.source_field(guide_text)
             if feedback == "initial" or not (
                 own_head or _feedback_source(sources, feedback)
             ):
@@ -1300,9 +1292,7 @@ def admit(
             for row in rows
         )
         if parent is not None and rows and guide_path not in {row[0] for row in rows}:
-            sources = round_close.BACKTICKED.findall(
-                round_close._field(guide_text, "Source") or ""
-            )
+            sources = round_close.source_field(guide_text)
             if feedback == "initial" or not _feedback_source(sources, feedback):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"

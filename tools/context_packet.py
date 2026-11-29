@@ -532,62 +532,49 @@ def _card_section(document: Document, identity: str) -> tuple[int, int, bytes]:
 def _source_refs(
     document: Document, start: int, end: int, artifact_path: str
 ) -> tuple[str, ...]:
+    """A card's Source refs, read by finding_guard's own card reader.
+
+    Bare, soft-wrapped, grouped and abbreviated refs, and a card with more than
+    one `**Source:**` line, read exactly as the lifecycle graph reads them; each
+    ref still passes this packet's own path and identity checks.
+    """
+    from tools.report_preflight import _guard
+
+    guard = _guard()
     lines = [
         line.text.rstrip("\r\n")
         for index, line in enumerate(document.lines)
         if index not in document.inert and line.start >= start and line.end <= end
     ]
-    starts = [
-        index for index, line in enumerate(lines) if line.startswith("**Source:**")
-    ]
-    if len(starts) != 1:
-        _refuse(f"card in {artifact_path} has missing or ambiguous Source field")
-    block = [lines[starts[0]]]
-    for line in lines[starts[0] + 1 :]:
-        if not line.strip() or line.startswith(("**", "#")):
-            break
-        block.append(line)
-    tokens = BACKTICK.findall("\n".join(block))
+    groups = guard._card_source_groups(lines)
+    if not groups:
+        _refuse(f"card in {artifact_path} has no Source field")
     refs: list[str] = []
     known_paths: list[str] = []
-    inventory_previous: str | None = None
-    for token in tokens:
-        candidate = (
-            inventory_previous + token
-            if token.startswith("#") and inventory_previous is not None
-            else token
-        )
-        recovered = _recover_safe_path(candidate)
-        if recovered is None:
-            continue
-        inventory_previous = recovered
-        if recovered not in known_paths:
-            known_paths.append(recovered)
-    previous_path: str | None = None
-    for token in tokens:
-        if token.startswith("#"):
-            if previous_path is None:
-                _refuse(f"abbreviated Source ref has no path in {artifact_path}")
-            candidate = previous_path + token
-        else:
-            candidate = token
-        try:
-            path, identity = parse_ref(candidate)
-        except PacketRefused as error:
+    for group in groups:
+        scan = guard._scan_refs(group)
+        if scan.problems:
             _refuse(
-                f"unsupported Source ref {candidate!r} in {artifact_path}: {error}",
-                (*known_paths, *error.paths),
-                blocking=error.blocking,
+                f"unsupported Source ref in {artifact_path}: {scan.problems[0]}",
+                tuple(known_paths),
             )
-        if not FINDING_ID.fullmatch(identity):
-            _refuse(
-                f"card Source is not a finding ref: {candidate}",
-                (*known_paths, path),
-            )
-        previous_path = path
-        if path not in known_paths:
-            known_paths.append(path)
-        refs.append(f"{path}#{identity}")
+        for candidate in scan.occurrences:
+            try:
+                path, identity = parse_ref(candidate)
+            except PacketRefused as error:
+                _refuse(
+                    f"unsupported Source ref {candidate!r} in {artifact_path}: {error}",
+                    (*known_paths, *error.paths),
+                    blocking=error.blocking,
+                )
+            if not FINDING_ID.fullmatch(identity):
+                _refuse(
+                    f"card Source is not a finding ref: {candidate}",
+                    (*known_paths, path),
+                )
+            if path not in known_paths:
+                known_paths.append(path)
+            refs.append(f"{path}#{identity}")
     if not refs:
         _refuse(f"card in {artifact_path} has no supported exact Source refs")
     if len(refs) != len(set(refs)):

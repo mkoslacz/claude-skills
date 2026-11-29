@@ -2693,9 +2693,9 @@ def repair_feasibility(
     # A target-IV replan's first attempt is fed by its predecessor guide's head;
     # that head's reader-dependency rows bind the predecessor's cards, never the
     # replanned guide's, so they are resolved against the guide that owns them.
-    from tools.round_close import BACKTICKED, _field, artifact_file, canonical_ref
+    from tools.round_close import artifact_file, canonical_ref, source_field
 
-    feedback_source = BACKTICKED.findall(_field(report_text, "Source") or "")[:1]
+    feedback_source = source_field(report_text)[:1]
     dependency_guide = (
         guard.parse_artifact(root, artifact_file(root, feedback_source[0]))
         if feedback_source
