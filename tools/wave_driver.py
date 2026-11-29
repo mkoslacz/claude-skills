@@ -111,6 +111,26 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
 
+#: G-399 (v147 CR-01): each protected report owner dry-runs its publication gate
+#: (`round_close.py preflight --staged-gate`) before it returns a draft. The
+#: report names the clean HEAD, so a refusal found only at commit costs the run.
+#: TMPDIR is the owner's scratch directory, so the disposable clone the dry run
+#: gates lies outside the read-only target.
+VERIFY_PUBLICATION = (
+    "host-owned: return the complete report text between the exact lines "
+    "=====BEGIN VERIFICATION REPORT===== and =====END VERIFICATION REPORT===== "
+    "with the SHA-256 of those bytes, after round_close.py preflight --role "
+    "verification --staged-gate on a temporary rendering under verifier_scratch, "
+    "with TMPDIR set to verifier_scratch; the orchestrator writes, stages, gates "
+    "and commits. Do not stage, commit or modify the target checkout."
+)
+OUTCOME_PUBLICATION = (
+    "host-owned: keep the report draft under outcome_scratch and return it after "
+    "round_close.py preflight --role outcome --staged-gate on it, with TMPDIR set "
+    "to outcome_scratch; the orchestrator writes, stages, gates and commits. Do "
+    "not stage, commit or modify the target checkout."
+)
+
 #: The dated advisory calibration table in the runtime contract is the one place
 #: naming a vendor model, and this driver reads its Claude column rather than
 #: carrying a second matrix that would age separately;
@@ -7090,7 +7110,7 @@ def launch_verify(
                     "status": "ready",
                 },
                 "payload_binding": str(paths["binding"]),
-                "publication": "host-owned: return the complete report text between the exact lines =====BEGIN VERIFICATION REPORT===== and =====END VERIFICATION REPORT===== with the SHA-256 of those bytes, after round_close.py preflight --role verification on a temporary rendering under verifier_scratch; the orchestrator writes, stages, gates and commits. Do not stage, commit or modify the target checkout.",
+                "publication": VERIFY_PUBLICATION,
                 "resolved_effort": inputs.effort,
                 "resolved_model": resolved["model"],
                 "run_nonce": inputs.run_nonce,
@@ -8315,6 +8335,8 @@ def launch_outcome(
                 "exit": 0,
                 "output": str(paths["admitted-state"]),
             }
+            scratch = out / "outcome"
+            scratch.mkdir(exist_ok=True)
             launch_envelope = {
                 **envelope,
                 "admitted_state_probe": probe,
@@ -8325,6 +8347,8 @@ def launch_outcome(
                 "canonical_cwd": str(inputs.target),
                 "collections": collected,
                 "dispatch_calls": str(paths["dispatch-calls"]),
+                "outcome_scratch": str(scratch),
+                "publication": OUTCOME_PUBLICATION,
                 "launch_preconditions": {
                     "exit": 0,
                     "command": shlex.join(

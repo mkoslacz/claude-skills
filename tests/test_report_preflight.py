@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
 from tools import tier_honouring
@@ -2074,6 +2075,235 @@ class CardCellReaderPreflightTests(unittest.TestCase):
         )
         self.assertEqual(
             (done.returncode, json.loads(done.stdout)["errors"]), (1, [self.REFUSAL])
+        )
+
+
+class StagedGateDryRunTests(unittest.TestCase):
+    """v146 CR-01: preflight can run the staged role gate itself, before publication."""
+
+    ARTIFACT = "docs/impl-guides/g-verify-report-20261129-2359.md"
+    TRANSCRIPT = (
+        "Ran 21 tests in 0.4s\n\nOK\n"
+        "======================================================================\n"
+        "FAIL: test_rows (tests.test_x.ProbeTests.test_rows) (report='d.md')\n"
+        "----------------------------------------------------------------------\n"
+        "Traceback (most recent call last):\n"
+        '  File "t.py", line 1, in test_rows\n'
+        "AssertionError: Lists differ: [['P1']] != []\n"
+        "======================================================================\n"
+        "ERROR: test_class (tests.test_y.ClassTests.test_class)\n"
+        "----------------------------------------------------------------------\n"
+        "Traceback (most recent call last):\n"
+        "KeyError: 'IV-01'\n"
+        "----------------------------------------------------------------------\n"
+        "Ran 9 tests in 0.1s\n\nFAILED (failures=1, errors=1)\n"
+    )
+
+    def repository(self) -> Path:
+        directory = tempfile.TemporaryDirectory(prefix="staged-gate-target-")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for args in (
+            ("init", "-q"),
+            ("config", "user.email", "fixture@example.invalid"),
+            ("config", "user.name", "fixture"),
+        ):
+            subprocess.run(["git", "-C", str(root), *args], check=True)
+        (root / "README.md").write_text("fixture\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(root), "add", "README.md"], check=True)
+        subprocess.run(
+            ["git", "-C", str(root), "commit", "-q", "-m", "fixture"], check=True
+        )
+        return root
+
+    def test_the_draft_is_staged_in_a_disposable_clone_and_the_target_is_untouched(
+        self,
+    ) -> None:
+        root = self.repository()
+        head = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        seen: dict[str, Any] = {}
+
+        def gate(argv, *, cwd, env):
+            clone = Path(argv[argv.index("--root") + 1])
+
+            def read(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-C", str(clone), *args],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+
+            seen.update(
+                argv=list(argv),
+                cwd=cwd,
+                clone=clone,
+                inherited=sorted(set(subject.STAGED_GATE_INHERITED) & set(env)),
+                staged=read("diff", "--cached", "--name-only").split(),
+                blob=read("show", f":{self.ARTIFACT}"),
+                head=read("rev-parse", "HEAD").strip(),
+            )
+            return subprocess.CompletedProcess(argv, 0, stdout="OK\n", stderr="")
+
+        toolkit = Path(__file__).resolve().parents[1]
+        selector = dict.fromkeys(subject.STAGED_GATE_INHERITED, "outer")
+        with (
+            patch.dict(os.environ, selector),
+            patch.object(subject, "_run_staged_gate", side_effect=gate),
+        ):
+            errors = subject.staged_gate_errors(
+                "# draft\n", root=root, artifact_path=self.ARTIFACT
+            )
+        clone = seen.pop("clone")
+        self.assertEqual(
+            (errors, seen),
+            (
+                [],
+                {
+                    "argv": [
+                        sys.executable,
+                        str(toolkit / "tools" / "lifecycle_gate_dispatch.py"),
+                        "--root",
+                        str(clone),
+                        "--path",
+                        self.ARTIFACT,
+                        "--execute",
+                    ],
+                    "cwd": toolkit,
+                    "inherited": [],
+                    "staged": [self.ARTIFACT],
+                    "blob": "# draft\n",
+                    "head": head,
+                },
+            ),
+        )
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual((status, clone.exists()), ("", False))
+
+    def test_a_refusing_gate_names_each_failing_test_and_its_error(self) -> None:
+        root = self.repository()
+        refused = subprocess.CompletedProcess([], 1, stdout=self.TRANSCRIPT, stderr="")
+        with patch.object(subject, "_run_staged_gate", return_value=refused):
+            errors = subject.staged_gate_errors(
+                "# draft\n", root=root, artifact_path=self.ARTIFACT
+            )
+        self.assertEqual(
+            errors,
+            [
+                "staged role gate FAIL: test_rows (tests.test_x.ProbeTests.test_rows) "
+                "(report='d.md'): AssertionError: Lists differ: [['P1']] != []",
+                "staged role gate ERROR: test_class "
+                "(tests.test_y.ClassTests.test_class): KeyError: 'IV-01'",
+            ],
+        )
+
+    def test_a_gate_that_does_not_answer_or_refuses_without_a_test_fails_closed(
+        self,
+    ) -> None:
+        root = self.repository()
+        readings = []
+        for outcome in (
+            subprocess.TimeoutExpired(cmd="dispatch", timeout=1),
+            subprocess.CompletedProcess([], 2, stdout="", stderr="refused: foreign\n"),
+        ):
+            with patch.object(subject, "_run_staged_gate", side_effect=[outcome]):
+                readings.append(
+                    subject.staged_gate_errors(
+                        "# draft\n", root=root, artifact_path=self.ARTIFACT
+                    )
+                )
+        self.assertEqual(
+            readings,
+            [
+                [
+                    "the staged role gate did not run, so this draft is unchecked: "
+                    "Command 'dispatch' timed out after 1 seconds"
+                ],
+                ["staged role gate refused this draft (exit 2): refused: foreign"],
+            ],
+        )
+        self.assertEqual(
+            subject.staged_gate_errors("x", root=root, artifact_path="../escape.md"),
+            ["staged gate dry run refuses the artifact path '../escape.md'"],
+        )
+
+    def test_the_preflight_cli_runs_the_gate_only_when_asked(self) -> None:
+        from tests.test_round_close import drive
+
+        root = self.repository()
+        draft = root.parent / f"{root.name}-draft.md"
+        self.addCleanup(draft.unlink, missing_ok=True)
+        draft.write_text("# draft\n", encoding="utf-8")
+        argv = ("preflight", "--root", str(root), "--draft", str(draft))
+        argv += ("--artifact-path", self.ARTIFACT, "--role", "verification")
+        calls = []
+
+        def refusal(text, *, root, artifact_path):
+            calls.append((text, artifact_path))
+            return ["staged role gate FAIL: t (m.C.t): AssertionError: x"]
+
+        with patch.object(subject, "staged_gate_errors", side_effect=refusal):
+            plain = json.loads(drive(*argv)[1])["errors"]
+            gated = json.loads(drive(*argv, "--staged-gate")[1])["errors"]
+        self.assertEqual(
+            (calls, gated[len(plain) :], plain == gated[: len(plain)]),
+            (
+                [("# draft\n", self.ARTIFACT)],
+                ["staged role gate FAIL: t (m.C.t): AssertionError: x"],
+                True,
+            ),
+        )
+
+
+class StagedGateProducerRouteTests(unittest.TestCase):
+    """G-399 (v147 CR-01): every report producer's route runs the dry run."""
+
+    def test_every_generated_producer_instruction_names_the_staged_gate(self) -> None:
+        from tools import report_kit, wave_driver
+
+        self.assertEqual(
+            [
+                "preflight --role implementation --staged-gate"
+                in report_kit.STAGED_GATE_DRY_RUN,
+                "preflight --role verification --staged-gate"
+                in wave_driver.VERIFY_PUBLICATION,
+                "TMPDIR set to verifier_scratch" in wave_driver.VERIFY_PUBLICATION,
+                "preflight --role outcome --staged-gate"
+                in wave_driver.OUTCOME_PUBLICATION,
+                "TMPDIR set to outcome_scratch" in wave_driver.OUTCOME_PUBLICATION,
+            ],
+            [True] * 5,
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_producer_reference_runs_the_last_preflight_with_the_staged_gate(
+        self,
+    ) -> None:
+        root = Path(__file__).resolve().parents[1]
+        reference = (root / "references" / "report-draft-preflight.md").read_text(
+            encoding="utf-8"
+        )
+        commands = [
+            line
+            for line in reference.splitlines()
+            if line.startswith(
+                "python3 <resolved-toolkit>/tools/round_close.py preflight"
+            )
+            and "--before-verifier" not in line
+        ]
+        self.assertEqual(
+            [command.endswith("--staged-gate") for command in commands],
+            [False, True, True],
         )
 
 

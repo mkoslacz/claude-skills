@@ -9428,6 +9428,12 @@ def _parser() -> argparse.ArgumentParser:
         help="draft-time check of the readings JSON list --before-verifier takes; "
         "needs no admitted head or collection",
     )
+    preflight.add_argument(
+        "--staged-gate",
+        action="store_true",
+        help="also run the staged role gate the publication commit runs, on this "
+        "draft staged in a disposable clone of --root at HEAD",
+    )
     package = commands.add_parser(
         "package-preflight",
         help="admit editable Goal/guide/parent package before freezing or launch",
@@ -9757,6 +9763,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                         required=json.loads(
                             args.required_readings.read_text(encoding="utf-8")
                         ),
+                    )
+                )
+            if args.staged_gate:
+                errors.extend(
+                    report_preflight.staged_gate_errors(
+                        args.draft.read_text(encoding="utf-8"),
+                        root=args.root,
+                        artifact_path=args.artifact_path,
                     )
                 )
             result = {

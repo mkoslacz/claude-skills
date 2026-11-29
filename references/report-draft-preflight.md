@@ -7,6 +7,7 @@ Assemble an editable report or check one already authored before publication:
 ```text
 python3 <resolved-toolkit>/tools/round_close.py draft --root <target> --facts <facts.json> --artifact-path <intended-report-path>
 python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draft <draft.md> --artifact-path <intended-report-path> --role <role>
+python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draft <draft.md> --artifact-path <intended-report-path> --role <role> --staged-gate
 ```
 
 `draft` prints Markdown without writing/staging; `preflight` is read-only. The independent author
@@ -51,6 +52,19 @@ repair/IV/EFF route according to the current card outcomes. For new findings the
 and establish its discrimination under `references/review-lifecycle.md`; structural checks cannot
 do that semantic work.
 
+Every report producer runs the last preflight before it returns a draft with `--staged-gate`,
+the second command above (operator decision G-399). It clones `<target>` with
+`git clone --shared` into a directory under `TMPDIR` at HEAD, stages the draft at its intended path
+there and runs the staged-role dispatcher with `--execute`, so every reader the publication commit
+runs reads the draft while it is still editable; `<target>` is not written. Each refusal names the
+failing gate test. The dispatcher stops at its first failing gate, so a corrected draft can surface
+the next one. A protected verifier, signer or outcome owner runs it before its run ends: its report
+names the clean HEAD, so a refusal found only at commit costs the whole run. A protected owner sets
+`TMPDIR` to the scratch directory its envelope names (`verifier_scratch`, `outcome_scratch`). The
+signer's brief (`round_close.py report-kit`) carries the step; an unsigned implementation draft is
+refused `REPORT_UNSIGNED_DRAFT` until `report-author --role signer` signs it, and the gate stops at
+that reader.
+
 Keep editable drafts outside a protected clean checkout until original reads finish. Retain raw
 native receipts and gate logs once; pass their paths and compact diagnostics through orchestration
 instead of printing entire reports or canonical JSON repeatedly. Use `durable_projection.py` for
@@ -81,7 +95,7 @@ A report written from its skill's own template embeds the code-owned receipt whi
 
 ```text
 python3 <resolved-toolkit>/tools/round_close.py cost-receipt --draft <draft.md> --artifact-path <intended-report-path> --cost <cost.json>
-python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draft <bound.md> --artifact-path <intended-report-path> --role <role> --require-cost-receipt
+python3 <resolved-toolkit>/tools/round_close.py preflight --root <target> --draft <bound.md> --artifact-path <intended-report-path> --role <role> --require-cost-receipt --staged-gate
 ```
 
 `cost.json` holds a facts draft's `cost` inputs: `artifact_commit` (the full HEAD the report

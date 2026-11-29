@@ -4653,6 +4653,49 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 self.assertEqual(canonical, envelope["model"])
             self.assertEqual(dispatch_model, call["arguments"]["model"])
 
+    def test_both_protected_payloads_dry_run_their_publication_gate(self) -> None:
+        # G-399 (v147 CR-01): each protected report owner's generated envelope —
+        # the payload's dispatch section — names its publication instruction and
+        # a scratch directory that exists, outside the target checkout.
+        verify = LaunchVerifyTests(
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
+        )
+        verify.setUp()
+        try:
+            verify_code, verify_result, verify_err = verify.launch_verify()
+            verify_envelope = verify.envelope()
+        finally:
+            verify.doCleanups()
+            os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+            os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(
+                self.directory / "outcome-collect.json"
+            )
+        outcome_code, outcome_result, outcome_err = self.launch_outcome()
+        context = json.loads((self.out / "launch-context.json").read_text())
+        outcome_envelope = context["protected_dispatch"]["envelope"]
+        scratch = Path(outcome_envelope["outcome_scratch"]).resolve()
+        self.assertEqual(
+            (
+                (verify_code, verify_result["status"]),
+                (outcome_code, outcome_result["status"]),
+                verify_envelope["publication"],
+                outcome_envelope["publication"],
+                scratch,
+                scratch.is_dir(),
+                scratch.is_relative_to(self.root.resolve()),
+            ),
+            (
+                (0, "ok"),
+                (0, "ok"),
+                subject.VERIFY_PUBLICATION,
+                subject.OUTCOME_PUBLICATION,
+                (self.out / "outcome").resolve(),
+                True,
+                False,
+            ),
+            (verify_err, outcome_err),
+        )
+
     def test_launch_outcome_codex_assembles_protected_app_server_dispatch(self) -> None:
         catalogue = self.directory / "codex-catalogue.json"
         catalogue.write_text(

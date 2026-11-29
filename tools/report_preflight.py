@@ -10,9 +10,11 @@ import base64
 import binascii
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -2005,6 +2007,154 @@ def card_cell_reader_errors(text: str, *, root: Path) -> list[str]:
     if isinstance(errors, list) and all(isinstance(item, str) for item in errors):
         return errors
     return ["the staged card-cell readers did not run, so this draft is unchecked"]
+
+
+#: v146 CR-01: the selector, subject and target a staged-gate dry run must not inherit.
+#: An exported value would narrow or redirect the gate the dry run reproduces.
+STAGED_GATE_INHERITED = (
+    "LIFECYCLE_GATE_SCOPE",
+    "LIFECYCLE_GATE_STAGED_PATHS",
+    "LIFECYCLE_GATE_TARGET_ROOT",
+)
+STAGED_GATE_TIMEOUT_SECONDS = 1800
+_GATE_FAILURE = re.compile(r"^(FAIL|ERROR): (\S+ \([^()\s]+\))(.*)$")
+_GATE_REASON = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception)\b")
+
+
+def _run_staged_gate(
+    argv: Sequence[str], *, cwd: Path, env: Mapping[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run the staged-role dispatcher once; the one seam the dry run's tests replace."""
+    return subprocess.run(
+        list(argv),
+        cwd=cwd,
+        env=dict(env),
+        capture_output=True,
+        text=True,
+        timeout=STAGED_GATE_TIMEOUT_SECONDS,
+        check=False,
+    )
+
+
+def _staged_gate_refusals(status: int, transcript: str) -> list[str]:
+    """One line per failing gate test, with the first error line its traceback ends on."""
+    lines = transcript.splitlines()
+    refusals = []
+    for index, line in enumerate(lines):
+        match = _GATE_FAILURE.match(line)
+        if match is None:
+            continue
+        reason = ""
+        for candidate in lines[index + 1 :]:
+            if _GATE_FAILURE.match(candidate) or candidate.startswith("Ran "):
+                break
+            if _GATE_REASON.match(candidate.strip()):
+                reason = candidate.strip()[:300]
+                break
+        refusals.append(
+            f"staged role gate {match[1]}: {match[2]}{match[3]}: {reason}".rstrip(": ")
+        )
+    if refusals:
+        return refusals
+    tail = next((line for line in reversed(lines) if line.strip()), "")
+    return [f"staged role gate refused this draft (exit {status}): {tail[-300:]}"]
+
+
+def staged_gate_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
+    """The staged role gate's refusals of this draft, read before publication.
+
+    v146 CR-01: preflight ran a named subset of the staged readers, so each reader
+    outside it reached a producer only at commit — after a protected run whose report
+    names its clean HEAD (v70, v76, v109, v131 and the 16.12.48 verifier each lost a
+    run that way). This runs the dispatcher the commit runs, for the role the path
+    selects, in a disposable shared clone of ``root`` at HEAD with the draft staged at
+    ``artifact_path``. ``root`` is never written; Markdown is never executed.
+    """
+    pure = PurePosixPath(artifact_path)
+    if not artifact_path or pure.is_absolute() or ".." in pure.parts:
+        return [f"staged gate dry run refuses the artifact path {artifact_path!r}"]
+    root = Path(root).resolve()
+    toolkit = Path(__file__).resolve().parents[1]
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in STAGED_GATE_INHERITED
+    }
+    head = subprocess.run(
+        ("git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head.returncode != 0:
+        return ["staged gate dry run: the target's HEAD does not resolve"]
+    with tempfile.TemporaryDirectory(prefix="plumbrule-preflight-gate-") as directory:
+        clone = Path(directory) / "target"
+        for step in (
+            (
+                "git",
+                "clone",
+                "--shared",
+                "--quiet",
+                "--no-checkout",
+                str(root),
+                str(clone),
+            ),
+            (
+                "git",
+                "-C",
+                str(clone),
+                "checkout",
+                "--quiet",
+                "--detach",
+                head.stdout.strip(),
+            ),
+        ):
+            done = subprocess.run(
+                step, capture_output=True, text=True, env=environment, check=False
+            )
+            if done.returncode != 0:
+                return [
+                    f"staged gate dry run could not clone the target: {done.stderr.strip()[-300:]}"
+                ]
+        draft = clone / pure
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text(text, encoding="utf-8")
+        added = subprocess.run(
+            ("git", "-C", str(clone), "add", "--", artifact_path),
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+        )
+        if added.returncode != 0:
+            return [
+                f"staged gate dry run could not stage the draft: {added.stderr.strip()[-300:]}"
+            ]
+        # The toolkit gating itself reads its own tree as the subject, so the clone's
+        # dispatcher runs; any other target is gated by this toolkit, as at commit.
+        home = clone if root == toolkit else toolkit
+        try:
+            gate = _run_staged_gate(
+                (
+                    sys.executable,
+                    str(home / "tools" / "lifecycle_gate_dispatch.py"),
+                    "--root",
+                    str(clone),
+                    "--path",
+                    artifact_path,
+                    "--execute",
+                ),
+                cwd=home,
+                env=environment,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            return [
+                f"the staged role gate did not run, so this draft is unchecked: {error}"
+            ]
+    if gate.returncode == 0:
+        return []
+    return _staged_gate_refusals(gate.returncode, f"{gate.stdout}\n{gate.stderr}")
 
 
 PROBE_PAYLOAD_COLUMN = "Payload (old → new)"

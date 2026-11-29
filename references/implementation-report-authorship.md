@@ -23,7 +23,8 @@ For each attempted card, record its literal `Read how` command and full literal 
 the report's `Result` commit in that card's `Card results` Evidence cell or detailed `### IMPL-nn`
 section. Before signing or committing the editable draft, run
 `round_close.py preflight --required-readings <readings.json>`; the same readings list is required
-by the signer below.
+by the signer below. The author's last preflight before returning adds `--staged-gate`, per
+`references/report-draft-preflight.md`; the signer brief carries that step.
 
 Run `round_close.py report-kit` to generate the single author's brief and route-bound launch script
 from the guide, run directories, and collection files. Resolve the author before launch with

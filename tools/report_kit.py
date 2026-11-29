@@ -31,6 +31,20 @@ def _display(path: Path, root: Path) -> str:
         return str(path)
 
 
+#: G-399 (v147 CR-01): the author dry-runs its publication gate before returning,
+#: so a refusal reaches the author while the facts are still its own to change.
+STAGED_GATE_DRY_RUN = (
+    "Before returning, render the facts with `round_close.py draft` into the "
+    "report-kit output directory and run `round_close.py preflight --role "
+    "implementation --staged-gate` once on that rendering, with `--artifact-path` "
+    "the report's intended path. It stages the rendering in a disposable clone "
+    "under TMPDIR and runs the gate its publication commit runs. Fix every refusal "
+    "it names except `REPORT_UNSIGNED_DRAFT`: every unsigned draft carries it until "
+    "`report-author --role signer` signs it, and the gate stops at that reader, so "
+    "the runtime reader first reads the signed report at publication."
+)
+
+
 def _probe_owed(guide_text: str) -> bool:
     for match in round_close.CARD_BLOCK.finditer(guide_text):
         section = match.group(0)
@@ -98,6 +112,8 @@ def _brief(
         '(`"schema": "mechanical-report-v1"`, `"role": "implementation"`) '
         "that `round_close.py draft` renders. Use every Summary label and "
         "report section from the live implementation-report template exactly once.",
+        "",
+        STAGED_GATE_DRY_RUN,
         "",
         "## Summary labels",
         "",

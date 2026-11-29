@@ -534,6 +534,20 @@ class ReportKitTests(unittest.TestCase):
             "resolved"
         ]
 
+    def test_the_signer_brief_dry_runs_its_publication_gate_before_returning(
+        self,
+    ) -> None:
+        # G-399 (v147 CR-01): the signer is a report producer, so its generated
+        # brief carries the staged-gate dry run between Output and Summary labels.
+        result, _ = self.claude_kit()
+        brief = Path(result["roles"]["signer"]["brief"]).read_text(encoding="utf-8")
+        lines = brief.splitlines()
+        labels = lines.index("## Summary labels")
+        self.assertEqual(
+            (lines[labels - 2], lines[labels - 1]),
+            (report_kit.STAGED_GATE_DRY_RUN, ""),
+        )
+
     def test_a_single_author_kit_uses_its_admitted_outcome_map(self) -> None:
         result, cache = self.claude_kit()
         signer = result["roles"]["signer"]
