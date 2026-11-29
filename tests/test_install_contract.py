@@ -120,7 +120,15 @@ class InstallContractTests(unittest.TestCase):
         env = {
             key: value
             for key, value in os.environ.items()
-            if key not in {"SKIP_CLAUDE", "SKIP_CODEX", "TMUX", "TMUX_PANE"}
+            # The fixture HOME owns ~/.claude.json; the suite-wide CLAUDE_CONFIG_DIR (v137) would hide it.
+            if key
+            not in {
+                "SKIP_CLAUDE",
+                "SKIP_CODEX",
+                "TMUX",
+                "TMUX_PANE",
+                "CLAUDE_CONFIG_DIR",
+            }
         }
         env["HOME"] = str(self.home)
         env["SKIP_CODEX"] = "1"
