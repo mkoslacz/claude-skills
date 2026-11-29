@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.51] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v149.md`](docs/audits/pragmatic-review-report-v149.md) (CR-01 landed, G-401).
+Reported by a consumer session at 16.12.50 and reproduced on a synthetic repository.
+
+### Fixed
+- **A repository using the `new` artifact layout can stage a guide or report that cites a CR, LCR or IV again** (v149
+  CR-01, regression from 16.12.49's shared Source reader). Six sites opened the reader's folded identity
+  (`docs/impl-guides/…`) as a physical path, so a file kept under `docs/plumbrule/` read as "not a readable file under
+  the target root". Those six sites are the staged falsifiability reader (two of them), `round_close`'s
+  continued-attempt read, two `round_evidence` reads and `wave_driver`'s first-pass feedback read. Every site now
+  resolves through `round_close.artifact_file` (or `_committed_text`/`_blob_at` at a commit). A census refuses a new
+  site that opens a lifecycle identity as a path, and regressions for the `new` layout cover the staged guide,
+  implementation and verification routes and the target-IV first pass.
+
 ## [16.12.50] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v147.md`](docs/audits/pragmatic-review-report-v147.md) (CR-01 landed, G-400),
