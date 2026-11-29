@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.44] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v138.md`](docs/audits/pragmatic-review-report-v138.md) (CR-01 landed, G-387).
+
+### Fixed
+- **A writer-free overlap between collections is ordered, not refused** (v138 CR-01). Waves prepared before the previous
+  close (against `start-impl`'s rule) left collections whose bases fell before the previous reached head, and both
+  `launch-verify`'s merge and the outcome ordering refused every order. They now admit the overlap only when every writer
+  receipt is `no-op` and the overlapped range holds only lifecycle paths; writers with bytes, re-attributed receipts and
+  product commits inside the overlap still refuse.
+
 ## [16.12.43] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v137.md`](docs/audits/pragmatic-review-report-v137.md) (CR-01 landed, G-386).
