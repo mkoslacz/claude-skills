@@ -27,6 +27,7 @@ from contextlib import (
 from pathlib import Path
 from tests import test_round_close as round_tests
 from tests.test_round_close import git
+from tests.test_launch_preconditions import launch_fixture
 from tools import (
     context_packet,
     round_close,
@@ -35,6 +36,7 @@ from tools import (
 )
 from unittest.mock import patch
 
+from tests import test_round_close_2 as replan_tests
 from tests import test_terminal_bootstrap_sandbox as sandbox
 from tests import test_terminal_owner as base
 from tests.test_terminal_owner import BOUND_NEXT
@@ -1509,3 +1511,147 @@ class ReadSourceInterpreterTests(unittest.TestCase):
                     [read for read in reads if base_python.is_relative_to(read)],
                 ),
             )
+
+
+class ReplanSourceDecisionTerminalTests(unittest.TestCase):
+    """v135 CR-01: the owner is shown and bound what `resume` closed after the stop.
+
+    szallas-cr-v5-cycle on 16.12.40: O(7) of a target-IV replan stalled holding its
+    Source IV-03, and D-21 then rejected it, which `resume` reads in
+    `closed_after_stop` (v126 CR-01). The owner's task still listed IV-03 open beside
+    `left(n): []`, said nothing of the decision, and bound no decision report, so
+    the protected owner refused. The stop stays the terminal truth; no O(8) is owed.
+    """
+
+    admission_record = base.TerminalOwnerTests.admission_record
+    bind_context = base.TerminalOwnerTests.bind_context
+    claude_fixture = base.TerminalOwnerTests.claude_fixture
+    fixture_gate = base.TerminalOwnerTests.fixture_gate
+    assert_projected = base.TerminalOwnerTests.assert_projected
+    stall = replan_tests.ReplanSourceDecisionAfterStallTests.stall
+    decide = replan_tests.ReplanSourceDecisionAfterStallTests.decide
+    FRESH = replan_tests.ReplanSourceDecisionAfterStallTests.FRESH
+    OUTPUT = "docs/impl-guides/first-guide-ledger-20260923-1200.md"
+
+    def setUp(self) -> None:
+        helper = round_tests.RoundCloseResumeTests()
+        helper.setUp()
+        self.addCleanup(helper.doCleanups)
+        self.helper = self.fixture = helper
+        self.root = helper.root
+        self.paths = round_tests.build_replan_history(
+            helper,
+            bound=8,
+            replan_guide=replan_tests.RoundCloseReplanResumeTests.TARGET_IV_REPLAN,
+        )
+        self.iv = f"{self.paths['v4']}#IV-01"
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.records = Path(scratch.name)
+        self.binary, self.context = launch_fixture(self.records)
+
+    def terminal(self, *, decided: bool) -> tuple[dict, dict, list[str]]:
+        """Stall at O(7), optionally decide, then launch the fake-CLI Claude owner."""
+        self.stall()
+        if decided:
+            self.decide()
+        self.base = git(self.root, "rev-parse", "HEAD")
+        self.bind_context(
+            self.helper,
+            self.admission_record(),
+            guide=self.paths["g1"],
+            verification=self.paths["v6"],
+            reports=sorted(
+                path.relative_to(self.root).as_posix()
+                for path in self.root.glob("docs/impl-guides/*verify-report*.md")
+            ),
+            output=self.OUTPUT,
+            evidence=self.paths["v6"] + "#IMPL-4 partial",
+        )
+        self.result["assessment"] = "Fixture only: the stall ended the cycle."
+        self.claude_fixture(
+            reads=["{prefix} --source " + self.FRESH] if decided else []
+        )
+        self.real_step = round_close.run_step
+        with patch.object(round_close, "run_step", side_effect=self.fixture_gate):
+            result = subject.launch(self.context)
+        request = json.loads(self.context.read_text())["protected_dispatch"]
+        decisions = [
+            path
+            for path in request["source_paths"]
+            if path.startswith("docs/audits/operator-decisions-")
+        ]
+        return result, request, decisions
+
+    def committed_paths(self, result: dict) -> list[str]:
+        return git(
+            self.root, "diff-tree", "--no-commit-id", "--name-only", "-r",
+            result["ledger_commit"],
+        ).split()  # fmt: skip
+
+    def test_the_owner_is_shown_and_bound_the_decision_after_the_stall(self) -> None:
+        result, request, decisions = self.terminal(decided=True)
+        closures = round_close.canonical_json({self.iv: self.FRESH})
+        self.assertEqual(
+            ("blocked", "stall", [self.FRESH], 1, [self.OUTPUT]),
+            (
+                result["state"],
+                result["stop_reason"],
+                decisions,
+                request["instruction"].count(closures),
+                self.committed_paths(result),
+            ),
+        )
+        call = json.loads((self.records / "calls.json").read_text())[0]
+        native = Path(call["launcher"]["native_path"]).read_text().splitlines()
+        read = [
+            item
+            for row in map(json.loads, native)
+            if isinstance(row.get("message", {}).get("content"), list)
+            for item in row["message"]["content"]
+            if item.get("tool_use_id") == "read-0"
+        ]
+        self.assertEqual(
+            [(False, "full-read")],
+            [
+                (
+                    item["is_error"],
+                    json.loads(item["content"].partition("\n")[0])["decision"],
+                )
+                for item in read
+            ],
+        )
+        ledger = self.output.read_text()
+        self.assertEqual(
+            closures,
+            ledger.partition("\n## Closed after the stop\n\n```json\n")[2].partition(
+                "```\n"
+            )[0],
+        )
+        # The target proof stays the handover's at the stop, IV included.
+        projection = self.assert_projected(
+            result,
+            gate_state="blocked (stall)",
+            next_action="operator must re-scope or end the work",
+        )
+        self.assertEqual([self.iv], projection["target_refs_and_counts"]["open_refs"])
+
+    def test_without_a_decision_after_the_stall_the_owner_task_is_unchanged(
+        self,
+    ) -> None:
+        result, request, decisions = self.terminal(decided=False)
+        machine, summary = subject._subject(json.loads(self.context.read_text()))
+        self.assertEqual(
+            ("blocked", "stall", {}, [], [self.OUTPUT], -1),
+            (
+                result["state"],
+                result["stop_reason"],
+                summary["closed_after_stop"],
+                decisions,
+                self.committed_paths(result),
+                self.output.read_text().find("\n## Closed after the stop\n"),
+            ),
+        )
+        self.assertEqual(
+            subject.instruction(machine, on_demand=True), request["instruction"]
+        )

@@ -618,6 +618,7 @@ def _source_paths(
             | guides
             | set(summary.get("outcome_evidence_paths", ()))
             | decision_paths
+            | set(summary.get("closed_after_stop", {}).values())
             | {
                 machine.terminal_package_context.goal_doc,
                 machine.pointers.current_guide,
@@ -647,6 +648,7 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         summary.get("operator_gate_evidence"),
         summary.get("outcome_accounting"),
         on_demand=on_demand,
+        closed_after_stop=summary.get("closed_after_stop"),
     ):
         raise ValueError(
             "terminal owner: instruction differs from the driver-owned task"
@@ -826,6 +828,7 @@ def instruction(
     gate: dict[str, Any] | None = None,
     accounting: dict[str, Any] | None = None,
     on_demand: bool = False,
+    closed_after_stop: Mapping[str, str] | None = None,
 ) -> str:
     return (
         "Act as the independent final review-cycle terminal owner. Perform this assessment yourself; "
@@ -896,6 +899,16 @@ def instruction(
             "Refuse unsupported or contradictory accounting.\n"
             + round_close.canonical_json(accounting)
             if accounting and accounting["rows"]
+            else ""
+        )
+        + (
+            "Each held target ref below was closed after the stop by the bound committed "
+            "decision report it names. The snapshot is the state at the stop and stays the "
+            "terminal truth, so the ref still appears in its target sets; no observation may "
+            "follow a stop. Read the decision, and treat the ref as closed by it, not as open "
+            "work that needs another observation.\n"
+            + round_close.canonical_json(dict(closed_after_stop))
+            if closed_after_stop
             else ""
         )
         + str(machine.pointers.render())
@@ -1931,6 +1944,7 @@ def _launch(
             summary.get("operator_gate_evidence"),
             summary.get("outcome_accounting"),
             on_demand=claude,
+            closed_after_stop=summary.get("closed_after_stop"),
         ),
         "envelope": {
             "task_class": "verification",
@@ -2360,6 +2374,13 @@ def collect(context: Path) -> dict[str, Any]:
         + ", ".join(sorted(machine.pointers.target_open_refs))
         + "]\n\n## Report inventory\n\n| Report | SHA-256 |\n|---|---|\n"
         + inventory
+        + (
+            "\n\n## Closed after the stop\n\n```json\n"
+            + round_close.canonical_json(summary["closed_after_stop"])
+            + "```\n"
+            if summary.get("closed_after_stop")
+            else ""
+        )
         + (
             "\n\n## Operator gate evidence\n\n```json\n"
             + round_close.canonical_json(summary["operator_gate_evidence"])

@@ -415,7 +415,10 @@ def _same_subject(old: dict[str, Any], new: dict[str, Any]) -> None:
     machine, summary = terminal_owner._subject(new)
     request = old["protected_dispatch"]
     if (
-        terminal_owner.instruction(machine) != request["instruction"]
+        terminal_owner.instruction(
+            machine, closed_after_stop=summary.get("closed_after_stop")
+        )
+        != request["instruction"]
         or terminal_owner._source_paths(root, machine, summary, spec)
         != request["source_paths"]
     ):
