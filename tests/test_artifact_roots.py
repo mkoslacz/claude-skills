@@ -108,7 +108,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "impl-verify/SKILL.md": (
         5,
-        "4879a8f2ea56545b5e59b2a0f3afc7806382c21728ca197ba32b0d54a6739f1f",
+        "860ff3d851db795170ca4a2faa61fcb3b2951afb59da8b317248a5e095542067",
     ),
     "ingest-learnings/SKILL.md": (
         5,
@@ -140,7 +140,7 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     ),
     "pragmatic-review/SKILL.md": (
         4,
-        "426fb63b37f0e7370fc8c0488d96a386551334359fe9961b0a727b9f6247b647",
+        "a477adc58d190f6ba8a082038f917be451f9983b73db396209be60acec52ad62",
     ),
     "product-review/SKILL.md": (
         3,
