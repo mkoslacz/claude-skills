@@ -1158,7 +1158,9 @@ def _read_source_command(request: dict[str, Any], context: Path) -> str:
     """
     command = shlex.join(
         _read_source_tokens(
-            round_close._python(),
+            # The resolved interpreter: its own tree is the read grant, and a venv
+            # link's target outside that tree is unreadable in the sandbox.
+            str(Path(round_close._python()).resolve()),
             str(Path(markdown_it.__file__).resolve().parent.parent),
             str(Path(_read_only_git()).parent),
             str(Path(request["toolkit_root"]) / "tools/context_packet.py"),

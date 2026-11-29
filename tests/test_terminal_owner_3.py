@@ -13,7 +13,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shlex
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from contextlib import (
@@ -31,6 +35,7 @@ from tools import (
 )
 from unittest.mock import patch
 
+from tests import test_terminal_bootstrap_sandbox as sandbox
 from tests import test_terminal_owner as base
 from tests.test_terminal_owner import BOUND_NEXT
 
@@ -1391,6 +1396,44 @@ class TerminalOnDemandDispatchTests(unittest.TestCase):
             readings,
         )
 
+    @unittest.skipUnless(
+        sys.platform == "darwin", "native Seatbelt probe requires macOS"
+    )
+    def test_the_recorded_read_source_starts_inside_its_projected_sandbox(self):
+        """v134 CR-01: the fake CLI runs reads unsandboxed, so this runs the recorded
+        read under the launch's own `--settings`, projected onto Seatbelt."""
+        readings = []
+        real = subject.collect
+
+        def read_then_collect(context):
+            request = json.loads(context.read_text())["protected_dispatch"]
+            argv = json.loads((self.records / "calls.json").read_text())[0]["launcher"][
+                "argv"
+            ]
+            profile = sandbox.TerminalBootstrapSandboxTests._profile(
+                json.loads(argv[argv.index("--settings") + 1]),
+                Path(self.root).resolve(),
+                Path(request["toolkit_root"]),
+            )
+            command = request["envelope"]["read_source_command"]
+            read = subprocess.run(
+                ["/usr/bin/sandbox-exec", "-p", profile, "/bin/bash", "--noprofile"]
+                + ["--norc", "-c", f"{command} --source {self.SOURCE}"],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={**os.environ, "TMPDIR": request["envelope"]["runtime_scratch"]},
+            )
+            header = read.stdout.splitlines()[:1] if read.returncode == 0 else []
+            decisions = [json.loads(line)["decision"] for line in header]
+            readings.append((read.returncode, read.stderr, decisions))
+            return real(context)
+
+        with patch.object(subject, "collect", side_effect=read_then_collect):
+            self.launch_claude()
+        self.assertEqual([(0, "", ["full-read"])], readings)
+
     def test_an_unbound_read_source_call_in_the_native_return_cannot_publish(self):
         with self.assertRaisesRegex(ValueError, "exceeded the read-only bootstrap"):
             self.launch_claude(reads=("{prefix} --source docs/audits/not-bound.md",))
@@ -1435,3 +1478,34 @@ class TerminalOnDemandDispatchTests(unittest.TestCase):
         request = json.loads(self.context.read_text())["protected_dispatch"]
         self.assertEqual(context_packet.PROTECTED_REQUEST_SCHEMA, request["schema"])
         self.assertIsNone(request["envelope"].get("read_source_command"))
+
+
+class ReadSourceInterpreterTests(unittest.TestCase):
+    """v134 CR-01: the read-source grant names an interpreter its own reads contain.
+
+    A venv's `bin/python3` links to a base interpreter outside the venv, and the
+    owner's sandbox denies every read outside `allowRead`, so a linked name never
+    starts there (`env: <venv>/bin/python3: Operation not permitted`, exit 126).
+    """
+
+    def test_a_linked_interpreter_is_named_by_its_resolved_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            area = Path(temporary).resolve()
+            base_python = area / "base/bin/python3.99"
+            base_python.parent.mkdir(parents=True)
+            base_python.write_bytes(b"")
+            venv_python = area / "venv/bin/python3"
+            venv_python.parent.mkdir(parents=True)
+            venv_python.symlink_to(base_python)
+            request = {"toolkit_root": str(area / "toolkit"), "envelope": {}}
+            with patch.object(round_close, "_python", return_value=str(venv_python)):
+                command = subject._read_source_command(request, area / "context.json")
+            request["envelope"]["read_source_command"] = command
+            reads = subject._read_source_grant(request)[1]
+            self.assertEqual(
+                (str(base_python), [str(area / "base")]),
+                (
+                    shlex.split(command)[7],
+                    [read for read in reads if base_python.is_relative_to(read)],
+                ),
+            )
