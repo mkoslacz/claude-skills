@@ -2724,6 +2724,14 @@ NAMED_MEMBER = re.compile(rf"`{_TEST_ID}(?:\s*\({_TEST_ID}\))?`")
 # What a reddened cell may say instead of naming a member: a declared green control has
 # an empty set, and there is no way to name the members of nothing.
 EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
+# A row whose own `Verdict` says no test ran (`refused`, `skipped`, `restore-failed`)
+# reddened nothing by construction, so its empty set may carry the runner's reason:
+# `none — runner refusal \`temp-root-contained\``. Measured on the 16.12.48 finding-class
+# verification's PROBE-12; a count, or a reason on a row that ran, stays an offender.
+NO_RUN_VERDICTS = frozenset({"refused", "skipped", "restore-failed"})
+EMPTY_SET_WITH_REASON = re.compile(
+    r"^(?:none|nothing|n/a|—|–|-)\s+[—–-]\s+\S", re.IGNORECASE
+)
 
 # `IV-04` of `…-verify-report-20260819-0202.md`. The widening above is right for Python
 # and unwritable for Node: `tools/probe_runner.py` is unittest-only by design, `CLAUDE.md`
@@ -3142,6 +3150,10 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
         (i for i, cell in enumerate(header) if cell.lower().startswith("command")),
         None,
     )
+    verdict = next(
+        (i for i, cell in enumerate(header) if cell.lower().startswith("verdict")),
+        None,
+    )
     offenders = []
     for row in rows:
         if index >= len(row):
@@ -3177,6 +3189,13 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
             ):
                 continue
         if residue.strip("* _").lower() in EMPTY_SET_MARKERS:
+            continue
+        if (
+            verdict is not None
+            and verdict < len(row)
+            and row[verdict].strip("`* _").lower() in NO_RUN_VERDICTS
+            and EMPTY_SET_WITH_REASON.match(residue.strip("* _"))
+        ):
             continue
         offenders.append(row)
     return offenders
@@ -12988,6 +13007,25 @@ class ProbeResultsReportTests(unittest.TestCase):
         ):
             with self.subTest(row=label):
                 self.assertEqual(rows_recording_a_count(header, [row]), expected)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_no_run_verdict_may_give_its_empty_set_a_reason(self) -> None:
+        header = ["Probe", "Command", "Verdict", "Reddened (set difference)"]
+        command = "`batch-1 --spec .plumbrule/verifier-specs/s.json`"
+        reason = "none — runner refusal `temp-root-contained`: no test reddened"
+        for verdict in sorted(NO_RUN_VERDICTS):
+            with self.subTest(verdict=verdict):
+                row = ["P1", command, f"`{verdict}`", reason]
+                self.assertEqual(rows_recording_a_count(header, [row]), [])
+        ran = ["P2", command, "`match`", reason]
+        self.assertEqual(rows_recording_a_count(header, [ran]), [ran])
+        counted = ["P3", command, "`refused`", "3 reddened, 0 predicted"]
+        self.assertEqual(rows_recording_a_count(header, [counted]), [counted])
+        unverdicted = ["P4", command, reason]
+        self.assertEqual(
+            rows_recording_a_count(["Probe", "Command", "Reddened"], [unverdicted]),
+            [unverdicted],
+        )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_phpunit_row_may_name_tests_with_or_without_data_sets(self) -> None:
