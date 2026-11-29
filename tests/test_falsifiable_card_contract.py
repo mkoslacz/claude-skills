@@ -7536,10 +7536,10 @@ class FindingClassTemplateTests(unittest.TestCase):
                     for line in blocks[0].splitlines()
                     if line.startswith(f"| {expected_ids[0]} |")
                 )
-                self.assertIn("Class:", row)
                 mutated = blocks[0].replace(
                     row, re.sub(r"Class:.*?; instances: \d+", "", row, count=1), 1
                 )
+                self.assertNotEqual(mutated, blocks[0])
                 self.assertTrue(
                     any(
                         error.startswith(f"{expected_ids[0]}:")
@@ -7568,6 +7568,7 @@ class FindingClassTemplateTests(unittest.TestCase):
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class FindingClassDocumentationTests(unittest.TestCase):
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_conditional_reference_and_reader_locations_are_pinned(self) -> None:
         lifecycle = (ROOT / "references/review-lifecycle.md").read_text(
             encoding="utf-8"
