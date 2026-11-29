@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.43] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v137.md`](docs/audits/pragmatic-review-report-v137.md) (CR-01 landed, G-386).
+
+### Fixed
+- **No test can start a real `claude` or `codex`** (v137 CR-01). `close-round --final`'s readings step read the host
+  model cache and, near its expiry, slept up to 600 s and ran a real headless `claude -p` from two stub-toolkit tests, in
+  every full gate. The suite's entry point now puts refusing `claude`/`codex` stand-ins on `PATH`, isolates
+  `CLAUDE_CONFIG_DIR`, and refuses a host CLI in-process by any spelling; a declared native probe
+  (`tests.native_agent_cli`) admits the host CLI inside one block. `claude_models.capture` honours `CLAUDE_CONFIG_DIR`.
+
 ## [16.12.42] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v136.md`](docs/audits/pragmatic-review-report-v136.md) (CR-01 landed, G-385).
