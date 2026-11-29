@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -254,6 +255,138 @@ class InheritedShimTests(unittest.TestCase):
             self.assertIsNone(tests.inherited_git_shim())
         with mock.patch.dict(os.environ, {"PATH": ""}, clear=False):
             self.assertIsNone(tests.inherited_git_shim())
+
+
+class SuiteAgentCLIGuardTests(unittest.TestCase):
+    """No test process starts the host's `claude`/`codex` or reads its model catalogue.
+
+    `docs/audits/pragmatic-review-report-v137.md#CR-01`: a stub-toolkit `close-round
+    --final` slept out the host cache's launch margin and then ran `claude -p`.
+    """
+
+    def host_cli(self, directory: str) -> str:
+        """A stand-in for a host install, declared to the guard as one."""
+
+        path = os.path.join(directory, "claude")
+        Path(path).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(path, 0o755)
+        real = os.path.realpath(path)
+        for patcher in (
+            mock.patch.dict(tests.HOST_AGENT_CLIS, {"claude": (path,)}),
+            mock.patch.object(tests, "_HOST_AGENT_CLI_REALPATHS", frozenset({real})),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return path
+
+    def test_a_child_resolves_both_names_to_refusals_and_keeps_the_suite_config(
+        self,
+    ) -> None:
+        """A tool started as a subprocess reaches the stand-ins, not the host."""
+
+        directory = tests.AGENT_CLI_DIRECTORY
+        self.assertIsNotNone(directory, "the agent CLI stand-ins were not installed")
+        child = (
+            "import os, shutil, subprocess\n"
+            "print(os.environ['CLAUDE_CONFIG_DIR'])\n"
+            "for name in ('claude', 'codex'):\n"
+            "    print(os.path.dirname(shutil.which(name)))\n"
+            "    done = subprocess.run([name, '-p', 'Reply with OK.'],"
+            " capture_output=True, text=True)\n"
+            "    print(done.returncode, done.stderr.strip())\n"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-I", "-c", child], capture_output=True, text=True
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            completed.stdout.splitlines(),
+            [
+                os.path.join(str(directory), "claude-config"),
+                str(directory),
+                f"1 {tests.AGENT_CLI_REFUSAL}: claude -p Reply with OK.",
+                str(directory),
+                f"1 {tests.AGENT_CLI_REFUSAL}: codex -p Reply with OK.",
+            ],
+        )
+        self.assertEqual(os.listdir(os.path.join(str(directory), "claude-config")), [])
+
+    def test_this_process_refuses_a_host_cli_by_every_spelling(self) -> None:
+        """By path, by name, as `executable`, and through a shell — never swallowed."""
+
+        self.assertFalse(issubclass(tests.RealAgentCLIRefused, Exception))
+        with tempfile.TemporaryDirectory() as directory:
+            host = self.host_cli(directory)
+            spellings = (
+                ([host, "-p", "x"], {}),
+                (["claude", "-p", "x"], {"env": {"PATH": directory}}),
+                (["anything"], {"executable": host}),
+                (f"{host} -p x", {"shell": True}),
+            )
+            for argv, options in spellings:
+                with (
+                    self.subTest(argv=argv, options=options),
+                    self.assertRaises(tests.RealAgentCLIRefused),
+                ):
+                    subprocess.run(argv, check=False, **options)
+            with self.assertRaises(tests.RealAgentCLIRefused):
+                subprocess.run(["anything"], -1, host)
+            fixture = os.path.join(directory, "fixture")
+            os.mkdir(fixture)
+            stub = os.path.join(fixture, "claude")
+            Path(stub).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(stub, 0o755)
+            # Negative control: a test's own `claude` stub is not the host's.
+            self.assertEqual(subprocess.run([stub]).returncode, 0)
+
+    def test_a_declared_native_probe_admits_the_host_cli_only_inside_its_block(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            host = self.host_cli(directory)
+            with tests.native_agent_cli("claude") as admitted:
+                self.assertEqual(admitted, host)
+                self.assertEqual(subprocess.run([host]).returncode, 0)
+            with self.assertRaises(tests.RealAgentCLIRefused):
+                subprocess.run([host])
+
+    def test_a_model_refresh_reads_no_host_catalogue_and_never_waits_for_it(
+        self,
+    ) -> None:
+        """The measured path: a host cache inside its launch margin is not seen."""
+
+        from tests.claude_model_fixture import write_cache
+        from tools import claude_models
+
+        with tempfile.TemporaryDirectory() as home:
+            # Stale in 60 s: inside the 600 s margin `refresh()` used to sleep out.
+            write_cache(
+                Path(home) / ".claude/cache/model-catalog/host.json",
+                now=time.time() * 1000 - 3_540_000,
+            )
+            real_sleep = time.sleep
+
+            def no_expiry_wait(seconds: float) -> None:
+                # `subprocess` polls with sub-second sleeps; only the expiry wait is long.
+                if seconds >= 1:
+                    raise AssertionError(f"slept {seconds}")
+                real_sleep(seconds)
+
+            with (
+                mock.patch.dict(os.environ, {"HOME": home}),
+                mock.patch.object(claude_models.time, "sleep", no_expiry_wait),
+            ):
+                with self.assertRaisesRegex(
+                    claude_models.ModelRefusal, "^CLAUDE_MODEL_EVIDENCE_REQUIRED: "
+                ):
+                    claude_models.capture()
+                with self.assertRaises(claude_models.ModelRefusal) as refused:
+                    claude_models.refresh(timeout=10)
+        self.assertRegex(
+            str(refused.exception),
+            rf"^CLAUDE_MODEL_REFRESH_FAILED: claude exited 1: "
+            rf"{tests.AGENT_CLI_REFUSAL}: claude -p --model \S+ --max-turns 1 Reply with OK\.$",
+        )
 
 
 class ProtectedRoleGitPinTests(unittest.TestCase):

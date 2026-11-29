@@ -429,7 +429,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             resolved_pair = subject._resolved_pair
 
             def fixture_pair(metadata, machine):
-                with patch("tools.claude_models.Path.home", return_value=self.records):
+                with patch.dict(
+                    os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+                ):
                     return resolved_pair(metadata, machine)
 
             resolver = patch.object(subject, "_resolved_pair", side_effect=fixture_pair)
@@ -871,7 +873,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         # read, whatever catalogue the host running this test holds.
         with (
             patch.object(subject.shutil, "which", return_value=None),
-            patch("tools.claude_models.Path.home", return_value=self.records),
+            patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+            ),
             self.assertRaisesRegex(ValueError, "runtime is unavailable"),
         ):
             subject.launch(self.context)
@@ -888,7 +892,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             terminal_package_context=SimpleNamespace(start_profile="promoted")
         )
         # A catalogue enumerating no newer release keeps today's terminal pair.
-        with patch("tools.claude_models.Path.home", return_value=self.records):
+        with patch.dict(
+            os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+        ):
             self.assertEqual(
                 ("claude-opus-5-5", "high"),
                 subject._resolved_pair(metadata, machine),
@@ -901,7 +907,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
             self.records / ".claude/cache/model-catalog/newest.json",
             extra={"claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"]},
         )
-        with patch("tools.claude_models.Path.home", return_value=self.records):
+        with patch.dict(
+            os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+        ):
             self.assertEqual(
                 ("claude-opus-5-6", "high"),
                 subject._resolved_pair(metadata, machine),
@@ -918,7 +926,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         )
         with (
             patch.object(subject, "RUNTIME_EXECUTION_CONTRACT", changed),
-            patch("tools.claude_models.Path.home", return_value=self.records),
+            patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+            ),
         ):
             self.assertEqual(
                 ("claude-opus-5-6", "high"),
@@ -998,13 +1008,17 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
 
         self.claude_fixture(model_evidence=False)
         with (
-            patch("tools.claude_models.Path.home", return_value=self.records),
+            patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+            ),
             self.assertRaisesRegex(ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"),
         ):
             subject.launch(self.context)
         write_cache(self.records / ".claude/cache/model-catalog/stale.json", now=0)
         with (
-            patch("tools.claude_models.Path.home", return_value=self.records),
+            patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(self.records / ".claude")}
+            ),
             self.assertRaisesRegex(ModelRefusal, "CLAUDE_MODEL_EVIDENCE_REQUIRED"),
         ):
             subject.launch(self.context)

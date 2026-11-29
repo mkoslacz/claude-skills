@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import tests
 from tools import terminal_owner
 
 
@@ -189,8 +190,10 @@ class TerminalBootstrapSandboxTests(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(int(result.stdout), (errno.EPERM, errno.EACCES))
 
-    @unittest.skipUnless(shutil.which("claude"), "Claude CLI is unavailable")
     def test_native_cli_reaches_empty_input_refusal_without_a_model_task(self) -> None:
+        claude = self.enterContext(tests.native_agent_cli("claude"))
+        if claude is None:
+            self.skipTest("Claude CLI is unavailable")
         with (
             tempfile.TemporaryDirectory(prefix="terminal-cli-startup-") as temporary,
             tempfile.TemporaryDirectory(prefix="prt-", dir="/tmp") as runtime,
@@ -206,7 +209,7 @@ class TerminalBootstrapSandboxTests(unittest.TestCase):
                 ["git", "init", "-q", str(root)], check=True, capture_output=True
             )
             argv = terminal_owner._claude_argv(
-                str(shutil.which("claude")),
+                claude,
                 "not-an-owner",
                 "unused",
                 "high",

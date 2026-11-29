@@ -19,14 +19,24 @@ temporary directory keeps the ambient ``git`` and the suite starts normally — 
 never become a new way for the suite to refuse to start.
 ``references/finding_guard.py``'s ``_ROLE_D2_TRUSTED_GIT_EXECUTABLE`` is an absolute pin
 and nothing here reaches it.
+
+The same entry point keeps every test off the host's agent CLIs, and that part does not
+fail soft. ``claude`` and ``codex`` resolve to stand-ins that refuse, ``CLAUDE_CONFIG_DIR``
+names an empty directory so no host model catalogue is read, and this process refuses to
+start a host ``claude``/``codex`` by path. Measured before it existed: a stub-toolkit
+``close-round --final`` slept out the host cache's launch margin and then ran a real
+``claude -p`` (`docs/audits/pragmatic-review-report-v137.md#CR-01`). A declared native
+probe admits one host CLI with ``native_agent_cli``.
 """
 
 import atexit
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 
 # The shim directory names itself so a child can recognise the one it inherited on `PATH`
 # instead of resolving the toolchain and building a second directory of its own.
@@ -97,6 +107,133 @@ def install_developer_git_on_path() -> str | None:
     return directory
 
 
+#: The agent CLIs no test process may start from the host.
+AGENT_CLIS = ("claude", "codex")
+AGENT_CLI_PREFIX = "plumbrule-suite-agent-cli-"
+AGENT_CLI_REFUSAL = "PLUMBRULE_SUITE_AGENT_CLI_REFUSED"
+
+
+class RealAgentCLIRefused(BaseException):
+    """A test process tried to start the host's real ``claude`` or ``codex``.
+
+    A ``BaseException`` on purpose: production code that suppresses ``OSError`` or its
+    own refusal — as ``close_round``'s readings step suppresses a failed model refresh —
+    cannot swallow it, so the test that reached the call fails by name.
+    """
+
+
+def host_agent_clis() -> dict[str, tuple[str, ...]]:
+    """Every host ``claude``/``codex`` this process could start, in ``PATH`` order.
+
+    Read before the stand-ins are prepended; a suite stand-in directory is never one.
+    Codex's standalone install is reached by absolute path, so it is listed too.
+    """
+
+    found: dict[str, list[str]] = {name: [] for name in AGENT_CLIS}
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory or os.path.basename(directory).startswith(AGENT_CLI_PREFIX):
+            continue
+        for name in AGENT_CLIS:
+            candidate = os.path.join(directory, name)
+            usable = os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+            if usable and candidate not in found[name]:
+                found[name].append(candidate)
+    codex_home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    standalone = os.path.join(codex_home, "packages/standalone/current/bin/codex")
+    if os.path.isfile(standalone):
+        found["codex"].append(standalone)
+    return {name: tuple(paths) for name, paths in found.items()}
+
+
+def install_agent_cli_stand_ins() -> str | None:
+    """Shadow ``claude``/``codex`` with refusals and give Claude an empty config dir.
+
+    Children inherit both through the environment, so a tool a test starts as a
+    subprocess resolves the stand-in too and reads no host model catalogue. A child
+    that inherited the directory keeps it and the ``CLAUDE_CONFIG_DIR`` it was given.
+    """
+
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        name = os.path.basename(entry)
+        if name.startswith(AGENT_CLI_PREFIX) and os.path.isdir(entry):
+            return entry
+    try:
+        directory = tempfile.mkdtemp(prefix=AGENT_CLI_PREFIX)
+        for name in AGENT_CLIS:
+            path = os.path.join(directory, name)
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(
+                    f'#!/bin/sh\necho "{AGENT_CLI_REFUSAL}: {name} $*" >&2\nexit 1\n'
+                )
+            os.chmod(path, 0o755)
+        os.mkdir(os.path.join(directory, "claude-config"))
+    except OSError:
+        return None
+    atexit.register(shutil.rmtree, directory, True)
+    os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(directory, "claude-config")
+    os.environ["PATH"] = os.pathsep.join(
+        (directory, os.environ.get("PATH", os.defpath))
+    )
+    return directory
+
+
+#: The host CLIs, read before the stand-ins shadow them.
+HOST_AGENT_CLIS = host_agent_clis()
+_HOST_AGENT_CLI_REALPATHS = frozenset(
+    os.path.realpath(path) for paths in HOST_AGENT_CLIS.values() for path in paths
+)
+_ADMITTED_AGENT_CLIS: set[str] = set()
+#: The stand-in directory; installed before the ``git`` shim so ``git`` stays first.
+AGENT_CLI_DIRECTORY = install_agent_cli_stand_ins()
+
+
+def refuse_host_agent_clis() -> None:
+    """Raise ``RealAgentCLIRefused`` before this process starts a host agent CLI."""
+
+    original = subprocess.Popen.__init__
+
+    def __init__(self, args, *positional, **options):  # type: ignore[no-untyped-def]
+        # `Popen(args, bufsize, executable)`: the third slot names the program too.
+        program = options.get("executable", positional[1] if positional[1:] else None)
+        if program is None:
+            if isinstance(args, (str, bytes, os.PathLike)):
+                program = args
+                if options.get("shell"):
+                    program = (os.fsdecode(args).split() or [""])[0]
+            elif args:
+                program = args[0]
+        program = os.fsdecode(program) if program is not None else ""
+        if os.path.basename(program) in AGENT_CLIS:
+            if os.sep not in program:
+                search = os.pathsep.join(os.get_exec_path(options.get("env")))
+                program = shutil.which(program, path=search) or program
+            real = os.path.realpath(program)
+            if real in _HOST_AGENT_CLI_REALPATHS and real not in _ADMITTED_AGENT_CLIS:
+                raise RealAgentCLIRefused(
+                    f"{AGENT_CLI_REFUSAL}: a test started the host's {program} ({real}); "
+                    "patch the call, or declare a native probe with tests.native_agent_cli"
+                )
+        original(self, args, *positional, **options)
+
+    subprocess.Popen.__init__ = __init__  # type: ignore[method-assign]
+
+
+@contextlib.contextmanager
+def native_agent_cli(name: str) -> Iterator[str | None]:
+    """Admit the host's first ``name`` for one declared native probe; yield it or ``None``."""
+
+    paths = HOST_AGENT_CLIS.get(name, ())
+    path = paths[0] if paths else None
+    real = os.path.realpath(path) if path else None
+    if real is not None:
+        _ADMITTED_AGENT_CLIS.add(real)
+    try:
+        yield path
+    finally:
+        if real is not None:
+            _ADMITTED_AGENT_CLIS.discard(real)
+
+
 #: The directory this process prepended, or ``None`` when the ambient ``git`` was kept.
 GIT_SHIM_DIRECTORY = install_developer_git_on_path()
 
@@ -147,6 +284,7 @@ def spawn_git_without_fork() -> bool:
 
 #: Whether this process's bare-``git`` children start through ``posix_spawn``.
 GIT_SPAWN_WITHOUT_FORK = spawn_git_without_fork()
+refuse_host_agent_clis()
 
 
 def isolate_host_gate_lock() -> str | None:

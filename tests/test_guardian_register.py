@@ -16,6 +16,7 @@ import tomllib
 import unittest
 from unittest import mock
 
+import tests
 from tools import guardian_register
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -664,7 +665,7 @@ class GuardianRegisterTests(unittest.TestCase):
         )
 
     def test_execpolicy_allows_only_the_installed_wrapper_prefix(self) -> None:
-        codex = shutil.which("codex")
+        codex = self.enterContext(tests.native_agent_cli("codex"))
         if codex is None:
             self.skipTest("codex is not available for execpolicy check")
         status, _, error = self.invoke(self.root)

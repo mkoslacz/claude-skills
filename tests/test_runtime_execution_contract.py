@@ -4390,7 +4390,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with patch("tools.claude_models.Path.home", return_value=root):
+            with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(root / ".claude")}):
                 for runtime, catalogue, expected in (
                     (
                         "claude-code",

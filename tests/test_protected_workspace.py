@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import hashlib
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
+import tests
 from references import scratch_workspace as scratch
 from tests.gate_scope import E2E_LEVEL, test_level
 from tools import evidence_retention, protected_workspace
@@ -441,7 +441,7 @@ class ProtectedWorkspaceTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "Codex boundary is macOS-only")
     def test_real_codex_readiness_denies_all_model_writes(self) -> None:
-        binary = shutil.which("codex")
+        binary = self.enterContext(tests.native_agent_cli("codex"))
         if binary is None:
             self.skipTest("Codex binary unavailable")
         result = self.workspace.readiness(Path(binary))

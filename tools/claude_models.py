@@ -179,7 +179,10 @@ def capture(
 ) -> dict[str, Any]:
     """Prefer the freshest unexpired cache; otherwise require recorded JSONL probes."""
     when = time.time() * 1000 if now is None else now
-    directory = Path.home() / ".claude" / "cache" / "model-catalog"
+    # Claude Code keeps this cache under its own configuration directory, which is
+    # what `delegated_routing`, `inner_redispatch` and `terminal_owner` already read.
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    directory = Path(config) / "cache" / "model-catalog"
     paths = [catalogue] if catalogue is not None else list(directory.glob("*.json"))
     fresh: list[dict[str, Any]] = []
     candidates: set[str] = set()

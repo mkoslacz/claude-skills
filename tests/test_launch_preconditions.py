@@ -859,7 +859,9 @@ class CardlessRungTests(unittest.TestCase):
         self.model_catalogue = write_cache(
             self.catalogue_home / ".claude/cache/model-catalog/fixture.json"
         )
-        home = patch("tools.claude_models.Path.home", return_value=self.catalogue_home)
+        home = patch.dict(
+            os.environ, {"CLAUDE_CONFIG_DIR": str(self.catalogue_home / ".claude")}
+        )
         home.start()
         self.addCleanup(home.stop)
 

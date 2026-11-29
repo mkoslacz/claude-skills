@@ -117,7 +117,9 @@ class ClaudeModelResolutionTests(unittest.TestCase):
             subject.ModelRefusal, "CLAUDE_MODEL_EVIDENCE_CHANGED"
         ):
             subject.models(proof)
-        with patch.object(Path, "home", return_value=self.root):
+        with patch.dict(
+            "os.environ", {"CLAUDE_CONFIG_DIR": str(self.root / ".claude")}
+        ):
             path = write_cache(
                 self.root / ".claude/cache/model-catalog/fresh.json", now=self.now
             )
