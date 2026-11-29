@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.38] - 2026-11-29
+
+Evidence: [`operator-findings-20261128-2007-flat-role-directories.md`](docs/audits/operator-findings-20261128-2007-flat-role-directories.md)
+(OP-01, OP-02; G-371 D4-A, D5-A at 20, D6-A; G-380 bound 5 to 10) and pragmatic reviews
+[v127](docs/audits/pragmatic-review-report-v127.md) (G-376), [v128](docs/audits/pragmatic-review-report-v128.md) (G-377),
+[v129](docs/audits/pragmatic-review-report-v129.md) (G-378), [v130](docs/audits/pragmatic-review-report-v130.md) (G-379) and
+[v131](docs/audits/pragmatic-review-report-v131.md) (G-375).
+
+### Added
+- **Flat role directories** (Mateusz's D4-A, D5-A, D6-A). `tools/layout_census.py` lists a role directory with 20 or more
+  direct files and no subdirectory, whatever the names, and one where two or more features (a name key on three or more
+  files, after dropping role words such as `widget`, `screen`, `view`) cover at least half of it. `references/canonical-layout.md`
+  judges a listed directory against the maintainer's rule, the declared structure, or the missing declaration, and proposes a
+  grouping from name keys, otherwise by judgment; a writer adding a file to a listed directory records the tool's line as a
+  deviation instead of appending silently.
+
+### Fixed
+- **A stopped multi-round cycle's terminal derives its gaps** (v127): the terminal reuses launch-outcome's gap deriver after
+  probing the given collections, leaves no residue a rerun trips on, and the writer-union refusal names the differing paths.
+- **Managed probes run once per verification** (v128): a Probe batch is declared once and each Probe results row cites its
+  spec, read by one reader in draft preflight and the staged gate; the template forbids re-running to shorten a row.
+- **An undeclared quality gate no longer wipes verified cards** (v129): a global-gate resumption act may keep the blocked
+  report's verdicts and repair only dirty cards when quality gates alone read NOT RUN and the act binds the declared gate and
+  its adding commit; a FAIL keeps the wipe.
+- **A pre-admission block retried by a later report is no chain tip** (v130): observe, the chain-head preflight and progress
+  no longer read a fork that resume never sees.
+- **Preflight runs the staged card-cell readers, and card mappings pair by key set** (v131): a verification draft can no
+  longer pass preflight and fail the staged gate on a faithful Evidence cell.
+
 ## [16.12.37] - 2026-11-28
 
 Evidence: [`pragmatic-review-report-v126.md`](docs/audits/pragmatic-review-report-v126.md) (CR-01 landed, G-373) and
