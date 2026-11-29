@@ -80,7 +80,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   a committed decision after a terminal stop keeps the stop resumable and attestable. 16.12.36: `pr-export` (D2-A),
   conventions up front (D1-A), and pragmatic v123/v124 CR-01 (post-stop outside refs; several Measurements rows per finding). 16.12.37 (hotfix,
   pragmatic v125/v126): a replan source IV decided after a stall keeps the stop; the Workflow-only launch route is stated. 16.12.38: flat role
-  directories (D4-A/D5-A/D6-A) and pragmatic v127-v131 (terminal gaps, one probe run, kept verdicts, retried blocks, preflight card readers).
+  directories (D4-A/D5-A/D6-A) and pragmatic v127-v131 (terminal gaps, one probe run, kept verdicts, retried blocks, preflight card readers). 16.12.39 (hotfix,
+  pragmatic v132): a replan-chain terminal derives its early gaps and refused runs leave no residue.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.39] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v132.md`](docs/audits/pragmatic-review-report-v132.md) (CR-01, CR-02 landed, G-381).
+
+### Fixed
+- **A terminal over a first guide plus a target-IV replan derives its early gaps** (v132 CR-01). The terminal handed its
+  `--guide` to the gap deriver, which read it at each range head, so every range before the replan guide existed refused
+  with `Git show refused`. The terminal now names no guide to the deriver; launch-outcome and launch-verify still name theirs.
+- **A refused terminal launch or gap capture leaves no residue** (v132 CR-02), so a rerun of the same context or `gap`
+  command no longer trips on a leftover directory or capture file.
+
 ## [16.12.38] - 2026-11-29
 
 Evidence: [`operator-findings-20261128-2007-flat-role-directories.md`](docs/audits/operator-findings-20261128-2007-flat-role-directories.md)
