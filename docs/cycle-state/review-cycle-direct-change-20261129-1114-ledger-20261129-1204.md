@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261129-1105-finding-class-impl-guide-20261129-1114.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-cls-w1 | launch:f5fa76264c2f369e07f897ded91223c006b8ec9a56064c1db33532310cefe448 |
+| docs/impl-guides/operator-findings-20261129-1105-finding-class-impl-guide-20261129-1536.md | docs/impl-guides/operator-findings-20261129-1105-finding-class-impl-guide-20261129-1114-verify-report-20261129-1515.md | 1 | 0 | planned | 1 | Agent 1 | c30-cls-iv-w1 | launch:a6dff838933ca7547adba808f5e923f67bcd2e85770f50f2220fdd32eafdba93 |
