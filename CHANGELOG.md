@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.48] - 2026-11-29
+
+Evidence: the finding-class cycle — source
+[`operator-findings-20261129-1105-finding-class.md`](docs/audits/operator-findings-20261129-1105-finding-class.md)
+(OP-01..OP-03, G-391 "D8-C", defaults G-392), verifications `…-1114-verify-report-20261129-1515.md` and
+`…-1536-verify-report-20261129-1700.md`, closing outcome
+[`outcome-review-operator-findings-20261129-1105-finding-class-20261129-1717.md`](docs/audits/outcome-review-operator-findings-20261129-1105-finding-class-20261129-1717.md)
+(all three achieved); two delivery rounds of five.
+
+### Added
+- **Findings name their class, not one instance** (OP-01). Every new `CR-`, `LCR-` or `IV-` row carries
+  a `Class:` clause naming the broken invariant, a bounded sweep command and the instance count (or
+  `Class: singular — {reason}`), with the population and its target in `Value at emission`. `references/finding-class.md` owns the rule; the five review skills and
+  `impl-verify` templates carry classed rows, and `finding_class_errors` in `tools/report_preflight.py` refuses an
+  unclassed, one-instance or count-mismatched row. Prospective: committed reports are not swept.
+- **Cards and writers cover the whole population** (OP-02). A card citing a class finding lists every instance in
+  `#### Scope` and carries the sweep and its target in the DoD; the writer re-runs the sweep and records
+  `## Class sweeps` (`class_card_errors`, `class_sweep_errors`).
+- **Verification proves the sweep catches a sibling** (OP-03). `impl-verify` step 2g re-runs the sweep, plants one
+  sibling in a managed probe worktree and records `## Class negative controls`; a card is `verified` only when the
+  value meets the target and the planted sibling raises it.
+
+### Fixed
+- **A no-run probe verdict may give its empty Reddened set a reason.** A `refused`, `skipped` or `restore-failed` row
+  may write `none — {reason}`; a count, or a reason on a row that ran, still offends.
+
+### Changed
+- The delivery context ceiling is re-floored to 266,000 B (G-395, Mateusz D9-A).
+
 ## [16.12.47] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v142.md`](docs/audits/pragmatic-review-report-v142.md) (CR-01 landed, G-393) and
