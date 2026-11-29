@@ -143,7 +143,7 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
                             severity,
                             "holistic",
                             "`fixture.txt`",
-                            "Two cards restate one rule. Reach: synthetic; trigger: a shared rule; evidence: fixture",
+                            "Two cards restate one rule. Class: singular — one synthetic rule; Reach: synthetic; trigger: a shared rule; evidence: fixture",
                             "Keep the rule in one place.",
                         ]
                     ],

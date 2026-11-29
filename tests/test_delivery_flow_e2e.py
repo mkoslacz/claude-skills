@@ -1860,7 +1860,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                             "⚠️ med.",
                             "IMPL-1",
                             "`fixture.txt`",
-                            "The fixture output is stale. Reach: pipeline; trigger: fixture reading; evidence: fixture",
+                            "The fixture output is stale. Class: singular — one named fixture file; Reach: pipeline; trigger: fixture reading; evidence: fixture",
                             "Refresh the fixture output.",
                         ]
                     ],
