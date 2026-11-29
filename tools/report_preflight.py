@@ -689,6 +689,234 @@ def finding_class_errors(text: str) -> list[str]:
     return finding_classes(text)[1]
 
 
+@dataclass(frozen=True)
+class _GuideCard:
+    identifier: str
+    sources: tuple[str, ...]
+    scope: str
+    definition_of_done: str
+
+
+def _card_subsection(lines: list[str], heading: str) -> str:
+    start = next((index for index, line in enumerate(lines) if line == heading), None)
+    if start is None:
+        return ""
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("#### ") or lines[index].startswith("### ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def _guide_cards(text: str) -> list[_GuideCard]:
+    lines = _section(_visible(text), "## Cards")
+    starts = [
+        (index, match["card"])
+        for index, line in enumerate(lines)
+        if (match := CARD_HEADING.fullmatch(line)) is not None
+    ]
+    cards: list[_GuideCard] = []
+    for position, (start, identifier) in enumerate(starts):
+        end = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
+        block = lines[start:end]
+        refs = tuple(
+            ref
+            for line in block
+            if line.startswith("**Source:** ")
+            for ref in re.findall(r"`([^`]+#(?:CR|LCR|IV)-\d+)`", line)
+        )
+        cards.append(
+            _GuideCard(
+                identifier,
+                refs,
+                _card_subsection(block, "#### Scope"),
+                _card_subsection(block, "#### Definition of Done"),
+            )
+        )
+    return cards
+
+
+def _source_class_rows(
+    guide_text: str, sources: Mapping[str, str]
+) -> list[tuple[_GuideCard, str, FindingClass]]:
+    canonical = _guard()._canonical_artifact_path
+    result: list[tuple[_GuideCard, str, FindingClass]] = []
+    for card in _guide_cards(guide_text):
+        for ref in card.sources:
+            match = FINDING_REF.fullmatch(ref)
+            if match is None:
+                continue
+            path = canonical(match["path"])
+            source_text = next(
+                (value for name, value in sources.items() if canonical(name) == path),
+                None,
+            )
+            if source_text is None:
+                continue
+            declarations, _errors = finding_classes(source_text)
+            declaration = declarations.get(match["finding"])
+            if declaration is not None and not declaration.singular:
+                result.append((card, ref, declaration))
+    return result
+
+
+def class_card_errors(guide_text: str, sources: Mapping[str, str]) -> list[str]:
+    """Require class-sourced cards to scope every instance and read their target."""
+    canonical = _guard()._canonical_artifact_path
+    errors: list[str] = []
+    for card in _guide_cards(guide_text):
+        for ref in card.sources:
+            match = FINDING_REF.fullmatch(ref)
+            if match is None:
+                continue
+            path = canonical(match["path"])
+            source_text = next(
+                (value for name, value in sources.items() if canonical(name) == path),
+                None,
+            )
+            if source_text is None:
+                errors.append(f"{card.identifier}: cited source {path} is not readable")
+                continue
+            declarations, _source_errors = finding_classes(source_text)
+            declaration = declarations.get(match["finding"])
+            if declaration is None or declaration.singular:
+                continue
+            scope_paths = set(re.findall(r"`([^`]+)`", card.scope))
+            for instance in declaration.listed_instances:
+                instance_path = instance.split(":", 1)[0]
+                if instance_path not in scope_paths:
+                    errors.append(
+                        f"{card.identifier}: Scope omits {instance_path} from {ref}"
+                    )
+            if (
+                declaration.sweep is not None
+                and f"`{declaration.sweep}`" not in card.definition_of_done
+            ):
+                errors.append(
+                    f"{card.identifier}: Definition of Done omits sweep for {ref}"
+                )
+            if declaration.target is not None and not re.search(
+                rf"(?<!\w){declaration.target}(?!\w)", card.definition_of_done
+            ):
+                errors.append(
+                    f"{card.identifier}: Definition of Done omits target {declaration.target} for {ref}"
+                )
+    return errors
+
+
+def _table_by_card(text: str, heading: str) -> dict[str, dict[str, str]]:
+    records: dict[str, dict[str, str]] = {}
+    for row in _table_records(_section(_visible(text), heading)):
+        ref = row.get("card", "").strip("` ")
+        match = CARD_REFERENCE.search(ref)
+        if match is not None:
+            records[f"IMPL-{int(match['card'].split('-', 1)[1])}"] = row
+    return records
+
+
+def _card_identifier(value: str) -> str:
+    match = CARD_REFERENCE.search(value.strip("` "))
+    if match is None:
+        return ""
+    return f"IMPL-{int(match['card'].split('-', 1)[1])}"
+
+
+def _class_report_rows(text: str, heading: str) -> list[dict[str, str]]:
+    return _table_records(_section(_visible(text), heading))
+
+
+def _finding_ref_key(value: str) -> str:
+    match = FINDING_REF.search(value.strip("` "))
+    return (
+        f"{_guard()._canonical_artifact_path(match['path'])}#{match['finding']}"
+        if match
+        else ""
+    )
+
+
+def _counted_result(value: str) -> tuple[int, tuple[str, ...]] | None:
+    match = COUNTED_VALUE.fullmatch(value)
+    if match is None:
+        return None
+    paths = tuple(re.findall(r"`([^`]+)`", match["tail"]))
+    return int(match["count"]), paths
+
+
+def class_sweep_errors(
+    text: str,
+    *,
+    role: str = "implementation",
+    guide_text: str,
+    sources: Mapping[str, str],
+) -> list[str]:
+    """Check writer re-sweeps or verified-card sibling controls against source targets."""
+    if role not in {"implementation", "verification"}:
+        return [f"unsupported class-sweep report role: {role}"]
+    result_heading = (
+        "## Card results" if role == "implementation" else "## Card verification"
+    )
+    results = _table_by_card(text, result_heading)
+    class_rows = _source_class_rows(guide_text, sources)
+    errors: list[str] = []
+    if role == "implementation":
+        report_rows = _class_report_rows(text, "## Class sweeps")
+        for card, ref, declaration in class_rows:
+            card_key = f"IMPL-{int(card.identifier.split('-', 1)[1])}"
+            result = results.get(card_key)
+            if result is None or result.get("outcome", "").strip("` ").lower() in {
+                "blocked",
+                "skipped",
+            }:
+                continue
+            ref_key = _finding_ref_key(ref)
+            matches = [
+                row
+                for row in report_rows
+                if _card_identifier(row.get("card", "")) == card_key
+                and _finding_ref_key(row.get("finding", "")) == ref_key
+            ]
+            if not matches:
+                errors.append(f"{card.identifier}: missing Class sweeps row for {ref}")
+                continue
+            if len(matches) != 1:
+                errors.append(
+                    f"{card.identifier}: duplicate Class sweeps rows for {ref}"
+                )
+                continue
+            row = matches[0]
+            recorded_sweep = row.get("sweep", "").strip().strip("`")
+            if recorded_sweep != declaration.sweep:
+                errors.append(
+                    f"{card.identifier}: Class sweeps row does not record sweep for {ref}"
+                )
+            value = _counted_result(row.get("value at result", ""))
+            if value is None:
+                errors.append(
+                    f"{card.identifier}: Value at result is not led by an instance count for {ref}"
+                )
+            outcome = row.get("new instances", "").strip().strip("` ").lower()
+            if outcome != "none" and not outcome.startswith(("fixed:", "reported:")):
+                errors.append(
+                    f"{card.identifier}: unknown New instances outcome for {ref}"
+                )
+            if (
+                value is not None
+                and declaration.target is not None
+                and value[0] != declaration.target
+                and not outcome.startswith("reported:")
+            ):
+                errors.append(
+                    f"{card.identifier}: off-target Class sweep is not reported for {ref}"
+                )
+        return errors
+
+    return errors
+
+
 def source_errors(
     text: str, role: str, source_reports: Sequence[str] | None = None
 ) -> list[str]:

@@ -229,6 +229,7 @@ parser, or late validation.
 ### Step 2: Find all occurrences
 
 Grep the class beyond the named file; collect all locations.
+A source finding's `Class:` sweep is that grep: re-run it before returning, per `references/finding-class.md`.
 
 ### Step 3: Choose the fix level
 

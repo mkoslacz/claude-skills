@@ -6984,6 +6984,45 @@ def class_finding_report(
     )
 
 
+def class_guide(
+    source_refs: tuple[str, ...], scope: str, definition_of_done: str
+) -> str:
+    refs = ", ".join(f"`{ref}`" for ref in source_refs)
+    return (
+        "## Cards\n"
+        "### IMPL-1: fix\n"
+        f"**Source:** {refs}\n"
+        f"#### Scope\n- Files: {scope}\n"
+        f"#### Definition of Done\n- [ ] {definition_of_done}\n"
+        "## Waves\n"
+    )
+
+
+def class_implementation_report(
+    value: str | None,
+    new_instances: str | None,
+    *,
+    sweep: str = CLASS_SWEEP,
+    finding_ref: str = "docs/audits/r.md#CR-01",
+) -> str:
+    lines = [
+        "## Card results",
+        "| Card | Outcome | Evidence |",
+        "|---|---|---|",
+        "| `g.md#IMPL-1` | implemented | x |",
+        "",
+        "## Class sweeps",
+        "| Card | Finding | Sweep | Value at result | New instances |",
+        "|---|---|---|---|---|",
+    ]
+    if value is not None and new_instances is not None:
+        lines.append(
+            f"| `g.md#IMPL-1` | `{finding_ref}` | `{sweep}` | "
+            f"{value} | {new_instances} |"
+        )
+    return "\n".join(lines)
+
+
 @gate_scope(WHOLE_TREE_SCOPE)
 class FindingClassReaderTests(unittest.TestCase):
     """OP-01..03 — visible class declarations bind effects, cards and controls."""
@@ -7151,6 +7190,167 @@ class FindingClassReaderTests(unittest.TestCase):
                     report_preflight.finding_class_errors(report), [expected]
                 )
 
+    def test_op02_fixtures_pin_card_and_writer_results(self) -> None:
+        scope_all = ", ".join(f"`{path.split(':', 1)[0]}`" for path in CLASS_INSTANCES)
+        class_source = self.source(
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3",
+            f"3 instances: {', '.join(f'`{path}`' for path in CLASS_INSTANCES)}; target: 0",
+        )
+        singular_source = class_finding_report(
+            "Class: singular — the one CLI entry point",
+            "`grep -c main src/cli.py`",
+            "1",
+            path="docs/audits/s.md",
+        )
+        sources = {
+            "docs/audits/r.md": class_source,
+            "docs/audits/s.md": singular_source,
+        }
+        sweep = f"`{CLASS_SWEEP}`"
+        guides = {
+            "card_one_instance": class_guide(
+                ("docs/audits/r.md#CR-01",), "`src/a.py`", f"run {sweep} and read 0"
+            ),
+            "card_no_sweep": class_guide(
+                ("docs/audits/r.md#CR-01",), scope_all, "tests pass"
+            ),
+            "card_class_wide": class_guide(
+                ("docs/audits/r.md#CR-01",), scope_all, f"run {sweep} and read 0"
+            ),
+            "card_singular_source": class_guide(
+                ("docs/audits/s.md#CR-01",), "`src/cli.py`", "tests pass"
+            ),
+        }
+        expected_guides = {
+            "card_one_instance": True,
+            "card_no_sweep": True,
+            "card_class_wide": False,
+            "card_singular_source": False,
+        }
+        self.assertEqual(
+            {
+                name: bool(report_preflight.class_card_errors(guide, sources))
+                for name, guide in guides.items()
+            },
+            expected_guides,
+        )
+
+        two_sources = class_guide(
+            ("docs/audits/r.md#CR-01", "docs/audits/x.md#CR-01"),
+            "`src/a.py`",
+            f"run {sweep} and read 0",
+        )
+        errors = report_preflight.class_card_errors(
+            two_sources,
+            {
+                **sources,
+                "docs/audits/x.md": class_source.replace(
+                    "docs/audits/r.md", "docs/audits/x.md"
+                ),
+            },
+        )
+        self.assertEqual(
+            sorted(
+                {
+                    match.group(1)
+                    for error in errors
+                    if (match := re.search(r"docs/audits/([rx]\.md)", error))
+                }
+            ),
+            ["r.md", "x.md"],
+        )
+        self.assertEqual(
+            report_preflight.class_card_errors(guides["card_class_wide"], {}),
+            ["IMPL-1: cited source docs/audits/r.md is not readable"],
+        )
+
+        exception_source = class_source.replace(
+            "docs/audits/r.md", "docs/audits/x.md"
+        ).replace(
+            "; target: 0", "; target: 1 exceptions: `src/c.py:2` (a frozen migration)"
+        )
+        exception_guide = class_guide(
+            ("docs/audits/x.md#CR-01",),
+            scope_all,
+            f"run {sweep} and read 1",
+        )
+        at_target = class_implementation_report(
+            "1 instance: `src/c.py:2`",
+            "none",
+            finding_ref="docs/audits/x.md#CR-01",
+        )
+        off_target = class_implementation_report(
+            "2 instances",
+            "none",
+            finding_ref="docs/audits/x.md#CR-01",
+        )
+        self.assertEqual(
+            report_preflight.class_sweep_errors(
+                at_target,
+                role="implementation",
+                guide_text=exception_guide,
+                sources={"docs/audits/x.md": exception_source},
+            ),
+            [],
+        )
+        self.assertTrue(
+            report_preflight.class_sweep_errors(
+                off_target,
+                role="implementation",
+                guide_text=exception_guide,
+                sources={"docs/audits/x.md": exception_source},
+            )
+        )
+
+        implementation_reports = {
+            "impl_no_row": class_implementation_report(None, None),
+            "impl_one_fixed": class_implementation_report(
+                f"2 instances: `{CLASS_INSTANCES[1]}`, `{CLASS_INSTANCES[2]}`", "none"
+            ),
+            "impl_reported": class_implementation_report(
+                f"2 instances: `{CLASS_INSTANCES[1]}`, `{CLASS_INSTANCES[2]}`",
+                f"reported: `{CLASS_INSTANCES[1]}`, `{CLASS_INSTANCES[2]}`",
+            ),
+            "impl_bad_outcome": class_implementation_report("0 instances", "?"),
+            "impl_class_wide": class_implementation_report("0 instances", "none"),
+        }
+        expected_reports = {
+            "impl_no_row": True,
+            "impl_one_fixed": True,
+            "impl_reported": False,
+            "impl_bad_outcome": True,
+            "impl_class_wide": False,
+        }
+        guide = guides["card_class_wide"]
+        self.assertEqual(
+            {
+                name: bool(
+                    report_preflight.class_sweep_errors(
+                        text,
+                        role="implementation",
+                        guide_text=guide,
+                        sources=sources,
+                    )
+                )
+                for name, text in implementation_reports.items()
+            },
+            expected_reports,
+        )
+        wrong_sweep = class_implementation_report(
+            "0 instances", "none", sweep="grep -rn another src"
+        )
+        self.assertEqual(
+            report_preflight.class_sweep_errors(
+                wrong_sweep,
+                role="implementation",
+                guide_text=guide,
+                sources=sources,
+            ),
+            [
+                "IMPL-1: Class sweeps row does not record sweep for docs/audits/r.md#CR-01"
+            ],
+        )
+
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class FindingClassTemplateTests(unittest.TestCase):
@@ -7252,6 +7452,13 @@ class FindingClassDocumentationTests(unittest.TestCase):
             "and its card, writer and verifier sweep it, per `references/finding-class.md`.",
             section,
         )
+        protocol = (ROOT / "references/worker-execution-protocol.md").read_text(
+            encoding="utf-8"
+        )
+        step = protocol.split("### Step 2: Find all occurrences", 1)[1].split(
+            "### ", 1
+        )[0]
+        self.assertIn("references/finding-class.md", step)
         claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
         conventions = claude.split("## Conventions", 1)[1].split("## Quality gates", 1)[
             0
@@ -7324,6 +7531,49 @@ class StagedFindingClassTests(unittest.TestCase):
         except OSError:
             return None, f"{relative} is not a readable file under the target root"
 
+    @classmethod
+    def guide_source_reports(
+        cls, target: Path, guide_text: str
+    ) -> tuple[dict[str, str], list[str]]:
+        refs = {
+            ref
+            for line in report_preflight._section(
+                report_preflight._visible(guide_text), "## Cards"
+            )
+            if line.startswith("**Source:** ")
+            for ref in re.findall(r"`([^`]+#(?:CR|LCR|IV)-\d+)`", line)
+        }
+        sources: dict[str, str] = {}
+        errors: list[str] = []
+        for ref in sorted(refs):
+            relative = ref.rsplit("#", 1)[0]
+            text, error = cls.read_target_file(target, relative)
+            if error is not None:
+                errors.append(error)
+            elif text is not None:
+                sources[relative] = text
+        return sources, errors
+
+    @classmethod
+    def report_guide(
+        cls, target: Path, report_text: str, role: str
+    ) -> tuple[str | None, dict[str, str], list[str]]:
+        heading, labels = report_preflight._bindings(role)
+        source_tuples = report_preflight.standalone_sources(report_text)
+        errors: list[str] = []
+        if not heading or not labels or len(source_tuples) != 1:
+            return None, {}, [f"{role} report has no readable Source tuple"]
+        members = re.findall(r"`([^`]+)`", source_tuples[0])
+        if not members:
+            return None, {}, [f"{role} report has no readable Source tuple"]
+        guide_path = members[0].split("#", 1)[0]
+        guide_text, error = cls.read_target_file(target, guide_path)
+        if error is not None or guide_text is None:
+            return None, {}, [error or f"{guide_path} is not readable"]
+        sources, source_errors = cls.guide_source_reports(target, guide_text)
+        errors.extend(source_errors)
+        return guide_text, sources, errors
+
     def test_unbound_subject_stays_none(self) -> None:
         with mock.patch(f"{__name__}.staged_subject_paths", return_value=None):
             self.assertIsNone(self.staged_artifacts())
@@ -7346,6 +7596,54 @@ class StagedFindingClassTests(unittest.TestCase):
                 (target / relative).read_text(encoding="utf-8")
             )
         ]
+        self.assertEqual(defects, [])
+
+    def test_staged_guides_check_class_scope_and_missing_sources(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["guide"]:
+            self.skipTest("the staged subject names no guide")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects: list[str] = []
+        for relative in selected["guide"]:
+            guide = (target / relative).read_text(encoding="utf-8")
+            sources, source_errors = self.guide_source_reports(target, guide)
+            defects.extend(f"{relative}: {error}" for error in source_errors)
+            defects.extend(
+                f"{relative}: {error}"
+                for error in report_preflight.class_card_errors(guide, sources)
+            )
+        self.assertEqual(defects, [])
+
+    def test_staged_implementation_reports_check_writer_sweeps(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["implementation"]:
+            self.skipTest("the staged subject names no implementation report")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects: list[str] = []
+        for relative in selected["implementation"]:
+            text = (target / relative).read_text(encoding="utf-8")
+            guide, sources, binding_errors = self.report_guide(
+                target, text, "implementation"
+            )
+            defects.extend(f"{relative}: {error}" for error in binding_errors)
+            if guide is not None:
+                defects.extend(
+                    f"{relative}: {error}"
+                    for error in report_preflight.class_sweep_errors(
+                        text,
+                        role="implementation",
+                        guide_text=guide,
+                        sources=sources,
+                    )
+                )
         self.assertEqual(defects, [])
 
     def test_staged_instance_only_source_reddens_and_class_wide_passes(self) -> None:
@@ -7376,6 +7674,99 @@ class StagedFindingClassTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.test_staged_source_reports_have_no_class_defects()
+
+    def test_staged_guide_checks_scope_and_refuses_an_unreadable_source(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        source_path = "docs/audits/source.md"
+        source = class_finding_report(
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3",
+            f"`{CLASS_SWEEP}`",
+            "3 instances: `src/a.py:2`, `src/b.py:2`, `src/c.py:2`; target: 0",
+            path=source_path,
+        )
+        one_instance = class_guide(
+            (f"{source_path}#CR-01",), "`src/a.py`", f"run `{CLASS_SWEEP}` and read 0"
+        )
+        all_instances = class_guide(
+            (f"{source_path}#CR-01",),
+            "`src/a.py`, `src/b.py`, `src/c.py`",
+            f"run `{CLASS_SWEEP}` and read 0",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for relative, text in ((source_path, source), (guide_path, one_instance)):
+                path = target / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({guide_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(AssertionError, "src/b.py"):
+                    self.test_staged_guides_check_class_scope_and_missing_sources()
+                (target / guide_path).write_text(all_instances, encoding="utf-8")
+                self.test_staged_guides_check_class_scope_and_missing_sources()
+                missing = all_instances.replace(source_path, "docs/audits/missing.md")
+                (target / guide_path).write_text(missing, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "docs/audits/missing.md"):
+                    self.test_staged_guides_check_class_scope_and_missing_sources()
+
+    def test_staged_implementation_report_checks_writer_resweep(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        source_path = "docs/audits/source.md"
+        report_path = "docs/impl-guides/implementation.md"
+        source = class_finding_report(
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3",
+            f"`{CLASS_SWEEP}`",
+            "3 instances: `src/a.py:2`, `src/b.py:2`, `src/c.py:2`; target: 0",
+            path=source_path,
+        )
+        guide = class_guide(
+            (f"{source_path}#CR-01",),
+            "`src/a.py`, `src/b.py`, `src/c.py`",
+            f"run `{CLASS_SWEEP}` and read 0",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for relative, text in ((guide_path, guide), (source_path, source)):
+                path = target / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            report = target / report_path
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(
+                "**Source:** `docs/impl-guides/guide.md`, `none`\n"
+                + class_implementation_report(None, None),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({report_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(AssertionError, "missing Class sweeps row"):
+                    self.test_staged_implementation_reports_check_writer_sweeps()
+                report.write_text(
+                    "**Source:** `docs/impl-guides/guide.md`, `none`\n"
+                    + class_implementation_report(
+                        "2 instances: `src/b.py:2`, `src/c.py:2`",
+                        "reported: `src/b.py:2`, `src/c.py:2`",
+                        finding_ref=f"{source_path}#CR-01",
+                    ),
+                    encoding="utf-8",
+                )
+                self.test_staged_implementation_reports_check_writer_sweeps()
 
 
 if __name__ == "__main__":  # pragma: no cover

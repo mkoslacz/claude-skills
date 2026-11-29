@@ -30,3 +30,12 @@ tests; none executes a sweep or selects a report by its filename.
 
 ## Card, writer and verifier
 
+- **Card:** a card citing a class-form finding lists every emitted instance path, backticked, in
+  `#### Scope`. Its `#### Definition of Done` contains the sweep verbatim and states the target.
+  Three or more instances use the shared-mechanism rule in
+  `references/worker-execution-protocol.md` `### Step 3`.
+- **Writer:** re-run the sweep before returning. Fix new instances in scope and report those
+  outside it. Record each attempted class card in `## Class sweeps`:
+  `| Card | Finding | Sweep | Value at result | New instances |`. The value starts with its
+  instance count. `New instances` is `none`, `fixed: …` or `reported: …`; a count off target is
+  `reported: …`.
