@@ -3350,6 +3350,24 @@ def no_writer_commit(
     )
 
 
+def evidence_only_admission(declared: Mapping[str, Any]) -> bool:
+    """Whether the round's attempt context admits `## Evidence-only repair`.
+
+    That repair needs no product edit, so its final close has no writer commit
+    to wait for.  `collect` and `launch-verify` re-derive the context, this
+    entry included, and refuse it stale or altered.
+    """
+
+    context = declared.get("attempt_context")
+    try:
+        value = json.loads(Path(str(context)).read_text("utf-8")) if context else {}
+        return value.get("launch_admitted") is True and (
+            value["inputs"]["evidence_only"] is True
+        )
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return False
+
+
 def close(
     *,
     root: Path,
@@ -3482,6 +3500,7 @@ def close(
         inputs.final
         and no_writer_commit(combined_declared, inputs.captures, guide_text)
         and not delegated_writers
+        and not evidence_only_admission(declared)
     )
     if blocked:
         steps.append(

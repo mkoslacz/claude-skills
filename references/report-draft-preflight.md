@@ -214,7 +214,8 @@ collect the complete union, and run ordinary before-verifier readiness on the ne
 ## Evidence-only repair
 
 If a verifier confirmed the behavior but marked the card partial solely for missing recordings,
-select that exact dirty card through ordinary same-guide repair admission. Record
+select that exact dirty card through same-guide repair admission with `repair-preflight --evidence-only`,
+so its final `close-round` runs its gates and readings with no writer commit. Record
 `evidence-only repair` in the new implementation report: exact previous report and verification
 refs, omitted recording, its actual command/output and measurement commit, and the product diff
 (`none` only when Git proves it). Preserve original authorship; attribute any remeasurement to

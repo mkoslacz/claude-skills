@@ -1923,6 +1923,66 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
         self.assertEqual(["none"], words)
 
+    def test_an_evidence_only_repair_s_final_close_runs_its_gates_with_no_writer_commit(
+        self,
+    ) -> None:
+        """v136 CR-01: only an attempt context admitting `## Evidence-only repair` lifts the stop."""
+
+        for name in ("A", "B"):
+            git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")
+        context = self.directory / "attempt-context.json"
+        launch_input = self.run_dir / "launch-input.json"
+        launch_input.write_text(
+            json.dumps(
+                {
+                    **json.loads(launch_input.read_text(encoding="utf-8")),
+                    "verification": f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md",
+                    "attempt_context": str(context),
+                }
+            ),
+            encoding="utf-8",
+        )
+        admitted = {"launch_admitted": True, "inputs": {"guide": GUIDE_PATH}}
+        # An ordinary repair's admission, and an evidence-only one never admitted.
+        for inputs, launch in (
+            (admitted["inputs"], True),
+            ({"evidence_only": True}, False),
+        ):
+            context.write_text(
+                json.dumps({"launch_admitted": launch, "inputs": inputs})
+            )
+            code, result, _ = self.close_round("--final")
+            self.assertEqual(
+                (subject.NO_WRITER_COMMIT_EXIT, "blocked", 0, 0),
+                (
+                    code,
+                    result["status"],
+                    self.called("round_close.py integrate"),
+                    self.called("round_evidence.py gate-run"),
+                ),
+            )
+        context.write_text(
+            json.dumps(
+                {**admitted, "inputs": {"guide": GUIDE_PATH, "evidence_only": True}}
+            )
+        )
+        code, result, err = self.close_round("--final")
+        readings = self.run_dir / "close-round" / "required-readings.json"
+        self.assertEqual(
+            (0, "ok", 1, 2, ["reading-1", "reading-2", "reading-3"]),
+            (
+                code,
+                result["status"],
+                self.called("round_close.py integrate"),
+                self.called("round_evidence.py gate-run"),
+                [row["result"] for row in json.loads(readings.read_text())]
+                if readings.is_file()
+                else None,
+            ),
+            err,
+        )
+        self.assertEqual(str(context), self.collect_argv()[-1])
+
 
 class SelfClosingWaveTests(base.StubToolkitFixture):
     """OP-06: a partial delegated close, a retry, and verification compose."""

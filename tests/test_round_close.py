@@ -3944,6 +3944,96 @@ Independent walk found the remaining product gap recorded below.
             (type(refused.exception).__name__, str(refused.exception)),
         )
 
+    def test_an_evidence_only_admission_is_bound_into_the_attempt_context(
+        self,
+    ) -> None:
+        # v136 CR-01: `## Evidence-only repair` needs no product edit. Its
+        # admission records `evidence_only`, which every context reader re-derives
+        # and the final close reads; an ordinary admission keeps its bytes.
+        from tools import round_evidence, wave_driver
+
+        self.two_dirty_cards()
+        self.commit()
+        argv = [
+            "repair-preflight",
+            "--root",
+            str(self.root.resolve()),
+            "--guide",
+            self.guide,
+            "--verification",
+            self.verification,
+            "--ledger",
+            str(self.ledger),
+            "--cards",
+            "IMPL-1,IMPL-2",
+        ]
+        contexts = []
+        for extra in ((), ("--evidence-only",)):
+            with (
+                patch.object(subject, "validate_record_bytes", return_value=[]),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(0, round_evidence.main([*argv, *extra]))
+            context = Path(tempfile.mkdtemp(dir=self.root / ".git")) / "context.json"
+            context.write_text(out.getvalue())
+            contexts.append(context)
+            with patch.object(subject, "validate_record_bytes", return_value=[]):
+                self.assertEqual(
+                    (),
+                    round_evidence.repair_dispatch_context(
+                        self.root.resolve(),
+                        self.guide,
+                        self.verification,
+                        None,
+                        ["IMPL-1"],
+                        context,
+                    ),
+                )
+        ordinary, admitted = (json.loads(path.read_text()) for path in contexts)
+        self.assertEqual(
+            (
+                {**ordinary, "inputs": {**ordinary["inputs"], "evidence_only": True}},
+                [False, True],
+            ),
+            (
+                admitted,
+                [
+                    wave_driver.evidence_only_admission({"attempt_context": str(path)})
+                    for path in contexts
+                ],
+            ),
+        )
+        for value in (False, "yes"):
+            with self.subTest(value=value):
+                contexts[1].write_text(
+                    json.dumps(
+                        {
+                            **admitted,
+                            "inputs": {**admitted["inputs"], "evidence_only": value},
+                        }
+                    )
+                )
+                with (
+                    patch.object(subject, "validate_record_bytes", return_value=[]),
+                    self.assertRaisesRegex(
+                        round_evidence.RoundEvidenceError,
+                        "invalid evidence-only entry",
+                    ),
+                ):
+                    round_evidence.repair_dispatch_context(
+                        self.root.resolve(),
+                        self.guide,
+                        self.verification,
+                        None,
+                        ["IMPL-1"],
+                        contexts[1],
+                    )
+                self.assertFalse(
+                    wave_driver.evidence_only_admission(
+                        {"attempt_context": str(contexts[1])}
+                    )
+                )
+
 
 ADMISSION_BLOCK = """## Protected independent admission
 

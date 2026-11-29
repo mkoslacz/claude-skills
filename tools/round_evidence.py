@@ -2938,12 +2938,15 @@ def repair_preflight(
     outcome_accounting: Mapping[str, Any] | None = None,
     parked: Sequence[str] = (),
     global_gate_resumption: str | None = None,
+    evidence_only: bool = False,
 ) -> dict[str, Any]:
     """Reconstruct and price the real attempt before any execution is dispatched.
 
     *parked* names the committed decision-register entries a repair parks a dirty
     card behind (`parked_decision_entries`): the attempt omits exactly those cards,
     and omitting any other dirty card is still refused, naming the card.
+    *evidence_only* admits `## Evidence-only repair`, whose final close needs no
+    writer commit (`wave_driver.evidence_only_admission`).
     """
     from tools import round_close
 
@@ -3045,6 +3048,7 @@ def repair_preflight(
                 if global_gate_resumption is not None
                 else {}
             ),
+            **({"evidence_only": True} if evidence_only else {}),
         },
     }
 
@@ -3095,6 +3099,9 @@ def repair_dispatch_context(
             ):
                 raise ValueError("attempt context has invalid resumption references")
             global_gate_resumption = resumption_inputs.get("global_gate_resumption")
+            evidence_inputs = {k: inputs[k] for k in ("evidence_only",) if k in inputs}
+            if any(value is not True for value in evidence_inputs.values()):
+                raise ValueError("attempt context has an invalid evidence-only entry")
             if (
                 inputs
                 != {
@@ -3105,6 +3112,7 @@ def repair_dispatch_context(
                     **outcome_inputs,
                     **({"parked": parked} if "parked" in inputs else {}),
                     **resumption_inputs,
+                    **evidence_inputs,
                 }
                 or not value["launch_admitted"]
             ):
@@ -3129,6 +3137,7 @@ def repair_dispatch_context(
                 outcome_accounting=accounting,
                 parked=parked,
                 global_gate_resumption=global_gate_resumption,
+                evidence_only=bool(evidence_inputs),
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")
@@ -5828,6 +5837,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "the attempt omits exactly the parked cards (repeatable)"
         ),
     )
+    preflight.add_argument(
+        "--evidence-only",
+        action="store_true",
+        help="admit an evidence-only repair: its final close needs no writer commit",
+    )
     for command in (declaration, collection, dry_run):
         command.add_argument(
             "--attempt-context",
@@ -6149,6 +6163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else None,
                 parked=args.parked,
                 global_gate_resumption=args.global_gate_resumption,
+                evidence_only=args.evidence_only,
             )
             if not result["launch_admitted"]:
                 print(canonical_json(result), end="")
