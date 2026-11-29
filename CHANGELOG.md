@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.47] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v142.md`](docs/audits/pragmatic-review-report-v142.md) (CR-01 landed, G-393) and
+[`pragmatic-review-report-v143.md`](docs/audits/pragmatic-review-report-v143.md) (CR-01 landed, G-394).
+
+### Fixed
+- **A new-layout package accepts the refs `finding_guard` prints** (v142 CR-01). `ledger-init` and `package-preflight`
+  opened package-fact refs raw and compared raw strings, so a `docs/plumbrule/` package written with canonical
+  `docs/audits/…` refs was refused. The facts now fold to the canonical identity and open through `artifact_file`; an
+  unplanned ref is still refused.
+- **The unadmitted-recovery fixture starts no automatic maintenance** (v143 CR-01). Git's detached auto-maintenance could
+  repack between two `count-objects` readings and redden a byte-for-byte check under load; the fixture sets
+  `maintenance.auto=false`, and the no-object-written check stays exact.
+
+### Decided
+- **Fix classes, not instances** (G-391, Mateusz D8-C, A, B): review briefs measure the whole class; the finding-class
+  contract for the skills follows as its own cycle.
+
 ## [16.12.46] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v141.md`](docs/audits/pragmatic-review-report-v141.md) (CR-01 landed, G-390).
