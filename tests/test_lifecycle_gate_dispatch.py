@@ -4035,5 +4035,190 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
         self.assertEqual(receiving, declaring)
 
 
+@test_level(E2E_LEVEL)
+class TargetedGateModuleSelectionTests(unittest.TestCase):
+    """v148 CR-01, operator decision D11-B: which test modules the targeted gate runs.
+
+    Every test module once a staged path is not a `.py` file or is a package
+    `__init__.py`, because a test reads, runs or fingerprints such a file by
+    path and no import names it; otherwise the staged Python paths' import
+    reach. Each commit in `MISSED` took the P1 route; the import reach left out
+    the test the release gate then failed.
+    """
+
+    MISSED = {
+        "16.12.37 (ea012a1e)": (
+            (
+                "references/runtime-execution.md",
+                "start-impl/SKILL.md",
+                "tests/test_round_close.py",
+                "tests/test_runtime_execution_contract.py",
+                "tests/test_wave_driver.py",
+                "tools/outcome_measurement_recovery.py",
+                "tools/round_close.py",
+            ),
+            "tests.test_full_measurements_contract",
+        ),
+        "16.12.43 (9280ecea)": (
+            (
+                "tests/__init__.py",
+                "tests/test_claude_models.py",
+                "tests/test_guardian_register.py",
+                "tests/test_launch_preconditions.py",
+                "tests/test_protected_workspace.py",
+                "tests/test_runtime_execution_contract.py",
+                "tests/test_suite_entrypoint_contract.py",
+                "tests/test_terminal_bootstrap_sandbox.py",
+                "tests/test_terminal_owner.py",
+                "tools/claude_models.py",
+            ),
+            "tests.test_install_contract",
+        ),
+        "16.12.49 (a475c736)": (
+            (
+                "impl-verify/SKILL.md",
+                "pragmatic-review/SKILL.md",
+                "tests/test_falsifiable_card_contract.py",
+            ),
+            "tests.test_artifact_roots",
+        ),
+    }
+
+    def run_modules(self, root: Path, staged: tuple[str, ...]) -> list[str]:
+        """The `--module` values the targeted gate hands the runner, with nothing run."""
+
+        launched: list[list[str]] = []
+
+        def runner(argv: list[str], **_options: object) -> SimpleNamespace:
+            launched.append(list(argv))
+            return SimpleNamespace(returncode=0)
+
+        plan = SimpleNamespace(evidence=tuple(SimpleNamespace(path=p) for p in staged))
+        with (
+            patch.object(dispatch.host_gate_lock, "call", lambda _what, run: run()),
+            patch.object(dispatch, "_to_stderr", runner),
+            patch.object(dispatch, "_reader_gates", lambda _plan: ()),
+            redirect_stderr(io.StringIO()),
+        ):
+            status = dispatch.targeted_gate(root, plan)
+        self.assertEqual((0, 1), (status, len(launched)), launched)
+        argv = launched[0]
+        return [
+            value
+            for flag, value in zip(argv, argv[1:], strict=False)
+            if flag == "--module"
+        ]
+
+    @staticmethod
+    def planted_root(directory: str) -> Path:
+        """A target whose two test modules split by import: one reaches `tools.widget`."""
+
+        root = Path(directory)
+        for relative, text in (
+            ("tests/__init__.py", ""),
+            ("tests/test_alpha.py", "import unittest\n"),
+            ("tests/test_widget.py", "import tools.widget\n"),
+            ("tools/__init__.py", ""),
+            ("tools/widget.py", "VALUE = 1\n"),
+        ):
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text(text, encoding="utf-8")
+        return root
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_each_measured_miss_runs_the_test_its_release_gate_failed(self) -> None:
+        importers = dispatch.importers_in_tests(ROOT)
+        modules = sorted(f"tests.{path.stem}" for path in ROOT.glob("tests/test_*.py"))
+        for release, (staged, failed) in self.MISSED.items():
+            with self.subTest(release=release):
+                # The negative control: the import reach still leaves it out ...
+                self.assertNotIn(
+                    failed, dispatch.targeted_gate_modules(staged, modules, importers)
+                )
+                # ... and the targeted gate runs it anyway, with every other module.
+                ran = self.run_modules(ROOT, staged)
+                self.assertIn(failed, ran)
+                self.assertEqual(modules, ran)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_python_only_staged_set_keeps_the_import_reach(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.planted_root(directory)
+            self.assertEqual(
+                ["tests.test_widget"], self.run_modules(root, ("tools/widget.py",))
+            )
+        # On this tree too: a staged tool runs its importers, never every module.
+        staged = ("tools/claude_models.py",)
+        modules = sorted(f"tests.{path.stem}" for path in ROOT.glob("tests/test_*.py"))
+        reach = dispatch.targeted_gate_modules(
+            staged, modules, dispatch.importers_in_tests(ROOT)
+        )
+        ran = self.run_modules(ROOT, staged)
+        self.assertEqual(reach, ran)
+        self.assertTrue(ran)
+        self.assertLess(len(ran), len(modules))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_package_init_runs_every_module(self) -> None:
+        every = ["tests.test_alpha", "tests.test_widget"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.planted_root(directory)
+            importers = dispatch.importers_in_tests(root)
+            for init in ("tests/__init__.py", "tools/__init__.py"):
+                with self.subTest(init=init):
+                    staged = ("tools/widget.py", init)
+                    # The negative control: the import reach leaves `test_alpha` out.
+                    self.assertNotIn(
+                        "tests.test_alpha",
+                        dispatch.targeted_gate_modules(staged, every, importers),
+                    )
+                    self.assertEqual(every, self.run_modules(root, staged))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_docs_path_alone_does_not_widen_the_selection(self) -> None:
+        # D11-B as v148 priced it (+19.0 s): `docs/` keeps its readers' sweeps.
+        self.assertEqual(
+            (False, False, True, True),
+            (
+                dispatch.runs_every_test_module(("docs/audits/notes.md",)),
+                dispatch.runs_every_test_module(
+                    ("docs/audits/notes.md", "tools/widget.py")
+                ),
+                dispatch.runs_every_test_module(("docs/audits/notes.md", "notes.md")),
+                dispatch.runs_every_test_module(("docs/__init__.py",)),
+            ),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_reader_planted_after_this_reading_runs_without_any_declaration(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+            (root / "tests" / "test_alpha.py").write_text(
+                "import unittest\n", encoding="utf-8"
+            )
+            # It imports nothing it reads: the file reaches it by path alone.
+            (root / "tests" / "test_future_reader.py").write_text(
+                "from pathlib import Path\n"
+                "TEXT = (Path(__file__).resolve().parents[1] / 'notes.md').read_text()\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [],
+                dispatch.targeted_gate_modules(
+                    ("notes.md",),
+                    ["tests.test_alpha", "tests.test_future_reader"],
+                    dispatch.importers_in_tests(root),
+                ),
+            )
+            self.assertEqual(
+                ["tests.test_alpha", "tests.test_future_reader"],
+                self.run_modules(root, ("notes.md",)),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

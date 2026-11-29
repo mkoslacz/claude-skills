@@ -1765,13 +1765,15 @@ def targeted_gate_modules(
     test_modules: Iterable[str],
     importers: Mapping[str, set[str]],
 ) -> list[str]:
-    """The test modules the targeted gate runs for ``staged_paths``.
+    """The test modules ``staged_paths`` reach by import.
 
-    Derived from the paths, never from a written list: each staged test module,
-    each test module reaching a staged Python module (``importers``) directly
-    or through the test modules it imports, and `PROSE_SWEEP_MODULE` once a
-    staged path is under `tests/`. A module the tree does not carry is never
-    selected.
+    The targeted gate runs them for a staged set of only Python paths none of
+    which is a package `__init__.py` (`runs_every_test_module`), and the inline
+    form refuses a staged Python path they leave empty. Derived from the paths,
+    never from a written list: each staged test module, each test module
+    reaching a staged Python module (``importers``) directly or through the
+    test modules it imports, and `PROSE_SWEEP_MODULE` once a staged path is
+    under `tests/`. A module the tree does not carry is never selected.
     """
 
     reached: set[str] = set()
@@ -1789,6 +1791,26 @@ def targeted_gate_modules(
     if any(path.startswith("tests/") for path in staged_paths):
         reached.add(PROSE_SWEEP_MODULE)
     return sorted(reached & set(test_modules))
+
+
+def runs_every_test_module(staged_paths: Sequence[str]) -> bool:
+    """Whether the targeted gate runs every test module for ``staged_paths``.
+
+    True once a staged path outside `docs/` is not a `.py` file, or a staged
+    path is a package `__init__.py`: a test reads, runs or fingerprints such a
+    file by path, or runs the package before its own body, and no import names
+    it. `docs/` stays with its own readers' corpus sweeps, as v148 priced the
+    option (operator decision D11-B, answered "D1-B", over
+    `docs/audits/pragmatic-review-report-v148.md#CR-01`).
+    """
+
+    def triggers(path: str) -> bool:
+        pure = PurePosixPath(path)
+        if pure.name == "__init__.py":
+            return True
+        return pure.suffix != ".py" and pure.parts[:1] != ("docs",)
+
+    return any(triggers(path) for path in staged_paths)
 
 
 def _reader_gates(plan: GatePlan) -> tuple[Any, ...]:
@@ -1817,15 +1839,27 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     """Run the targeted gate of a staged plan under the host gate lock.
 
     The selected test modules run whole through `tools/concurrent_test_run.py
-    --module`; then the readers the staged paths select run, their corpus sweeps
-    narrowed to those paths through `STAGED_SUBJECT_ENVIRONMENT`. Returns the
-    first non-zero status, else 0; a plan that selects nothing passes and says so,
-    except for the inline form, which refuses a staged Python path that selects no
-    test module: a gate that ran nothing over it is no gate.
+    --module`: every test module of the target once a staged path is not a
+    `.py` file or is a package `__init__.py` (`runs_every_test_module`), else
+    the staged Python paths' import reach (`targeted_gate_modules`). Then the
+    readers the staged paths select run, their corpus sweeps narrowed to those
+    paths through `STAGED_SUBJECT_ENVIRONMENT`. Returns the first non-zero
+    status, else 0; a plan that selects nothing passes and says so, except for
+    the inline form, which refuses a staged Python path that selects no test
+    module: a gate that ran nothing over it is no gate.
+
+    The import reach misses a test that reads, runs or fingerprints a staged
+    file by path and one the `tests` package reaches without an import. Measured
+    (`docs/audits/pragmatic-review-report-v148.md#CR-01`): it missed three tests
+    the release gate then failed (16.12.37, 16.12.43, 16.12.49), each through a
+    staged non-`.py` path or `tests/__init__.py`. Operator decision D11-B runs
+    every module for those staged sets only, priced at +19.0 s per P1 commit,
+    and leaves a `.py` file named by path and a tool's own imports to the
+    release gate.
     """
 
     staged = tuple(item.path for item in plan.evidence)
-    tests = [f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py")]
+    tests = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))
     importers = importers_in_tests(root)
     if inline:
         unreached = [
@@ -1839,7 +1873,11 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
                 f"TARGETED_GATE_SELECTS_NOTHING: {', '.join(unreached)} reaches no "
                 "test module; take the full route"
             )
-    modules = targeted_gate_modules(staged, tests, importers)
+    modules = (
+        tests
+        if runs_every_test_module(staged)
+        else targeted_gate_modules(staged, tests, importers)
+    )
     readers = _reader_gates(plan)
     print(
         f"targeted gate: modules {', '.join(modules) or 'none'}; readers "
