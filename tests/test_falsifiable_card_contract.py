@@ -7023,6 +7023,33 @@ def class_implementation_report(
     return "\n".join(lines)
 
 
+def class_verification_report(
+    outcome: str,
+    control: tuple[str, str, str] | None,
+    *,
+    finding_ref: str = "docs/audits/r.md#CR-01",
+) -> str:
+    lines = [
+        "## Card verification",
+        "| Card | Outcome | Evidence |",
+        "|---|---|---|",
+        f"| `g.md#IMPL-1` | {outcome} | x |",
+    ]
+    if control is not None:
+        sibling, now, with_sibling = control
+        lines.extend(
+            [
+                "",
+                "## Class negative controls",
+                "| Finding | Card | Planted sibling | Value now | Value with sibling |",
+                "|---|---|---|---|---|",
+                f"| `{finding_ref}` | `g.md#IMPL-1` | {sibling} | "
+                f"{now} | {with_sibling} |",
+            ]
+        )
+    return "\n".join(lines)
+
+
 @gate_scope(WHOLE_TREE_SCOPE)
 class FindingClassReaderTests(unittest.TestCase):
     """OP-01..03 — visible class declarations bind effects, cards and controls."""
@@ -7351,6 +7378,105 @@ class FindingClassReaderTests(unittest.TestCase):
             ],
         )
 
+    def test_op03_fixtures_pin_verified_controls_and_exception_targets(self) -> None:
+        paths = ", ".join(f"`{path}`" for path in CLASS_INSTANCES)
+        source = self.source(
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3",
+            f"3 instances: {paths}; target: 0",
+        )
+        guide = class_guide(
+            ("docs/audits/r.md#CR-01",),
+            ", ".join(f"`{path.split(':', 1)[0]}`" for path in CLASS_INSTANCES),
+            f"run `{CLASS_SWEEP}` and read 0",
+        )
+        sources = {"docs/audits/r.md": source}
+        controls = {
+            "verified_no_control": class_verification_report("verified", None),
+            "verified_one_instance_fix": class_verification_report(
+                "verified",
+                (
+                    "`src/d.py:1`",
+                    f"2 instances: `{CLASS_INSTANCES[1]}`, `{CLASS_INSTANCES[2]}`",
+                    "3 instances",
+                ),
+            ),
+            "verified_no_flip": class_verification_report(
+                "verified", ("`src/d.py:1`", "0 instances", "0 instances")
+            ),
+            "verified_no_plant": class_verification_report(
+                "verified", ("none", "0 instances", "1 instance")
+            ),
+            "partial_one_instance_fix": class_verification_report(
+                "partial",
+                (
+                    "`src/d.py:1`",
+                    f"2 instances: `{CLASS_INSTANCES[1]}`, `{CLASS_INSTANCES[2]}`",
+                    "3 instances",
+                ),
+            ),
+            "verified_class_wide": class_verification_report(
+                "verified", ("`src/d.py:1`", "0 instances", "1 instance: `src/d.py:1`")
+            ),
+        }
+        expected = {
+            "verified_no_control": True,
+            "verified_one_instance_fix": True,
+            "verified_no_flip": True,
+            "verified_no_plant": True,
+            "partial_one_instance_fix": False,
+            "verified_class_wide": False,
+        }
+        self.assertEqual(
+            {
+                name: bool(
+                    report_preflight.class_sweep_errors(
+                        text, role="verification", guide_text=guide, sources=sources
+                    )
+                )
+                for name, text in controls.items()
+            },
+            expected,
+        )
+
+        exception_source = self.source(
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3",
+            f"3 instances: {paths}; target: 1 exceptions: `src/c.py:2` (a frozen migration)",
+            path="docs/audits/x.md",
+        )
+        exception_sources = {"docs/audits/x.md": exception_source}
+        exception_guide = class_guide(
+            ("docs/audits/x.md#CR-01",),
+            ", ".join(f"`{path.split(':', 1)[0]}`" for path in CLASS_INSTANCES),
+            f"run `{CLASS_SWEEP}` and read 1",
+        )
+        exception_verified = class_verification_report(
+            "verified",
+            ("`src/d.py:1`", "1 instance: `src/c.py:2`", "2 instances"),
+            finding_ref="docs/audits/x.md#CR-01",
+        )
+        exception_zero_now = class_verification_report(
+            "verified",
+            ("`src/d.py:1`", "0 instances", "1 instance"),
+            finding_ref="docs/audits/x.md#CR-01",
+        )
+        self.assertEqual(
+            report_preflight.class_sweep_errors(
+                exception_verified,
+                role="verification",
+                guide_text=exception_guide,
+                sources=exception_sources,
+            ),
+            [],
+        )
+        self.assertTrue(
+            report_preflight.class_sweep_errors(
+                exception_zero_now,
+                role="verification",
+                guide_text=exception_guide,
+                sources=exception_sources,
+            )
+        )
+
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class FindingClassTemplateTests(unittest.TestCase):
@@ -7459,6 +7585,11 @@ class FindingClassDocumentationTests(unittest.TestCase):
             "### ", 1
         )[0]
         self.assertIn("references/finding-class.md", step)
+        verify = (ROOT / "impl-verify/SKILL.md").read_text(encoding="utf-8")
+        step_two = verify.split("### Step 2:", 1)[1].split("### Step 3:", 1)[0]
+        self.assertIn("#### 2g. Finding class", step_two)
+        self.assertIn("references/finding-class.md", step_two)
+        self.assertLessEqual(len(verify.encode()), 48_000)
         claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
         conventions = claude.split("## Conventions", 1)[1].split("## Quality gates", 1)[
             0
@@ -7598,6 +7729,38 @@ class StagedFindingClassTests(unittest.TestCase):
         ]
         self.assertEqual(defects, [])
 
+    def test_staged_verification_reports_have_class_and_control_readings(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["verification"]:
+            self.skipTest("the staged subject names no verification report")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects: list[str] = []
+        for relative in selected["verification"]:
+            text = (target / relative).read_text(encoding="utf-8")
+            defects.extend(
+                f"{relative}: {defect}"
+                for defect in report_preflight.finding_class_errors(text)
+            )
+            guide, sources, binding_errors = self.report_guide(
+                target, text, "verification"
+            )
+            defects.extend(f"{relative}: {error}" for error in binding_errors)
+            if guide is not None:
+                defects.extend(
+                    f"{relative}: {defect}"
+                    for defect in report_preflight.class_sweep_errors(
+                        text,
+                        role="verification",
+                        guide_text=guide,
+                        sources=sources,
+                    )
+                )
+        self.assertEqual(defects, [])
+
     def test_staged_guides_check_class_scope_and_missing_sources(self) -> None:
         selected = self.staged_artifacts()
         if selected is None:
@@ -7674,6 +7837,71 @@ class StagedFindingClassTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.test_staged_source_reports_have_no_class_defects()
+
+    def test_staged_verification_rejects_one_instance_fix_and_accepts_class_wide(
+        self,
+    ) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        source_path = "docs/audits/source.md"
+        report_path = "docs/impl-guides/verify.md"
+        value = "3 instances: `src/a.py:2`, `src/b.py:2`, `src/c.py:2`; target: 0"
+        clause = f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3"
+        guide = class_guide(
+            (f"{source_path}#CR-01",),
+            "`src/a.py`, `src/b.py`, `src/c.py`",
+            f"run `{CLASS_SWEEP}` and read 0",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for relative, text in (
+                (guide_path, guide),
+                (
+                    source_path,
+                    class_finding_report(
+                        clause, f"`{CLASS_SWEEP}`", value, path=source_path
+                    ),
+                ),
+            ):
+                file_path = target / relative
+                file_path.parent.mkdir(parents=True, exist_ok=True)
+                file_path.write_text(text, encoding="utf-8")
+            report = target / report_path
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(
+                "**Source:** `docs/impl-guides/guide.md`, `docs/impl-guides/impl.md`, `none`\n"
+                + class_verification_report(
+                    "verified",
+                    (
+                        "`src/d.py:1`",
+                        "2 instances: `src/b.py:2`, `src/c.py:2`",
+                        "3 instances",
+                    ),
+                    finding_ref=f"{source_path}#CR-01",
+                ),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({report_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(AssertionError, "Value now"):
+                    self.test_staged_verification_reports_have_class_and_control_readings()
+                report.write_text(
+                    "**Source:** `docs/impl-guides/guide.md`, `docs/impl-guides/impl.md`, `none`\n"
+                    + class_verification_report(
+                        "verified",
+                        ("`src/d.py:1`", "0 instances", "1 instance: `src/d.py:1`"),
+                        finding_ref=f"{source_path}#CR-01",
+                    ),
+                    encoding="utf-8",
+                )
+                self.test_staged_verification_reports_have_class_and_control_readings()
 
     def test_staged_guide_checks_scope_and_refuses_an_unreadable_source(self) -> None:
         guide_path = "docs/impl-guides/guide.md"

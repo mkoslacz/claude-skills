@@ -39,3 +39,11 @@ tests; none executes a sweep or selects a report by its filename.
   `| Card | Finding | Sweep | Value at result | New instances |`. The value starts with its
   instance count. `New instances` is `none`, `fixed: …` or `reported: …`; a count off target is
   `reported: …`.
+- **Verifier:** re-run the sweep at the result commit, plant one sibling in a managed probe
+  worktree per `references/managed-probe-worktrees.md`, and re-run it. Record
+  `## Class negative controls` with columns
+  `| Finding | Card | Planted sibling | Value now | Value with sibling |`; each value starts with
+  its count and the planted sibling is a backticked `path[:line]`. A card is `verified` only when
+  `Value now` meets the source target and `Value with sibling` is greater. A partial fix is
+  `partial` with a class-form `IV-nn`; a sweep the sibling does not move is an `IV-nn` carrying a
+  corrected sweep for the ordinary replan.

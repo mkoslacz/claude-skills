@@ -340,6 +340,9 @@ in-run fallback. Use
 #### 2f. Convention fit
 - When an attempted card adds code: every check of `references/convention-fit.md`; each miss an `IV-nn` naming the card.
 
+#### 2g. Finding class
+- When a card's source declares a `Class:` sweep: re-run it, plant one sibling in a probe worktree and record `## Class negative controls` per `references/finding-class.md`; every `IV-nn` declares its class.
+
 ### Step 3: Holistic consistency audit
 
 After individual cards, evaluate the WHOLE; a remeasurement never narrows any subsection below.

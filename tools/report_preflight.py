@@ -914,6 +914,56 @@ def class_sweep_errors(
                 )
         return errors
 
+    report_rows = _class_report_rows(text, "## Class negative controls")
+    for card, ref, declaration in class_rows:
+        card_key = f"IMPL-{int(card.identifier.split('-', 1)[1])}"
+        if (
+            results.get(card_key, {}).get("outcome", "").strip("` ").lower()
+            != "verified"
+        ):
+            continue
+        ref_key = _finding_ref_key(ref)
+        matches = [
+            row
+            for row in report_rows
+            if _card_identifier(row.get("card", "")) == card_key
+            and _finding_ref_key(row.get("finding", "")) == ref_key
+        ]
+        if not matches:
+            errors.append(
+                f"{card.identifier}: missing Class negative controls row for {ref}"
+            )
+            continue
+        if len(matches) != 1:
+            errors.append(
+                f"{card.identifier}: duplicate Class negative controls rows for {ref}"
+            )
+            continue
+        row = matches[0]
+        siblings = tuple(re.findall(r"`([^`]+)`", row.get("planted sibling", "")))
+        if len(siblings) != 1 or not re.fullmatch(r"[^\s`]+(?::\d+)?", siblings[0]):
+            errors.append(
+                f"{card.identifier}: planted sibling is not a backticked path for {ref}"
+            )
+        now = _counted_result(row.get("value now", ""))
+        with_sibling = _counted_result(row.get("value with sibling", ""))
+        if now is None or with_sibling is None:
+            errors.append(
+                f"{card.identifier}: class-control values must lead with instance counts for {ref}"
+            )
+            continue
+        if declaration.target is not None and now[0] != declaration.target:
+            errors.append(
+                f"{card.identifier}: Value now does not meet the source target for {ref}"
+            )
+        if declaration.exceptions and now[1] != declaration.exceptions:
+            errors.append(
+                f"{card.identifier}: Value now does not name the source exceptions for {ref}"
+            )
+        if with_sibling[0] <= now[0]:
+            errors.append(
+                f"{card.identifier}: planted sibling does not raise the sweep count for {ref}"
+            )
     return errors
 
 
