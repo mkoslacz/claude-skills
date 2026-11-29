@@ -1785,6 +1785,9 @@ class RoundEvidenceTests(unittest.TestCase):
             return git("rev-parse", "HEAD")
 
         git("init", "-q")
+        # Git 2.54 starts a detached repack after a commit when two loose ids share
+        # objects/17/; its prune-packed step would move the `count-objects -v` read.
+        git("config", "maintenance.auto", "false")
         git("config", "user.email", "fixture@example.invalid")
         git("config", "user.name", "fixture")
         (root / "base").write_text("base\n", encoding="utf-8")
@@ -2194,6 +2197,34 @@ class RoundEvidenceTests(unittest.TestCase):
             ),
             self.cli(*arguments),
         )
+
+    def test_the_unadmitted_fixture_repository_starts_no_automatic_maintenance(
+        self,
+    ) -> None:
+        # v143 CR-01: a release gate read 22 loose objects before a refusal and 0
+        # after, because a commit's detached repack was pruning them meanwhile.
+        fixture = self._unadmitted_fixture(name="no-maintenance")
+        root = fixture["root"]
+        planted = [
+            evidence.git(root, "hash-object", "-w", "--stdin", data=seed).decode()
+            for seed in (b"seed 40\n", b"seed 78\n")
+        ]
+        self.assertEqual(["17", "17"], [object_id[:2] for object_id in planted])
+        evidence.git(
+            root,
+            "-c",
+            "maintenance.autoDetach=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a commit that would start a repack",
+        )
+        counts = dict(
+            line.split(": ", 1)
+            for line in evidence.git(root, "count-objects", "-v").decode().splitlines()
+        )
+        self.assertEqual(("0", "0"), (counts["packs"], counts["in-pack"]))
 
     def test_an_unadmitted_recovery_refuses_outside_its_decision_range_scope_and_role(
         self,
