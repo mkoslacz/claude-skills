@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.46] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v141.md`](docs/audits/pragmatic-review-report-v141.md) (CR-01 landed, G-390).
+
+### Fixed
+- **The route for a product path outside an agent line is named** (v141 CR-01). `references/measurement-corrections.md`
+  pointed at "the ordinary explicit scope repair", which nothing defined. It now names the existing D9-A adoption
+  (`--integration-path P --integration-repair P=REASON` on `collect`, `close`, `close-round` and `launch-verify`),
+  `references/implementation-report-authorship.md` describes it under `### A product path outside the agent line`, and
+  `collect --diagnose` tells a collected named writer on a committed guide to use it instead of editing the guide.
+
 ## [16.12.45] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v139.md`](docs/audits/pragmatic-review-report-v139.md) (CR-01 landed, G-389),

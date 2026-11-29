@@ -87,7 +87,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   pragmatic v136): an admitted evidence-only repair reaches its final close with no writer commit. 16.12.43 (pragmatic
   v137): no test can start a real claude or codex; the suite isolates Claude's config directory. 16.12.44 (hotfix,
   pragmatic v138): a writer-free lifecycle-only overlap between collections is ordered, not refused. 16.12.45 (pragmatic
-  v139, v140): a repair round's final handover lists every wave's collection; the caretaker runs as plumbrule-guardian (G-388).
+  v139, v140): a repair round's final handover lists every wave's collection; the caretaker runs as plumbrule-guardian (G-388). 16.12.46 (pragmatic
+  v141): the integration-repair adoption is named as the route for a product path outside an agent line.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
