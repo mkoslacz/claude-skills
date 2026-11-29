@@ -2075,10 +2075,29 @@ def _package_field(text: str, label: str) -> str | None:
 
 
 def _package_text(root: Path, path: str) -> str:
-    candidate = (root / path).resolve()
-    if not candidate.is_relative_to(root) or candidate.suffix != ".md":
+    if Path(path).suffix != ".md":
         raise RoundCloseError(f"package: unsafe Markdown path {path!r}")
-    return candidate.read_text(encoding="utf-8")
+    return artifact_file(root, path).read_text(encoding="utf-8")
+
+
+def _package_facts(facts_file: Path) -> dict[str, Any]:
+    """Package facts with every finding and card ref folded to its identity.
+
+    `finding_guard open` prints the identity, a new-layout file sits under
+    `docs/plumbrule/`, and a facts file may carry either form. Path fields stay
+    as written; a ref's file is opened through `artifact_file`.
+    """
+    facts = dict(json.loads(facts_file.read_text(encoding="utf-8")))
+    pointers = facts["pointers"] = dict(facts["pointers"])
+    for owner, key in (
+        (pointers, "target_open_refs"),
+        (pointers, "global_open_set"),
+        (facts, "target_cards"),
+        (facts, "target_findings"),
+        (facts, "attempted_cards"),
+    ):
+        owner[key] = sorted({canonical_ref(ref) for ref in owner[key]})
+    return facts
 
 
 def _package_tuple(path: str, text: str) -> dict[str, str]:
@@ -2181,12 +2200,12 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             f"{sorted(card_sources - target_findings)}"
         )
     available: set[str] = set()
-    source_paths = set(roots) | {
-        ref.rpartition("#")[0] for ref in facts["target_findings"]
+    source_paths = {canonical(path) for path in roots} | {
+        ref.rpartition("#")[0] for ref in target_findings
     }
     for path in source_paths:
         _package_text(root, path)
-        source = guard.parse_artifact(root, root / path)
+        source = guard.parse_artifact(root, artifact_file(root, path))
         available.update(
             f"{source.ref_path}#{identifier}" for identifier in source.findings
         )
@@ -2404,7 +2423,7 @@ def replay(
     """
 
     contract = _phase_contract()
-    facts = json.loads(facts_file.read_text(encoding="utf-8"))
+    facts = _package_facts(facts_file)
     pointers = dict(facts["pointers"])
     package = dict(facts["terminal_context"])
     _last_row(stages, STAGE_HEADER, step="replay/stages")
@@ -2576,7 +2595,7 @@ def ledger_init(
     from tools import inner_redispatch
 
     root = root.resolve()
-    facts = json.loads(facts_file.read_text(encoding="utf-8"))
+    facts = _package_facts(facts_file)
     _package_bootstrap(_phase_contract(), facts)
     pointers, package = facts["pointers"], facts["terminal_context"]
     parent = str(package["parent_cycle"])
@@ -9719,7 +9738,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "package-preflight":
             if args.root is None and args.ledger is None and args.stages is None:
                 contract = _phase_contract()
-                facts = json.loads(args.facts.read_text(encoding="utf-8"))
+                facts = _package_facts(args.facts)
                 bootstrap, terminal_context = _package_bootstrap(contract, facts)
                 machine = contract.DeliveryPhaseMachine(
                     pointers=bootstrap,

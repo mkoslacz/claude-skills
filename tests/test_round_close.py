@@ -7578,6 +7578,100 @@ class LedgerInitTests(GitFixture):
         )
 
 
+class NewLayoutPackageRefFormTests(GitFixture):
+    """Package facts name a new-layout finding in either form, or both at once.
+
+    `finding_guard open` prints the identity `docs/audits/…#OP-nn` for a file
+    that sits under `docs/plumbrule/audits/`. `ledger-init` opened that identity
+    as a path (`[Errno 2]`), and a facts file rewritten to the physical form then
+    failed raw-string comparisons against the identity elsewhere in it.
+    """
+
+    SOURCE = "docs/plumbrule/audits/operator-findings-20261116-1000-fresh.md"
+    GUIDE = (
+        "docs/plumbrule/impl-guides/operator-findings-20261116-1000-fresh-"
+        "impl-guide-20261116-1010.md"
+    )
+    PLAN = "docs/plumbrule/impl-guides/review-cycle-direct-change-20261116-1010.md"
+    CANONICAL = "docs/audits/operator-findings-20261116-1000-fresh.md#OP-01"
+    PHYSICAL = f"{SOURCE}#OP-01"
+    write_package = LedgerInitTests.write_package
+    package_facts = LedgerInitTests.package_facts
+    save_facts = LedgerInitTests.save_facts
+    init = LedgerInitTests.init
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_package(self.GUIDE, self.PLAN)
+        self.commit("new-layout package, no ledger")
+        self.facts = self.directory / "facts.json"
+
+    def forms(self, target: str, open_: str, global_: str) -> dict[str, Any]:
+        facts = self.package_facts(self.GUIDE, self.PLAN)
+        facts["target_findings"] = [target]
+        facts["pointers"]["target_open_refs"] = [open_]
+        facts["pointers"]["global_open_set"] = [global_]
+        return facts
+
+    def initialised(self, target: str, open_: str, global_: str) -> list[str]:
+        self.save_facts(self.forms(target, open_, global_))
+        code, out, err = self.init()
+        self.assertEqual(0, code, err)
+        staged = json.loads(out)["staged"]
+        snapshot = json.loads((self.root / staged[2]).read_text(encoding="utf-8"))
+        self.assertEqual([self.CANONICAL], snapshot["refs"])
+        return list(staged)
+
+    def test_ledger_init_accepts_the_refs_finding_guard_prints(self) -> None:
+        self.initialised(self.CANONICAL, self.CANONICAL, self.CANONICAL)
+
+    def test_ledger_init_folds_mixed_ref_forms(self) -> None:
+        self.initialised(self.PHYSICAL, self.PHYSICAL, self.CANONICAL)
+
+    def test_ledger_init_still_accepts_physical_refs(self) -> None:
+        self.initialised(self.PHYSICAL, self.PHYSICAL, self.PHYSICAL)
+
+    def test_package_preflight_folds_every_form_and_still_refuses_unplanned(
+        self,
+    ) -> None:
+        ledger, stages, _ = self.initialised(
+            self.PHYSICAL, self.PHYSICAL, self.PHYSICAL
+        )
+        draft = (
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.root / ledger),
+            "--stages",
+            str(self.root / stages),
+        )
+        preflight = ("package-preflight", "--facts", str(self.facts))
+        for form in (
+            (self.CANONICAL, self.CANONICAL, self.CANONICAL),
+            (self.PHYSICAL, self.CANONICAL, self.CANONICAL),
+            (self.PHYSICAL, self.PHYSICAL, self.CANONICAL),
+        ):
+            with self.subTest(form=form):
+                self.save_facts(self.forms(*form))
+                self.assertEqual(
+                    ("package-identity-preflight-v1", "package-preflight-v1"),
+                    (
+                        succeeds(self, *preflight)["schema"],
+                        succeeds(self, *preflight, *draft)["schema"],
+                    ),
+                )
+        # Negative control: folding is identity, not leniency.
+        unplanned = self.CANONICAL.replace("OP-01", "OP-02")
+        facts = self.forms(self.PHYSICAL, unplanned, self.CANONICAL)
+        facts["pointers"]["global_open_set"].append(unplanned)
+        self.save_facts(facts)
+        self.assertEqual(
+            "round close blocked: package: open target subset contains unplanned "
+            "findings\n",
+            refuses(self, *preflight, *draft),
+        )
+
+
 class LedgerInitInstructionTests(unittest.TestCase):
     """The instructions name the ledger's creator; none keeps rows in memory."""
 
