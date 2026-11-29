@@ -7,7 +7,7 @@
 **Parent cycle:** `docs/impl-guides/review-cycle-direct-change-20261128-2010.md`
 **Severity floor:** low
 **Start profile:** default
-**Round bound:** 5
+**Round bound:** 10
 **Review Cycle pipeline:** direct-change
 **Resume artifact:** none
 **Source reports:** `docs/audits/operator-findings-20261128-2007-flat-role-directories.md`

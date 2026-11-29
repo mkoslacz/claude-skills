@@ -9,7 +9,8 @@
 **Goal doc:** `docs/impl-guides/operator-findings-20261128-2007-flat-role-directories-impl-guide-20261128-2010-goal.md`
 **Severity floor:** low
 **Start profile:** default
-**Round bound:** 5
+**Round bound:** 10
+**Budget decision:** operator act of 2026-11-29, Mateusz in this coordinator session: "Dodaje 5 rund i ide spać, pracuj w trybie ciągłym" (five rounds added, bound 5 to 10), recorded as `docs/audits/operator-decisions-20261129-0036-flat-budget-amendment.md#G-380`.
 **Execution mode:** run
 **Loop driver:** direct phase driver
 **Goal loop available:** no
