@@ -1925,6 +1925,8 @@ def ownership_diagnosis(
 
     ``agent`` is ``None`` for the integration writer, which belongs to no agent
     line; its repair names the integration-path flags, leaving the guide unchanged.
+    A collected named writer (``owner`` set) gets those flags beside the guide
+    edit: they adopt its path once the guide is committed.
     """
     named = agent if agent is not None else "an agent line"
     bodies = card_sections(guide)
@@ -1945,11 +1947,15 @@ def ownership_diagnosis(
             if naming
             else "the `#### Scope` of the card whose instruction requires it"
         )
-        edits.append(
+        flags = (
             f"pass --integration-path {path} and --integration-repair "
-            f"{path}=<reason> to close or close-round; the guide stays unchanged"
+            f"{path}=<reason> to close or close-round"
+        )
+        edits.append(
+            f"{flags}; the guide stays unchanged"
             if agent is None
             else f"add `{path}` to {named}'s files cell in the execution plan and to {scope}"
+            + ("" if owner is None else f"; a committed guide instead: {flags}")
         )
         repairs.append(
             {"path": path, "cards_naming_it": naming, "minimal_edit": edits[-1]}

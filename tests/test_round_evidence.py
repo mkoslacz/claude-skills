@@ -3430,7 +3430,9 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(
             diagnosis["repairs"][0]["minimal_edit"],
             "add `README.md` to Agent 1's files cell in the execution plan and to "
-            "the `#### Scope` of the card whose instruction requires it",
+            "the `#### Scope` of the card whose instruction requires it; a committed "
+            "guide instead: pass --integration-path README.md and --integration-repair "
+            "README.md=<reason> to close or close-round",
         )
 
     def test_an_integration_repair_requires_and_records_a_nonempty_reason(
@@ -3532,6 +3534,115 @@ class RoundEvidenceTests(unittest.TestCase):
             str(raised.exception),
             "writer 'orchestrator:integration' changed outside guide ownership:"
             " ['docs/audits/relabel.md']",
+        )
+
+    def test_a_dirty_card_s_path_outside_its_agent_line_is_adopted_not_scoped(
+        self,
+    ) -> None:
+        # v141 CR-01: a dirty card's remaining change sat in a file its Scope never
+        # named and in one a sibling card had moved out of its Scope directory.
+        # Plan admission cannot see either; collection refuses both, and its
+        # diagnosis names the adoption a committed guide still allows.
+        moved, stay = "app/ui/screen.dart", "app/l10n/stay_text.dart"
+        (self.root / "app" / "screens").mkdir(parents=True)
+        (self.root / "app" / "ui").mkdir()
+        (self.root / "app" / "l10n").mkdir()
+        (self.root / "app" / "screens" / "screen.dart").write_text("v0\n")
+        (self.root / stay).write_text("v0\n")
+        self.commit("product")
+        self.git("mv", "app/screens/screen.dart", moved)
+        base = self.commit("a sibling card moves the screen")
+        text = self.carded_guide(("Agent 2", "IMPL-2", "app/screens/", "app/screens/"))
+        (self.root / moved).write_text("v1\n")
+        (self.root / stay).write_text("v1\n")
+        head = self.commit("IMPL-2 repair")
+        snapshot = self.capture(agent="Agent 2", owner="worker:B", base=base)
+
+        def collect(declared: Sequence[str]) -> dict[str, Any] | str:
+            try:
+                return evidence.generate_round(
+                    self.root,
+                    text,
+                    1,
+                    [snapshot],
+                    head,
+                    ["IMPL-2"],
+                    declared=declared,
+                    integration_repairs=dict.fromkeys(declared, "D-1: IMPL-2 repair"),
+                )
+            except evidence.OwnershipRefusal as error:
+                return " | ".join(
+                    [str(error)]
+                    + [row["minimal_edit"] for row in error.diagnosis["repairs"]]
+                )
+
+        self.assertEqual(
+            (
+                evidence.plan_admission(text, 1, ["IMPL-2"])["refusals"],
+                collect([]),
+                collect([stay]),
+                collect([moved, stay])["integration_adoption"],  # type: ignore[index]
+            ),
+            (
+                [],
+                "writer 'worker:B' changed outside guide ownership:"
+                f" ['{stay}', '{moved}'] | "
+                + " | ".join(
+                    f"add `{path}` to Agent 2's files cell in the execution plan and "
+                    "to the `#### Scope` of the card whose instruction requires it; a "
+                    f"committed guide instead: pass --integration-path {path} and "
+                    f"--integration-repair {path}=<reason> to close or close-round"
+                    for path in (stay, moved)
+                ),
+                "writer 'worker:B' changed outside guide ownership:"
+                f" ['{moved}'] | "
+                f"add `{moved}` to Agent 2's files cell in the execution plan and "
+                "to the `#### Scope` of the card whose instruction requires it; a "
+                f"committed guide instead: pass --integration-path {moved} and "
+                f"--integration-repair {moved}=<reason> to close or close-round",
+                [
+                    {
+                        "writer": "worker:B",
+                        "agent": "Agent 2",
+                        "path": path,
+                        "reason": "D-1: IMPL-2 repair",
+                    }
+                    for path in (stay, moved)
+                ],
+            ),
+        )
+
+    def test_the_supplement_names_the_route_for_other_missing_paths(self) -> None:
+        # v141 CR-01: "the ordinary explicit scope repair" named no route. The
+        # sentence must name a flag `collect` parses, and the reference that
+        # defines the adoption must exist under the heading it is found by.
+        text = (ROOT / "references" / "measurement-corrections.md").read_text(
+            encoding="utf-8"
+        )
+        start = text.index("Other missing product paths need")
+        sentence = " ".join(text[start : text.index(";", start)].split())
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            evidence.main(["collect", "--help"])
+        named = re.findall(r"`(--[a-z-]+)`", sentence)
+        authorship = (
+            ROOT / "references" / "implementation-report-authorship.md"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(
+            (
+                named,
+                [flag for flag in named if flag in out.getvalue().split()],
+                [
+                    line
+                    for line in authorship.splitlines()
+                    if line == "### A product path outside the agent line"
+                ],
+            ),
+            (
+                ["--integration-repair"],
+                ["--integration-repair"],
+                ["### A product path outside the agent line"],
+            ),
         )
 
     def test_an_integration_repair_reason_cannot_be_silent(self) -> None:
@@ -4831,7 +4942,9 @@ class RoundEvidenceTests(unittest.TestCase):
                     "cards_naming_it": ["IMPL-1"],
                     "minimal_edit": (
                         "add `b.py` to Agent 1's files cell in the execution plan "
-                        "and to IMPL-1's `#### Scope`"
+                        "and to IMPL-1's `#### Scope`; a committed guide instead: "
+                        "pass --integration-path b.py and --integration-repair "
+                        "b.py=<reason> to close or close-round"
                     ),
                 }
             ],
@@ -4854,7 +4967,9 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(
             repair["minimal_edit"],
             "add `c.py` to Agent 1's files cell in the execution plan and to "
-            "the `#### Scope` of the card whose instruction requires it",
+            "the `#### Scope` of the card whose instruction requires it; a committed "
+            "guide instead: pass --integration-path c.py and --integration-repair "
+            "c.py=<reason> to close or close-round",
         )
 
     def test_diagnose_emits_the_record_and_never_admits_the_refused_bytes(

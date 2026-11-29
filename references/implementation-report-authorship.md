@@ -237,6 +237,20 @@ approved operator act naming the guide, cards and commits. The implementation re
 deviation line per recovered card in the exact shape under `## New Patterns This Guide Introduces`,
 with tier, model, effort and cost recorded as `unknown`.
 
+### A product path outside the agent line
+
+A dirty card whose remaining change lies in a product path its agent line's files cell does not
+admit keeps the committed guide and takes an `--integration-repair` adoption, the route
+`references/measurement-corrections.md` leaves to it. Ownership is an exact path or a `dir/` prefix
+of the path's current name, so a file a sibling card moved out of a Scope directory is outside too;
+a recorded rename maps nothing. `plan-admission` and `declare` compare the card's `#### Scope` with
+its agent line only, so they admit the launch without seeing the path. Name the path and its reason
+to the writer through `prepare --decisions`. The `collect`, `close` or `close-round` that collects
+that writer refuses its bytes until each such path is passed as `--integration-path P
+--integration-repair P=REASON`; the collection then records writer, agent, path and reason under
+`integration_adoption`, and the implementation report lists each adopted path as a deviation. A
+change that needs another card or layer takes a target-IV replan whose card's Scope names it.
+
 ## Delegated Codex CLI calibration
 
 This continues `references/runtime-execution.md` → `### Delegated Codex CLI calibration`; the

@@ -91,7 +91,7 @@ ownership projection from the immutable guide: only the exact probe file at the 
 Location is added to the single agent already owning that card. No directory, product path, sibling
 card or architecture change is admitted. The committed guide remains unchanged. Include the full
 IV recommendation and preserved acceptance in that owner's task. Other missing product paths need
-the ordinary explicit scope repair; this narrow supplement grants none of them.
+an `--integration-repair` adoption; this narrow supplement grants none of them.
 
 The new implementation report records `- **Measurement repair supplement:** `<exact path>``.
 The fresh protected independent verifier reads this supplement, the original source/card and the
