@@ -7588,7 +7588,43 @@ class FindingClassDocumentationTests(unittest.TestCase):
         self.assertIn("references/finding-class.md", step)
         verify = (ROOT / "impl-verify/SKILL.md").read_text(encoding="utf-8")
         step_two = verify.split("### Step 2:", 1)[1].split("### Step 3:", 1)[0]
-        self.assertIn("#### 2g. Finding class", step_two)
+
+        def finding_class_heading_positions(text: str) -> list[int]:
+            lines = text.splitlines()
+            convention_positions = [
+                index
+                for index, line in enumerate(lines)
+                if line.startswith("#### 2f. ")
+            ]
+            step_three_positions = [
+                index
+                for index, line in enumerate(lines)
+                if line.startswith("### Step 3")
+            ]
+            heading_positions = [
+                index
+                for index, line in enumerate(lines)
+                if line == "#### 2g. Finding class"
+            ]
+            if (
+                len(convention_positions) != 1
+                or len(step_three_positions) != 1
+                or len(heading_positions) != 1
+                or not convention_positions[0]
+                < heading_positions[0]
+                < step_three_positions[0]
+            ):
+                return []
+            return heading_positions
+
+        self.assertEqual(1, len(finding_class_heading_positions(verify)))
+        renamed_verify = verify.replace(
+            "\n#### 2g. Finding class\n",
+            "\n#### 2g. Finding classes\n",
+            1,
+        )
+        self.assertNotEqual(renamed_verify, verify)
+        self.assertEqual(0, len(finding_class_heading_positions(renamed_verify)))
         self.assertIn("references/finding-class.md", step_two)
         self.assertLessEqual(len(verify.encode()), 48_000)
         claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
