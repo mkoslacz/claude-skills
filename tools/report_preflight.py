@@ -437,6 +437,258 @@ def standalone_sources(text: str) -> list[str]:
     ]
 
 
+@dataclass(frozen=True)
+class FindingClass:
+    """A reader-visible class declaration and its emitted population target."""
+
+    invariant: str | None
+    sweep: str | None
+    instances: int | None
+    singular: bool
+    reason: str | None
+    listed_instances: tuple[str, ...] = ()
+    target: int | None = None
+    exceptions: tuple[str, ...] = ()
+
+
+CLASS_ROW_PREFIXES = ("CR-", "LCR-", "IV-")
+CLASS_DECLARATION = re.compile(
+    r"Class:\s*(?P<invariant>[^;]+?)\s*;\s*sweep:\s*"
+    r"`(?P<sweep>[^`\r\n]+)`\s*;\s*instances:\s*(?P<count>\d+)"
+)
+SINGULAR_DECLARATION = re.compile(r"Class:\s*singular\s*—(?P<reason>[^\n]*)")
+CLASS_PLACEHOLDERS = frozenset(
+    {"", "-", "—", "none", "n/a", "unknown", "todo", "tbd", "pending"}
+)
+EFFECT_VALUE = re.compile(
+    r"^\s*(?P<count>\d+)\s+instances?\s*:\s*(?P<instances>.*?)"
+    r"\s*;\s*target\s*:\s*(?P<target>\d+)"
+    r"(?:\s+exceptions\s*:\s*(?P<exceptions>.*))?\s*$",
+    re.IGNORECASE,
+)
+COUNTED_VALUE = re.compile(
+    r"^\s*(?P<count>\d+)\s+instances?\b(?P<tail>.*)$", re.IGNORECASE
+)
+FINDING_REF = re.compile(r"(?P<path>[^\s`|]+\.md)#(?P<finding>(?:CR|LCR|IV)-\d+)")
+CARD_HEADING = re.compile(r"^###\s+(?P<card>IMPL-\d+)\b.*$")
+CARD_REFERENCE = re.compile(r"(?:^|#)(?P<card>IMPL-0*\d+)\s*$")
+
+
+def _finding_rows(text: str) -> list[tuple[str, dict[str, str]]]:
+    guard = _guard()
+    columns: list[str] = []
+    rows: list[tuple[str, dict[str, str]]] = []
+    for line in guard._finding_sections(_visible(text)):
+        cells = guard._cells(line)
+        if not cells:
+            continue
+        headings = [cell.strip("`* ").casefold() for cell in cells]
+        if headings[0] == "id":
+            columns = headings
+            continue
+        identifier = cells[0].strip("` ")
+        if not guard.FINDING_ID.fullmatch(identifier):
+            continue
+        rows.append((identifier, dict(zip(columns, cells, strict=False))))
+    return rows
+
+
+def _table_records(lines: list[str]) -> list[dict[str, str]]:
+    guard = _guard()
+    columns: list[str] = []
+    records: list[dict[str, str]] = []
+    for line in lines:
+        cells = guard._cells(line)
+        if not cells:
+            continue
+        headings = [cell.strip("`* ").casefold() for cell in cells]
+        if headings and headings[0] in {"finding", "card", "id"}:
+            columns = headings
+            continue
+        if columns and all(re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells):
+            continue
+        if columns:
+            records.append(dict(zip(columns, cells, strict=False)))
+    return records
+
+
+def _effect_instance_paths(value: str) -> tuple[str, ...] | None:
+    paths = tuple(re.findall(r"`([^`]+)`", value))
+    if not paths or ", ".join(f"`{path}`" for path in paths) != value.strip():
+        return None
+    if any(not re.fullmatch(r"[^\s`]+(?::\d+)?", path) for path in paths):
+        return None
+    return paths
+
+
+def _effect_exceptions(value: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    matches = tuple(re.findall(r"`([^`]+)`\s+\(([^()]*)\)", value))
+    if (
+        not matches
+        or ", ".join(f"`{path}` ({reason})" for path, reason in matches)
+        != value.strip()
+    ):
+        return None
+    return tuple(path for path, _ in matches), tuple(
+        reason.strip() for _, reason in matches
+    )
+
+
+def _expected_effect_records(text: str) -> dict[str, dict[str, str]]:
+    records: dict[str, dict[str, str]] = {}
+    for row in _table_records(_section(_visible(text), "## Expected effects")):
+        ref = FINDING_REF.search(row.get("finding", ""))
+        if ref is not None:
+            records[ref["finding"]] = row
+    return records
+
+
+def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], list[str]]:
+    """Read visible class clauses before checking their expected-effect rows."""
+    declarations: dict[str, FindingClass] = {}
+    errors: list[str] = []
+    for identifier, row in _finding_rows(text):
+        if not identifier.startswith(CLASS_ROW_PREFIXES):
+            continue
+        values = list(row.values())
+        clauses = [
+            (index, match.start(), match.group())
+            for index, value in enumerate(values)
+            for match in re.finditer(r"Class:", value)
+        ]
+        if not clauses:
+            errors.append(f"{identifier}: declares no Class clause")
+            continue
+        if len(clauses) != 1:
+            errors.append(
+                f"{identifier}: declares {len(clauses)} Class clauses; expected exactly one"
+            )
+            continue
+
+        columns = list(row)
+        clause_cell_index, clause_start, _clause = clauses[0]
+        cell = values[clause_cell_index]
+        problem_index = columns.index("problem") if "problem" in columns else None
+        if identifier.startswith("IV-"):
+            reach = row.get("problem", "").find("Reach:")
+            if problem_index != clause_cell_index or (
+                reach >= 0 and clause_start > reach
+            ):
+                errors.append(
+                    f"{identifier}: Class clause must precede Reach: in the Problem cell"
+                )
+                continue
+        clause_text = cell[clause_start:]
+        if identifier.startswith("IV-") and "Reach:" in clause_text:
+            clause_text = clause_text.split("Reach:", 1)[0]
+        singular = SINGULAR_DECLARATION.search(clause_text)
+        if singular is not None:
+            reason = singular["reason"].strip(" `*.;")
+            if reason.casefold() in CLASS_PLACEHOLDERS:
+                errors.append(f"{identifier}: singular Class clause names no reason")
+                continue
+            declarations[identifier] = FindingClass(None, None, None, True, reason)
+            continue
+
+        match = CLASS_DECLARATION.search(clause_text)
+        if match is None:
+            errors.append(
+                f"{identifier}: Class clause needs an invariant, sweep and instance count"
+            )
+            continue
+        invariant = match["invariant"].strip(" `*.")
+        sweep = match["sweep"].strip()
+        count = int(match["count"])
+        if invariant.casefold() in CLASS_PLACEHOLDERS or not sweep or count < 1:
+            errors.append(
+                f"{identifier}: Class clause needs a non-placeholder invariant, sweep and positive count"
+            )
+            continue
+        declarations[identifier] = FindingClass(invariant, sweep, count, False, None)
+    return declarations, errors
+
+
+def finding_classes(text: str) -> tuple[dict[str, FindingClass], list[str]]:
+    """Read visible class declarations, population lists and their target values."""
+    declarations, errors = _finding_class_declarations(text)
+    effects = _expected_effect_records(text)
+    for identifier, declaration in declarations.items():
+        if declaration.singular:
+            continue
+        effect = effects.get(identifier)
+        if effect is None:
+            errors.append(f"{identifier}: has no matching Expected effects row")
+            continue
+        read_how = effect.get("read how", "")
+        if f"`{declaration.sweep}`" not in read_how:
+            errors.append(
+                f"{identifier}: expected-effect Read how does not contain its sweep"
+            )
+        value = effect.get("value at emission", "")
+        parsed = EFFECT_VALUE.fullmatch(value)
+        if parsed is None:
+            errors.append(
+                f"{identifier}: Value at emission is not a counted population with a target"
+            )
+            continue
+        listed = _effect_instance_paths(parsed["instances"])
+        if listed is None:
+            errors.append(
+                f"{identifier}: Value at emission does not list backticked paths"
+            )
+            continue
+        count = int(parsed["count"])
+        target = int(parsed["target"])
+        if count != declaration.instances or len(listed) != count:
+            errors.append(
+                f"{identifier}: Value at emission lists {len(listed)} paths for {count} instances; "
+                f"Class declares {declaration.instances}"
+            )
+        exceptions: tuple[str, ...] = ()
+        exception_text = parsed["exceptions"]
+        if target == 0:
+            if exception_text is not None:
+                errors.append(f"{identifier}: target 0 cannot carry named exceptions")
+        else:
+            exception_records = (
+                _effect_exceptions(exception_text)
+                if exception_text is not None
+                else None
+            )
+            if exception_records is None:
+                errors.append(
+                    f"{identifier}: nonzero target needs named listed exceptions"
+                )
+            else:
+                exceptions, reasons = exception_records
+                if (
+                    len(exceptions) != target
+                    or any(path not in listed for path in exceptions)
+                    or any(
+                        reason.casefold() in CLASS_PLACEHOLDERS for reason in reasons
+                    )
+                ):
+                    errors.append(
+                        f"{identifier}: target must equal its named, justified listed exceptions"
+                    )
+        declarations[identifier] = FindingClass(
+            declaration.invariant,
+            declaration.sweep,
+            declaration.instances,
+            False,
+            None,
+            listed,
+            target,
+            exceptions,
+        )
+    return declarations, errors
+
+
+def finding_class_errors(text: str) -> list[str]:
+    """Refuse class findings whose clause or emitted population is incomplete."""
+    return finding_classes(text)[1]
+
+
 def source_errors(
     text: str, role: str, source_reports: Sequence[str] | None = None
 ) -> list[str]:

@@ -196,17 +196,17 @@ If there are no findings, display the clean result inline and save nothing. Othe
 
 | ID | Severity | File:Line | Problem | Fix |
 |----|----------|-----------|---------|-----|
-| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query | Use parameterized query |
-| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error | Log error with context |
-| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400 | Extract to SECONDS_PER_DAY constant |
+| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query. Class: API handlers use parameterized queries; sweep: `grep -rn "query(sql)" src/api`; instances: 3 | Use parameterized query |
+| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error. Class: authentication code never has an empty catch; sweep: `grep -rn "catch {}" src`; instances: 3 | Log error with context |
+| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400. Class: utilities use no raw day-length literal; sweep: `grep -rn "86400" src`; instances: 3 | Extract to SECONDS_PER_DAY constant |
 
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-01` | parameterized-query calls in `src/api/users.ts` | `grep -c "query(sql, params)" src/api/users.ts` | 0 |
-| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-02` | empty catch blocks in `src/auth.ts` | `grep -c "catch {}" src/auth.ts` | 1 |
-| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-03` | occurrences of the magic number `86400` in `src/utils.ts` | `grep -c 86400 src/utils.ts` | 1 |
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-01` | raw API query calls | `grep -rn "query(sql)" src/api` | 3 instances: `src/api/users.ts:42`, `src/api/orders.ts:31`, `src/api/refunds.ts:18`; target: 0 |
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-02` | empty catch blocks | `grep -rn "catch {}" src` | 3 instances: `src/auth.ts:15`, `src/session.ts:22`, `src/token.ts:9`; target: 0 |
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-03` | raw day-length literals | `grep -rn "86400" src` | 3 instances: `src/utils.ts:8`, `src/date.ts:16`, `src/format.ts:27`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.

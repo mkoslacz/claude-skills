@@ -182,17 +182,17 @@ worth, and what it costs to obtain one.
 
 | ID | Subject | Severity | Location | Reading | Repair |
 |----|---------|----------|----------|---------|--------|
-| CR-01 | 4 | critical | `tests/conftest.py` | no clock pin; `grep -rln "now()" tests/` returns 3 files | inject a frozen clock fixture and pin the timezone in the runner config |
-| CR-02 | 1 | medium | `tests/e2e/` | e2e holds 18.6% of assertions and 71% of wall clock | move the 14 pure-logic e2e cases to unit, keeping every assertion |
-| CR-03 | 5 | low | `README.md` | 3 lanes exist in `noxfile.py`, none documented | document each lane and when it runs |
+| CR-01 | 4 | critical | `tests/conftest.py` | no clock pin. Class: tests never read the live clock; sweep: `grep -rln "now()" tests/`; instances: 3 | inject a frozen clock fixture and pin the timezone in the runner config |
+| CR-02 | 1 | medium | `tests/e2e/` | e2e holds 18.6% of assertions and 71% of wall clock. Class: pure-logic cases do not live at the e2e tier; sweep: `grep -rn "pure_logic" tests/e2e`; instances: 3 | move the 14 pure-logic e2e cases to unit, keeping every assertion |
+| CR-03 | 5 | low | `README.md` | 3 lanes exist in `noxfile.py`, none documented. Class: every test lane has a README heading; sweep: `python3 -c "import ast,pathlib; n=ast.parse(pathlib.Path('noxfile.py').read_text()); d=pathlib.Path('README.md').read_text(); print('\\n'.join('noxfile.py:'+str(x.lineno) for x in ast.walk(n) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name.startswith('lane') and x.name not in d))"`; instances: 3 | document each lane and when it runs |
 
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/tests-review-report-v{N}.md#CR-01` | test files reading the system clock | `grep -rln "now()" tests/` | 3 files |
-| `docs/audits/tests-review-report-v{N}.md#CR-02` | assertions at the e2e level | `scripts/count-tests.sh e2e` | 96 |
-| `docs/audits/tests-review-report-v{N}.md#CR-03` | lanes named in the target's own docs | `grep -c "^### Lane" README.md` | 0 |
+| `docs/audits/tests-review-report-v{N}.md#CR-01` | tests reading the live clock | `grep -rln "now()" tests/` | 3 instances: `tests/unit/clock_test.py`, `tests/api/time_test.py`, `tests/e2e/session_test.py`; target: 0 |
+| `docs/audits/tests-review-report-v{N}.md#CR-02` | pure-logic cases still at the e2e tier | `grep -rn "pure_logic" tests/e2e` | 3 instances: `tests/e2e/test_auth.py:18`, `tests/e2e/test_cart.py:42`, `tests/e2e/test_refunds.py:9`; target: 0 |
+| `docs/audits/tests-review-report-v{N}.md#CR-03` | test lanes without a README heading | `python3 -c "import ast,pathlib; n=ast.parse(pathlib.Path('noxfile.py').read_text()); d=pathlib.Path('README.md').read_text(); print('\\n'.join('noxfile.py:'+str(x.lineno) for x in ast.walk(n) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name.startswith('lane') and x.name not in d))"` | 3 instances: `noxfile.py:12`, `noxfile.py:24`, `noxfile.py:36`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.

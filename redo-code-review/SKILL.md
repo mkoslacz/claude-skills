@@ -256,7 +256,7 @@ Only current actionable rows: Improved but still open, Persists, Worsened, Regre
 
 | ID | Area | Severity | Status | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| CR-01 | ... | Critical | {status from taxonomy} | file:line | ... | ... |
+| CR-01 | ... | Critical | {status from taxonomy} | file:line | ... Class: payment paths contain no TODO comments; sweep: `grep -rn "TODO" src/payments`; instances: 4 | ... |
 
 Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
 
@@ -264,7 +264,7 @@ Status values: Improved, Persists, Worsened, Regression, New (new code), New (ol
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/code-review-report-v{N}.md#CR-01` | count of `TODO` comments in `src/payments/refund.ts` | `grep -c "TODO" src/payments/refund.ts` | 4 |
+| `docs/audits/code-review-report-v{N}.md#CR-01` | TODO comments in payment paths | `grep -rn "TODO" src/payments` | 4 instances: `src/payments/refund.ts:14`, `src/payments/checkout.ts:42`, `src/payments/receipt.ts:9`, `src/payments/tax.ts:28`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.
@@ -273,7 +273,7 @@ A finding with no admissible expected effect is a defect of the finding, per
 
 | ID | Area | Verification report | Evidence |
 |----|------|---------------------|----------|
-| CR-01 | ... | exact path | commit + test |
+| CR-01 | ... | exact path | commit + test. Class: payment paths contain no TODO comments; sweep: `grep -rn "TODO" src/payments`; instances: 4 |
 
 ## Details per area
 [full details as in extended-code-review — all 24 areas]

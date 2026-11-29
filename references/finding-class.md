@@ -1,0 +1,32 @@
+# Finding classes
+
+Read this file only when a step that cites it applies.
+
+## Declaration
+
+Every `CR-`, `LCR-` or `IV-` row in `## Findings` carries exactly one reader-visible clause in
+any cell: `Class: {the assumption or invariant it breaks}; sweep: `{command}`; instances: {N}`.
+An `IV-` clause sits in the Problem cell before `Reach:`, which remains the cell's final clause.
+HTML comments and strikethrough text are invisible and declare nothing. Other finding prefixes
+declare no class.
+
+The clause names the broken invariant. Its bounded sweep runs against the target repository and
+prints one instance per line as `path` or `path:line`. `Read how` contains that command verbatim,
+and `Value at emission` lists the population: `{N} instances: `{path}`, …; target: 0`, or
+`{N} instances: `{path}`, …; target: {k} exceptions: `{path}` ({why it stays}), …`. Each
+exception must be one of the listed instances and carry its reason. The reader checks the visible
+declaration and value; it never runs a sweep.
+
+Use `Class: singular — {reason}` only for a named unique subject. The reader checks that a reason
+is present; a verifier who finds a sibling disproves the exemption and records a class-form `IV-nn`.
+This rule is prospective: only new source and verification reports owe the clause.
+
+## Readers
+
+`finding_class_errors` checks source and verification findings. `class_card_errors` checks guide
+cards against their cited class findings. `class_sweep_errors` checks implementation re-sweeps and
+verification controls. They live in `tools/report_preflight.py` and are called by staged-artifact
+tests; none executes a sweep or selects a report by its filename.
+
+## Card, writer and verifier
+

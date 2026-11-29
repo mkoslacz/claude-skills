@@ -434,6 +434,7 @@ scratch inventory and execution, and require complete TAP summaries with every u
   control the reading does match is a defect of the row. Reader: `proxy_declaration_defect` in
   `tests/test_falsifiable_card_contract.py`. The rule is prospective by its author's decision and
   sweeps no committed report, so an older row's undeclared proxy stays undeclared.
+- `CR-`, `LCR-` and `IV-` findings declare a class and read its population; staged-source and staged-verification readers check the clause, cards, writer sweeps and verifier controls per `references/finding-class.md` and `finding_class_errors`, `class_card_errors` and `class_sweep_errors` in `tools/report_preflight.py`. The boundary is prospective; readers do not run sweeps.
 
 ## Quality gates
 
@@ -840,7 +841,7 @@ provenance resolves.
 - **A mandatory-path file's binding context-budget family is live-derived.** Pass the file being
   grown as the final argument; the command derives reached families from `invocation_files()` and
   their current maxima from `invocation_bytes()`, with no family or skill selected in advance:
-  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_files,invocation_bytes,load_fixture;t=__import__('pathlib').Path(sys.argv[1]).resolve();f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];print(sorted((b[n]['ceiling_bytes']-max(invocation_bytes(s) for s in p['skills'] if t in invocation_files(s)),n) for n,p in f.items() if any(t in invocation_files(s) for s in p['skills']))[0])" references/review-lifecycle.md`
+  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_files,invocation_bytes,load_fixture;t=__import__('pathlib').Path(sys.argv[1]).resolve();f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];c=sorted((b[n]['ceiling_bytes']-max(invocation_bytes(s) for s in p['skills'] if t in invocation_files(s)),n) for n,p in f.items() if any(t in invocation_files(s) for s in p['skills']));print(c[0] if c else [])" references/review-lifecycle.md`
 - A downgrade is `failed`, `partial`, or `blocked` and needs an `IV-nn` row that names the
   downgraded card in a cell that *is* that ref or ID by itself — any column, never a sentence
   containing it — on a row whose own ID carries the `IV-` prefix; the guard checks coverage per

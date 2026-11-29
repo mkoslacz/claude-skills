@@ -321,6 +321,7 @@ stated at its own cell above.
 Every report emitting `## Findings` rows carries one row here per emitted row; a missing section, or
 a finding without a row, is a defect of the report. A merge or open-work snapshot mints no finding,
 so it carries none.
+A `CR-`, `LCR-` or `IV-` finding declares its class and reads its population, and its card, writer and verifier sweep it, per `references/finding-class.md`.
 
 Check new source/IV/EFF drafts before publication with `references/runtime-execution.md` →
 `### Draft report preflight`. Mechanical refusal leaves an editable draft with its author;

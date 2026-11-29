@@ -48,7 +48,7 @@ import sys
 import tempfile
 import unittest
 import warnings
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest import mock
 
 from references import finding_guard as GUARD
@@ -76,7 +76,7 @@ from tests.gate_scope import (
     sweeping_the_whole_corpus,
 )
 from tests.test_report_content_contract_2 import probe_naming_dod_bullets
-from tools import probe_runner
+from tools import probe_runner, report_preflight
 
 # OP-01 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
 # this reader's 107 tests ran whole for every staged artifact, including the 745
@@ -6792,8 +6792,9 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
     def test_mutating_the_live_template_reddens_and_restoring_clears_it(self) -> None:
         template = self.live_template()
         declared = (
-            "Missing input validation. Reach: reachable; trigger: malformed JSON; "
-            "evidence: access log"
+            "Missing input validation. Class: every request body handler validates "
+            'before use; sweep: `grep -rL "validateBody" src/api`; instances: 3. '
+            "Reach: reachable; trigger: malformed JSON; evidence: access log"
         )
         self.assertEqual(template.count(declared), 1)
         self.assertEqual(iv_reach_defects(template), [])
@@ -6957,6 +6958,424 @@ class StagedIvReachTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 reader.test_staged_verification_reports_declare_iv_reach()
+
+
+CLASS_SWEEP = "grep -rn execute src"
+CLASS_INSTANCES = ("src/a.py:2", "src/b.py:2", "src/c.py:2")
+
+
+def class_finding_report(
+    clause: str,
+    read_how: str,
+    value: str,
+    *,
+    identifier: str = "CR-01",
+    path: str = "docs/audits/r.md",
+) -> str:
+    return (
+        "## Findings\n"
+        "| ID | Severity | Location | Problem |\n"
+        "|---|---|---|---|\n"
+        f"| {identifier} | med. | `src/a.py` | f-string SQL. {clause} |\n"
+        "\n## Expected effects\n"
+        "| Finding | Observable | Read how | Value at emission |\n"
+        "|---|---|---|---|\n"
+        f"| `{path}#{identifier}` | f-string queries | {read_how} | {value} |\n"
+    )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class FindingClassReaderTests(unittest.TestCase):
+    """OP-01..03 — visible class declarations bind effects, cards and controls."""
+
+    def source(
+        self,
+        clause: str,
+        value: str,
+        *,
+        path: str = "docs/audits/r.md",
+        read_how: str | None = None,
+    ) -> str:
+        return class_finding_report(
+            clause,
+            read_how or f"`{CLASS_SWEEP}`",
+            value,
+            path=path,
+        )
+
+    def test_op01_fixtures_pin_each_reader_value(self) -> None:
+        paths = ", ".join(f"`{path}`" for path in CLASS_INSTANCES)
+        two_paths = ", ".join(f"`{path}`" for path in CLASS_INSTANCES[1:])
+        clause = (
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; "
+            "instances: 3"
+        )
+        full_value = f"3 instances: {paths}; target: 0"
+        reports = {
+            "instance_only": self.source(
+                "", "1", read_how="`grep -c execute src/a.py`"
+            ),
+            "class_effect_one_instance": class_finding_report(
+                clause, "`grep -c execute src/a.py`", full_value
+            ),
+            "count_mismatch": self.source(
+                clause, f"2 instances: {two_paths}; target: 0"
+            ),
+            "no_target": self.source(clause, f"3 instances: {paths}"),
+            "class_wide": self.source(clause, full_value),
+            "exceptions": self.source(
+                clause,
+                f"3 instances: {paths}; target: 1 exceptions: `src/c.py:2` (a frozen migration)",
+            ),
+            "singular": class_finding_report(
+                "Class: singular — the one CLI entry point",
+                "`grep -c main src/cli.py`",
+                "1",
+            ),
+            "singular_no_reason": class_finding_report(
+                "Class: singular —", "`grep -c main src/cli.py`", "1"
+            ),
+            "iv_unclassed": class_finding_report(
+                "", "`grep -c execute src/a.py`", "1", identifier="IV-01"
+            ),
+            "op_row": class_finding_report(
+                "", "`grep -c execute src/a.py`", "1", identifier="OP-01"
+            ),
+            "hidden_clause": self.source(f"<!-- {clause} -->", full_value),
+        }
+        expected = {
+            "instance_only": True,
+            "class_effect_one_instance": True,
+            "count_mismatch": True,
+            "no_target": True,
+            "class_wide": False,
+            "exceptions": False,
+            "singular": False,
+            "singular_no_reason": True,
+            "iv_unclassed": True,
+            "op_row": False,
+            "hidden_clause": True,
+        }
+        self.assertEqual(
+            {
+                name: bool(report_preflight.finding_class_errors(text))
+                for name, text in reports.items()
+            },
+            expected,
+        )
+        declared, errors = report_preflight.finding_classes(reports["class_wide"])
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            declared["CR-01"],
+            report_preflight.FindingClass(
+                "SQL is built by string formatting",
+                CLASS_SWEEP,
+                3,
+                False,
+                None,
+                CLASS_INSTANCES,
+                0,
+                (),
+            ),
+        )
+
+    def test_class_reader_refuses_duplicate_clauses_and_invalid_effects(self) -> None:
+        clause = (
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; "
+            "instances: 3"
+        )
+        paths = ", ".join(f"`{path}`" for path in CLASS_INSTANCES)
+        good_value = f"3 instances: {paths}; target: 0"
+        cases = {
+            "duplicate clause": (
+                self.source(f"{clause} {clause}", good_value),
+                "CR-01: declares 2 Class clauses; expected exactly one",
+            ),
+            "missing invariant": (
+                self.source(
+                    f"Class:  ; sweep: `{CLASS_SWEEP}`; instances: 3", good_value
+                ),
+                "CR-01: Class clause needs a non-placeholder invariant, sweep and positive count",
+            ),
+            "missing sweep": (
+                self.source(
+                    "Class: SQL is built by string formatting; instances: 3", good_value
+                ),
+                "CR-01: Class clause needs an invariant, sweep and instance count",
+            ),
+            "effect omits sweep": (
+                self.source(clause, good_value, read_how="`grep -c execute src/a.py`"),
+                "CR-01: expected-effect Read how does not contain its sweep",
+            ),
+            "unbackticked paths": (
+                self.source(
+                    clause,
+                    f"3 instances: {', '.join(CLASS_INSTANCES)}; target: 0",
+                ),
+                "CR-01: Value at emission does not list backticked paths",
+            ),
+            "unlisted exception": (
+                self.source(
+                    clause,
+                    f"3 instances: {paths}; target: 1 exceptions: `src/z.py:2` (a frozen migration)",
+                ),
+                "CR-01: target must equal its named, justified listed exceptions",
+            ),
+            "target without exceptions": (
+                self.source(clause, f"3 instances: {paths}; target: 1"),
+                "CR-01: nonzero target needs named listed exceptions",
+            ),
+            "zero target with exceptions": (
+                self.source(
+                    clause,
+                    f"3 instances: {paths}; target: 0 exceptions: `src/c.py:2` (a frozen migration)",
+                ),
+                "CR-01: target 0 cannot carry named exceptions",
+            ),
+            "iv clause after reach": (
+                class_finding_report(
+                    clause,
+                    f"`{CLASS_SWEEP}`",
+                    good_value,
+                    identifier="IV-01",
+                ).replace(
+                    f"f-string SQL. {clause}",
+                    f"f-string SQL. Reach: reachable; trigger: sample; evidence: test. {clause}",
+                ),
+                "IV-01: Class clause must precede Reach: in the Problem cell",
+            ),
+        }
+        for name, (report, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(
+                    report_preflight.finding_class_errors(report), [expected]
+                )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class FindingClassTemplateTests(unittest.TestCase):
+    TEMPLATES = {
+        "extended-code-review/SKILL.md": ("CR-01", "CR-02", "CR-03"),
+        "pragmatic-review/SKILL.md": ("CR-01", "CR-02", "CR-03"),
+        "redo-code-review/SKILL.md": ("CR-01",),
+        "latest-changes-review/SKILL.md": ("LCR-01", "LCR-02", "LCR-03"),
+        "tests-review/SKILL.md": ("CR-01", "CR-02", "CR-03"),
+        "impl-verify/SKILL.md": ("IV-01", "IV-02", "IV-03"),
+    }
+
+    @staticmethod
+    def fenced_blocks(text: str) -> list[str]:
+        from markdown_it import MarkdownIt
+
+        return [
+            token.content
+            for token in MarkdownIt("commonmark").parse(text)
+            if token.type == "fence"
+        ]
+
+    def test_each_worked_block_declares_all_rows_and_one_removed_clause_reddens(
+        self,
+    ) -> None:
+        redo_rows: list[str] = []
+        for path, expected_ids in self.TEMPLATES.items():
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                blocks = [
+                    block
+                    for block in self.fenced_blocks(text)
+                    if "## Findings" in block and "## Expected effects" in block
+                ]
+                self.assertEqual(
+                    len(blocks), 1, f"{path} worked report block is not unique"
+                )
+                rows = report_preflight._finding_rows(blocks[0])
+                identifiers = [
+                    identifier
+                    for identifier, _ in rows
+                    if identifier.startswith(("CR-", "LCR-", "IV-"))
+                ]
+                self.assertEqual(
+                    len(identifiers),
+                    len(expected_ids),
+                    f"{path} block row count changed",
+                )
+                self.assertEqual(identifiers, list(expected_ids))
+                declarations, errors = report_preflight.finding_classes(blocks[0])
+                self.assertEqual(set(declarations), set(expected_ids))
+                self.assertEqual(errors, [])
+                self.assertEqual(report_preflight.finding_class_errors(blocks[0]), [])
+
+                row = next(
+                    line
+                    for line in blocks[0].splitlines()
+                    if line.startswith(f"| {expected_ids[0]} |")
+                )
+                self.assertIn("Class:", row)
+                mutated = blocks[0].replace(
+                    row, re.sub(r"Class:.*?; instances: \d+", "", row, count=1), 1
+                )
+                self.assertTrue(
+                    any(
+                        error.startswith(f"{expected_ids[0]}:")
+                        for error in report_preflight.finding_class_errors(mutated)
+                    )
+                )
+                if path == "redo-code-review/SKILL.md":
+                    redo_rows = [
+                        line
+                        for line in blocks[0].splitlines()
+                        if line.startswith("| CR-01 |")
+                    ]
+        self.assertEqual(len(redo_rows), 2)
+        self.assertTrue(all("Class:" in row for row in redo_rows))
+        self.assertEqual(
+            sum(
+                1
+                for path in self.TEMPLATES
+                for line in (ROOT / path).read_text(encoding="utf-8").splitlines()
+                if line.startswith(("| CR-0", "| LCR-0", "| IV-0"))
+                and "Class:" not in line
+            ),
+            0,
+        )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class FindingClassDocumentationTests(unittest.TestCase):
+    def test_conditional_reference_and_reader_locations_are_pinned(self) -> None:
+        lifecycle = (ROOT / "references/review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        section = section_outside_fences(lifecycle, "## Expected effects")
+        self.assertIn(
+            "A `CR-`, `LCR-` or `IV-` finding declares its class and reads its population, "
+            "and its card, writer and verifier sweep it, per `references/finding-class.md`.",
+            section,
+        )
+        claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        conventions = claude.split("## Conventions", 1)[1].split("## Quality gates", 1)[
+            0
+        ]
+        self.assertIn("finding_class_errors", conventions)
+        self.assertIn("class_card_errors", conventions)
+        self.assertIn("class_sweep_errors", conventions)
+        self.assertIn("staged-source", conventions)
+        self.assertIn("staged-verification", conventions)
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class StagedFindingClassTests(unittest.TestCase):
+    AUDIT_ROOTS = ("docs/audits/", "docs/plumbrule/audits/")
+    GUIDE_ROOTS = ("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+
+    @classmethod
+    def staged_artifacts(cls) -> dict[str, tuple[str, ...]] | None:
+        staged = staged_subject_paths()
+        if staged is None:
+            return None
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        selected: dict[str, list[str]] = {
+            "source": [],
+            "verification": [],
+            "guide": [],
+            "implementation": [],
+        }
+        for relative in sorted(staged):
+            if not relative.endswith(".md"):
+                continue
+            path = target / relative
+            if not path.is_file():
+                continue
+            visible = report_preflight._visible(path.read_text(encoding="utf-8"))
+            headings = {line for line in visible if line.startswith("## ")}
+            if (
+                relative.startswith(cls.AUDIT_ROOTS)
+                and "## Findings" in headings
+                and "## Expected effects" in headings
+                and "## Card verification" not in headings
+                and "## Card results" not in headings
+            ):
+                selected["source"].append(relative)
+            if "## Card verification" in headings:
+                selected["verification"].append(relative)
+            if (
+                relative.startswith(cls.GUIDE_ROOTS)
+                and "## Cards" in headings
+                and "## Card results" not in headings
+            ):
+                selected["guide"].append(relative)
+            if "## Card results" in headings and "## Cards" not in headings:
+                selected["implementation"].append(relative)
+        return {role: tuple(paths) for role, paths in selected.items()}
+
+    @staticmethod
+    def read_target_file(target: Path, relative: str) -> tuple[str | None, str | None]:
+        path = PurePosixPath(relative)
+        root = target.resolve()
+        if path.is_absolute() or ".." in path.parts or "\\" in relative:
+            return None, f"{relative} is not a readable file under the target root"
+        candidate = (root / Path(*path.parts)).resolve()
+        if not candidate.is_relative_to(root) or not candidate.is_file():
+            return None, f"{relative} is not a readable file under the target root"
+        try:
+            return candidate.read_text(encoding="utf-8"), None
+        except OSError:
+            return None, f"{relative} is not a readable file under the target root"
+
+    def test_unbound_subject_stays_none(self) -> None:
+        with mock.patch(f"{__name__}.staged_subject_paths", return_value=None):
+            self.assertIsNone(self.staged_artifacts())
+
+    def test_staged_source_reports_have_no_class_defects(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["source"]:
+            self.skipTest(
+                "the staged subject names no readable source report under an audit root"
+            )
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects = [
+            f"{relative}: {defect}"
+            for relative in selected["source"]
+            for defect in report_preflight.finding_class_errors(
+                (target / relative).read_text(encoding="utf-8")
+            )
+        ]
+        self.assertEqual(defects, [])
+
+    def test_staged_instance_only_source_reddens_and_class_wide_passes(self) -> None:
+        path = "docs/audits/operator-findings-20991231-2359-class.md"
+        report = class_finding_report("", "`grep -c execute src/a.py`", "1")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            file_path = target / path
+            file_path.parent.mkdir(parents=True)
+            file_path.write_text(report, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths", return_value=frozenset({path})
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(AssertionError, "CR-01"):
+                    self.test_staged_source_reports_have_no_class_defects()
+                full = f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; instances: 3"
+                value = (
+                    "3 instances: `src/a.py:2`, `src/b.py:2`, `src/c.py:2`; target: 0"
+                )
+                file_path.write_text(
+                    class_finding_report(full, f"`{CLASS_SWEEP}`", value),
+                    encoding="utf-8",
+                )
+                self.test_staged_source_reports_have_no_class_defects()
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -159,17 +159,17 @@ recorded as `unavailable`.
 
 | ID | Area | Severity | Location | Problem | Recommendation |
 |----|------|----------|----------|---------|----------------|
-| CR-01 | ... | ❌ crit. | file:line | ... | ... |
-| CR-02 | ... | ⚠️ med. | file:line | ... | ... |
-| CR-03 | ... | 💡 low | file:line | ... | ... |
+| CR-01 | ... | ❌ crit. | file:line | ... Class: checkout paths contain no `console.log`; sweep: `grep -rn "console.log(" src`; instances: 3 | ... |
+| CR-02 | ... | ⚠️ med. | file:line | ... Class: no source imports the retired database layer; sweep: `grep -rl "legacy/db" src`; instances: 3 | ... |
+| CR-03 | ... | 💡 low | file:line | ... Class: time utilities contain no raw day-length literal; sweep: `grep -rn "86400" src`; instances: 3 | ... |
 
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/code-review-report-v{N}.md#CR-01` | count of `console.log(` calls in `src/payments/checkout.ts` | `grep -c "console.log(" src/payments/checkout.ts` | 2 |
-| `docs/audits/code-review-report-v{N}.md#CR-02` | files importing `src/legacy/db.ts` | `grep -rl "legacy/db" src` | 7 |
-| `docs/audits/code-review-report-v{N}.md#CR-03` | magic literals in `src/utils/time.ts` | `grep -c 86400 src/utils/time.ts` | 1 |
+| `docs/audits/code-review-report-v{N}.md#CR-01` | checkout paths containing `console.log(` | `grep -rn "console.log(" src` | 3 instances: `src/payments/checkout.ts:42`, `src/orders/checkout.ts:19`, `src/refunds/checkout.ts:26`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-02` | files importing the retired database layer | `grep -rl "legacy/db" src` | 3 instances: `src/api/users.ts`, `src/api/orders.ts`, `src/api/refunds.ts`; target: 0 |
+| `docs/audits/code-review-report-v{N}.md#CR-03` | raw day-length literals in time utilities | `grep -rn "86400" src` | 3 instances: `src/utils/time.ts:12`, `src/utils/date.ts:28`, `src/utils/format.ts:9`; target: 0 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.
