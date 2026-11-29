@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from tests import test_wave_driver as wave_driver_tests
@@ -948,6 +949,205 @@ class WaveDriverRouteTests(unittest.TestCase):
         )
         self.assertEqual(expected, result["model_evidence_stale_at"])
         self.assertEqual("Z", result["model_evidence_stale_at"][-1])
+
+    def overlapping_evidence_only_waves(self) -> dict[str, Any]:
+        """Two writer-free waves prepared back to back and closed past both bases.
+
+        Wave 1 reserves `r1`, wave 2 reserves `r2` before wave 1 closes, and a
+        later reservation lands before either close, so both integration
+        captures reach `later` and wave 2's base lies inside wave 1's reach.
+        """
+        from tools import round_evidence
+
+        fixture = self.fixture(wave_driver_tests.GitFixture)
+        root, out = fixture.root, fixture.directory / "overlap"
+        out.mkdir()
+
+        def lifecycle_commit(path: str, line: str) -> str:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+            git(root, "add", "--", path)
+            git(root, "commit", "--quiet", "--message", line)
+            return git(root, "rev-parse", "HEAD")
+
+        def writer(agent: str, owner: str, base: str) -> dict[str, Any]:
+            workspace = fixture.directory / f"worktree-{owner}"
+            git(root, "worktree", "add", "--quiet", "--detach", str(workspace), base)
+            return {
+                "agent": agent,
+                "owner": owner,
+                "terminal_state": "complete",
+                "expected_base": base,
+                "observed_head": base,
+                "committed": True,
+                "produced_entries": {},
+                "workspace": str(workspace),
+                "workspace_closeout": "retained-clean",
+                "worktree_list": git(root, "worktree", "list", "--porcelain"),
+                "captured_at": datetime.now(UTC).isoformat(),
+            }
+
+        def collection(wave: int, card: str, agent: str, base: str, name: str):
+            head = git(root, "rev-parse", "HEAD")
+            integration = round_evidence.capture(
+                root,
+                base,
+                integration_owner=f"orchestrator:integration-w{wave}-{head[:12]}",
+            )
+            collected = round_evidence.generate_round(
+                root,
+                wave_driver_tests.LAUNCHABLE_GUIDE,
+                wave,
+                [writer(agent, f"writer-{name}", base), integration],
+                head,
+                [card],
+            )
+            path = out / f"collect-{name}.json"
+            path.write_text(json.dumps(collected), encoding="utf-8")
+            return path
+
+        ledger = "docs/cycle-state/ledger.md"
+        r1 = lifecycle_commit(ledger, "| reserve wave 1 |")
+        r2 = lifecycle_commit(ledger, "| reserve wave 2 |")
+        later = lifecycle_commit(ledger, "| reserve a later wave |")
+        first = collection(1, "IMPL-1", "Agent 1", r1, "w1")
+        second = collection(2, "IMPL-3", "Agent 3", r2, "w2")
+        head = lifecycle_commit("docs/impl-guides/round-report.md", "# report")
+        final = round_evidence.gap_collection(
+            root,
+            GUIDE_PATH,
+            2,
+            later,
+            head,
+            f"orchestrator:integration-final-{head[:12]}",
+            out / "collection-final.json",
+        )
+        tampered = json.loads(second.read_text(encoding="utf-8"))
+        for row in tampered["receipts"]:
+            if row["owner"] == "writer-w2":
+                row.update(collector_status="normal", actual_changed_paths=["src/c.py"])
+        writer_bytes = out / "collect-w2-writer-bytes.json"
+        writer_bytes.write_text(json.dumps(tampered), encoding="utf-8")
+        return {
+            "fixture": fixture,
+            "collection": collection,
+            "r1": r1,
+            "r2": r2,
+            "later": later,
+            "head": head,
+            "first": first,
+            "second": second,
+            "final": final,
+            "writer_bytes": writer_bytes,
+        }
+
+    def test_waves_prepared_before_the_previous_close_merge_only_across_lifecycle_records(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        case = self.overlapping_evidence_only_waves()
+        root = case["fixture"].root
+
+        def merge(*collections: Path) -> list[str]:
+            output = case["fixture"].directory / f"merge-{len(collections)}"
+            return [
+                path.name
+                for path in subject._collect_between_collections(
+                    root=root,
+                    collections=collections,
+                    guide=GUIDE_PATH,
+                    wave=2,
+                    admitted_head=case["head"],
+                    output=output,
+                    toolkit=subject.TOOLKIT_ROOT,
+                )
+            ]
+
+        def admit(*paths: Path) -> list[str]:
+            admitted = round_evidence.admitted_probe(
+                root,
+                [json.loads(path.read_text(encoding="utf-8")) for path in paths],
+                case["head"],
+                required_cards=["IMPL-1", "IMPL-3"],
+            )
+            return sorted(row["owner"] for row in admitted["writers"])
+
+        self.assertEqual(
+            ["collect-w1.json", "collect-w2.json"],
+            merge(case["first"], case["second"]),
+        )
+        self.assertEqual(
+            ["writer-w1", "writer-w2"],
+            [
+                owner
+                for owner in admit(case["first"], case["second"], case["final"])
+                if owner.startswith("writer-")
+            ],
+        )
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "^missing card receipts: IMPL-1;"
+        ):
+            admit(case["second"], case["final"])
+        with self.assertRaisesRegex(subject.WaveDriverError, "is not an ancestor of"):
+            subject.operator_act_commits(root, case["later"], case["r2"])
+        with self.assertRaisesRegex(subject.WaveDriverError, "no sequential base"):
+            merge(case["first"], case["writer_bytes"])
+
+        (root / "src" / "a.py").write_text("# product\n", encoding="utf-8")
+        git(root, "add", "--", "src/a.py")
+        git(root, "commit", "--quiet", "--message", "product inside the overlap")
+        product = case["collection"](1, "IMPL-1", "Agent 1", case["r1"], "w1p")
+        self.assertEqual(
+            (True, False),
+            (
+                subject._lifecycle_overlap(
+                    root, case["second"], case["r2"], case["later"]
+                ),
+                subject._lifecycle_overlap(
+                    root, case["second"], case["r2"], git(root, "rev-parse", "HEAD")
+                ),
+            ),
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "no sequential base"):
+            merge(product, case["second"])
+
+    def test_launch_outcome_orders_an_overlapping_writer_free_wave_without_a_reversed_gap(
+        self,
+    ) -> None:
+        case = self.overlapping_evidence_only_waves()
+        root, directory = case["fixture"].root, case["fixture"].directory
+
+        ordered = subject._outcome_collections_with_gaps(
+            root,
+            [case["second"], case["first"]],
+            case["head"],
+            GUIDE_PATH,
+            2,
+            directory / "outcome",
+        )
+        gap = json.loads(ordered[-1].read_text(encoding="utf-8"))
+        self.assertEqual(
+            (
+                ["collect-w1.json", "collect-w2.json", "collection-outcome-gap-3.json"],
+                [(case["later"], case["head"])],
+            ),
+            (
+                [path.name for path in ordered],
+                [(row["expected_base"], row["final_head"]) for row in gap["receipts"]],
+            ),
+        )
+        with self.assertRaisesRegex(subject.WaveDriverError, "starts before"):
+            subject._outcome_collections_with_gaps(
+                root,
+                [case["first"], case["writer_bytes"]],
+                case["head"],
+                GUIDE_PATH,
+                2,
+                directory / "outcome-writer-bytes",
+            )
 
 
 if __name__ == "__main__":

@@ -4278,6 +4278,31 @@ def _collection_expected_base(root: Path, path: Path) -> str | None:
     return base
 
 
+def _lifecycle_overlap(root: Path, path: Path, base: str, reached: str) -> bool:
+    """Whether a collection may start inside an earlier collection's reach.
+
+    A wave prepared before the previous wave closed starts on a reservation an
+    earlier integration capture already reached. The union readers admit that
+    overlap; ordering admits it only when it holds lifecycle records alone and
+    every writer of the collection produced nothing (v138 CR-01).
+    """
+    try:
+        collection = json.loads(path.read_text(encoding="utf-8"))
+        workers = collection["manifest"]["workers"]
+        integration = {w["owner"] for w in workers if w.get("role") == "integration"}
+        writers = [r for r in collection["receipts"] if r["owner"] not in integration]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return (
+        bool(writers)
+        and all(
+            row.get("collector_status") == "no-op" and row.get("final_head") == base
+            for row in writers
+        )
+        and worker_terminal_record.lifecycle_apart(root, base, reached)
+    )
+
+
 def _collect_between_collections(
     *,
     root: Path,
@@ -4302,6 +4327,9 @@ def _collect_between_collections(
         next_base = _collection_expected_base(root, path)
         if previous is not None and next_base is not None and previous != next_base:
             if not _is_ancestor(root, previous, next_base):
+                if index and _lifecycle_overlap(root, path, next_base, previous):
+                    collected.append(path)
+                    continue
                 if index == 0:
                     raise WaveDriverError(
                         "WAVE_DRIVER_VERIFY: first collection does not descend from "
@@ -7345,18 +7373,27 @@ def _outcome_collections_with_gaps(
             row[0],
         )
     )
-    for previous, current in zip(records, records[1:], strict=False):
-        if not _is_ancestor(root, previous[3], current[3]):
+    reach = records[0][3]
+    starts: list[str | None] = [None]
+    for current in records[1:]:
+        overlap = not _is_ancestor(root, reach, current[2]) and _lifecycle_overlap(
+            root, current[1], current[2], reach
+        )
+        starts.append(None if overlap else reach)
+        if overlap and _is_ancestor(root, current[3], reach):
+            continue
+        if not _is_ancestor(root, reach, current[3]):
             raise WaveDriverError(
                 "WAVE_DRIVER_OUTCOME: collections overlap or are not in one ancestry line"
             )
-        if not _is_ancestor(root, previous[3], current[2]):
+        if not overlap and not _is_ancestor(root, reach, current[2]):
             raise WaveDriverError(
-                f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {previous[3]}"
+                f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {reach}"
             )
-    if not _is_ancestor(root, records[-1][3], head):
+        reach = current[3]
+    if not _is_ancestor(root, reach, head):
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: last collection head {records[-1][3]} is not an ancestor of --head {head}"
+            f"WAVE_DRIVER_OUTCOME: last collection head {reach} is not an ancestor of --head {head}"
         )
 
     output.mkdir(parents=True, exist_ok=True)
@@ -7478,11 +7515,12 @@ def _outcome_collections_with_gaps(
         except round_evidence.RoundEvidenceError as error:
             raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
 
-    for index, (_original, path, _base, reached) in enumerate(records):
+    for index, (_original, path, base, _reached) in enumerate(records):
+        start = starts[index]
+        if start is not None:
+            append_gap(start, base, index)
         result.append(path)
-        if index + 1 < len(records):
-            append_gap(reached, records[index + 1][2], index + 1)
-    append_gap(records[-1][3], head, len(records) + 1)
+    append_gap(reach, head, len(records) + 1)
     return result
 
 
