@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.41] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v135.md`](docs/audits/pragmatic-review-report-v135.md) (CR-01 landed, G-384).
+
+### Fixed
+- **The terminal owner sees and can read a decision admitted after a stop** (v135 CR-01). `resume` reported a held target
+  closed by a post-stop decision in `closed_after_stop`, but the owner's task still listed it unresolved and its decision
+  report was no bound source, so the owner refused to attest the stall. The instruction now states each such ref with its
+  decision, the source tuple binds the decision report, and the terminal ledger records it in `## Closed after the stop`; the
+  handover keeps its refs as at the stop and no observation is written.
+
 ## [16.12.40] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v133.md`](docs/audits/pragmatic-review-report-v133.md) (CR-01 landed, G-382) and
