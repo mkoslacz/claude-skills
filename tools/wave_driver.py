@@ -4870,6 +4870,71 @@ def _runs_prepared_after(
     return later
 
 
+def _attempt_collections(
+    records_root: Path,
+    run_id: str,
+    wave: int,
+    declared: Mapping[str, Any],
+    guide_text: str,
+) -> tuple[dict[int, Path], list[int]]:
+    """This attempt's earlier waves' `collect.json` by wave, or every earlier wave unresolved.
+
+    A run of the attempt declares this run's guide, verification, reader supplement
+    and attempt context in its launch input. A first attempt's earlier waves are
+    every plan wave before *wave*; a repair's are the plan waves holding a card its
+    attempt context admitted or, with no readable context, its runs' waves. Unless
+    each has exactly one run holding a `collect.json`, none is resolved.
+    """
+
+    keys = ("guide", "verification", "measurement_repairs", "attempt_context")
+    found: dict[int, list[Path]] = {}
+    for launch in sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")):
+        try:
+            other = json.loads(launch.read_text(encoding="utf-8"))
+            number, collection = other["wave"], launch.parent / "collect.json"
+            if (
+                launch.parent.name != run_id
+                and type(number) is int
+                and number < wave
+                and all(other.get(key) == declared.get(key) for key in keys)
+                and collection.is_file()
+            ):
+                found.setdefault(number, []).append(collection)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    plan = sorted(
+        {
+            int(number)
+            for number in re.findall(
+                r"(?m)^### Guide execution wave (\d+)\b", plan_section(guide_text)
+            )
+            if int(number) < wave
+        }
+    )
+    expected = plan
+    if declared.get("verification"):
+        try:
+            context = Path(declared["attempt_context"])
+            admitted = {
+                tier.normalise_card(str(card).rpartition("#")[2])
+                for card in json.loads(context.read_text("utf-8"))["attempted_cards"]
+            }
+            expected = [
+                number
+                for number in plan
+                if admitted
+                & {
+                    tier.normalise_card(card)
+                    for card in _wave_cards(guide_text, number)
+                }
+            ]
+        except (OSError, ValueError, KeyError, TypeError, WaveDriverError):
+            expected = sorted(found)
+    if all(len(found.get(number, ())) == 1 for number in expected):
+        return {number: found[number][0] for number in expected}, []
+    return {}, expected
+
+
 def _validate_sibling_runs(
     root: Path,
     records_root: Path,
@@ -5935,27 +6000,25 @@ def close_round(
     elif inputs.final:
         # Earlier waves, operator acts, and this wave's collection are cumulative
         # admission inputs. The verifier adds only its final integration capture.
-        collection_paths = [*inputs.collections]
+        # A wave closed without `--collection` carries no earlier wave's receipts: hand
+        # the ones its attempt's runs recorded, or name every earlier wave. Its `--cards`
+        # would narrow them further, and launch-verify reads the report's.
+        found, earlier = (
+            ({}, [])
+            if inputs.collections
+            else _attempt_collections(
+                records_root,
+                run_id,
+                wave,
+                declared,
+                (root / guide).read_text(encoding="utf-8"),
+            )
+        )
+        collection_paths = [*inputs.collections, *found.values()]
         operator_acts = run_dir / "operator-acts.json"
         if operator_acts.is_file():
             collection_paths.append(operator_acts)
         collection_paths.append(run_dir / "collect.json")
-        # A first attempt closed without `--collection` carries no earlier wave's receipts;
-        # its `--cards` would narrow them further, and launch-verify reads the report's.
-        earlier = (
-            []
-            if inputs.collections or declared.get("verification")
-            else sorted(
-                {
-                    int(number)
-                    for number in re.findall(
-                        r"(?m)^### Guide execution wave (\d+)\b",
-                        plan_section((root / guide).read_text(encoding="utf-8")),
-                    )
-                    if int(number) < wave
-                }
-            )
-        )
         handed_parts = [
             *(
                 part
@@ -5963,7 +6026,7 @@ def close_round(
                 for part in ("--collection", str(path))
             ),
             *collect_flags(
-                () if earlier else cards,
+                () if earlier or found else cards,
                 inputs.closed_by,
                 inputs.integration_paths,
                 inputs.integration_repairs,
@@ -5997,6 +6060,9 @@ def close_round(
                 "add each one's close-round collect.json as --collection ahead of this wave's, "
                 "or launch-verify refuses missing card receipts."
                 if earlier
+                else f"It carries earlier wave {', '.join(map(str, found))}'s collect.json "
+                "from this attempt's runs, so the cumulative collections reach --integration-base."
+                if found
                 else "The cumulative collections already reach --integration-base."
             )
         )

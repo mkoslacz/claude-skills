@@ -92,9 +92,18 @@ class CloseRoundTests(base.StubToolkitFixture):
             "IMPL-1",
             "IMPL-2",
         ),
+        "test_a_repair_round_s_final_handover_hands_each_wave_s_collection_in_wave_order": (
+            "IMPL-1",
+        ),
     }
 
     SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
+    SECOND_WAVE_TESTS = frozenset(
+        {
+            SECOND_WAVE_TEST,
+            "test_a_repair_round_s_final_handover_hands_each_wave_s_collection_in_wave_order",
+        }
+    )
 
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
@@ -126,7 +135,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             )
         if self._testMethodName == "test_close_round_readings_accept_three_leads":
             reading = ""
-        if self._testMethodName == self.SECOND_WAVE_TEST:
+        if self._testMethodName in self.SECOND_WAVE_TESTS:
             # The closed cards become wave 2, so wave 1 is an earlier wave of the plan.
             text = (
                 text.replace("**Wave:** 2", "**Wave:** 0")
@@ -1875,6 +1884,94 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             (True, True),
             (repaired, "already reach --integration-base" in note),
+        )
+
+    def test_a_repair_round_s_final_handover_hands_each_wave_s_collection_in_wave_order(
+        self,
+    ) -> None:
+        """v139 CR-01: a standalone final close hands its attempt's earlier runs' collect.json."""
+
+        context = self.directory / "attempt-context.json"
+        context.write_text(
+            json.dumps(
+                {
+                    "launch_admitted": True,
+                    "attempted_cards": [f"{GUIDE_PATH}#IMPL-1", f"{GUIDE_PATH}#IMPL-3"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        launch_input = self.run_dir / "launch-input.json"
+        repair = {
+            **json.loads(launch_input.read_text(encoding="utf-8")),
+            "verification": f"{GUIDE_PATH[:-3]}-verify-report-20260907-1430.md",
+            "attempt_context": str(context),
+        }
+        launch_input.write_text(json.dumps(repair), encoding="utf-8")
+
+        def earlier_run(run_id: str, **changed: Any) -> Path:
+            """A wave-1 run of the guide, closed before this one: its launch input and collect.json."""
+            run = self.records_root / run_id
+            run.mkdir()
+            earlier = git(self.root, "rev-parse", f"{repair['base']}^")
+            (run / "launch-input.json").write_text(
+                json.dumps(
+                    {**repair, "wave": 1, "run_id": run_id, "base": earlier, **changed}
+                ),
+                encoding="utf-8",
+            )
+            (run / "collect.json").write_text("{}\n", encoding="utf-8")
+            return run / "collect.json"
+
+        def handed() -> tuple[list[Path], bool, str]:
+            self.log.unlink(missing_ok=True)
+            code, result, err = self.close_round("--final", wave="2")
+            self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+            words = shlex.split(result["next_command"])
+            parsed, _unknown = subject._parser().parse_known_args(words[2:])
+            note = self.handover()[1].split("verifier. ", 1)[1].split(" Start it", 1)[0]
+            return parsed.collection, "--cards" in words, note
+
+        own = self.run_dir / "collect.json"
+        missing = (
+            [own],
+            False,
+            "This command carries no collect.json of earlier wave 1: add each one's "
+            "close-round collect.json as --collection ahead of this wave's, or "
+            "launch-verify refuses missing card receipts.",
+        )
+        # Another attempt's closed wave-1 run is not this round's; wave 1 stays named.
+        earlier_run("run-other", verification="docs/impl-guides/other-verify.md")
+        self.assertEqual(missing, handed())
+        first = earlier_run("run-0")
+        resolved = (
+            [first, own],
+            False,
+            "It carries earlier wave 1's collect.json from this attempt's runs, so "
+            "the cumulative collections reach --integration-base.",
+        )
+        self.assertEqual(resolved, handed())
+        # Two closed runs of one wave are not a record of which one the round used.
+        earlier_run("run-0b")
+        self.assertEqual(missing, handed())
+        # With no readable attempt context, the attempt's own runs name its waves.
+        shutil.rmtree(self.records_root / "run-0b")
+        context.unlink()
+        self.assertEqual(resolved, handed())
+        # A repair whose attempt holds no earlier wave's card keeps its own subset.
+        context.write_text(
+            json.dumps(
+                {"launch_admitted": True, "attempted_cards": [f"{GUIDE_PATH}#IMPL-1"]}
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            (
+                [own],
+                True,
+                "The cumulative collections already reach --integration-base.",
+            ),
+            handed(),
         )
 
     def test_a_deletion_the_writer_already_staged_does_not_fail_the_stage_step(
