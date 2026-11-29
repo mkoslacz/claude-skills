@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.42] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v136.md`](docs/audits/pragmatic-review-report-v136.md) (CR-01 landed, G-385).
+
+### Fixed
+- **An admitted evidence-only repair reaches its final close** (v136 CR-01). `references/report-draft-preflight.md` lets a
+  repair whose cards are partial only for missing recordings re-measure with no product commit, but the final close refused
+  "no writer commit". `repair-preflight --evidence-only` now binds that admission into the attempt context, and the final
+  close of such a context runs its gate and required readings with zero writer commits; every other no-commit case still
+  refuses, and contexts without the flag keep their exact bytes.
+
 ## [16.12.41] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v135.md`](docs/audits/pragmatic-review-report-v135.md) (CR-01 landed, G-384).

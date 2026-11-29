@@ -83,7 +83,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   directories (D4-A/D5-A/D6-A) and pragmatic v127-v131 (terminal gaps, one probe run, kept verdicts, retried blocks, preflight card readers). 16.12.39 (hotfix,
   pragmatic v132): a replan-chain terminal derives its early gaps and refused runs leave no residue. 16.12.40 (pragmatic
   v133/v134): a kept-verdict act's gate commit enters the outcome gap; the terminal owner runs its read with the resolved interpreter. 16.12.41 (hotfix,
-  pragmatic v135): the terminal owner is shown and bound each decision admitted after a stop.
+  pragmatic v135): the terminal owner is shown and bound each decision admitted after a stop. 16.12.42 (hotfix,
+  pragmatic v136): an admitted evidence-only repair reaches its final close with no writer commit.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
