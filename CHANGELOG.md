@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.52] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v148.md`](docs/audits/pragmatic-review-report-v148.md) (CR-01 landed, G-402;
+the operator chose option B, "D1-B").
+
+### Changed
+- **The P1 targeted gate (`--commit-index --targeted-gate`) runs every test module when a staged path outside `docs/`
+  is not a `.py` file, or is a package `__init__.py`** (v148 CR-01). It used to choose modules only by what tests
+  import, so it never ran a test that reads, runs or fingerprints a staged file by path. Three P1 commits passed it
+  and then failed their release gate (16.12.37, 16.12.43, 16.12.49). The modelled cost is +19.0 s per P1 commit on
+  average. A staged set holding only `.py` files keeps the import-reach selection, and the release gate stays the
+  backstop for those channels. `references/inline-repair.md` states the new rule. In a consumer repository, a P1
+  commit that stages a file outside `docs/` other than a `.py` file now runs that repository's whole `tests/` suite.
+
 ## [16.12.51] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v149.md`](docs/audits/pragmatic-review-report-v149.md) (CR-01 landed, G-401).
