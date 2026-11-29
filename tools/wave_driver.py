@@ -7259,6 +7259,40 @@ def _outcome_wave_captures(
     )
 
 
+def _declared_gate_commits(
+    root: Path, artifacts: Sequence[Any], commits: Sequence[str]
+) -> set[str]:
+    """Gap commits a kept-verdict act declares, once a later verification binds it.
+
+    A global-gate resumption act that keeps the blocked verdicts names the full
+    commit adding its quality gate (v129 CR-01), which by construction lies
+    between the blocked round and the next. That one commit is admitted whole,
+    and only when a committed verification binding the act descends from it, so
+    a fresh verification measured its bytes (v133 CR-01).
+    """
+    from tools import global_gate_resumption as resumption
+    from tools import round_close
+
+    admitted: set[str] = set()
+    for artifact in artifacts if commits else ():
+        if not artifact.active or not artifact.verifications:
+            continue
+        try:
+            text = (root / artifact.path).read_text(encoding="utf-8")
+            ref = resumption.reference(text) if resumption.LABEL in text else None
+            commit = (
+                resumption.read(root, ref).get("declared_gate_commit") if ref else None
+            )
+            if not isinstance(commit, str) or commit not in commits:
+                continue
+            verified_at = round_close._adding_commit(root, "HEAD", artifact.path)
+        except (OSError, ValueError):
+            continue
+        if verified_at != commit and _is_ancestor(root, commit, verified_at):
+            admitted.add(commit)
+    return admitted
+
+
 def _outcome_collections_with_gaps(
     root: Path,
     collections: Sequence[Path],
@@ -7372,6 +7406,17 @@ def _outcome_collections_with_gaps(
                     commit
                     for commit in non_lifecycle_commits
                     if commit not in landed_commits
+                ]
+            declared = _declared_gate_commits(root, artifacts, non_lifecycle_commits)
+            if declared:
+                try:
+                    round_close._require_committed_lifecycle_corpus(
+                        root, boundary="launch-outcome: a declared gate commit"
+                    )
+                except round_close.RoundCloseError as error:
+                    raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+                non_lifecycle_commits = [
+                    commit for commit in non_lifecycle_commits if commit not in declared
                 ]
             if admitted and non_lifecycle_commits:
                 trailer_output = _git(

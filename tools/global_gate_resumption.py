@@ -167,7 +167,7 @@ def read(root: Path, ref: str) -> dict[str, Any]:
         refuse("blocked report has no delivery round")
     record["implementation_order"] = int(order[1])
     if kept:
-        _check_kept_verdicts(
+        record["declared_gate_commit"] = _check_kept_verdicts(
             root, sections[0], report_text, blocked_commit, first_write
         )
     return record
@@ -175,7 +175,7 @@ def read(root: Path, ref: str) -> dict[str, Any]:
 
 def _check_kept_verdicts(
     root: Path, act: str, report: str, blocked: str, first_write: str
-) -> None:
+) -> str:
     """A kept-verdict act names a NOT RUN quality gate and the commit adding it."""
     from tools import round_close as close
 
@@ -217,6 +217,7 @@ def _check_kept_verdicts(
         close.git(
             root, "resumption/gate-order", "merge-base", "--is-ancestor", earlier, later
         )
+    return str(commit[0])
 
 
 def report_errors(text: str, root: Path) -> list[str]:

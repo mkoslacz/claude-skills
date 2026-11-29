@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -788,3 +789,137 @@ class KeptVerdictResumptionTests(TestCase):
             )
         )
         self.assertEqual(("quality gates",), handover.failed_global_checks)
+
+
+GAP_REFUSAL = (
+    "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
+    "check.sh, src/card-1.py"
+)
+
+
+def gap_collection_at(chain: Chain, base: str, label: str, out: Path) -> Path:
+    """An integration-only round collection from `base` to HEAD."""
+    paths = sorted(git(chain.root, "diff", "--name-only", base, "HEAD").split())
+    snapshot = round_evidence.capture(
+        chain.root, base, integration_owner=f"orchestrator:{label}"
+    )
+    value = round_evidence.generate_round(
+        chain.root,
+        (chain.root / GUIDE).read_text(encoding="utf-8"),
+        1,
+        [snapshot],
+        snapshot["observed_head"],
+        declared=paths,
+        integration_repairs=dict.fromkeys(paths, "fixture wave"),
+        integration_only=True,
+    )
+    path = out / f"{label}-collect.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    return path
+
+
+def kept_cycle(case: TestCase, out: Path, shape: str) -> tuple[Chain, list[Path], str]:
+    """Round 1 stops on an undeclared gate; one commit adds it and edits a card's
+    file; a kept act resumes; round 2 repairs IMPL-3 and is verified."""
+    chain = Chain(case, cards=3)
+    start = git(chain.root, "rev-parse", "HEAD")
+    chain.write({f"src/card-{n}.py": f"import os\nVALUE = {n}\n" for n in (1, 2, 3)})
+    chain.commit()
+    first = gap_collection_at(chain, start, "r1", out)
+    quality_stop(chain, NOT_RUN)
+    chain.write({"src/card-1.py": "VALUE = 1\n"})  # the import the gate found
+    if shape == "verification written by the gate commit":
+        chain.write({VERIFY2: "# Verification\n"})
+    git(chain.root, "add", "--all")
+    git(chain.root, "commit", "-q", "--amend", "--no-edit")
+    gate = git(chain.root, "rev-parse", "HEAD")
+    if shape in {"second commit", "gate edited again"}:
+        later = "src/card-2.py" if shape == "second commit" else "check.sh"
+        chain.write({later: "VALUE = 2\n"})
+        chain.commit()
+    if shape == "wipe act":
+        act, attempted = chain.act("1300", 2, failed="quality gates"), chain.cards
+    else:
+        act, attempted = kept_act(chain, "1200", 1, "check.sh", gate), chain.cards[2:]
+    base = git(chain.root, "rev-parse", "HEAD")
+    chain.write({"src/card-3.py": "VALUE = 33\n"})
+    chain.commit()
+    second = gap_collection_at(chain, base, "r2", out)
+    chain.write({IMPL2: chain.impl_text(2, VERIFY1, act, cards=attempted)})
+    chain.commit()
+    if shape != "no covering verification":
+        rows = "".join(
+            f"| {name} | PASS | evidence |\n"
+            for name in ("full regression", "quality gates", "holistic audit")
+        )
+        text = VERIFY_TEXT.format(
+            **chain.fields(2, VERIFY1, act),
+            impl=IMPL2,
+            rows=rows,
+            audit="Walk done.",
+            verdicts="".join(f"| `{card}` | verified | x |\n" for card in chain.cards),
+            finding="",
+        )
+        scope = ", ".join(f"`{card}`" for card in chain.cards)
+        chain.write({VERIFY2: text + HANDOFF.format(GUIDE, scope, "verified")})
+        chain.commit()
+    if shape == "uncommitted corpus":
+        chain.write({"docs/audits/draft.md": "# Draft\n"})
+    return chain, [first, second], git(chain.root, "rev-parse", "HEAD")
+
+
+class KeptVerdictOutcomeGapTests(TestCase):
+    """A kept act's Declared gate commit lies between the rounds by construction."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.scratch = Path(scratch.name).resolve()
+
+    def gaps(self, shape: str = "kept") -> tuple[list[Path], list[Path], Path]:
+        from tools import wave_driver
+
+        out = self.scratch / shape.replace(" ", "-")
+        out.mkdir()
+        chain, collections, head = kept_cycle(self, out, shape)
+        derived = wave_driver._outcome_collections_with_gaps(
+            chain.root, collections, head, GUIDE, 1, out / "outcome"
+        )
+        return collections, derived, out / "outcome"
+
+    def test_the_declared_gate_commit_enters_the_closing_outcome_gap(self) -> None:
+        (first, second), derived, out = self.gaps()
+        self.assertEqual(
+            [
+                first,
+                (out / "collection-outcome-gap-1.json").resolve(),
+                second,
+                (out / "collection-outcome-gap-3.json").resolve(),
+            ],
+            derived,
+        )
+
+    def test_only_that_commit_under_its_kept_act_and_a_later_verification(
+        self,
+    ) -> None:
+        from tools import wave_driver
+
+        uncommitted = (
+            "WAVE_DRIVER_OUTCOME: launch-outcome: a declared gate commit is read only "
+            "from a lifecycle corpus identical to HEAD; uncommitted: docs/audits/draft.md"
+        )
+        for shape, refusal in (
+            ("no covering verification", GAP_REFUSAL),
+            ("wipe act", GAP_REFUSAL),
+            ("second commit", GAP_REFUSAL + ", src/card-2.py"),
+            ("gate edited again", GAP_REFUSAL),
+            ("verification written by the gate commit", GAP_REFUSAL),
+            ("uncommitted corpus", uncommitted),
+        ):
+            with (
+                self.subTest(shape=shape),
+                self.assertRaisesRegex(
+                    wave_driver.WaveDriverError, f"^{re.escape(refusal)}$"
+                ),
+            ):
+                self.gaps(shape)
