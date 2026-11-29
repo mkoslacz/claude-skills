@@ -118,6 +118,10 @@ DISCHARGE_FIELD = "convergence evidence"
 # settles nothing, the same reading `_one_card_discharge` and
 # `_silent_downgrades` already take of it.
 TERMINAL_OUTCOMES = frozenset({"partial", "failed", "blocked"})
+# The outcomes a residue card beside a `verified` one may carry in a `discharged`
+# row: it ran and stopped short. `blocked` is absent because a card that could
+# not run may still converge once it can.
+RESIDUE_OUTCOMES = frozenset({"partial", "failed"})
 # A guide's own minute stamp, read from the END of the basename. A guide whose
 # stem carries an earlier stamp — `operator-findings-20260906-1952-round-12-
 # package-impl-guide-20260906-2147.md` has two — must not be ordered by its
@@ -2040,14 +2044,14 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     word the row's meaning would depend on whether the checker happened to find a
     conflict, and a plain rejection that grew an extra cell would silently gain
     override power over planned work. Declared, the strong word carries a
-    mandatory sixth cell naming two exact card refs — the verified card that
-    carried the finding's substance and the card that cannot converge — or one,
-    for the sole-planning-card case `_one_card_discharge` settles. Every
+    mandatory sixth cell naming exact card refs — the verified card that carried
+    the finding's substance and every planning card that cannot converge — or
+    one, for the sole-planning-card case `_one_card_discharge` settles. Every
     precondition behind it is re-derived in `analyze`, where the cards and their
     outcomes are visible; this parser sees one artifact and can only check the
-    row's shape, so it admits either count and decides neither. Why that card
-    cannot converge is the reason cell's job, and no checker reads it, exactly as
-    with `Confirmed by` and `Revisit when`.
+    row's shape, so it admits any positive count and decides none. Why those
+    cards cannot converge is the reason cell's job, and no checker reads it,
+    exactly as with `Confirmed by` and `Revisit when`.
     """
     if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOTS):
         artifact.errors.append(
@@ -2106,7 +2110,7 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
                 artifact.errors.append(
                     f"## Finding decisions: {ref} row is {DISCHARGE_WORD} and needs a "
                     f"sixth {DISCHARGE_FIELD} cell naming the verified card that "
-                    "carried the finding and the card that cannot converge"
+                    "carried the finding and every card that cannot converge"
                 )
                 continue
             cited = [
@@ -2114,12 +2118,12 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
                 for cited_ref in _extract_refs(cells[5])
                 if CARD_ID.fullmatch(cited_ref.rsplit("#", 1)[1])
             ]
-            if not 1 <= len(set(cited)) <= 2:
+            if not cited:
                 artifact.errors.append(
-                    f"## Finding decisions: {ref} row needs two exact card refs in "
-                    f"{DISCHARGE_FIELD} — the verified card and the card that cannot "
-                    "converge — or one, for a finding a single card plans; row names "
-                    f"{len(set(cited))}"
+                    f"## Finding decisions: {ref} row needs exact card refs in "
+                    f"{DISCHARGE_FIELD} — the verified card and every card that "
+                    "cannot converge — or one, for a finding a single card plans; "
+                    "row names 0"
                 )
                 continue
             artifact.discharges[ref] = tuple(dict.fromkeys(cited))
@@ -2801,20 +2805,25 @@ def _discharge_errors(
     cards: dict[str, Card],
     planned: dict[str, list[str]],
     verified: set[str],
+    outcomes: Mapping[str, set[str]],
 ) -> list[str]:
     """Re-derive every precondition a `discharged` row claims.
 
     The row asserts two facts about the graph, and both are checked here rather
-    than trusted: the finding's planned work already landed, and one named card
-    cannot legally reach `verified`. So each cited ref must be a real card
-    planning *this* finding, exactly one of the two must already carry a
-    `verified` outcome, and every other card planning the finding must be
-    verified too. That last rule is what keeps the carve-out narrower than the
+    than trusted: the finding's planned work already landed, and each other
+    named card cannot legally reach `verified`. So each cited ref must be a real
+    card planning *this* finding, exactly one of them must already carry a
+    `verified` outcome, each other one must have run and stopped short
+    (`RESIDUE_OUTCOMES`), and every planning card the row does not name must be
+    verified too. One operator decision can foreclose several cards of one
+    finding — measured as a 12-card finding whose config-split decision left one
+    card `failed` and one `partial` — so the row names every such card rather
+    than one. The last rule is what keeps the carve-out narrower than the
     no-override rule it excepts: a card that could still converge and simply has
     not been re-verified yet is ordinary open work, and admitting it would turn
     the row into a general escape hatch. A finding no guide plans is refused
     outright and pointed back at `rejected`, which already closes it. What the
-    checker cannot read is *why* the named card cannot converge — that is the
+    checker cannot read is *why* the named cards cannot converge — that is the
     reason cell, and it is the author's, like every other filled cell here.
     """
     errors: list[str] = []
@@ -2842,10 +2851,19 @@ def _discharge_errors(
     if len(landed) != 1:
         return [
             f"{DISCHARGE_WORD} decision on {finding}: {DISCHARGE_FIELD} must name one "
-            "`verified` card carrying the finding's substance and one card that cannot "
-            f"converge; {len(landed)} of the two are verified"
+            "`verified` card carrying the finding's substance and every card that "
+            f"cannot converge; {len(landed)} of the {len(cited)} are verified"
         ]
     residue = [card_ref for card_ref in cited if card_ref not in verified]
+    for card_ref in residue:
+        recorded = outcomes.get(card_ref, set()) - {"not checked"}
+        if not recorded or not recorded <= RESIDUE_OUTCOMES:
+            state = ", ".join(sorted(recorded)) if recorded else "not checked"
+            errors.append(
+                f"{DISCHARGE_WORD} decision on {finding}: {card_ref} is {state}, not "
+                "`partial` or `failed`, so it is not a card that ran and stopped "
+                "short; that is ordinary open work"
+            )
     unresolved = sorted(
         card_ref
         for card_ref in planned[finding]
@@ -2869,12 +2887,12 @@ def _one_card_discharge(
 ) -> list[str]:
     """Admit a one-ref discharge for a finding a single card plans and cannot close.
 
-    The two-ref rule assumes the shape it was measured on: one card carried the
-    finding's substance and a second cannot converge. A finding planned by
-    **one** card whose DoD pinned a value later rounds legitimately moved has no
-    second card to name, and every decision word refuses it — `rejected` because
-    an active guide plans it, `landed` because a card planned it, `discharged`
-    because it wants two refs. Measured as `…-2115.md#OP-01`: `codex_grants: 2`
+    The multi-ref rule assumes one card carried the finding's substance beside
+    the cards that cannot converge. A finding planned by **one** card whose DoD
+    pinned a value later rounds legitimately moved has no `verified` card to
+    name, and every other decision word refuses it — `rejected` because an
+    active guide plans it, `landed` because a card planned it, and the multi-ref
+    `discharged` because no named card is `verified`. Measured as `…-2115.md#OP-01`: `codex_grants: 2`
     became 4 across rounds 2–5, so the card can never reach `verified` and only a
     revert of committed work would make it.
 
@@ -3379,7 +3397,7 @@ def analyze(root: Path) -> Analysis:
         for card_ref, outcome in artifact.verifications.items()
         if outcome == "verified"
     }
-    # Every outcome each card carries anywhere, for `_one_card_discharge`. The
+    # Every outcome each card carries anywhere, for both discharge readers. The
     # union is unordered by design, so this is a set per card and not a latest.
     outcomes: dict[str, set[str]] = defaultdict(set)
     for artifact in active:
@@ -3469,7 +3487,7 @@ def analyze(root: Path) -> Analysis:
                 )
                 if len(cited) == 1
                 else _discharge_errors(
-                    identity(finding_ref), cited, cards, planned, verified
+                    identity(finding_ref), cited, cards, planned, verified, outcomes
                 )
             )
             if not refusals:

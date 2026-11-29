@@ -86,6 +86,8 @@ class StopReason(StrEnum):
 REPAIRABLE_OUTCOMES = frozenset(
     {CardOutcome.FAILED, CardOutcome.PARTIAL, CardOutcome.BLOCKED}
 )
+# A card a committed `discharged` row may close: it ran and stopped short.
+DISCHARGEABLE_OUTCOMES = frozenset({CardOutcome.FAILED, CardOutcome.PARTIAL})
 SEVERITY_RANK = MappingProxyType(
     {
         FindingSeverity.CRITICAL: 0,
@@ -1288,7 +1290,7 @@ class DischargedCardClosure:
     """One target card whose every Source a committed `discharged` row closed on it.
 
     The caller derives it from committed Markdown: rows the canonical finding
-    reader admits, each naming this card as the sole planning card, in decision
+    reader admits, each naming this card as a residue card, in decision
     reports that already held their committed bytes at ``observation_commit``,
     the commit that first wrote the observation whose O(n) omits every closed
     finding. The card leaves the dirty set and the clean-phase test; it keeps its
@@ -5405,7 +5407,7 @@ class DeliveryPhaseMachine:
     def _check_card_closures(
         self, closures: tuple[DischargedCardClosure, ...], open_set: frozenset[str]
     ) -> None:
-        """Bind exact discharged-card closures to partial target cards and O(n)."""
+        """Bind exact discharged-card closures to partial or failed cards and O(n)."""
 
         outsiders = sorted(
             row.card for row in closures if row.card not in self.target_cards
@@ -5419,12 +5421,12 @@ class DeliveryPhaseMachine:
             row.card
             for row in closures
             if row.card in self._card_closures
-            or self.cumulative_outcomes.get(row.card) is not CardOutcome.PARTIAL
+            or self.cumulative_outcomes.get(row.card) not in DISCHARGEABLE_OUTCOMES
         )
         if unsettled:
             raise EvidenceViolation(
-                "a discharged-card closure closes a card recorded partial, once; got "
-                + ", ".join(unsettled)
+                "a discharged-card closure closes a card recorded partial or failed, "
+                "once; got " + ", ".join(unsettled)
             )
         findings = {finding for row in closures for finding, _ in row.discharges}
         targets = {_canonical_artifact_ref(ref) for ref in self.target_findings}
@@ -5533,10 +5535,11 @@ class DeliveryPhaseMachine:
         any of its own sources, guides and reports can never be declared outside;
         every other entering ref keeps the exact accounting and the scope gate.
 
-        ``card_closures`` takes a partial target card out of the dirty set at the
-        first observation whose O(n) omits every Source a committed `discharged`
-        row closed on it, so a chain whose only unverified cards are closed this
-        way is clean. The card keeps its outcome and leaves every repair selection.
+        ``card_closures`` takes a partial or failed target card out of the dirty
+        set at the first observation whose O(n) omits every Source a committed
+        `discharged` row closed on it, so a chain whose only unverified cards are
+        closed this way is clean. The card keeps its outcome and leaves every
+        repair selection.
         """
 
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:

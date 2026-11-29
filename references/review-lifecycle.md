@@ -291,18 +291,18 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   `docs/audits/operator-findings-20260908-1150-unclosable-finding.md#OP-01`, where five cards across
   five immutable guides held one finding open in perpetuity and every closure word refused it.
 - `discharged` is that rule's one exception and is narrower than it: the finding's planned work
-  already landed, and one remaining card cannot legally reach `verified` — a DoD naming text inside
-  a committed, immutable report, say. It carries its evidence in a mandatory sixth cell,
-  `Convergence evidence`, naming two exact card refs: the `verified` card that carried the
-  finding's substance and the card that cannot converge. The checker re-derives every structural
-  half — both cards plan this finding, exactly one is `verified`, and every other card planning it
-  is `verified` too, so a card that could still converge and merely awaits re-verification is
-  ordinary open work and refused. One ref is admissible in the **sole planning card** case alone:
-  the graph itself shows the finding is planned by exactly one card and that card's own outcome is
-  `partial`, both re-derived rather than read from the row; a second planning card, or a sole card
-  that is `failed`, `blocked` or only ever `not checked`, keeps the two-ref rule and refuses the
-  row. A finding no guide plans takes `rejected`; that path already
-  closes it. *Why* the named card cannot converge is the reason cell, and no checker reads it.
+  has landed, and each remaining card cannot legally reach `verified` — a DoD naming text in an
+  immutable report, or an operator decision foreclosing its substance. Its mandatory sixth cell,
+  `Convergence evidence`, names exact card refs: the `verified` card that carried the finding's
+  substance and every planning card that cannot converge. The checker re-derives every half —
+  every named card plans this finding, exactly one is `verified`, each other named card is
+  `partial` or `failed`, and every unnamed card planning it is `verified`, so a card that could
+  still converge or awaits re-verification is open work and refused. One ref is admissible in the
+  **sole planning card** case alone: the graph shows exactly one planning card, whose outcome is
+  `partial`, both re-derived; a sole card that is `failed`, `blocked` or only ever `not checked`
+  refuses the row. `resume` releases each named unverified card at the first O(n) omitting the
+  finding; it keeps its outcome and refunds no round. A finding no guide plans takes `rejected`.
+  *Why* a card cannot converge is the reason cell; no checker reads it.
 - `landed` closes a finding no card planned and no contrary decision: the work went in as a direct commit and the defect is measured gone. Tail cells: `Delivery commit`, exactly one commit the checker resolves in this repository; `Read how`, command or named observation for the observable; `Value at decision`, result. `rejected` closes not-done work; `landed` closes done work, so it carries a reading a third party re-runs and `outcome-review` re-reads. The checker resolves the commit and never runs the command: a report is data. When a delivery commit carries `Inline-repair:`, it must also meet the bound of `references/inline-repair.md`, or the row is refused and stripped. It is no exception to the planned-work rule above; `discharged` remains the only one. A reviewer who judges `landed` produces all three tail cells in the same pass, via `git log -S'<exact string>'` content search for a symbol the fix introduced or removed; it proves the commit differentially by `Read how` at `<commit>^` and `<commit>` with different values, reports `NOT-FOUND` if none, never a plausible wrong SHA. SHAs written into artifacts are read from Git, never typed: bare `git rev-parse --verify <40-hex>` exits 0 and echoes any well-formed 40-hex string, so a fabricated SHA is shape-valid; use peeled `^{commit}` resolution (`git cat-file -e <sha>^{commit}`).
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
   like any other correction.

@@ -4706,23 +4706,29 @@ def _decisions_by_identity(analysis: Any) -> dict[str, list[tuple[str, str]]]:
     return decided
 
 
-def _sole_card_discharges(analysis: Any) -> dict[str, list[tuple[str, str]]]:
-    """Every admitted `discharged` row naming one card: identity -> (report, card).
+def _discharged_cards(analysis: Any) -> dict[str, list[tuple[str, str]]]:
+    """Every residue card of an admitted `discharged` row: identity -> (report, card).
 
-    A one-card row is the sole-planning-card shape the canonical reader admits
-    only for a card recorded `partial`; a two-card row names a verified card
-    beside the one that cannot converge and closes no card.
+    The canonical reader admits a row naming the sole planning card recorded
+    `partial`, or one `verified` card beside every planning card that ran and
+    stopped short (`partial` or `failed`). Each cited card that is not `verified`
+    is one the row closes; the verified card is closed by its own verification.
     """
+    active = [artifact for artifact in analysis.artifacts if artifact.active]
+    verified = {
+        card
+        for artifact in active
+        for card, outcome in artifact.verifications.items()
+        if outcome == "verified"
+    }
     discharged: dict[str, list[tuple[str, str]]] = {}
-    for artifact in analysis.artifacts:
-        if not artifact.active:
-            continue
+    for artifact in active:
         for ref in artifact.decisions:
-            cited = artifact.discharges.get(ref, ())
-            if len(cited) == 1:
-                discharged.setdefault(analysis.canonical_finding(ref), []).append(
-                    (artifact.path, cited[0])
-                )
+            for card in artifact.discharges.get(ref, ()):
+                if card not in verified:
+                    discharged.setdefault(analysis.canonical_finding(ref), []).append(
+                        (artifact.path, card)
+                    )
     return discharged
 
 
@@ -6696,7 +6702,7 @@ def resume_machine(
         )
     aliases = analysis.finding_aliases
     decided = _decisions_by_identity(analysis)
-    discharged = _sole_card_discharges(analysis)
+    discharged = _discharged_cards(analysis)
     historical_opened = opened
     snapshot_history = None
     has_scoped_history = any(

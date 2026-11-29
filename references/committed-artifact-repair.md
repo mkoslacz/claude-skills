@@ -58,7 +58,7 @@ guards.
 2. **When it genuinely is not** — a wrong ID, a truly ambiguous antecedent, any shape the parser
    correctly and permanently refuses by design — there is no closer today. `rejected` does not apply:
    the work was done, and nothing was decided against it. `discharged` does not apply: it needs
-   exactly two card refs, one `verified` and one that cannot converge, and a cardless ref mismatch has
+   card refs, one `verified` and every card that cannot converge, and a cardless ref mismatch has
    neither. `landed` does not apply: the work went in through a card, not a direct commit outside the
    cycle, and claiming otherwise to fit the vocabulary would misstate what happened. `check` and
    `open` stay refused for the whole repository — the guard's own tested behaviour above, not a bug

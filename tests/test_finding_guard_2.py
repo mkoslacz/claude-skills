@@ -3373,8 +3373,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertIn(
                 "docs/audits/decisions.md: discharged decision on "
                 "docs/audits/review.md#CR-02: convergence evidence must name one "
-                "`verified` card carrying the finding's substance and one card that "
-                "cannot converge; 0 of the two are verified",
+                "`verified` card carrying the finding's substance and every card that "
+                "cannot converge; 0 of the 2 are verified",
                 analysis.errors,
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
@@ -3392,8 +3392,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertIn(
                 "docs/audits/decisions.md: discharged decision on "
                 "docs/audits/review.md#CR-02: convergence evidence must name one "
-                "`verified` card carrying the finding's substance and one card that "
-                "cannot converge; 2 of the two are verified",
+                "`verified` card carrying the finding's substance and every card that "
+                "cannot converge; 2 of the 2 are verified",
                 analysis.errors,
             )
 
@@ -3463,25 +3463,24 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 self.assertIn(
                     "## Finding decisions: docs/audits/review.md#CR-02 row is "
                     "discharged and needs a sixth convergence evidence cell naming "
-                    "the verified card that carried the finding and the card that "
+                    "the verified card that carried the finding and every card that "
                     "cannot converge",
                     [error.split(": ", 1)[1] for error in analysis.errors],
                 )
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_discharge_naming_three_cards_is_refused(self) -> None:
-        """Three refs leave the two roles ambiguous, and the parser says so.
+    def test_a_discharge_naming_no_card_ref_is_refused(self) -> None:
+        """A filled evidence cell that names no card ref carries no role at all.
 
-        One ref left this refusal when `_one_card_discharge` landed: the count
-        alone no longer decides, because a finding a single card plans has no
-        second card to name. What the parser still settles is the shape — three
-        refs name neither the pair nor a sole card, so no graph reading could
-        resolve which two of them carry the roles.
+        The count no longer caps at two: the roles are read from the graph — the
+        one `verified` card and each card that stopped short — so what the parser
+        still settles is that the cell names at least one exact card ref.
         """
         row = DISCHARGE_ROW.replace(
-            "cannot converge |",
-            "cannot converge; `docs/impl-guides/discharge-guide.md#IMPL-03` too |",
+            "`docs/impl-guides/discharge-guide.md#IMPL-01` verified; "
+            "`docs/impl-guides/discharge-guide.md#IMPL-02` cannot converge",
+            "see the verification report",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3489,13 +3488,135 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "## Finding decisions: docs/audits/review.md#CR-02 row needs two "
-                "exact card refs in convergence evidence — the verified card and "
-                "the card that cannot converge — or one, for a finding a single "
-                "card plans; row names 3",
+                "## Finding decisions: docs/audits/review.md#CR-02 row needs exact "
+                "card refs in convergence evidence — the verified card and every "
+                "card that cannot converge — or one, for a finding a single card "
+                "plans; row names 0",
                 [error.split(": ", 1)[1] for error in analysis.errors],
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def foreclosed_tree(
+        self, root: Path, outcomes: dict[int, str], cited: tuple[int, ...]
+    ) -> None:
+        """CR-02 planned by every card in ``outcomes``; the row cites ``cited``.
+
+        The shape one operator decision leaves behind: the finding's substance
+        landed through a `verified` card while the decision forecloses several
+        others, each `failed` or `partial`.
+        """
+        guide = "docs/impl-guides/foreclosed-guide.md"
+        cards = sorted(outcomes)
+        self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+        self.write(
+            root,
+            guide,
+            "# Guide planning one finding many times\n\n"
+            + "".join(
+                f"### IMPL-{n:02d}: Card {n}\n**Source:** `docs/audits/review.md#CR-02`\n\n"
+                for n in cards
+            )
+            + "## Handoff\n- Source: `docs/audits/review.md`\n"
+            "- Scope: `docs/audits/review.md#CR-02`\n- State: `planned`\n"
+            "- Evidence: `uncommitted`\n- Next: `none`\n",
+        )
+        self.write(
+            root,
+            "docs/impl-guides/foreclosed-verify.md",
+            "# Verification of the foreclosed guide\n\n## Card verification\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + "".join(
+                f"| `{guide}#IMPL-{n:02d}` | {outcomes[n]} | read |\n" for n in cards
+            )
+            + f"\n## Handoff\n- Source: `{guide}`\n- Scope: "
+            + ", ".join(f"`{guide}#IMPL-{n:02d}`" for n in cards)
+            + "\n- State: `partial`\n- Evidence: `test:suite`\n- Next: `none`\n",
+        )
+        row = (
+            "| `docs/audits/review.md#CR-02` | discharged | operator | one decision "
+            "forecloses the remaining cards | that decision is reversed | "
+            + "; ".join(f"`{guide}#IMPL-{n:02d}` {outcomes[n]}" for n in cited)
+            + " |"
+        )
+        self.write(root, "docs/audits/decisions.md", ONE_DISCHARGE.format(row=row))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_discharge_names_every_card_one_decision_forecloses(self) -> None:
+        """One `verified` card beside every card that stopped short closes the finding.
+
+        Measured: a 12-card finding with ten cards `verified`, while one operator
+        decision (the config file is not split) left one card `failed` and one
+        `partial`. Neither two-ref row was admissible and three refs were refused
+        by count, so the cycle had no legal closure. The 3-card form is the
+        smallest instance of that shape.
+        """
+        twelve = dict.fromkeys(range(1, 11), "verified") | {11: "failed", 12: "partial"}
+        cases = {
+            "three cards": ({1: "verified", 2: "failed", 3: "partial"}, (1, 2, 3)),
+            "twelve cards": (twelve, (8, 11, 12)),
+        }
+        for name, (outcomes, cited) in cases.items():
+            with (
+                self.subTest(shape=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.foreclosed_tree(root, outcomes, cited)
+                analysis = GUARD.analyze(root)
+
+                self.assertEqual(analysis.errors, [])
+                self.assertEqual(
+                    self.open_refs(analysis),
+                    ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-03"],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_discharge_omitting_a_foreclosed_card_or_naming_live_work_is_refused(
+        self,
+    ) -> None:
+        """Every unverified planning card is named, and each named one stopped short.
+
+        An unnamed `partial` card is planned work the row leaves open; a named
+        `blocked` or `not checked` card is one that may still converge. Both keep
+        the finding open: a refused row records no decision.
+        """
+        guide = "docs/impl-guides/foreclosed-guide.md"
+        cases = (
+            (
+                {1: "verified", 2: "failed", 3: "partial"},
+                (1, 2),
+                f"{guide}#IMPL-03 is neither `verified` nor the named card that "
+                "cannot converge, so the finding's planned work has not landed; "
+                "that is ordinary open work",
+            ),
+            (
+                {1: "verified", 2: "failed", 3: "blocked"},
+                (1, 2, 3),
+                f"{guide}#IMPL-03 is blocked, not `partial` or `failed`, so it is "
+                "not a card that ran and stopped short; that is ordinary open work",
+            ),
+            (
+                {1: "verified", 2: "failed", 3: "not checked"},
+                (1, 2, 3),
+                f"{guide}#IMPL-03 is not checked, not `partial` or `failed`, so it "
+                "is not a card that ran and stopped short; that is ordinary open work",
+            ),
+        )
+        for outcomes, cited, reason in cases:
+            with (
+                self.subTest(outcomes=outcomes, cited=cited),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.foreclosed_tree(root, outcomes, cited)
+                analysis = GUARD.analyze(root)
+
+                self.assertIn(
+                    "docs/audits/decisions.md: discharged decision on "
+                    f"docs/audits/review.md#CR-02: {reason}",
+                    analysis.errors,
+                )
+                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_sole_planning_card_discharge_names_one_ref(self) -> None:

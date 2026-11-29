@@ -40,8 +40,8 @@ after adding or renaming a skill.
 5. Only verification may say resolved.
 
 A finding fixed by a direct commit fits neither closure the toolkit had: `rejected` states the
-operator decided against work that was in fact done, and `discharged` needs exactly two card refs a
-cardless repair has none of. Measured in `szallasappsource` as `IV-04` — three correctly-fixed
+operator decided against work that was in fact done, and `discharged` needs card refs a cardless
+repair has none of. Measured in `szallasappsource` as `IV-04` — three correctly-fixed
 findings reported `unplanned … no guide` indefinitely, and the only escape was a retroactive guide
 plus implementation report plus a third verification. `landed` is the third decision word for it,
 authorized by the vocabulary clause that already said a new word "need[s] their own measured failure

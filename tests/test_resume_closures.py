@@ -369,7 +369,7 @@ class DischargedCardClosureContractTests(unittest.TestCase):
             # O(n) still lists the finding the decision closed.
             ({OP_3}, (closure(CARD_C, OP_3),), f"still open: {OP_3}"),
             # A verified card is closed by its verification, never by a decision.
-            (set(), (closure(CARD_A, OP_1),), "recorded partial, once"),
+            (set(), (closure(CARD_A, OP_1),), "recorded partial or failed, once"),
             (set(), (closure(CARD_B, f"{SOURCE}#OP-07"),), "only target findings"),
             (
                 set(),
@@ -401,7 +401,46 @@ class DischargedCardClosureContractTests(unittest.TestCase):
         self.assert_refused(
             subject_,
             lambda: observe(subject_, {OP_3}, card_closures=(closure(CARD_B, OP_2),)),
-            "recorded partial, once",
+            "recorded partial or failed, once",
+        )
+
+    def test_a_failed_and_a_partial_card_close_together_and_blocked_is_refused(
+        self,
+    ) -> None:
+        """One decision forecloses two cards: each closes, neither is verified.
+
+        `failed` joins `partial` because a card whose substance an operator
+        decision forecloses fails its main DoD item while meeting the rest; a
+        `blocked` card could not run and may still converge, so it stays dirty.
+        """
+        subject_ = round_one({CARD_A: "verified", CARD_B: "failed", CARD_C: "partial"})
+        self.assertEqual(subject_._dirty_target_cards(), frozenset({CARD_B, CARD_C}))
+        self.assertIsNone(
+            observe(
+                subject_,
+                set(),
+                repair_cards=frozenset({CARD_B, CARD_C}),
+                card_closures=(closure(CARD_B, OP_2), closure(CARD_C, OP_3)),
+            )
+        )
+        self.assertIs(subject_.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertEqual(
+            subject_.cumulative_outcomes,
+            {
+                CARD_A: CONTRACT.CardOutcome.VERIFIED,
+                CARD_B: CONTRACT.CardOutcome.FAILED,
+                CARD_C: CONTRACT.CardOutcome.PARTIAL,
+            },
+        )
+        self.assertEqual(subject_._spent_delivery_round, 1)
+        subject_.enter_outcome()
+        self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
+
+        blocked = round_one({CARD_A: "verified", CARD_B: "blocked"})
+        self.assert_refused(
+            blocked,
+            lambda: observe(blocked, set(), card_closures=(closure(CARD_B, OP_2),)),
+            "recorded partial or failed, once",
         )
 
     def test_the_closure_rows_are_exact(self) -> None:
@@ -910,8 +949,8 @@ class Cycle:
     def discharge(self, finding: str, *cards: str) -> None:
         """A `discharged` row: one card is the sole planning card, partial.
 
-        Two cards are the verified card that carried the finding and the one that
-        cannot converge.
+        Several cards are the verified card that carried the finding and every
+        card that cannot converge.
         """
 
         self.write(
@@ -1348,8 +1387,67 @@ class DischargedCardResumeTests(CycleTestCase):
             (result["phase"], result["dirty"], result["repair_selection"]),
             ("verify dirty", [CARD_B], [CARD_B]),
         )
-        # A two-card row names the verified card beside this one: it closes the
-        # finding, but this card is not its sole planning card, so it stays dirty.
+
+    def test_a_discharge_naming_every_foreclosed_card_closes_each_of_them(
+        self,
+    ) -> None:
+        """The measured shape: one verified card, one `failed`, one `partial`.
+
+        One operator decision foreclosed the two unverified cards of one finding.
+        The guard admits the row naming all three, and `resume` releases both
+        residue cards at the first O(n) omitting the finding, keeping each outcome
+        and the spent round.
+        """
+        cycle = self.cycle({CARD_A: (OP_2,), CARD_B: (OP_2,), CARD_C: (OP_2,)})
+        cycle.delivery(
+            1,
+            {CARD_A: "verified", CARD_B: "failed", CARD_C: "partial"},
+            touch=("src/1.py", "src/2.py", "src/3.py"),
+        )
+        cycle.observe(1, 1, {OP_2})
+        cycle.commit("O(1)")
+        before = git(cycle.root, "rev-parse", "HEAD")
+        cycle.discharge(OP_2, CARD_A, CARD_B, CARD_C)
+        cycle.commit("discharge OP-02 on its two foreclosed cards")
+        cycle.observe(2, 1, set())
+        cycle.commit("O(2) after the discharge")
+
+        guard = subject.report_preflight._guard()
+        analysis = guard.analyze(cycle.root)
+        self.assertEqual(analysis.errors, [])
+        self.assertNotIn(OP_2, [ref for _, ref, _ in guard.open_findings(analysis)])
+        after = cycle.cli()
+        self.assertEqual(
+            {
+                key: after[key]
+                for key in ("phase", "dirty", "verified", "repair_selection")
+            },
+            {
+                "phase": "verify clean",
+                "dirty": [],
+                "verified": [CARD_A],
+                "repair_selection": [],
+            },
+        )
+        self.assertEqual(after["spent_rounds"], 1)
+        machine_, _ = cycle.resume()
+        self.assertEqual(
+            (
+                machine_.cumulative_outcomes[CARD_B],
+                machine_.cumulative_outcomes[CARD_C],
+            ),
+            (CONTRACT.CardOutcome.FAILED, CONTRACT.CardOutcome.PARTIAL),
+        )
+
+        git(cycle.root, "checkout", "--quiet", before)
+        control = cycle.cli()
+        self.assertEqual(
+            {key: control[key] for key in ("phase", "dirty")},
+            {"phase": "verify dirty", "dirty": [CARD_B, CARD_C]},
+        )
+
+        # Two planning cards: the row names the verified card beside the partial
+        # one, and that card is released too.
         shared = self.partial_round(
             {CARD_A: (OP_1,), CARD_B: (OP_2,), CARD_C: (OP_2,)}, frozenset({CARD_C})
         )
@@ -1359,7 +1457,7 @@ class DischargedCardResumeTests(CycleTestCase):
         result = shared.cli()
         self.assertEqual(
             (result["phase"], result["dirty"], result["verified"]),
-            ("verify dirty", [CARD_B], [CARD_A, CARD_C]),
+            ("verify clean", [], [CARD_A, CARD_C]),
         )
 
     def test_a_discharge_committed_after_the_observation_closes_nothing_yet(
