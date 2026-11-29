@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.49] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v144.md`](docs/audits/pragmatic-review-report-v144.md) (CR-01 landed, G-396),
+[`pragmatic-review-report-v145.md`](docs/audits/pragmatic-review-report-v145.md) (CR-01 landed, G-397) and
+[`pragmatic-review-report-v146.md`](docs/audits/pragmatic-review-report-v146.md) (CR-02 landed, G-398; CR-01 open for
+the operator). Each was reviewed and repaired as a class (G-391).
+
+### Fixed
+- **Every lifecycle Source field is read in every written form** (v144 CR-01). 33 code-span-only Source reads and 4
+  one-line Source readers read a bare, soft-wrapped or grouped Source as empty: a target-IV replan guide with
+  `impl-guide`'s bare Source could not prepare its first wave, `resume` refused it and a wrapped class source escaped
+  `class_card_errors`. One shared reader (`round_close.source_entries`, finding_guard's card reader for card refs) now
+  serves every site, and an AST census refuses a new divergent read. A target-IV replan's first pass is
+  `wave_driver.py prepare <guide> 1 <base> --execution-budget <request> --verification <head> --cards <wave cards>`.
+- **A discharged row names every card one decision forecloses** (v145 CR-01). It names exactly one `verified` planning
+  card plus every non-converging planning card (each `partial` or `failed`); every other planning card must be
+  `verified`, and the sole-card one-ref case stays `partial`-only. The phase oracle releases each residue card at the
+  first O(n) omitting the finding, keeping its outcome and refunding no round.
+- **Shipped template rows match their header** (v146 CR-02). Three worked-example instances are fixed and a reader
+  checks every template table's cell count and worked-sweep form.
+
 ## [16.12.48] - 2026-11-29
 
 Evidence: the finding-class cycle — source
