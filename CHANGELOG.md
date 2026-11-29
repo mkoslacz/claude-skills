@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.50] - 2026-11-29
+
+Evidence: [`pragmatic-review-report-v147.md`](docs/audits/pragmatic-review-report-v147.md) (CR-01 landed, G-400),
+which also closes [`pragmatic-review-report-v146.md`](docs/audits/pragmatic-review-report-v146.md) CR-01 (landed,
+G-400). The operator admitted the opt-in form on 2026-11-29 (D10-A, G-399), reopening G-363 for it alone.
+
+### Added
+- **`round_close.py preflight --staged-gate` dry-runs the publication gate before commit** (v146 CR-01, v147 CR-01).
+  Several report-cell rules ran only in the staged role gate, so a producer learned of a refusal only at commit time.
+  The opt-in flag clones the target at HEAD into `TMPDIR`, stages the draft there, runs `lifecycle_gate_dispatch.py
+  --execute` and names each failing test and its error. It fails closed when the gate does not answer, and the
+  target's index, status and HEAD stay untouched. Plain `preflight` is unchanged and stays the cheap iterative check.
+- **Every report producer runs its last preflight with `--staged-gate`**: the report-kit signer brief, the
+  `launch-verify` and `launch-outcome` publication instructions, `references/report-draft-preflight.md` and
+  `references/implementation-report-authorship.md`. An unsigned implementation draft is refused
+  `REPORT_UNSIGNED_DRAFT` at the signer stage by construction; that is the one expected refusal there (G-400-Q1,
+  coordinator default for operator review).
+
 ## [16.12.49] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v144.md`](docs/audits/pragmatic-review-report-v144.md) (CR-01 landed, G-396),

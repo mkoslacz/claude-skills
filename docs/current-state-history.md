@@ -91,7 +91,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   v141): the integration-repair adoption is named as the route for a product path outside an agent line. 16.12.47 (pragmatic
   v142, v143): new-layout package facts fold canonical refs; the unadmitted fixture starts no auto-maintenance. 16.12.48
   (finding-class cycle): findings, cards, writers and verifiers carry and sweep a finding's class. 16.12.49 (pragmatic
-  v144-v146): one shared Source reader; discharge names every foreclosed card; template rows match headers.
+  v144-v146): one shared Source reader; discharge names every foreclosed card; template rows match headers. 16.12.50 (pragmatic
+  v146/v147, D10-A): opt-in `round_close.py preflight --staged-gate` dry run, wired into every report producer.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`
