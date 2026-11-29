@@ -664,7 +664,7 @@ before publication. Problem wording and identifier order grant no reader permiss
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-01` | request-body handlers missing validation | `npm test -- tests/users.validation.test.ts`; sweep: `grep -rL "validateBody" src/api` | 3 instances: `src/api/users.ts:4`, `src/api/orders.ts:8`, `src/api/refunds.ts:11`; target: 0 |
+| `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-01` | request-body handler files missing validateBody | `npm test -- tests/users.validation.test.ts`; sweep: `grep -rL "validateBody" src/api` | 3 instances: `src/api/users.ts`, `src/api/orders.ts`, `src/api/refunds.ts`; target: 0 |
 | `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-02` | the malformed-request response shown by the target application | Manual observation — 4xx response inspection: the independent verifier submits malformed JSON and reads the displayed status and response body; record both values. | no such observation exists |
 | `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md#IV-03` | `tests/auth.test.ts` reproducing the auth bypass in a fresh disposable root | Create a fresh disposable root from `tests/fixtures/auth-root`, then run `python3 tests/run_auth_in_fresh_root.py --fixture tests/fixtures/auth-root --test tests/auth.test.ts`. | 1 failing (auth bypass reproduced) |
 

@@ -7566,6 +7566,191 @@ class FindingClassTemplateTests(unittest.TestCase):
         )
 
 
+# v146 CR-02: a shipped template's table rows carry as many cells as their header, and
+# a worked class sweep prints the form its own `Value at emission` lists. Three instances
+# shipped unread: pragmatic-review's CR-03 row (nine cells under an eight-column
+# header), its CR-03 sweep (`grep -n` over one file prints `N:`, never `path:N`) and
+# impl-verify's IV-01 sweep (`grep -rL` prints paths beside a `path:line` value).
+TEMPLATE_TABLE_DOCUMENTS = ("*/SKILL.md", "references/*.md")
+
+
+def _template_table_line(line: str) -> bool:
+    return line.strip().startswith("|")
+
+
+def _template_delimiter(line: str) -> bool:
+    return _template_table_line(line) and set(line.strip()) <= set("|-: ")
+
+
+def _template_cells(line: str) -> int:
+    body = line.strip().replace("\\|", "").removeprefix("|").removesuffix("|")
+    return len(body.split("|"))
+
+
+def sweep_printed_form(sweep: str) -> str | None:
+    """What a sweep prints per instance: `path`, `path:line`, `line`, or None if unread.
+
+    Only `git ls-files` and `grep` are judged. `grep -l`/`-L` print a path; `grep -n`
+    prints `path:line` when `-H`, `-r`/`-R` or a second file operand names the file,
+    and a bare `N:` otherwise. Any other command is left unjudged, never guessed.
+    """
+    try:
+        argv = shlex.split(sweep)
+    except ValueError:
+        return None
+    if argv[:2] == ["git", "ls-files"]:
+        return "path"
+    if not argv or argv[0] != "grep":
+        return None
+    flags = set("".join(word[1:] for word in argv[1:] if word.startswith("-")))
+    operands = [word for word in argv[1:] if not word.startswith("-")]
+    if flags & set("lL"):
+        return "path"
+    if "n" not in flags:
+        return None
+    return "path:line" if flags & set("HrR") or len(operands) > 2 else "line"
+
+
+def listed_value_form(listed: tuple[str, ...]) -> str:
+    """The form a `Value at emission` population lists its instances in."""
+    numbered = [re.search(r":\d+$", item) is not None for item in listed]
+    if all(numbered):
+        return "path:line"
+    return "mixed" if any(numbered) else "path"
+
+
+def template_table_shape_defects(root: Path = ROOT) -> list[str]:
+    """`path:line` of every template row off its header or worked sweep off its value."""
+    from markdown_it import MarkdownIt
+
+    documents = sorted(
+        {path for pattern in TEMPLATE_TABLE_DOCUMENTS for path in root.glob(pattern)}
+    )
+    defects: list[str] = []
+    for path in documents:
+        record = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        lines = text.split("\n")
+        start: int | None = None
+        for index, line in enumerate(lines):
+            if not _template_table_line(line):
+                start = None
+                continue
+            if start is None:
+                start = index
+                continue
+            if _template_delimiter(line) or not _template_delimiter(lines[start + 1]):
+                continue
+            if _template_cells(line) != _template_cells(lines[start]):
+                defects.append(f"{record}:{index + 1}")
+        for token in MarkdownIt("commonmark").parse(text):
+            if (
+                token.type != "fence"
+                or token.map is None
+                or "## Expected effects" not in token.content
+            ):
+                continue
+            declarations, _errors = report_preflight.finding_classes(token.content)
+            block = token.content.split("\n")
+            for identifier, declaration in declarations.items():
+                if not declaration.sweep or not declaration.listed_instances:
+                    continue
+                printed = sweep_printed_form(declaration.sweep)
+                if printed in (None, listed_value_form(declaration.listed_instances)):
+                    continue
+                defects.extend(
+                    f"{record}:{token.map[0] + 2 + offset}"
+                    for offset, row in enumerate(block)
+                    if row.startswith("|") and f"#{identifier}`" in row
+                )
+    return defects
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class TemplateTableShapeTests(unittest.TestCase):
+    WORKED = (
+        "## Findings\n\n"
+        "| ID | Area | Severity | Location | Problem |\n"
+        "|----|------|----------|----------|---------|\n"
+        "| CR-01 | 1 | ⚠️ med. | `src/a.ts` | missing. Class: handlers validate; "
+        'sweep: `grep -rL "validate" src`; instances: 2 |\n'
+        "| CR-02 | 1 | ⚠️ med. | `src/a.ts` | eager. Class: parsers load lazily; "
+        'sweep: `grep -n "parser" src/a.ts`; instances: 2 |\n'
+        "| CR-03 | 1 | ⚠️ med. | `src/a.ts` | literal. Class: no day literal; "
+        'sweep: `grep -rn "86400" src`; instances: 2 |\n'
+        "| CR-04 | 1 | ⚠️ med. | `src/a.ts` | legacy. Class: no legacy module; "
+        "sweep: `git ls-files 'src/legacy/*'`; instances: 2 |\n\n"
+        "## Expected effects\n\n"
+        "| Finding | Observable | Read how | Value at emission |\n"
+        "|---|---|---|---|\n"
+        "| `docs/audits/r.md#CR-01` | unvalidated handlers | "
+        '`grep -rL "validate" src` | 2 instances: `src/a.ts:4`, `src/b.ts:9`; target: 0 |\n'
+        "| `docs/audits/r.md#CR-02` | eager parsers | "
+        '`grep -n "parser" src/a.ts` | 2 instances: `src/a.ts:3`, `src/a.ts:8`; target: 0 |\n'
+        "| `docs/audits/r.md#CR-03` | day literals | "
+        '`grep -rn "86400" src` | 2 instances: `src/a.ts:1`, `src/b.ts:2`; target: 0 |\n'
+        "| `docs/audits/r.md#CR-04` | legacy modules | "
+        "`git ls-files 'src/legacy/*'` | 2 instances: `src/legacy/a.ts`, "
+        "`src/legacy/b.ts`; target: 0 |\n"
+    )
+
+    def fixture(self, text: str) -> Path:
+        directory = tempfile.TemporaryDirectory(prefix="template-shape-")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / "demo").mkdir()
+        (root / "demo" / "SKILL.md").write_text(text, encoding="utf-8")
+        return root
+
+    def test_shipped_templates_have_no_row_off_its_header_or_sweep_off_its_value(
+        self,
+    ) -> None:
+        self.assertEqual(template_table_shape_defects(), [])
+
+    def test_a_row_with_an_extra_or_a_missing_cell_is_named_by_its_line(self) -> None:
+        root = self.fixture(
+            "intro\n\n| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |\n"
+            "| 1 | 2 | 3 | 4 |\n| 1 | 2 |\n| `a\\|b` | 2 | 3 |\n\n| no | table |\n"
+        )
+        self.assertEqual(
+            template_table_shape_defects(root), ["demo/SKILL.md:6", "demo/SKILL.md:7"]
+        )
+
+    def test_a_worked_sweep_off_its_value_form_is_named_by_its_effect_row(
+        self,
+    ) -> None:
+        declarations, errors = report_preflight.finding_classes(self.WORKED)
+        self.assertEqual(
+            (sorted(declarations), errors), (["CR-01", "CR-02", "CR-03", "CR-04"], [])
+        )
+        root = self.fixture("Worked:\n\n```markdown\n" + self.WORKED + "```\n")
+        self.assertEqual(
+            template_table_shape_defects(root), ["demo/SKILL.md:17", "demo/SKILL.md:18"]
+        )
+
+    def test_the_printed_form_follows_the_sweep_flags(self) -> None:
+        sweeps = (
+            'grep -rL "x" src',
+            'grep -rln "x" tests/',
+            'grep -n "x" src/a.ts',
+            'grep -Hn "x" src/a.ts',
+            'grep -rn "x" src',
+            'grep -n "x" a.ts b.ts',
+            "git ls-files 'src/*'",
+            'python3 -c "print(1)"',
+            'grep -c "x" a.ts',
+        )
+        self.assertEqual(
+            [sweep_printed_form(sweep) for sweep in sweeps],
+            ["path", "path", "line", "path:line", "path:line", "path:line", "path"]
+            + [None, None],
+        )
+        self.assertEqual(
+            [listed_value_form(v) for v in (("a:1", "b:2"), ("a", "b"), ("a:1", "b"))],
+            ["path:line", "path", "mixed"],
+        )
+
+
 @gate_scope(WHOLE_TREE_SCOPE)
 class FindingClassDocumentationTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
