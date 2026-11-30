@@ -1942,8 +1942,13 @@ def _close_final(
     records: Path,
     target_gate: Sequence[str],
     gate_overlays: Sequence[str] = (),
+    attempt_context: Path | None = None,
 ) -> dict[str, Any]:
-    """Run the final gate and selected readings in a clean integrated clone."""
+    """Run the final gate and selected readings in a clean integrated clone.
+
+    The readings cover the attempt: a repair's admitted cards (its attempt
+    context, which `close_integration` has already re-derived), else *cards*.
+    """
 
     root, guide, records = root.resolve(), guide.resolve(), records.resolve()
     gate_overlays = wave_driver.validate_gate_overlays(root, gate_overlays)
@@ -1997,8 +2002,18 @@ def _close_final(
         )
     # The Claude final close's one readings step: its card selection and rows.
     try:
+        attempt_cards = tuple(
+            str(card).rpartition("#")[2]
+            for card in (
+                json.loads(attempt_context.read_text(encoding="utf-8"))[
+                    "attempted_cards"
+                ]
+                if attempt_context is not None
+                else cards or ()
+            )
+        )
         rows, _transcript = wave_driver.final_readings(
-            clone, guide.relative_to(root).as_posix(), cards or ()
+            clone, guide.relative_to(root).as_posix(), attempt_cards
         )
     except wave_driver.WaveDriverError as error:
         raise CodexWaveError(f"CODEX_WAVE_READING: {error}") from error
@@ -2112,6 +2127,7 @@ def _close_main(argv: Sequence[str]) -> int:
                 records=args.records,
                 target_gate=target_gate,
                 gate_overlays=gate_overlays,
+                attempt_context=args.attempt_context,
             )
         if args.output is not None:
             _write_json(args.output, result)

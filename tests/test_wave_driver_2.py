@@ -95,6 +95,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         "test_a_repair_round_s_final_handover_hands_each_wave_s_collection_in_wave_order": (
             "IMPL-1",
         ),
+        "test_a_final_close_reads_every_wave_of_its_attempt": ("IMPL-1", "IMPL-2"),
     }
 
     SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
@@ -102,6 +103,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         {
             SECOND_WAVE_TEST,
             "test_a_repair_round_s_final_handover_hands_each_wave_s_collection_in_wave_order",
+            "test_a_final_close_reads_every_wave_of_its_attempt",
         }
     )
 
@@ -1974,6 +1976,28 @@ class CloseRoundTests(base.StubToolkitFixture):
             handed(),
         )
 
+    def test_a_cardless_integration_wave_is_not_handed_to_prepare(self) -> None:
+        """v151 CR-03: the template's `— Integration` wave has no agent to launch."""
+
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        start = text.index("### Guide execution wave 2 (after wave 1)")
+        end = text.index("\n\n", start)
+        guide.write_text(
+            text[:start]
+            + "### Guide execution wave 2 (sequential) — Integration\n"
+            + "- Verify all changes together, integration + e2e tests, resolve conflicts"
+            + text[end:],
+            encoding="utf-8",
+        )
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        _fields, note, words = self.handover()
+        self.assertEqual(
+            (["close-round", "1", "run-1", "--final"], "The guide has no agent line"),
+            (words[2:6], note[:27]),
+        )
+
     def test_a_deletion_the_writer_already_staged_does_not_fail_the_stage_step(
         self,
     ) -> None:
@@ -2079,6 +2103,102 @@ class CloseRoundTests(base.StubToolkitFixture):
             err,
         )
         self.assertEqual(str(context), self.collect_argv()[-1])
+
+    def test_a_final_close_reads_every_wave_of_its_attempt(self) -> None:
+        """v151 CR-01: the stop, the readings and the handover read every wave.
+
+        Wave 2's writers deliver nothing, as a record-only wave's do. Wave 1's
+        receipt decides the stop: delivered, the attempt closes and reads every
+        card; delivered nothing, or another attempt's, and the stop holds.
+        """
+
+        for name in ("A", "B"):
+            git(self.run_dir / "worktrees" / name, "checkout", "--quiet", "--", ".")
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        earlier = self.records_root / "run-0"
+        earlier.mkdir()
+
+        def wave_one(paths: list[str], **changed: Any) -> Path:
+            """Wave 1's run: its launch input and a collect.json of its one card writer."""
+
+            (earlier / "launch-input.json").write_text(
+                json.dumps(
+                    {
+                        **launch,
+                        "wave": 1,
+                        "run_id": "run-0",
+                        "base": git(self.root, "rev-parse", f"{launch['base']}^"),
+                        "cards": ["IMPL-3"],
+                        **changed,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            integration = "orchestrator:integration-w1"
+            receipts = [
+                {"owner": "agent-3/writer", "cards": ["IMPL-3"]},
+                {"owner": integration, "cards": [], "final_head": self.base},
+            ]
+            receipts[0]["actual_changed_paths"] = paths
+            (earlier / "collect.json").write_text(
+                json.dumps(
+                    {
+                        "manifest": {
+                            "workers": [
+                                {"owner": "agent-3/writer", "cards": ["IMPL-3"]},
+                                {"owner": integration, "role": "integration"},
+                            ]
+                        },
+                        "receipts": receipts,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return earlier / "collect.json"
+
+        def closed(*extra: str) -> tuple[int, str, list[str], list[str]]:
+            self.log.unlink(missing_ok=True)
+            code, result, err = self.close_round("--final", *extra, wave="2")
+            self.assertIn(code, {0, subject.NO_WRITER_COMMIT_EXIT}, (result, err))
+            readings = self.run_dir / "close-round" / "required-readings.json"
+            read = (
+                [
+                    row["card"].rpartition("#")[2]
+                    for row in json.loads(readings.read_text())
+                ]
+                if code == 0
+                else []
+            )
+            readings.unlink(missing_ok=True)
+            return code, result["status"], read, shlex.split(result["next_command"])
+
+        every = ["IMPL-1", "IMPL-2", "IMPL-3"]
+        collection = wave_one(["src/c.py"])
+        code, status, read, words = closed()
+        self.assertEqual(
+            (0, "ok", every, False), (code, status, read, "--cards" in words)
+        )
+        code, status, read, words = closed("--collection", str(collection))
+        self.assertEqual(
+            (0, "ok", every, "IMPL-3,IMPL-1,IMPL-2"),
+            (code, status, read, words[words.index("--cards") + 1]),
+        )
+        # The negative controls: no writer of the attempt delivered, or the
+        # delivering run is another attempt's; a code card with no commit refuses.
+        for paths, changed in (([], {}), (["src/c.py"], {"verification": "v.md"})):
+            for extra in ((), ("--collection", str(collection))):
+                with self.subTest(paths=paths, changed=changed, extra=extra):
+                    wave_one(paths, **changed)
+                    code, status, read, words = closed(*extra)
+                    self.assertEqual(
+                        (subject.NO_WRITER_COMMIT_EXIT, "blocked", ["none"], 0),
+                        (
+                            code,
+                            status,
+                            words,
+                            self.called("round_evidence.py gate-run"),
+                        ),
+                    )
 
 
 class SelfClosingWaveTests(base.StubToolkitFixture):

@@ -1820,6 +1820,40 @@ class CodexWaveCloseTests(unittest.TestCase):
             [row["card"] for row in result["readings"]],
         )
 
+    def test_a_repair_s_final_close_reads_every_card_its_attempt_admitted(
+        self,
+    ) -> None:
+        """v151 CR-01: the closing wave's `--cards` select its agents, not the readings."""
+
+        fixture = self._wave_two_reading_fixture()
+        context = fixture.root.parent / "attempt-context.json"
+        context.write_text(
+            json.dumps(
+                {
+                    "launch_admitted": True,
+                    "attempted_cards": [
+                        "docs/impl-guides/guide.md#IMPL-1",
+                        "docs/impl-guides/guide.md#IMPL-3",
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with patch.object(subject, "_run_tool", side_effect=self.fake_gate()):
+            result = subject._close_final(
+                root=fixture.root,
+                guide=fixture.guide,
+                wave=2,
+                cards=("IMPL-3",),
+                records=fixture.records,
+                target_gate=("python3", "-c", "print(7)"),
+                attempt_context=context,
+            )
+        self.assertEqual(
+            ["docs/impl-guides/guide.md#IMPL-1", "docs/impl-guides/guide.md#IMPL-3"],
+            [row["card"] for row in result["readings"]],
+        )
+
     def test_final_close_records_a_readings_exit_and_empty_stdout_as_claude_does(
         self,
     ) -> None:

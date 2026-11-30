@@ -4875,6 +4875,44 @@ class NoWriterCommitTests(StubToolkitFixture):
             ),
         )
 
+    def test_a_card_its_plan_marks_record_only_is_no_owner(self) -> None:
+        """v151 CR-02: a `**Record-only.**` card changes no byte by plan, Scope or not."""
+
+        declared, guide = self.launch_input(), self.guide_at_base()
+
+        def marked(text: str, card: str, heading: str = "#### Context") -> str:
+            start = text.index(f"### {card}: ")
+            at = text.index("#### What to do", start)
+            mark = (
+                f"{heading}\n\n**Record-only.** Re-run the reading; change no byte.\n\n"
+            )
+            return text[:at] + mark + text[at:]
+
+        both = marked(marked(guide, "IMPL-1"), "IMPL-2")
+        empty = self.captures("record-only", Agent_1={}, Agent_2={})
+        committed = self.captures(
+            "record-only-committed",
+            Agent_1={},
+            Agent_2={"produced_entries": self.ENTRY},
+        )
+        self.assertEqual(
+            (False, True, False, True),
+            (
+                subject.no_writer_commit(declared, empty, both),
+                # A code card beside it that produced no commit still refuses.
+                subject.no_writer_commit(declared, empty, marked(guide, "IMPL-1")),
+                subject.no_writer_commit(declared, committed, marked(guide, "IMPL-1")),
+                # The mark counts only where the route writes it, in `#### Context`.
+                subject.no_writer_commit(
+                    declared,
+                    empty,
+                    marked(
+                        marked(guide, "IMPL-1", "#### Notes"), "IMPL-2", "#### Notes"
+                    ),
+                ),
+            ),
+        )
+
     def test_a_directory_only_writer_that_committed_still_lifts_the_stop(self) -> None:
         declared, guide = self.launch_input(), self.guide_at_base()
         directory = guide.replace("- Files: `src/a.py`", "- Files: `docs/impl-guides/`")

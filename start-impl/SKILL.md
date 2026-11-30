@@ -230,8 +230,8 @@ apply `references/runtime-execution.md` → `### Claude Workflow delegated pipel
 Close with `python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --workflow-dir <dir> [--final]`:
 it retains transcripts, commits each writer, runs `close` and, with `--final`, the official gates and card
 readings; it stops at the first failing step and writes `<run>/close-round/handover.md`. Start each round in
-a fresh orchestrator session from that file. `launch-verify` writes the verifier's launch inputs. A final wave with
-no commits ends `wave N: blocked — no writer commit`; no gate, report or verification follows.
+a fresh orchestrator session from that file. `launch-verify` writes the verifier's launch inputs. An attempt with
+zero commits ends `wave N: blocked — no writer commit`; no gate, report or verification follows.
 
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite

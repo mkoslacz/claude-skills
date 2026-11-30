@@ -3325,9 +3325,15 @@ NO_WRITER_COMMIT_EXIT = 3
 
 
 def no_writer_commit(
-    declared: Mapping[str, Any], captures: Sequence[Path], guide: str
+    declared: Mapping[str, Any],
+    captures: Sequence[Path],
+    guide: str,
+    earlier: Mapping[str, bool] | None = None,
 ) -> bool:
     """Whether some card owns files and every writer that owns one produced none.
+
+    *earlier* maps an agent of *declared* that an earlier wave of the attempt ran
+    to whether its collected receipt delivered; a final close reads the attempt.
 
     A measure-only card names no file in its `#### Scope`, so an agent carrying
     only such cards is no owner; a writer declared lost keeps its bounded shutdown,
@@ -3336,17 +3342,14 @@ def no_writer_commit(
     ending in `/` names a directory, not a file.
     """
 
-    from tools.round_evidence import card_scope_paths, card_sections
+    from tools.round_evidence import card_sections
 
     bodies = card_sections(guide)
     owners = {
         str(agent["name"])
         for agent in declared.get("agents") or ()
         if isinstance(agent, Mapping)
-        and any(
-            card_scope_paths(bodies.get(tier.normalise_card(str(card)), ""))
-            for card in agent.get("cards") or ()
-        )
+        and any(_owned_paths(bodies, card) for card in agent.get("cards") or ())
     }
     has_file_owner = any(
         isinstance(agent, Mapping)
@@ -3354,11 +3357,11 @@ def no_writer_commit(
         and any(
             not path.endswith("/")
             for card in agent.get("cards") or ()
-            for path in card_scope_paths(bodies.get(tier.normalise_card(str(card)), ""))
+            for path in _owned_paths(bodies, card)
         )
         for agent in declared.get("agents") or ()
     )
-    produced: dict[str, bool] = {}
+    produced = {name: done for name, done in (earlier or {}).items() if name in owners}
     for path in captures:
         try:
             capture = json.loads(path.read_text(encoding="utf-8"))
@@ -3377,6 +3380,26 @@ def no_writer_commit(
     )
 
 
+#: `impl-guide`'s re-carding mark: a card whose `#### Context` opens a paragraph
+#: with it changes no byte by plan (`references/review-lifecycle.md`).
+RECORD_ONLY_CONTEXT = re.compile(
+    r"^#### Context[ \t]*\n(?:(?!#{1,4} ).*\n)*?\*\*Record-only\.\*\*", re.M
+)
+
+
+def _owned_paths(bodies: Mapping[str, str], card: object) -> list[str]:
+    """A card's own Scope paths, or none for a card its plan marks record-only.
+
+    Such a card closes on its reading, not on new bytes, so like a measure-only
+    card it owns nothing the no-writer-commit stop could wait for.
+    """
+
+    from tools.round_evidence import card_scope_paths
+
+    body = bodies.get(tier.normalise_card(str(card)), "")
+    return [] if RECORD_ONLY_CONTEXT.search(body) else card_scope_paths(body)
+
+
 def evidence_only_admission(declared: Mapping[str, Any]) -> bool:
     """Whether the round's attempt context admits `## Evidence-only repair`.
 
@@ -3393,6 +3416,36 @@ def evidence_only_admission(declared: Mapping[str, Any]) -> bool:
         )
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
         return False
+
+
+def _attempt_writers(
+    attempt: Sequence[tuple[str, Mapping[str, Any], Path]],
+) -> tuple[list[dict[str, Any]], dict[str, bool]]:
+    """The attempt's earlier card writers as agents, and whether each delivered.
+
+    Read from each earlier wave's collection: a receipt delivered when it changed
+    a path or ended in a bounded shutdown, as `produced_entries` or
+    `declared_loss` reads for a capture.
+    """
+
+    agents: list[dict[str, Any]] = []
+    delivered: dict[str, bool] = {}
+    for run, _declared, path in attempt:
+        try:
+            collection = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        receipts = collection.get("receipts") if isinstance(collection, dict) else None
+        for receipt in receipts if isinstance(receipts, list) else ():
+            if not isinstance(receipt, Mapping) or not receipt.get("cards"):
+                continue
+            name = f"{run}:{receipt.get('owner')}"
+            agents.append({"name": name, "cards": list(receipt["cards"])})
+            delivered[name] = delivered.get(name, False) or bool(
+                receipt.get("actual_changed_paths")
+                or receipt.get("collector_status") == "bounded-shutdown"
+            )
+    return agents, delivered
 
 
 def close(
@@ -3523,9 +3576,23 @@ def close(
             )
         )
     )
+    # The final close closes the attempt: an earlier wave's writer that delivered
+    # lifts the stop as a sibling does, and one that delivered nothing keeps it.
+    attempt_agents, attempt_delivered = _attempt_writers(
+        _attempt_earlier_runs(
+            records_root, run_id, wave, declared, guide_text, inputs.collections
+        )
+        if inputs.final
+        else ()
+    )
     blocked = (
         inputs.final
-        and no_writer_commit(combined_declared, inputs.captures, guide_text)
+        and no_writer_commit(
+            {**combined_declared, "agents": [*all_agents, *attempt_agents]},
+            inputs.captures,
+            guide_text,
+            attempt_delivered,
+        )
         and not delegated_writers
         and not evidence_only_admission(declared)
     )
@@ -4962,6 +5029,47 @@ def _attempt_collections(
     return {}, expected
 
 
+def _attempt_earlier_runs(
+    records_root: Path,
+    run_id: str,
+    wave: int,
+    declared: Mapping[str, Any],
+    guide_text: str,
+    collections: Sequence[Path],
+) -> list[tuple[str, dict[str, Any], Path]]:
+    """The attempt's earlier-wave runs a final close reads with its own wave.
+
+    All waves stay inside one attempt (`references/prototype-delivery-phase-machine.md`),
+    so the final close reads them all: each `--collection` whose run directory's
+    launch input declares this run's guide, verification, reader supplement and
+    attempt context and an earlier wave, else what `_attempt_collections` resolves.
+    """
+
+    keys = ("guide", "verification", "measurement_repairs", "attempt_context")
+    paths = list(collections) or list(
+        _attempt_collections(records_root, run_id, wave, declared, guide_text)[
+            0
+        ].values()
+    )
+    runs: list[tuple[str, dict[str, Any], Path]] = []
+    for path in paths:
+        try:
+            other = json.loads(
+                (path.parent / LAUNCH_INPUT_NAME).read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (
+            isinstance(other, dict)
+            and path.parent.name != run_id
+            and type(other.get("wave")) is int
+            and other["wave"] < wave
+            and all(other.get(key) == declared.get(key) for key in keys)
+        ):
+            runs.append((path.parent.name, other, path))
+    return runs
+
+
 def _validate_sibling_runs(
     root: Path,
     records_root: Path,
@@ -5436,7 +5544,22 @@ def close_round(
     run_bases = {
         owner_run: str(owner_declared["base"]) for owner_run, owner_declared in runs
     }
-    cards = _combined_round_cards(inputs.cards, runs)
+    # A final close's readings and handover cover the whole attempt, every wave.
+    attempt = (
+        _attempt_earlier_runs(
+            records_root,
+            run_id,
+            wave,
+            declared,
+            (root / guide).read_text(encoding="utf-8"),
+            inputs.collections,
+        )
+        if inputs.final
+        else []
+    )
+    attempt_cards = _combined_round_cards(
+        inputs.cards, [*((run, launch) for run, launch, _path in attempt), *runs]
+    )
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
@@ -5745,7 +5868,7 @@ def close_round(
             except claude_models.ModelRefusal:
                 with suppress(claude_models.ModelRefusal):
                     claude_models.refresh()
-            rows, transcript = final_readings(clone, guide, cards)
+            rows, transcript = final_readings(clone, guide, attempt_cards)
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )
@@ -6053,7 +6176,7 @@ def close_round(
                 for part in ("--collection", str(path))
             ),
             *collect_flags(
-                () if earlier or found else cards,
+                () if earlier or found else attempt_cards,
                 inputs.closed_by,
                 inputs.integration_paths,
                 inputs.integration_repairs,
@@ -6094,9 +6217,14 @@ def close_round(
             )
         )
     else:
-        following = wave + 1
         plan = plan_section((root / guide).read_text(encoding="utf-8"))
-        if re.search(rf"(?m)^### Guide execution wave {following}\b", plan):
+        # `prepare` launches only a wave with an agent line: the template's cardless
+        # `— Integration` wave has none, and the final close is its integration.
+        following = min(
+            (n for n, _entry in tier._agent_entries_by_wave(plan) if n > wave),
+            default=None,
+        )
+        if following is not None:
             next_command = (
                 f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {following} {integrated} "
                 f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
@@ -6107,7 +6235,7 @@ def close_round(
                 f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} close-round {wave} {shlex.quote(run_id)} --final "
                 f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
             )
-            next_note = f"The guide has no wave {following}: run the final close (official gates and readings)."
+            next_note = f"The guide has no agent line after wave {wave}: run the final close (official gates and readings)."
     rows = "\n".join(
         f"| {number} | {step.name} | {step.status} | {step.exit_code if step.exit_code is not None else ''} | {_table_cell(step.detail)} |"
         for number, step in enumerate(log.steps, 1)
