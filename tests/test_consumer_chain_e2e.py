@@ -135,7 +135,7 @@ CHAIN_MATRIX = (
         "legacy",
         "target-iv-replan",
         REPLAN_THROUGH_TERMINAL,
-        "tests.test_consumer_chain_e2e_3",
+        "tests.test_consumer_chain_e2e_7",
         "LegacyTargetIVReplanTests.test_target_iv_replan",
         ("docs/audits/pragmatic-review-report-v149.md#CR-01",),
     ),
@@ -159,7 +159,7 @@ CHAIN_MATRIX = (
         "new",
         "landed",
         THROUGH_TERMINAL,
-        "tests.test_consumer_chain_e2e_4",
+        "tests.test_consumer_chain_e2e_8",
         "NewLandedTests.test_landed",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
     ),
@@ -175,7 +175,7 @@ CHAIN_MATRIX = (
         "new",
         "decision-supplement",
         THROUGH_TERMINAL,
-        "tests.test_consumer_chain_e2e_5",
+        "tests.test_consumer_chain_e2e_9",
         "NewDecisionSupplementTests.test_decision_supplement",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
     ),
@@ -191,7 +191,7 @@ CHAIN_MATRIX = (
         "new",
         "scoped-outcome",
         THROUGH_TERMINAL,
-        "tests.test_consumer_chain_e2e_6",
+        "tests.test_consumer_chain_e2e_10",
         "NewScopedOutcomeTests.test_scoped_outcome",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
     ),
@@ -320,10 +320,17 @@ def chain_matrix_defects(cells: tuple[ChainCell, ...]) -> list[str]:
         owner = _resolved_test(cell)
         if owner is None:
             defects.append(f"{name}: {cell.module}.{cell.test} does not resolve")
-        elif not issubclass(owner, fixture) or (
-            owner._chain_self_check is not fixture._chain_self_check
-        ):
-            defects.append(f"{name}: {cell.test} does not run the step self-check")
+        else:
+            if owner.__module__ != cell.module:
+                class_name = cell.test.partition(".")[0]
+                defects.append(
+                    f"{name}: {cell.module}.{class_name} resolves to a class "
+                    f"defined in {owner.__module__}"
+                )
+            if not issubclass(owner, fixture) or (
+                owner._chain_self_check is not fixture._chain_self_check
+            ):
+                defects.append(f"{name}: {cell.test} does not run the step self-check")
         unknown = [step for step in cell.steps if step not in CHAIN_STEPS]
         if unknown:
             defects.append(f"{name}: steps outside CHAIN_STEPS {unknown}")
@@ -440,6 +447,22 @@ class ChainCensusTests(unittest.TestCase):
 
     def test_the_committed_matrix_has_no_defect(self) -> None:
         self.assertEqual([], chain_matrix_defects(CHAIN_MATRIX))
+
+    def test_a_reexported_cell_is_a_defect(self) -> None:
+        cell = next(
+            cell
+            for cell in CHAIN_MATRIX
+            if (cell.layout, cell.shape) == ("new", "decision-supplement")
+        )
+        declared_in_old_shard = cell._replace(module="tests.test_consumer_chain_e2e_5")
+        self.assertEqual(
+            [
+                "new/decision-supplement: "
+                "tests.test_consumer_chain_e2e_5.NewDecisionSupplementTests "
+                "resolves to a class defined in tests.test_consumer_chain_e2e_9"
+            ],
+            chain_matrix_defects((declared_in_old_shard,)),
+        )
 
     def test_a_repeated_cell_is_a_defect(self) -> None:
         self.assertEqual(

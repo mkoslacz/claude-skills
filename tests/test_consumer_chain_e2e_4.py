@@ -1,4 +1,4 @@
-"""Landed-target-IV cells, split from the matrix declaration module."""
+"""The legacy landed matrix cell and its shared fixture."""
 
 from __future__ import annotations
 
@@ -92,10 +92,3 @@ class LandedChainCell(base.DeliveryFlowFixture):
 class LegacyLandedTests(LandedChainCell):
     def test_landed(self) -> None:
         self.exercise_landed("legacy_landed")
-
-
-class NewLandedTests(LandedChainCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    def test_landed(self) -> None:
-        self.exercise_landed("new_landed")

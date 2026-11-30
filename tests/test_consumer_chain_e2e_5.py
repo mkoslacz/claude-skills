@@ -1,6 +1,10 @@
-"""Decision-supplement cells for both artifact layouts."""
+"""The decision-supplement fixture and legacy matrix cell."""
 
 from __future__ import annotations
+
+import importlib
+import sys
+import unittest
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
@@ -210,8 +214,27 @@ class LegacyDecisionSupplementTests(DecisionSupplementChainCell):
         self.exercise_decision_supplement("legacy_decision_supplement")
 
 
-class NewDecisionSupplementTests(DecisionSupplementChainCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
+def load_tests(
+    loader: unittest.TestLoader,
+    standard_tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    """Run only the tests this module defines."""
 
-    def test_decision_supplement(self) -> None:
-        self.exercise_decision_supplement("new_decision_supplement")
+    native = unittest.TestSuite()
+    pending = [standard_tests]
+    while pending:
+        item = pending.pop(0)
+        if isinstance(item, unittest.TestSuite):
+            pending[:0] = list(item)
+        elif type(item).__module__ == __name__:
+            native.addTest(item)
+    return native
+
+
+# Re-export by attribute. If the new shard is the entry point, it is still
+# importing here and this public attribute reads as None.
+_shard = sys.modules.get("tests.test_consumer_chain_e2e_9")
+if _shard is None:
+    _shard = importlib.import_module("tests.test_consumer_chain_e2e_9")
+NewDecisionSupplementTests = getattr(_shard, "NewDecisionSupplementTests", None)

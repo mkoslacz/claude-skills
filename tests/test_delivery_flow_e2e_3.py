@@ -1,4 +1,4 @@
-"""The legacy discharge residue and retained mid-round observation tests."""
+"""The legacy discharge-residue matrix cell."""
 
 from __future__ import annotations
 
@@ -14,15 +14,6 @@ DISCHARGED_PACKAGE = (
     base.FixtureCard("IMPL-3", "OP-01", 1, "src/c.py"),
     base.FixtureCard("IMPL-4", "OP-02", 1, "src/d.py"),
 )
-
-
-class DeliveryFlowObservationE2ETests(base.DeliveryFlowFixture):
-    """The original two-card package for the mid-round observation case."""
-
-    package_cards = base.TWO_CARD_PACKAGE
-
-    def test_mid_round_observation(self) -> None:
-        self._mid_round_observation("implement")
 
 
 class DischargedPartialE2ETests(base.DeliveryFlowFixture):
