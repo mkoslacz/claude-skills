@@ -205,7 +205,7 @@ def unshaped_consumer_reports(
         for cell in cells
         for provenance in cell.provenance
         for path, marker, identity in (provenance.partition("#"),)
-        if marker and identity
+        if path
     }
     unshaped: list[str] = []
     for report in sorted(set(_CHANGELOG_REPORT.findall(section.group(1)))):
@@ -914,6 +914,15 @@ class UnshapedConsumerReportTests(unittest.TestCase):
         self.assertEqual(
             [], unshaped_consumer_reports(base.ROOT, "16.12.51", CHAIN_MATRIX)
         )
+
+    def test_bare_report_path_provenance_cites_it_for_every_matrix_cell(self) -> None:
+        report = "docs/audits/pragmatic-review-report-v149.md"
+        for cell in CHAIN_MATRIX:
+            with self.subTest(layout=cell.layout, shape=cell.shape):
+                cells = (cell._replace(provenance=(report,)),)
+                self.assertEqual(
+                    [], unshaped_consumer_reports(base.ROOT, "16.12.51", cells)
+                )
 
     def test_v145_v142_and_v139_report_shapes_are_exact(self) -> None:
         v145 = "docs/audits/pragmatic-review-report-v145.md"
