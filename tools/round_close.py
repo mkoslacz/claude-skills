@@ -5069,13 +5069,17 @@ def _card_closures(
     machine: Any,
     sources: Mapping[str, tuple[str, ...]],
     discharged: Mapping[str, list[tuple[str, str]]],
+    decided: Mapping[str, list[tuple[str, str]]],
     analysis: Any,
     *,
     open_set: frozenset[str],
     anchor: Callable[[str], str],
 ) -> tuple[Any, ...]:
-    """Typed closures for the dirty cards every Source of which is discharged on them.
+    """Typed closures for the dirty cards every Source of which a decision closed.
 
+    A `discharged` row closes a Source on the residue cards it names; a `landed`
+    or `rejected` row closes it outright, because the canonical reader admits
+    one on planned work only once every planning card ran and stopped short.
     Read under the held-IV rule: from a lifecycle corpus identical to HEAD, and
     only from decision reports that already held their committed bytes at
     ``anchor(head)``, the commit that first wrote the observation. A Source this
@@ -5087,9 +5091,14 @@ def _card_closures(
         refs = sources.get(card, ())
         reports = [
             [
-                path
+                (path, "discharged")
                 for path, cited in discharged.get(analysis.canonical_finding(ref), ())
                 if canonical_ref(cited) == canonical_ref(card)
+            ]
+            + [
+                (path, word)
+                for path, word in decided.get(analysis.canonical_finding(ref), ())
+                if word != "discharged"
             ]
             for ref in refs
         ]
@@ -5120,22 +5129,24 @@ def _card_closures(
     written = anchor(head)
     closures = []
     for card, pairs in candidates.items():
-        discharges = []
-        for ref, paths in pairs:
+        discharges, words = [], set()
+        for ref, rows in pairs:
             committed = [
-                path
-                for path in paths
+                (path, word)
+                for path, word in rows
                 if (blob := _blob_at(root, head, canonical_ref(path))) is not None
                 and _blob_at(root, written, canonical_ref(path)) == blob
             ]
             if committed:
-                discharges.append((canonical_ref(ref), canonical_ref(committed[0])))
+                discharges.append((canonical_ref(ref), canonical_ref(committed[0][0])))
+                words.add(committed[0][1])
         if len(discharges) == len(pairs):
             closures.append(
                 contract.DischargedCardClosure(
                     card=card,
                     discharges=tuple(discharges),
                     observation_commit=written,
+                    decision="discharged" if "discharged" in words else min(words),
                 )
             )
     return tuple(closures)
@@ -7183,6 +7194,7 @@ def resume_machine(
                     machine,
                     segment_sources[where],
                     discharged,
+                    decided,
                     analysis,
                     open_set=observation["open_set"],
                     anchor=row_anchor,

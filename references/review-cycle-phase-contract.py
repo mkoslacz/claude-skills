@@ -88,6 +88,16 @@ REPAIRABLE_OUTCOMES = frozenset(
 )
 # A card a committed `discharged` row may close: it ran and stopped short.
 DISCHARGEABLE_OUTCOMES = frozenset({CardOutcome.FAILED, CardOutcome.PARTIAL})
+# The card each admitted decision word closes. `landed` and `rejected` close
+# planned work only once every planning card ran and stopped short (abandoned
+# planning, `blocked` included), so any dirty card; `discharged` closes residue.
+CARD_CLOSURE_OUTCOMES = MappingProxyType(
+    {
+        "discharged": DISCHARGEABLE_OUTCOMES,
+        "landed": REPAIRABLE_OUTCOMES,
+        "rejected": REPAIRABLE_OUTCOMES,
+    }
+)
 SEVERITY_RANK = MappingProxyType(
     {
         FindingSeverity.CRITICAL: 0,
@@ -1287,22 +1297,29 @@ def _normalise_target_iv_decision_closures(
 
 @dataclass(frozen=True)
 class DischargedCardClosure:
-    """One target card whose every Source a committed `discharged` row closed on it.
+    """One target card whose every Source a committed decision row closed.
 
     The caller derives it from committed Markdown: rows the canonical finding
-    reader admits, each naming this card as a residue card, in decision
-    reports that already held their committed bytes at ``observation_commit``,
-    the commit that first wrote the observation whose O(n) omits every closed
-    finding. The card leaves the dirty set and the clean-phase test; it keeps its
+    reader admits — a `discharged` row naming this card as a residue card, or a
+    `landed` or `rejected` row on abandoned planning — in decision reports that
+    already held their committed bytes at ``observation_commit``, the commit
+    that first wrote the observation whose O(n) omits every closed finding.
+    ``decision`` is `discharged` when any Source was discharged on the card.
+    The card leaves the dirty set and the clean-phase test; it keeps its
     recorded outcome, so it is never verified, and no round is refunded.
     """
 
     card: str
     discharges: tuple[tuple[str, str], ...]
     observation_commit: str
+    decision: str = "discharged"
 
     def __post_init__(self) -> None:
         _exact_ref(self.card, prefix="IMPL-")
+        if type(self.decision) is not str or self.decision not in CARD_CLOSURE_OUTCOMES:
+            raise EvidenceViolation(
+                f"card closure decision word must be one of {sorted(CARD_CLOSURE_OUTCOMES)}"
+            )
         if (
             type(self.discharges) is not tuple
             or not self.discharges
@@ -5407,7 +5424,7 @@ class DeliveryPhaseMachine:
     def _check_card_closures(
         self, closures: tuple[DischargedCardClosure, ...], open_set: frozenset[str]
     ) -> None:
-        """Bind exact discharged-card closures to partial or failed cards and O(n)."""
+        """Bind exact card closures to the cards their decision word closes and O(n)."""
 
         outsiders = sorted(
             row.card for row in closures if row.card not in self.target_cards
@@ -5421,12 +5438,14 @@ class DeliveryPhaseMachine:
             row.card
             for row in closures
             if row.card in self._card_closures
-            or self.cumulative_outcomes.get(row.card) not in DISCHARGEABLE_OUTCOMES
+            or self.cumulative_outcomes.get(row.card)
+            not in CARD_CLOSURE_OUTCOMES[row.decision]
         )
         if unsettled:
             raise EvidenceViolation(
                 "a discharged-card closure closes a card recorded partial or failed, "
-                "once; got " + ", ".join(unsettled)
+                "once (blocked too, under a landed or rejected row); got "
+                + ", ".join(unsettled)
             )
         findings = {finding for row in closures for finding, _ in row.discharges}
         targets = {_canonical_artifact_ref(ref) for ref in self.target_findings}
@@ -5535,11 +5554,10 @@ class DeliveryPhaseMachine:
         any of its own sources, guides and reports can never be declared outside;
         every other entering ref keeps the exact accounting and the scope gate.
 
-        ``card_closures`` takes a partial or failed target card out of the dirty
-        set at the first observation whose O(n) omits every Source a committed
-        `discharged` row closed on it, so a chain whose only unverified cards are
-        closed this way is clean. The card keeps its outcome and leaves every
-        repair selection.
+        ``card_closures`` takes a dirty target card out of the dirty set at the
+        first observation whose O(n) omits every Source a committed decision row
+        closed on it, so a chain whose only unverified cards are closed this way
+        is clean. The card keeps its outcome and leaves every repair selection.
         """
 
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:

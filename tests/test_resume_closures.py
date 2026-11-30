@@ -53,6 +53,7 @@ CHECKS = CONTRACT.GlobalChecks(True, True, True)
 COMMIT_1, COMMIT_2 = "1" * 40, "2" * 40
 EFF_1 = f"{SCOPED}#EFF-01"
 EFF_2 = f"{SCOPED}#EFF-02"
+EFFECT_GUIDE = "docs/impl-guides/effect-guide.md"
 
 
 # --- the phase contract, driven directly ---------------------------------------
@@ -474,6 +475,80 @@ class DischargedCardClosureContractTests(unittest.TestCase):
         )
 
 
+class DecisionCardClosureContractTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v152.md#CR-01`: any admitted word closes a card.
+
+    A `landed` or `rejected` row closes planned work only once every planning
+    card ran and stopped short, `blocked` included, so its closure releases any
+    dirty card; `discharged` keeps its narrower residue rule.
+    """
+
+    def test_the_card_closure_vocabulary_is_the_decision_vocabulary(self) -> None:
+        guard = subject.report_preflight._guard()
+        self.assertEqual(
+            (
+                frozenset(CONTRACT.CARD_CLOSURE_OUTCOMES),
+                frozenset(guard.DECISION_WORDS),
+            ),
+            (CONTRACT.TARGET_IV_DECISION_WORDS, CONTRACT.TARGET_IV_DECISION_WORDS),
+        )
+
+    def test_a_landed_or_rejected_closure_releases_a_blocked_card(self) -> None:
+        for word in ("landed", "rejected"):
+            with self.subTest(word=word):
+                subject_ = round_one({CARD_A: "verified", CARD_B: "blocked"})
+                closed = closure(CARD_B, OP_2, decision=word)
+                self.assertIsNone(
+                    observe(
+                        subject_,
+                        set(),
+                        repair_cards=frozenset({CARD_B}),
+                        card_closures=(closed,),
+                    )
+                )
+                self.assertEqual(
+                    (
+                        subject_.phase,
+                        subject_._dirty_target_cards(),
+                        subject_.required_implementation_cards(),
+                        subject_.cumulative_outcomes[CARD_B],
+                        subject_._spent_delivery_round,
+                    ),
+                    (
+                        CONTRACT.Phase.VERIFY_CLEAN,
+                        frozenset(),
+                        frozenset(),
+                        CONTRACT.CardOutcome.BLOCKED,
+                        1,
+                    ),
+                )
+                subject_.enter_outcome()
+                self.assertIs(subject_.phase, CONTRACT.Phase.OUTCOME)
+
+    def test_every_existing_refusal_still_holds(self) -> None:
+        subject_ = round_one({CARD_A: "verified", CARD_B: "blocked", CARD_C: "partial"})
+        cases = (
+            # O(n) still lists the Source the decision closed.
+            ({OP_3}, closure(CARD_C, OP_3, decision="landed"), f"still open: {OP_3}"),
+            # `discharged` still closes only a card that ran and stopped short.
+            (set(), closure(CARD_B, OP_2), "recorded partial or failed, once"),
+            # A verified card is closed by its verification, never by a decision.
+            (
+                set(),
+                closure(CARD_A, OP_1, decision="rejected"),
+                "recorded partial or failed, once",
+            ),
+        )
+        for opened, closed, message in cases:
+            with self.subTest(message=message):
+                before = copy.deepcopy(subject_.__dict__)
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    observe(subject_, opened, card_closures=(closed,))
+                self.assertEqual(subject_.__dict__, before)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be one of"):
+            closure(CARD_B, OP_2, decision="deferred")
+
+
 class UnchangedScopeContractTests(unittest.TestCase):
     """A `not checked` card is admitted for a scoped outcome only by typed evidence."""
 
@@ -718,7 +793,9 @@ class Cycle:
         git(self.root, "commit", "--quiet", "--message", message)
         return git(self.root, "rev-parse", "HEAD")
 
-    def observe(self, number: int, delivery: int, opened: set[str]) -> None:
+    def observe(
+        self, number: int, delivery: int, opened: set[str], guide: str = GUIDE
+    ) -> None:
         """Append O(number) and its open-refs snapshot; the caller commits them."""
 
         left = sorted(self.opened - opened) if number else []
@@ -728,7 +805,7 @@ class Cycle:
             f"| {number} | {delivery} | {'intake' if not number else 'verify-complete'} | "
             f"`{digest}` · {len(opened)} | {subject._ref_cell(left)} | "
             f"{subject._ref_cell(entered)} | {subject._ref_cell(sorted(opened))} | "
-            f"`{GUIDE}` | {delivery} | measured | none | none |"
+            f"`{guide}` | {delivery} | measured | none | none |"
         )
         self.opened = set(opened)
         self.ledger.write_text(
@@ -791,7 +868,12 @@ class Cycle:
         )
 
     def delivery(
-        self, number: int, outcomes: dict[str, str], *, touch: tuple[str, ...]
+        self,
+        number: int,
+        outcomes: dict[str, str],
+        *,
+        touch: tuple[str, ...],
+        guide: str = GUIDE,
     ) -> str:
         """One delivery round: the writers' change, the report and its verification.
 
@@ -804,25 +886,26 @@ class Cycle:
         attempted = [
             card for card, outcome in outcomes.items() if outcome != "not checked"
         ]
-        impl = f"docs/impl-guides/guide-impl-report-20260101-1{number}00.md"
-        verify = f"docs/impl-guides/guide-verify-report-20260101-1{number}30.md"
-        previous = self.head or "none"
+        stem = guide.removesuffix(".md")
+        impl = f"{stem}-impl-report-20260101-1{number}00.md"
+        verify = f"{stem}-verify-report-20260101-1{number}30.md"
+        previous = self.head if self.head and self.head.startswith(stem) else "none"
         self.write(
             impl,
             f"# Implementation report\n**Delivery round:** {number} of 3\n"
-            f"**Source:** `{GUIDE}`, `{previous}`\n{self.package}"
+            f"**Source:** `{guide}`, `{previous}`\n{self.package}"
             "\n## Card results\n| Card | Outcome | Evidence |\n|---|---|---|\n"
             + "".join(
                 f"| `{card}` | implemented | product change |\n" for card in attempted
             )
             + handoff(
-                GUIDE, "implemented", ", ".join(f"`{card}`" for card in attempted)
+                guide, "implemented", ", ".join(f"`{card}`" for card in attempted)
             ),
         )
         self.write(
             verify,
             f"# Verification\n**Delivery round:** {number} of 3\n"
-            f"**Source:** `{GUIDE}`, `{impl}`, `{previous}`\n{self.package}"
+            f"**Source:** `{guide}`, `{impl}`, `{previous}`\n{self.package}"
             f"**Previous verification-chain head:** `{previous}`\n\n"
             f"## Verification moment\n- **Commit:** `{measured}` — measured tree\n\n"
             "## Global checks\n| Check | Outcome | Evidence |\n|---|---|---|\n"
@@ -836,7 +919,7 @@ class Cycle:
                 for card, outcome in outcomes.items()
             )
             + self.admission(f"verifier-{number}", measured)
-            + handoff(GUIDE, "verified", ", ".join(f"`{card}`" for card in outcomes)),
+            + handoff(guide, "verified", ", ".join(f"`{card}`" for card in outcomes)),
         )
         self.head = verify
         self.commit(f"round {number} reports")
@@ -891,7 +974,9 @@ class Cycle:
         provenance = [
             {
                 "path": report,
-                "sha256": hashlib.sha256((self.root / report).read_bytes()).hexdigest(),
+                "sha256": hashlib.sha256(
+                    subject.artifact_file(self.root, report).read_bytes()
+                ).hexdigest(),
                 "supports": supports,
                 "reason": reason,
             }
@@ -965,6 +1050,28 @@ class Cycle:
             + handoff("operator", "decided", f"`{finding}`"),
         )
 
+    def decide(self, finding: str, word: str) -> None:
+        """A `landed` or `rejected` row on ``finding``; the caller commits it."""
+
+        delivery = git(self.root, "log", "-1", "--format=%H", "--", "src/1.py")
+        tail = (
+            (" Delivery commit | Read how | Value at decision |", "---|---|---|")
+            if word == "landed"
+            else ("", "")
+        )
+        cells = f' `{delivery}` | `python3 -c "print(1)"` | at target |'
+        self.write(
+            DECISION,
+            "# Operator decisions — fixture\n\n## Finding decisions\n\n"
+            f"| Finding | Decision | Confirmed by | Reason | Revisit when |{tail[0]}\n"
+            f"|---|---|---|---|---|{tail[1]}\n"
+            f"| `{finding}` | {word} | operator, fixture session | every planning card "
+            "ran and stopped short | the reading turns |"
+            + (cells if word == "landed" else "")
+            + "\n"
+            + handoff(finding.rpartition("#")[0], "decided", f"`{finding}`"),
+        )
+
     def resume(self, **options: Any) -> tuple[Any, dict[str, Any]]:
         return subject.resume_machine(
             root=self.root,
@@ -979,6 +1086,7 @@ class Cycle:
         *,
         outcomes: tuple[str, ...] = (),
         outcome_accounting: dict[str, Any] | None = None,
+        guide: str = GUIDE,
     ) -> dict[str, Any]:
         """The shipped `round_close.py resume` command, as its JSON."""
 
@@ -988,7 +1096,7 @@ class Cycle:
             "--root",
             str(self.root),
             "--guide",
-            GUIDE,
+            guide,
             "--verification",
             self.head or "",
             "--ledger",
@@ -1008,16 +1116,44 @@ class Cycle:
         return dict(json.loads(out.getvalue()))
 
 
+class NewLayoutCycle(Cycle):
+    """The same history with every lifecycle artifact under `docs/plumbrule/`.
+
+    The refs stay the folded identities; with ``physical`` set, the reports also
+    spell every lifecycle ref under the new root, as a consumer writing exact
+    paths does.
+    """
+
+    physical = False
+
+    def write(self, path: str, text: str) -> None:
+        if path.startswith(("docs/audits/", "docs/impl-guides/")):
+            path = path.replace("docs/", "docs/plumbrule/", 1)
+            if self.physical:
+                for kind in ("audits", "impl-guides"):
+                    text = text.replace(f"`docs/{kind}/", f"`docs/plumbrule/{kind}/")
+        super().write(path, text)
+
+
+class PhysicalNewLayoutCycle(NewLayoutCycle):
+    physical = True
+
+
+LAYOUTS = (Cycle, NewLayoutCycle, PhysicalNewLayoutCycle)
+
+
 class CycleTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         if shutil.which("git") is None:  # pragma: no cover - host without git
             raise unittest.SkipTest("git is not available")
 
-    def cycle(self, sources: dict[str, tuple[str, ...]]) -> Cycle:
+    def cycle(
+        self, sources: dict[str, tuple[str, ...]], layout: type[Cycle] = Cycle
+    ) -> Cycle:
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        return Cycle(Path(scratch.name), sources)
+        return layout(Path(scratch.name), sources)
 
 
 class EffectDecisionResumeTests(CycleTestCase):
@@ -1517,6 +1653,155 @@ class DischargedCardResumeTests(CycleTestCase):
             "a discharged-card closure reads first writes from the whole history; "
             "this clone is shallow",
         ):
+            cycle.resume()
+
+
+class DecisionCardResumeTests(CycleTestCase):
+    """`docs/audits/pragmatic-review-report-v152.md#CR-01`, in every layout.
+
+    `resume` releases a dirty card whose every Source an admitted `landed` or
+    `rejected` row closed, at the first O(n) omitting them; the card keeps its
+    outcome and no round is refunded.
+    """
+
+    def blocked_round(
+        self, layout: type[Cycle], sources: dict[str, tuple[str, ...]]
+    ) -> Cycle:
+        cycle = self.cycle(sources, layout)
+        cycle.delivery(
+            1,
+            {card: "blocked" if card == CARD_A else "not checked" for card in sources},
+            touch=("src/1.py",),
+        )
+        cycle.observe(1, 1, {ref for refs in sources.values() for ref in refs})
+        cycle.commit("O(1): IMPL-1 verified blocked")
+        return cycle
+
+    def test_a_landed_or_rejected_sole_source_releases_its_blocked_card(self) -> None:
+        for layout in LAYOUTS:
+            for word in ("landed", "rejected"):
+                with self.subTest(layout=layout.__name__, word=word):
+                    cycle = self.blocked_round(layout, {CARD_A: (OP_1,)})
+                    before = git(cycle.root, "rev-parse", "HEAD")
+                    cycle.decide(OP_1, word)
+                    cycle.commit("decide OP-01 on its abandoned planning")
+                    cycle.observe(2, 1, set())
+                    cycle.commit("O(2) after the decision")
+                    after = cycle.cli()
+                    machine_, _ = cycle.resume()
+                    self.assertEqual(
+                        (
+                            after["phase"],
+                            after["dirty"],
+                            after["repair_selection"],
+                            after["spent_rounds"],
+                            machine_.cumulative_outcomes[CARD_A],
+                        ),
+                        ("verify clean", [], [], 1, CONTRACT.CardOutcome.BLOCKED),
+                    )
+                    git(cycle.root, "checkout", "--quiet", before)
+                    control = cycle.cli()
+                    self.assertEqual(
+                        (control["phase"], control["dirty"], control["spent_rounds"]),
+                        ("verify dirty", [CARD_A], 1),
+                    )
+
+    def test_an_effect_branch_whose_sole_card_is_blocked_completes(self) -> None:
+        """The reported shape: the EFF guide's one card verified `blocked`, then
+        a decision on EFF-01 and the observation that omits it."""
+        for layout in LAYOUTS:
+            for word in ("landed", "rejected"):
+                with self.subTest(layout=layout.__name__, word=word):
+                    cycle = self.cycle({CARD_A: (OP_1,)}, layout)
+                    cycle.delivery(1, {CARD_A: "verified"}, touch=("src/1.py",))
+                    cycle.observe(1, 1, set())
+                    cycle.commit("O(1) after the clean verification")
+                    outcome, accounting = cycle.add_effect_outcome()
+                    effect = f"{outcome}#EFF-01"
+                    cycle.write(
+                        EFFECT_GUIDE,
+                        f"# Implementation guide\n\n{cycle.package}"
+                        f"**Source:** `{outcome}`\n\n## Cards\n\n### IMPL-1: Card 1\n\n"
+                        f"**Source:** `{effect}`\n\n#### Scope\n- Files: `src/1.py`\n\n"
+                        + handoff(outcome, "planned", f"`{effect}`"),
+                    )
+                    cycle.commit("plan the EFF branch on one card")
+                    cycle.delivery(
+                        2,
+                        {f"{EFFECT_GUIDE}#IMPL-1": "blocked"},
+                        touch=("src/1.py",),
+                        guide=EFFECT_GUIDE,
+                    )
+                    cycle.observe(2, 2, {effect}, EFFECT_GUIDE)
+                    cycle.commit("O(2): EFF-01 held over its blocked card")
+                    cycle.decide(effect, word)
+                    cycle.commit("decide EFF-01 on its abandoned planning")
+                    cycle.observe(3, 2, set(), EFFECT_GUIDE)
+                    cycle.commit("O(3) omits EFF-01")
+                    result = cycle.cli(
+                        outcomes=(outcome,),
+                        outcome_accounting=accounting,
+                        guide=EFFECT_GUIDE,
+                    )
+                    self.assertEqual(
+                        {
+                            key: result[key]
+                            for key in (
+                                "phase",
+                                "dirty",
+                                "effect_pending",
+                                "spent_rounds",
+                                "cycle_complete",
+                            )
+                        },
+                        {
+                            "phase": "verify clean",
+                            "dirty": [],
+                            "effect_pending": [],
+                            "spent_rounds": 2,
+                            "cycle_complete": True,
+                        },
+                    )
+
+    def test_a_partially_closed_card_stays_dirty(self) -> None:
+        for layout in LAYOUTS:
+            with self.subTest(layout=layout.__name__):
+                cycle = self.blocked_round(layout, {CARD_A: (OP_1, OP_2)})
+                cycle.decide(OP_1, "landed")
+                cycle.observe(2, 1, {OP_2})
+                cycle.commit("O(2): OP-01 decided, OP-02 still open")
+                result = cycle.cli()
+                self.assertEqual(
+                    (result["phase"], result["dirty"], result["repair_selection"]),
+                    ("verify dirty", [CARD_A], [CARD_A]),
+                )
+
+    def test_a_decision_committed_after_the_observation_closes_nothing_yet(
+        self,
+    ) -> None:
+        for layout in LAYOUTS:
+            with self.subTest(layout=layout.__name__):
+                cycle = self.blocked_round(layout, {CARD_A: (OP_1,)})
+                cycle.observe(2, 1, set())
+                cycle.commit("O(2) omits OP-01 before any decision exists")
+                cycle.decide(OP_1, "rejected")
+                cycle.commit("the decision comes later")
+                self.assertEqual(cycle.cli()["dirty"], [CARD_A])
+                cycle.observe(3, 1, set())
+                cycle.commit("O(3) after the decision")
+                self.assertEqual(
+                    {key: cycle.cli()[key] for key in ("phase", "dirty")},
+                    {"phase": "verify clean", "dirty": []},
+                )
+
+    def test_a_decision_on_live_planning_stays_refused_and_releases_nothing(
+        self,
+    ) -> None:
+        # IMPL-2 also plans OP-01 and never ran, so the planning is live.
+        cycle = self.blocked_round(Cycle, {CARD_A: (OP_1,), CARD_B: (OP_1,)})
+        cycle.decide(OP_1, "landed")
+        cycle.commit("a decision on live planning")
+        with self.assertRaisesRegex(subject.RoundCloseError, "conflicts with"):
             cycle.resume()
 
 
