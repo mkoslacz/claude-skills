@@ -51,7 +51,19 @@ class ChainCell(NamedTuple):
     provenance: tuple[str, ...]
 
 
-NO_CHAIN_SHAPE: dict[str, str] = {}
+NO_CHAIN_SHAPE: dict[str, str] = {
+    "docs/audits/pragmatic-review-report-v151.md": (
+        "a close-round wave-structure defect, not a lifecycle chain shape: the consumer's"
+        " exact record-only final-wave shape runs end to end in both layouts in"
+        " tests/test_delivery_flow_e2e_5.py"
+    ),
+    "docs/audits/pragmatic-review-report-v152.md": (
+        "the landed shape on a blocked card of an effect branch; its resume path to"
+        " cycle_complete is pinned in tests/test_resume_closures.py"
+        " (DecisionCardResumeTests, both words, three layout spellings); a terminal"
+        " matrix cell for it is a queued follow-up (G-411)"
+    ),
+}
 
 
 THROUGH_TERMINAL = (
