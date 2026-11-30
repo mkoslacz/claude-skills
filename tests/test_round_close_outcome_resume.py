@@ -675,6 +675,91 @@ class BelowFloorIvFixture(OutcomeResumeFixture):
         super().observation(number, delivery, opened, left, target_subset=target_subset)
 
 
+class NewLayoutOutcomeResumeFixture(OutcomeResumeFixture):
+    """The same history with every lifecycle artifact under `docs/plumbrule/`.
+
+    `docs/audits/pragmatic-review-report-v150.md#CR-03`. The fixture's attributes
+    stay the folded identities the phase machine holds; with ``physical`` set, the
+    reports also spell every lifecycle ref under the new root, as a consumer
+    writing exact paths does.
+    """
+
+    physical = False
+
+    def write(self, path: str, text: str) -> None:
+        if path.startswith(("docs/audits/", "docs/impl-guides/")):
+            path = path.replace("docs/", "docs/plumbrule/", 1)
+            if self.physical:
+                for kind in ("audits", "impl-guides"):
+                    text = text.replace(f"`docs/{kind}/", f"`docs/plumbrule/{kind}/")
+        super().write(path, text)
+
+
+class PhysicalNewLayoutOutcomeResumeFixture(NewLayoutOutcomeResumeFixture):
+    physical = True
+
+
+class ScopedOutcomeLayoutTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v150.md#CR-03`: both layouts, both spellings."""
+
+    LAYOUTS = (
+        OutcomeResumeFixture,
+        NewLayoutOutcomeResumeFixture,
+        PhysicalNewLayoutOutcomeResumeFixture,
+    )
+
+    def replayed(self, layout: type[OutcomeResumeFixture], *, with_closing: bool):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        fixture = layout(
+            Path(temporary.name), scoped="achieved", with_closing=with_closing
+        )
+        assert fixture.scoped_outcome is not None
+        outcomes = [
+            fixture.scoped_outcome,
+            *([fixture.outcome] if with_closing else []),
+        ]
+        machine, result = subject.resume_machine(
+            root=fixture.root,
+            guide=fixture.guide,
+            verification=fixture.verification,
+            ledger=fixture.ledger,
+            outcomes=outcomes,
+            outcome_accounting=fixture.accounting,
+        )
+        physical = [
+            subject.artifact_file(fixture.root, path)
+            .relative_to(fixture.root.resolve())
+            .as_posix()
+            for path in outcomes
+        ]
+        return machine, result, physical
+
+    def test_a_scoped_outcome_replays_at_its_verification_in_every_layout(self):
+        contract = subject._phase_contract()
+        for layout in self.LAYOUTS:
+            with self.subTest(layout=layout.__name__):
+                machine, result, physical = self.replayed(layout, with_closing=False)
+                self.assertEqual(
+                    (contract.Phase.VERIFY_CLEAN, physical),
+                    (machine.phase, result["replayed_outcomes"]),
+                )
+
+    def test_closing_reuses_a_scoped_achievement_in_every_layout(self):
+        contract = subject._phase_contract()
+        for layout in self.LAYOUTS:
+            with self.subTest(layout=layout.__name__):
+                machine, result, physical = self.replayed(layout, with_closing=True)
+                self.assertEqual(
+                    (contract.Phase.OUTCOME, physical, 1),
+                    (
+                        machine.phase,
+                        result["replayed_outcomes"],
+                        len(machine.scoped_outcomes),
+                    ),
+                )
+
+
 class ScopedOutcomeReplayTests(unittest.TestCase):
     def fixture(self, *, scoped: str, with_closing: bool = False):
         temporary = tempfile.TemporaryDirectory()

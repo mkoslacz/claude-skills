@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
+from tests import test_round_close as close_fixture
 
 
 class DecisionSupplementChainCell(base.DeliveryFlowFixture):
@@ -21,7 +22,7 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                     "ID",
                     "Type",
                     "Severity",
-                    "Card",
+                    "Source",
                     "Location",
                     "Problem",
                     "Recommendation",
@@ -70,7 +71,7 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                 ],
             },
         }
-        initial_impl, verification, initial_collections, observed_one, resumed_one = (
+        initial_impl, verification, _initial_collections, observed_one, resumed_one = (
             self.first_chain_round(
                 path,
                 card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
@@ -119,7 +120,13 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
             admitted["measurement_corrections"][0]["adopted_reading"],
         )
 
+        # The ordinary rule carries IV-01 until its own lifecycle closes it
+        # (`references/measurement-corrections.md`): the checked reader closes nothing.
         repair_findings = {
+            "Carried target IVs": {
+                "columns": ["Finding", "Card"],
+                "rows": [[f"`{iv_ref}`", f"`{card_ref}`"]],
+            },
             "Repair measurement verification": {
                 "columns": ["Adjudication", "Outcome", "Evidence"],
                 "rows": [
@@ -129,7 +136,7 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                         "The result commit preserves at_target and all other acceptance readings.",
                     ]
                 ],
-            }
+            },
         }
         _repair_implementation, repair_verification, repair_collections = (
             self.repair_chain_card(
@@ -141,6 +148,28 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                 verification_findings=repair_findings,
             )
         )
+        self.assertIn(
+            f"`{base.alias(self.artifact_root, iv_ref)}`",
+            base.git(self.root, "show", f"HEAD:{repair_verification}")
+            .partition("## Handoff")[2]
+            .partition("- State:")[0],
+        )
+        # The operator closes the carried IV: the checked reader repair landed in
+        # the repair round's commit on the IV's own Location.
+        delivery_commit = base.git(
+            self.root, "rev-list", "-1", "HEAD", "--", "src/a.py"
+        )
+        decision = base.rooted(
+            self.artifact_root,
+            f"docs/audits/operator-decisions-{path}-20261130-1230.md",
+        )
+        base._write(
+            self.root / decision,
+            close_fixture.decision_report(
+                base.alias(self.artifact_root, iv_ref), delivery_commit
+            ),
+        )
+        self.dispatcher_commit(decision, "record landed reader-correction IV")
         observed_two = chain.LayoutNewChainTests.observe_round(
             self, path, self.guide, 2, observed_one["snapshot"]
         )
@@ -155,9 +184,7 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
             path,
             repair_verification,
             (
-                *initial_collections,
                 *repair_collections,
-                self.records / f"verify-{path}" / "collect-final.json",
                 self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             include_ledger=False,
@@ -169,9 +196,7 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
             path,
             repair_verification,
             (
-                *initial_collections,
                 *repair_collections,
-                self.records / f"verify-{path}" / "collect-final.json",
                 self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             observed_two,

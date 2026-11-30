@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 
 
@@ -75,23 +74,28 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
                 verification,
             )
         )
-        observed_three = chain.LayoutNewChainTests.observe_round(
-            self, path, self.guide, 3, observed_two["snapshot"], delivery_round=2
+        observed_three = self.observe_outcomes(
+            path,
+            (scoped,),
+            observed_two["snapshot"],
+            iteration=3,
+            delivery_round=2,
         )
         repaired_resume = self.resume_outcomes(path, repair_verification, (scoped,))
         self.assertEqual("verify clean", repaired_resume["phase"])
         self.assertEqual([], repaired_resume["dirty"])
 
+        # The repair round's own collections: its writer is the initial round's too,
+        # and admission merges disjoint writer sets only.
         second_launch = self.launch_outcome(
             path,
             repair_verification,
             (
-                *initial_collections,
                 *repair_collections,
-                self.records / f"verify-{path}" / "collect-final.json",
                 self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             include_ledger=False,
+            suffix="-closing",
         )
         self.assertEqual(
             ("ok", "launch-outcome"),
@@ -104,6 +108,7 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
             scoped_outcome=scoped,
             scoped_card="IMPL-1",
             scoped_measured_commit=scoped_measure_commit,
+            stamp="1300",
         )
         observed_four = self.observe_outcomes(
             path,
@@ -124,9 +129,7 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
             repair_verification,
             (scoped, closing),
             (
-                *initial_collections,
                 *repair_collections,
-                self.records / f"verify-{path}" / "collect-final.json",
                 self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             accounting=final_resume.get("outcome_accounting"),

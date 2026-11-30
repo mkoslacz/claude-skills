@@ -3095,7 +3095,9 @@ def render_draft(
         "verification": list(artifact.verifications),
         "decision": list(artifact.decisions),
     }.get(role, [])
-    scope = [*refs, *artifact.findings]
+    # A repair verification carries every target IV open on entry by its original
+    # ref, and Handoff Scope retains each one (`impl-verify`, Carried target IVs).
+    scope = [*refs, *artifact.findings, *artifact.carried_ivs]
     handoff = facts.get("handoff")
     if not isinstance(handoff, Mapping) or set(handoff) != {
         "State",

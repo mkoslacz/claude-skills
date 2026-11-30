@@ -2250,13 +2250,17 @@ class DeliveryFlowFixture(unittest.TestCase):
         scoped_measured_commit: str | None = None,
         scoped_outcome: str | None = None,
         scoped_card: str | None = None,
+        stamp: str = "1200",
     ) -> str:
-        """Publish a protected, mechanical outcome report for this fixture cycle."""
+        """Publish a protected, mechanical outcome report for this fixture cycle.
+
+        ``stamp`` is the report's minute: a cell publishing two outcomes names two.
+        """
         delivered = guide or self.guide
         source = self.source
         report = rooted(
             self.artifact_root,
-            f"docs/audits/outcome-review-{path}-20261130-1200.md",
+            f"docs/audits/outcome-review-{path}-20261130-{stamp}.md",
         )
         findings = finding_refs or tuple(
             f"{alias(self.artifact_root, source)}#{finding}"
@@ -2265,7 +2269,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         head = git(self.root, "rev-parse", "HEAD")
         admission_started = datetime.now(UTC)
         model = "claude-opus-5-5"
-        owner = f"fixture-outcome-{path}"
+        owner = f"fixture-outcome-{path}-{stamp}"
         envelope = {
             "resolved_model": model,
             "resolved_effort": "high",
@@ -2582,8 +2586,10 @@ class DeliveryFlowFixture(unittest.TestCase):
         *,
         include_ledger: bool = True,
         guide: str | None = None,
+        suffix: str = "",
     ) -> dict[str, Any]:
-        target = self.directory / f"{path}-outcome-target"
+        """``suffix`` keeps a second launch of one cell out of the first one's records."""
+        target = self.directory / f"{path}{suffix}-outcome-target"
         target.mkdir(exist_ok=True)
         args = [
             "launch-outcome",
@@ -2606,11 +2612,11 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--effort",
             "high",
             "--run-nonce",
-            f"fixture-{path}",
+            f"fixture-{path}{suffix}",
             "--target",
             str(target),
             "--out",
-            str(self.records / f"outcome-{path}"),
+            str(self.records / f"outcome-{path}{suffix}"),
             "--claude-catalogue",
             str(self.claude_catalogue),
         ]

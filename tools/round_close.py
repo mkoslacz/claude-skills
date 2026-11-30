@@ -3405,6 +3405,7 @@ class _ClosingOutcomeReplay:
         current_cycle_cost: int,
         observation_commit: str | None,
         before_commit: str | None = None,
+        scoped_only: bool = False,
     ) -> None:
         contract = _phase_contract()
         group: list[str] = []
@@ -3451,6 +3452,8 @@ class _ClosingOutcomeReplay:
         while self.pending:
             physical, text = _committed_text(self.root, self.pending[0])
             mode = _unquoted(_package_field(text, "Mode"))
+            if scoped_only and mode != "scoped":
+                break
             if (
                 machine.phase is contract.Phase.VERIFY_CLEAN
                 and machine.pointers.target_open_refs & machine.target_findings
@@ -3633,7 +3636,9 @@ def _replay_scoped_outcome(
         raise RoundCloseError(
             "resume/outcome: scoped report has no accepted verification"
         )
-    verification_commit = _adding_commit(root, head, verification_report)
+    # The pointer is a folded identity; the Git history read takes its file.
+    verification_path, verification_text = _committed_text(root, verification_report)
+    verification_commit = _adding_commit(root, head, verification_path)
     fields = {
         key: _unquoted(_package_field(text, key))
         for key in ("Source report", "Mode", "Verification report", "Guide")
@@ -3707,7 +3712,6 @@ def _replay_scoped_outcome(
         )
     guide_path, guide_text = _committed_text(root, machine.pointers.current_guide)
     guide_artifact, _ = guard._artifact_from_text(guide_path, guide_text)
-    verification_path, verification_text = _committed_text(root, verification_report)
     verification_artifact, _ = guard._artifact_from_text(
         verification_path, verification_text
     )
@@ -3730,6 +3734,10 @@ def _replay_scoped_outcome(
     card_evidence = _package_field(text, "Scoped card evidence") or ""
     if not card_evidence:
         raise RoundCloseError("resume/outcome: scoped card evidence is missing")
+    # The refs below are folded identities; fold the report's written spellings too.
+    card_evidence = BACKTICKED.sub(
+        lambda match: f"`{canonical_ref(match[1])}`", card_evidence
+    )
     from tools import round_evidence, tier_honouring
 
     card_sections = round_evidence.card_sections(guide_text)
@@ -4321,11 +4329,13 @@ def _replay_outcome_group(
                     raise RoundCloseError(
                         "resume/outcome: reused scoped achievements differ from the scope's reused refs"
                     )
-                report_refs = BACKTICKED.findall(row[1])
+                report_refs = list(map(canonical_ref, BACKTICKED.findall(row[1])))
                 commit_refs = BACKTICKED.findall(row[2])
                 evidence_refs = set(BACKTICKED.findall(row[3]))
                 card_refs = {
-                    value for value in evidence_refs if re.search(r"#IMPL-\d+", value)
+                    canonical_ref(value)
+                    for value in evidence_refs
+                    if re.search(r"#IMPL-\d+", value)
                 }
                 if (
                     report_refs != [expected_reuse.outcome_report]
@@ -4492,7 +4502,7 @@ def scoped_scope_changes(
             contract.ScopedScopeChange(
                 outcome_report=admission.outcome_report,
                 measurement_commit=measured_commit,
-                closing_verification_report=closing_path,
+                closing_verification_report=canonical_ref(closing_path),
                 changed_declared_scope=frozenset(
                     _changed_declared_scope(
                         root,
@@ -7054,12 +7064,14 @@ def resume_machine(
                     contract.Phase.VERIFY_CLEAN,
                     contract.Phase.OUTCOME,
                     contract.Phase.EFFECT_PLAN,
+                    contract.Phase.VERIFY_DIRTY,
                 }:
                     outcome_history.replay(
                         machine,
                         current_cycle_cost=number - baseline,
                         observation_commit=observation_commit,
                         before_commit=next_observation_commit,
+                        scoped_only=machine.phase is contract.Phase.VERIFY_DIRTY,
                     )
                 observation_commit = next_observation_commit
             snapshot = contract.IterationSnapshot.derive(
@@ -7317,6 +7329,15 @@ def resume_machine(
                         omitted,
                         _adding_commit(root, history_head, implementation),
                     )
+                )
+            if snapshot_history is not None:
+                # A scoped measurement binds the head it was admitted at; repair
+                # advancing the head leaves its completion valid (review-cycle).
+                outcome_history.replay(
+                    machine,
+                    current_cycle_cost=spent_before - baseline,
+                    observation_commit=observation_commit,
+                    scoped_only=True,
                 )
             blocked = (
                 None

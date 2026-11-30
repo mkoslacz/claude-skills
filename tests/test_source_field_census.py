@@ -287,6 +287,33 @@ REF_CALLS = frozenset(
 )
 #: Attributes holding identities (`Card.sources`, `Card.key`, `Artifact.ref_path`).
 REF_ATTRIBUTES = frozenset({"sources", "ref_path", "key"})
+
+
+def _pointer_identity_attributes() -> frozenset[str]:
+    """`PhasePointers` fields typed with `str`: the phase machine folds each one.
+
+    `docs/audits/pragmatic-review-report-v150.md#CR-03`. The resume replay hands
+    `machine.pointers.verification_chain_head` to a Git history read; it is the
+    folded `docs/<kind>/` identity, which names no file in a layout-`new` tree.
+    """
+    tree = ast.parse(
+        (ROOT / "references" / "review-cycle-phase-contract.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    return frozenset(
+        item.target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef) and node.name == "PhasePointers"
+        for item in node.body
+        if isinstance(item, ast.AnnAssign)
+        and isinstance(item.target, ast.Name)
+        and "str" in ast.unparse(item.annotation)
+    )
+
+
+#: The phase machine's identity pointers (`machine.pointers.current_guide`, …).
+POINTER_ATTRIBUTES = _pointer_identity_attributes()
 #: Attributes holding a physical path by construction (`Artifact.path`, a resume
 #: chain segment's `physical`).
 PHYSICAL_ATTRIBUTES = frozenset({"path", "physical"})
@@ -381,7 +408,7 @@ def _ref_bearing(node: ast.AST, tainted: set[str], aliases: set[str]) -> bool:
     if isinstance(node, ast.Attribute):
         if node.attr in PHYSICAL_ATTRIBUTES:
             return False
-        if node.attr in REF_ATTRIBUTES:
+        if node.attr in REF_ATTRIBUTES or node.attr in POINTER_ATTRIBUTES:
             return True
     if isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp):
         local = set(tainted)
@@ -554,6 +581,235 @@ def physical_open_census(root: Path) -> list[str]:
     )
 
 
+#: `docs/audits/pragmatic-review-report-v150.md#CR-03`, the other direction: a
+#: resolved physical path handed to the phase machine, whose fields hold folded
+#: identities, compares unequal to its own pointer in a layout-`new` tree.
+PHYSICAL_PRODUCERS = frozenset({"_committed_text", "artifact_file"})
+#: The phase machine's receivers in the toolkit code.
+PHASE_RECEIVERS = frozenset({"contract", "machine"})
+#: Contract calls that take physical paths by design. `plan_implementation_invocation`
+#: renders the exact command a caller passes, from physical paths.
+PHYSICAL_CONTRACT_CALLS = frozenset({"plan_implementation_invocation"})
+
+
+def _physical_names(nodes: list[ast.AST]) -> set[str]:
+    """Local names bound to a resolved physical path (`physical, text = _committed_text(...)`)."""
+    names: set[str] = set()
+    for node in nodes:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        value, target = node.value, node.targets[0]
+        resolved = isinstance(value, ast.Attribute) and value.attr == "physical"
+        while isinstance(value, ast.Call):
+            if _call_name(value) in PHYSICAL_PRODUCERS:
+                resolved = True
+                break
+            if not isinstance(value.func, ast.Attribute) or value.func.attr not in {
+                "as_posix",
+                "relative_to",
+            }:
+                break
+            value = value.func.value
+        if not resolved:
+            continue
+        if isinstance(target, ast.Tuple) and target.elts:
+            target = target.elts[0]
+        if isinstance(target, ast.Name):
+            names.add(target.id)
+    return names
+
+
+#: `docs/audits/pragmatic-review-report-v150.md#CR-03`. A ref read from a committed
+#: report's text keeps the spelling its author wrote, either root's form; the folded
+#: identities below compare equal to it only after `canonical_ref` folds it too.
+WRITTEN_REF_CALLS = frozenset({"findall", "_package_field", "_field"})
+#: Folded identities: the identity helpers, and the attributes holding one.
+IDENTITY_CALLS = frozenset({"canonical_ref", "_canonical_artifact_path"})
+IDENTITY_ATTRIBUTES = frozenset(
+    {"key", "sources", "ref_path", "outcome_report", "cards", "finding_refs"}
+)
+_UNWRAP_CALLS = frozenset({"frozenset", "list", "set", "sorted", "tuple"})
+
+
+def _identity_value(node: ast.AST, identities: set[str]) -> bool:
+    """Whether *node* is a folded identity, or a collection of them."""
+    if isinstance(node, ast.Call):
+        name = _call_name(node)
+        if name in IDENTITY_CALLS:
+            return True
+        if name == "map" and len(node.args) == 2:
+            return _call_name_of(node.args[0]) in IDENTITY_CALLS
+        if name in _UNWRAP_CALLS and len(node.args) == 1:
+            return _identity_value(node.args[0], identities)
+        if name in {"items", "keys"} and isinstance(node.func, ast.Attribute):
+            return _identity_value(node.func.value, identities)
+        return False
+    if isinstance(node, ast.Attribute):
+        return node.attr in IDENTITY_ATTRIBUTES or node.attr in POINTER_ATTRIBUTES
+    if isinstance(node, ast.Name):
+        return node.id in identities
+    if isinstance(node, ast.List | ast.Set | ast.Tuple):
+        return bool(node.elts) and all(
+            _identity_value(element, identities) for element in node.elts
+        )
+    if isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp):
+        return _identity_value(
+            node.elt, identities | _comprehension_identities(node, identities)
+        )
+    if isinstance(node, ast.DictComp):
+        return _identity_value(
+            node.key, identities | _comprehension_identities(node, identities)
+        )
+    return False
+
+
+def _call_name_of(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def _comprehension_identities(node: ast.AST, identities: set[str]) -> set[str]:
+    local: set[str] = set()
+    for generator in getattr(node, "generators", ()):
+        if _identity_value(generator.iter, identities | local):
+            target = generator.target
+            if isinstance(target, ast.Tuple) and target.elts:
+                target = target.elts[0]
+            if isinstance(target, ast.Name):
+                local.add(target.id)
+    return local
+
+
+def _written_value(node: ast.AST, written: set[str]) -> bool:
+    """Whether *node* is a ref spelled as a committed report wrote it."""
+    if isinstance(node, ast.Call):
+        name = _call_name(node)
+        if name in IDENTITY_CALLS:
+            return False
+        if name in WRITTEN_REF_CALLS:
+            return True
+        if name in _UNWRAP_CALLS and len(node.args) == 1:
+            return _written_value(node.args[0], written)
+        if name in {"strip", "rstrip", "lstrip"} and isinstance(
+            node.func, ast.Attribute
+        ):
+            return _written_value(node.func.value, written)
+        return False
+    if isinstance(node, ast.BoolOp):
+        return any(_written_value(value, written) for value in node.values)
+    if isinstance(node, ast.Name):
+        return node.id in written
+    if isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp):
+        return not _identity_value(node.elt, set()) and any(
+            _written_value(generator.iter, written) for generator in node.generators
+        )
+    return False
+
+
+def _spelling_mismatches(nodes: list[ast.AST]) -> list[int]:
+    """Comparisons of a written ref with a folded identity, in line order."""
+    events: list[tuple[int, int, ast.AST]] = sorted(
+        (
+            (getattr(node, "lineno", 0), getattr(node, "col_offset", 0), node)
+            for node in nodes
+            if isinstance(
+                node,
+                ast.Assign
+                | ast.For
+                | ast.Compare
+                | ast.Call
+                | ast.ListComp
+                | ast.SetComp
+                | ast.GeneratorExp,
+            )
+        ),
+        key=lambda item: (item[0], item[1]),
+    )
+    written: set[str] = set()
+    identities: set[str] = set()
+    found: list[int] = []
+    for _, _, node in events:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Tuple) and target.elts:
+                target = target.elts[0]
+            if isinstance(target, ast.Name):
+                written.discard(target.id)
+                identities.discard(target.id)
+                if _written_value(node.value, written):
+                    written.add(target.id)
+                elif _identity_value(node.value, identities):
+                    identities.add(target.id)
+        elif isinstance(node, ast.For):
+            target = node.target
+            if isinstance(target, ast.Tuple) and target.elts:
+                target = target.elts[0]
+            if isinstance(target, ast.Name) and _identity_value(node.iter, identities):
+                identities.add(target.id)
+        elif isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp):
+            identities |= _comprehension_identities(node, identities)
+        elif isinstance(node, ast.Compare) and len(node.ops) == 1:
+            left, right = node.left, node.comparators[0]
+            if isinstance(node.ops[0], ast.Eq | ast.NotEq):
+                if (
+                    _written_value(left, written) and _identity_value(right, identities)
+                ) or (
+                    _written_value(right, written) and _identity_value(left, identities)
+                ):
+                    found.append(node.lineno)
+            elif (
+                isinstance(node.ops[0], ast.In | ast.NotIn)
+                and _written_value(right, written)
+                and _identity_value(left, identities)
+            ):
+                found.append(node.lineno)
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "find"
+            and node.args
+            and _written_value(node.func.value, written)
+            and _identity_value(node.args[0], identities)
+        ):
+            found.append(node.lineno)
+    return found
+
+
+def identity_spelling_census(root: Path) -> list[str]:
+    """Sites comparing a lifecycle path in another spelling with a folded identity.
+
+    Two shapes: a resolved physical path handed to the phase machine, and a ref
+    read from a committed report's text compared with a folded identity.
+    """
+    found: set[str] = set()
+    for path in sorted(root.glob("tools/*.py")):
+        relative = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for _, scope in _scopes(tree):
+            nodes = _own_nodes(scope)
+            found.update(f"{relative}:{line}" for line in _spelling_mismatches(nodes))
+            physical = _physical_names(nodes)
+            for node in nodes:
+                if (
+                    not isinstance(node, ast.Call)
+                    or _receiver(node) not in PHASE_RECEIVERS
+                    or _call_name(node) in PHYSICAL_CONTRACT_CALLS
+                ):
+                    continue
+                found.update(
+                    f"{relative}:{value.lineno}"
+                    for value in [*node.args, *(item.value for item in node.keywords)]
+                    if (isinstance(value, ast.Name) and value.id in physical)
+                    or (isinstance(value, ast.Attribute) and value.attr == "physical")
+                )
+    return sorted(
+        found, key=lambda site: (site.rpartition(":")[0], int(site.rpartition(":")[2]))
+    )
+
+
 class SourceFieldCensusTests(unittest.TestCase):
     def test_no_source_value_is_read_by_a_code_span_only_route(self) -> None:
         code_span, line_readers = census(ROOT)
@@ -660,6 +916,81 @@ class PhysicalOpenCensusTests(unittest.TestCase):
                     "tools/planted.py:17",
                 ],
                 physical_open_census(planted),
+            )
+
+    def test_the_physical_census_sees_a_phase_pointer_handed_to_git_history(
+        self,
+    ) -> None:
+        self.assertEqual(
+            set(), {"verification_chain_head", "current_guide"} - POINTER_ATTRIBUTES
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory)
+            (planted / "tools").mkdir()
+            (planted / "tools" / "planted.py").write_text(
+                "def _history(root, head, path: str):\n"
+                '    return git(root, "log", "--follow", head, "--", path)\n'
+                "def _adding_commit(root, head, path: str):\n"
+                "    return _history(root, head, path)[0]\n"
+                "def replay(root, head, machine):\n"
+                "    report = machine.pointers.verification_chain_head\n"
+                "    _adding_commit(root, head, report)\n"
+                "    physical, _ = _committed_text(root, report)\n"
+                "    _adding_commit(root, head, physical)\n"
+                "    _adding_commit(root, head, artifact_file(root, report).as_posix())\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(["tools/planted.py:7"], physical_open_census(planted))
+
+    def test_no_physical_path_enters_a_phase_machine_identity(self) -> None:
+        self.assertEqual([], identity_spelling_census(ROOT))
+
+    def test_the_spelling_census_sees_each_unfolded_comparison(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory)
+            (planted / "tools").mkdir()
+            (planted / "tools" / "planted.py").write_text(
+                "def closing(root, head, machine):\n"
+                "    closing_path, _ = _committed_text(root, head)\n"
+                "    contract.ScopedScopeChange(closing_verification_report=closing_path)\n"
+                "    machine.begin_next_outcome(closing_path)\n"
+                "    contract.ScopedScopeChange(\n"
+                "        closing_verification_report=canonical_ref(closing_path)\n"
+                "    )\n"
+                "    guide = artifact_file(root, head).relative_to(root).as_posix()\n"
+                "    contract.plan_implementation_invocation(guide=guide)\n"
+                "def segment_guide(segment):\n"
+                "    contract.EffectReplanEvidence(guide=segment.physical)\n"
+                "def reused(row, expected, text, raw, cards):\n"
+                "    reports = BACKTICKED.findall(row)\n"
+                "    if reports != [expected.outcome_report]:\n"
+                "        return False\n"
+                '    evidence = _package_field(text, "Scoped card evidence") or ""\n'
+                "    finding_refs = frozenset(map(canonical_ref, raw))\n"
+                "    card_sources = {card.key: card.sources for card in cards}\n"
+                "    for ref in finding_refs:\n"
+                "        if ref not in evidence:\n"
+                "            return False\n"
+                "    covering = [card for card, refs in card_sources.items()]\n"
+                "    for card in covering:\n"
+                "        evidence.find(card)\n"
+                "    folded = list(map(canonical_ref, BACKTICKED.findall(row)))\n"
+                "    evidence = BACKTICKED.sub(fold, evidence)\n"
+                "    return folded == [expected.outcome_report] and card in evidence\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [
+                    "tools/planted.py:3",
+                    "tools/planted.py:4",
+                    "tools/planted.py:11",
+                    "tools/planted.py:14",
+                    "tools/planted.py:20",
+                    "tools/planted.py:24",
+                ],
+                identity_spelling_census(planted),
             )
 
 
