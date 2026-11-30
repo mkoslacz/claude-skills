@@ -864,6 +864,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         *,
         stacked: bool = False,
         cards: tuple[str, ...] | None = None,
+        suffix: str = "",
     ) -> list[str]:
         launch = json.loads(
             (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
@@ -873,10 +874,12 @@ class DeliveryFlowFixture(unittest.TestCase):
             if cards is not None and not set(cards).intersection(agent["cards"]):
                 continue
             worktree = Path(agent["worktree"])
-            for relative in agent["files"]:
+            for relative in dict.fromkeys(agent["files"]):
                 target = worktree / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(f"VALUE = {agent['name']!r}\n", encoding="utf-8")
+                target.write_text(
+                    f"VALUE = {agent['name'] + suffix!r}\n", encoding="utf-8"
+                )
                 git(worktree, "add", "--", relative)
                 if stacked:
                     git(
@@ -1529,7 +1532,16 @@ class DeliveryFlowFixture(unittest.TestCase):
             findings=findings,
             guide=delivered,
         )
-        observed = self.observe_verify(path) if observe else None
+        targets = tuple(
+            f"{alias(self.artifact_root, verification)}#{row[0]}"
+            for row in ((findings or {}).get("Findings") or {}).get("rows", [])
+            if str(row[0]).startswith("IV-") and "low" not in str(row[2]).lower()
+        ) + tuple(
+            f"{alias(self.artifact_root, self.source)}#{card.finding}"
+            for card in self.package_cards
+            if (card_outcomes or {}).get(card.card, "verified") != "verified"
+        )
+        observed = self.observe_verify(path, targets) if observe else None
         if observed is not None:
             self.commit_observation(observed)
             resumed = self.resume(path, verification, guide=delivered)
@@ -1551,24 +1563,33 @@ class DeliveryFlowFixture(unittest.TestCase):
         """Run and publish one selected same-guide repair card and its verification."""
         delivered = guide or self.guide
         run_id = f"{path}-repair-run"
+        wave = next(item.wave for item in self.package_cards if item.card == card)
         self.prepare(
             path,
             run_id,
-            wave=1,
+            wave=wave,
             cards=card,
             guide=delivered,
             verification=previous_verification,
             measurement_repairs=supplement,
         )
-        self.writer_commits(run_id)
-        closed = self.close_round(path, run_id, 1, final=True)
+        self.writer_commits(run_id, suffix="-repair")
+        closed = self.close_round(path, run_id, wave, final=True)
         self.assertEqual("ok", closed["status"])
         self.retain_final_writer_captures(run_id)
         implementation = self.stub_implementation_report(
             path,
             (run_id,),
             cards=(card,),
-            wave_status="wave 1: 0 (marker present, log 13B)",
+            wave_status="; ".join(
+                f"wave {number}: "
+                + (
+                    "0 (marker present, log 13B)"
+                    if number == wave
+                    else "blocked — the fixture repair selects only this card's wave"
+                )
+                for number in sorted({item.wave for item in self.package_cards})
+            ),
             guide=delivered,
             report=rooted(
                 self.artifact_root,
@@ -1593,15 +1614,19 @@ class DeliveryFlowFixture(unittest.TestCase):
             implementation,
             collections=collections,
             cards=(card,),
-            wave=1,
+            wave=wave,
             guide=delivered,
+            suffix="-repair",
         )
         self.assertEqual(
             ("ok", "launch-verify"), (launched["status"], launched["command"])
         )
         verification = self._verification_report(
             implementation,
-            card_outcomes={card: "verified"},
+            card_outcomes={
+                item.card: "verified" if item.card == card else "not checked"
+                for item in self.package_cards
+            },
             path=rooted(
                 self.artifact_root,
                 f"docs/impl-guides/{path}-repair-verify-report-20261130-1210.md",
@@ -1622,7 +1647,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         draft: Path | None = None,
         guide: str | None = None,
     ) -> dict[str, Any]:
-        kit = self.records / f"{path}-report-kit"
+        kit = self.records / f"{path}-{run_ids[-1]}-report-kit"
         run_dirs = [self.records / run_id for run_id in run_ids]
         collections = [run_dir / "collect.json" for run_dir in run_dirs]
         args = [
@@ -1813,12 +1838,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             }
         )
         summary.update(overrides or {})
-        feedback = str(summary["Verification feedback"])
-        previous = (
-            feedback[1:-1]
-            if feedback.startswith("`") and feedback.endswith("`")
-            else "none"
-        )
+        previous = str(summary["Previous verification-chain head"]).strip("`")
         evidence = (
             f"fixture writer committed the card's owned bytes; reading {self.reading}; output: fixture"
             if outcome == "implemented"
@@ -2019,7 +2039,12 @@ class DeliveryFlowFixture(unittest.TestCase):
                         [
                             f"`{delivered}#{card}`",
                             result,
-                            "independent fixture reading of the committed card output",
+                            (
+                                "not checked; unchanged since the verifying report "
+                                f"`{previous_verification}`"
+                                if result == "not checked"
+                                else "independent fixture reading of the committed card output"
+                            ),
                         ]
                         for card, result in card_outcomes.items()
                     ],
@@ -2081,7 +2106,9 @@ class DeliveryFlowFixture(unittest.TestCase):
         )
         return dict(json.loads(plan))
 
-    def observe_verify(self, path: str) -> dict[str, Any]:
+    def observe_verify(
+        self, path: str, targets: tuple[str, ...] = ()
+    ) -> dict[str, Any]:
         args = [
             "observe",
             "--root",
@@ -2105,6 +2132,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "none",
             "--previous",
             str(self.initial_snapshot_path),
+            *(argument for ref in targets for argument in ("--target-subset", ref)),
         ]
         return self.step(path, "observe", "round_close.py", *args)
 
@@ -2173,6 +2201,8 @@ class DeliveryFlowFixture(unittest.TestCase):
         delivery_round: int = 1,
         guide: str | None = None,
         accounting: Path | None = None,
+        targets: tuple[str, ...] = (),
+        cost: str = "1",
     ) -> dict[str, Any]:
         args = [
             "observe",
@@ -2189,7 +2219,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--guide",
             guide or self.guide,
             "--round-cost",
-            "1",
+            cost,
             "--progress-render",
             "--gate",
             "none",
@@ -2200,6 +2230,8 @@ class DeliveryFlowFixture(unittest.TestCase):
         ]
         for outcome in outcomes:
             args.extend(("--outcome", outcome))
+        for ref in targets:
+            args.extend(("--target-subset", ref))
         if accounting is not None:
             args.extend(("--outcome-accounting", str(accounting)))
         observed = self.step(path, "observe", "round_close.py", *args)
@@ -2291,6 +2323,15 @@ class DeliveryFlowFixture(unittest.TestCase):
             "Commit": f"`{measured_commit or head}`",
             "Mode": mode,
         }
+        if mode == "closing":
+            moment.update(
+                {
+                    "Guide": f"`{delivered}`",
+                    "Closing report": f"`{verification}`",
+                    "Scoped findings": "none — closing",
+                    "Scoped card evidence": "none — closing",
+                }
+            )
         if mode == "scoped":
             assert scoped_card is not None
             card = next(item for item in self.package_cards if item.card == scoped_card)
@@ -2393,9 +2434,13 @@ class DeliveryFlowFixture(unittest.TestCase):
         records = self.records / f"{path}-terminal"
         records.mkdir()
         context = records / "context.json"
+        (records / "commit.txt").write_text(
+            "docs: independent terminal fixture ledger\n", encoding="utf-8"
+        )
         output = rooted(
             self.artifact_root,
-            f"docs/impl-guides/{path}-terminal-ledger.md",
+            f"docs/impl-guides/{Path(alias(self.artifact_root, self.plan)).stem}"
+            "-ledger-20261130-1200.md",
         )
         spec: dict[str, Any] = {
             "schema": terminal_owner.ROLE,
@@ -2449,7 +2494,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             },
         }
         self.addCleanup(patch.stopall)
-        TerminalOwnerTests.claude_fixture(self, bootstrap=False)
+        TerminalOwnerTests.claude_fixture(self)
         real_step = round_close.run_step
 
         def fixture_gate(step: str, argv: list[str], *, cwd: Path | None = None):
@@ -2586,10 +2631,11 @@ class DeliveryFlowFixture(unittest.TestCase):
         step: str = "launch-verify",
         refusal: tuple[int, str] | None = None,
         guide: str | None = None,
+        suffix: str = "",
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
-        output = self.records / f"verify-{path}"
+        output = self.records / f"verify-{path}{suffix}"
         args = [
             "launch-verify",
             "--root",
@@ -2611,7 +2657,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--effort",
             "high",
             "--run-nonce",
-            f"fixture-{path}",
+            f"fixture-{path}{suffix}",
             "--out",
             str(output),
             "--claude-catalogue",

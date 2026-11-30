@@ -58,7 +58,8 @@ class LandedChainCell(base.DeliveryFlowFixture):
             self.guide,
             2,
             observed_one["snapshot"],
-            f"{base.alias(self.artifact_root, self.source)}#OP-01",
+            delivery_round=1,
+            cost="0",
         )
         resumed_two = self.resume(path, verification)
         self.assertEqual(

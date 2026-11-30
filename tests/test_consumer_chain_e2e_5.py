@@ -30,10 +30,12 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                     [
                         "IV-01",
                         "Probe defect",
-                        "💡 low",
+                        "⚠️ med.",
                         "IMPL-1",
                         "`src/a.py`",
-                        "The probe reads the wrong fixture property.",
+                        "The probe reads the wrong fixture property. Class: singular "
+                        "— one named fixture probe; Reach: pipeline; trigger: fixture "
+                        "reading; evidence: fixture",
                         adopted_reading,
                     ]
                 ],
@@ -68,7 +70,7 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                 ],
             },
         }
-        initial_impl, verification, _initial_collections, observed_one, resumed_one = (
+        initial_impl, verification, initial_collections, observed_one, resumed_one = (
             self.first_chain_round(
                 path,
                 card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
@@ -79,7 +81,10 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
         assert observed_one is not None
         assert resumed_one is not None
         self.assertEqual("verify dirty", resumed_one["phase"])
-        self.assertEqual([f"{self.guide}#IMPL-1"], resumed_one["dirty"])
+        self.assertEqual(
+            [base.alias(self.artifact_root, f"{self.guide}#IMPL-1")],
+            resumed_one["dirty"],
+        )
 
         supplement = f"docs/impl-guides/{path}-measurement-repair-20261130-1240.md"
         physical_supplement = base.rooted(self.artifact_root, supplement)
@@ -142,13 +147,18 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
         resumed_two = self.resume(path, repair_verification)
         self.assertEqual("verify clean", resumed_two["phase"])
         self.assertEqual([], resumed_two["dirty"])
-        self.assertIn(f"{self.guide}#IMPL-1", resumed_two["verified"])
+        self.assertIn(
+            base.alias(self.artifact_root, f"{self.guide}#IMPL-1"),
+            resumed_two["verified"],
+        )
         launched = self.launch_outcome(
             path,
             repair_verification,
             (
+                *initial_collections,
                 *repair_collections,
                 self.records / f"verify-{path}" / "collect-final.json",
+                self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             include_ledger=False,
         )
@@ -159,8 +169,10 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
             path,
             repair_verification,
             (
+                *initial_collections,
                 *repair_collections,
                 self.records / f"verify-{path}" / "collect-final.json",
+                self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             observed_two,
             iteration=3,

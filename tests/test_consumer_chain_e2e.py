@@ -669,7 +669,14 @@ class LayoutNewChainTests(base.DeliveryFlowFixture):
         }
 
     def observe_round(
-        self, path: str, guide: str, iteration: int, previous: str, *targets: str
+        self,
+        path: str,
+        guide: str,
+        iteration: int,
+        previous: str,
+        *targets: str,
+        delivery_round: int | None = None,
+        cost: str = "1",
     ) -> dict[str, Any]:
         """The committed post-verification observation of delivery round ``iteration``."""
         observed = self.step(
@@ -686,11 +693,11 @@ class LayoutNewChainTests(base.DeliveryFlowFixture):
             "--iter",
             str(iteration),
             "--delivery-round",
-            str(iteration),
+            str(iteration if delivery_round is None else delivery_round),
             "--phase",
             "verify",
             "--round-cost",
-            "1",
+            cost,
             "--progress-render",
             "--gate",
             "none",

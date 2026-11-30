@@ -23,7 +23,10 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
         assert observed_one is not None
         assert resumed_one is not None
         self.assertEqual("verify dirty", resumed_one["phase"])
-        self.assertEqual([f"{self.guide}#IMPL-2"], resumed_one["dirty"])
+        self.assertEqual(
+            [base.alias(self.artifact_root, f"{self.guide}#IMPL-2")],
+            resumed_one["dirty"],
+        )
 
         first_launch = self.launch_outcome(
             path,
@@ -54,10 +57,15 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
             observed_one["snapshot"],
             iteration=2,
             delivery_round=1,
+            targets=(second_finding,),
+            cost="0",
         )
         partial_resume = self.resume_outcomes(path, verification, (scoped,))
         self.assertEqual("verify dirty", partial_resume["phase"])
-        self.assertEqual([f"{self.guide}#IMPL-2"], partial_resume["dirty"])
+        self.assertEqual(
+            [base.alias(self.artifact_root, f"{self.guide}#IMPL-2")],
+            partial_resume["dirty"],
+        )
 
         _repair_implementation, repair_verification, repair_collections = (
             self.repair_chain_card(
@@ -68,7 +76,7 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
             )
         )
         observed_three = chain.LayoutNewChainTests.observe_round(
-            self, path, self.guide, 3, observed_two["snapshot"]
+            self, path, self.guide, 3, observed_two["snapshot"], delivery_round=2
         )
         repaired_resume = self.resume_outcomes(path, repair_verification, (scoped,))
         self.assertEqual("verify clean", repaired_resume["phase"])
@@ -81,6 +89,7 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
                 *initial_collections,
                 *repair_collections,
                 self.records / f"verify-{path}" / "collect-final.json",
+                self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             include_ledger=False,
         )
@@ -102,6 +111,7 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
             observed_three["snapshot"],
             iteration=4,
             delivery_round=2,
+            cost="0",
         )
         final_resume = self.resume_outcomes(
             path, repair_verification, (scoped, closing)
@@ -117,6 +127,7 @@ class ScopedOutcomeChainCell(base.DeliveryFlowFixture):
                 *initial_collections,
                 *repair_collections,
                 self.records / f"verify-{path}" / "collect-final.json",
+                self.records / f"verify-{path}-repair" / "collect-final.json",
             ),
             accounting=final_resume.get("outcome_accounting"),
         )

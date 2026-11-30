@@ -97,7 +97,7 @@ class LegacyTargetIVReplanTests(base.DeliveryFlowFixture):
 
         replan_cards = {"IMPL-1": "src/b.py", "IMPL-2": "src/c.py"}
         replan = chain.LayoutNewChainTests.replan_guide(self, head, replan_cards)
-        replan_path, run_id = f"{path}-replan", f"{path}-run-2"
+        replan_path, run_id = f"{path}-replan", f"{path}-replan-run"
         self.prepare(replan_path, run_id, guide=replan)
         launch = json.loads(
             (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
