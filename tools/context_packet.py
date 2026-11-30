@@ -416,7 +416,12 @@ def _table_cells(line: Line) -> tuple[str, ...] | None:
 
 
 def _unique_table_row(
-    document: Document, heading: str, first_cell: str, *, exact_ref: bool = False
+    document: Document,
+    heading: str,
+    first_cell: str,
+    *,
+    exact_ref: bool = False,
+    spellings: Sequence[str] = (),
 ) -> Line:
     rows: list[Line] = []
     start, end = _section(document, heading, 2)
@@ -425,7 +430,13 @@ def _unique_table_row(
             continue
         cells = _table_cells(line)
         accepted_first_cells = (
-            {first_cell, f"`{first_cell}`"} if exact_ref else {first_cell}
+            {
+                spelling
+                for ref in (first_cell, *spellings)
+                for spelling in (ref, f"`{ref}`")
+            }
+            if exact_ref
+            else {first_cell}
         )
         if cells and cells[0] in accepted_first_cells:
             rows.append(line)
@@ -856,8 +867,16 @@ class PacketBuilder:
             f"## {finding_heading}",
         )
         effect_ref = canonical
+        # v156 CR-02: a card's Source ref names a `docs/plumbrule/` report by its
+        # canonical `docs/` identity, while that report's own rows spell the
+        # physical path it is committed at.
+        physical = committed_artifact_path(self.root, self.content_tree, path)
         effect = _unique_table_row(
-            document, "Expected effects", effect_ref, exact_ref=True
+            document,
+            "Expected effects",
+            effect_ref,
+            exact_ref=True,
+            spellings=(f"{physical}#{identity}",),
         )
         effect_anchor = self.anchor(
             f"effect:{canonical}",
@@ -1431,6 +1450,18 @@ def read_source(
         _refuse("PROTECTED_SOURCE_NOT_BOUND", (path,), blocking=True)
     root = Path(exact["root"])
     commit = str(exact["expected_base"])
+
+    def bound(name: str) -> str | None:
+        """The bound original ``name`` reads, by either artifact-root spelling.
+
+        v156 CR-02: a dependency reached through a card's canonical `docs/` ref is
+        the same committed blob as a bound `docs/plumbrule/` original.
+        """
+        if name in source_paths:
+            return name
+        physical = committed_artifact_path(root, commit, name)
+        return physical if physical in source_paths else None
+
     builder = PacketBuilder(root, commit)
     spans: list[tuple[str, int, int]] = []
     reasons: list[str] = []
@@ -1508,7 +1539,11 @@ def read_source(
     except PacketRefused as error:
         if error.blocking:
             raise
-        unknown = {*builder.attempted_paths, *error.paths} - set(source_paths)
+        unknown = {
+            name
+            for name in (*builder.attempted_paths, *error.paths)
+            if bound(name) is None
+        }
         if unknown:
             _refuse("PROTECTED_DEPENDENCY_NOT_BOUND", sorted(unknown), blocking=True)
         decision = "full-read"
@@ -1519,9 +1554,10 @@ def read_source(
                 source_paths, current_binding["source_tuple"], strict=True
             )
         ]
-    unknown = {source for source, _, _ in spans} - set(source_paths)
+    unknown = {source for source, _, _ in spans if bound(source) is None}
     if unknown:
         _refuse("PROTECTED_DEPENDENCY_NOT_BOUND", sorted(unknown), blocking=True)
+    spans = [(bound(source) or source, start, end) for source, start, end in spans]
 
     ranges: list[dict[str, Any]] = []
     originals: list[bytes] = []

@@ -79,6 +79,13 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " layouts run through observe and resume in tests/test_repair_round_label_e2e.py"
         " and tests/test_repair_round_label_e2e_2.py, and the terminal step is unchanged"
     ),
+    "docs/audits/pragmatic-review-report-v156.md": (
+        "a protected-launch shape defect, not a lifecycle chain shape: launch-verify now"
+        " dispatches on-demand original reads and a draft path; both layouts run the"
+        " launch and its read-source call in tests/test_protected_on_demand_e2e.py and"
+        " tests/test_protected_on_demand_e2e_2.py, and every chain cell still runs"
+        " launch-verify"
+    ),
 }
 
 

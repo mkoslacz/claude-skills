@@ -116,20 +116,29 @@ LAUNCH_TOOL = "Workflow.agent"
 #: report names the clean HEAD, so a refusal found only at commit costs the run.
 #: TMPDIR is the owner's scratch directory, so the disposable clone the dry run
 #: gates lies outside the read-only target.
+#: v156 CR-01: the owner returns the draft's path, byte count and SHA-256, never its
+#: text. The report embeds the admission record, whose writer receipts grow with
+#: every changed path (a consumer's 40-writer round: 255,974 B), and a model
+#: re-typing it inline is the second limit that stopped that round's verifier. The
+#: draft is written through Bash: the harness refuses a sub-agent's Write of a
+#: report file (v90, `outcome/draft/report.md`).
 VERIFY_PUBLICATION = (
-    "host-owned: return the complete report text between the exact lines "
-    "=====BEGIN VERIFICATION REPORT===== and =====END VERIFICATION REPORT===== "
-    "with the SHA-256 of those bytes, after round_close.py preflight --role "
-    "verification --staged-gate on a temporary rendering under verifier_scratch, "
-    "with TMPDIR set to verifier_scratch; the orchestrator writes, stages, gates "
-    "and commits. Do not stage, commit or modify the target checkout."
+    "host-owned: write the complete report through Bash to the file report_draft "
+    "names, run round_close.py preflight --role verification --staged-gate on it "
+    "with TMPDIR set to verifier_scratch, and return only that path, its byte count "
+    "and its SHA-256, never the report text; the orchestrator checks both, then "
+    "writes, stages, gates and commits. Do not stage, commit or modify the target "
+    "checkout."
 )
 OUTCOME_PUBLICATION = (
-    "host-owned: keep the report draft under outcome_scratch and return it after "
-    "round_close.py preflight --role outcome --staged-gate on it, with TMPDIR set "
-    "to outcome_scratch; the orchestrator writes, stages, gates and commits. Do "
-    "not stage, commit or modify the target checkout."
+    "host-owned: write the complete report through Bash to the file report_draft "
+    "names, run round_close.py preflight --role outcome --staged-gate on it with "
+    "TMPDIR set to outcome_scratch, and return only that path, its byte count and "
+    "its SHA-256, never the report text; the orchestrator checks both, then writes, "
+    "stages, gates and commits. Do not stage, commit or modify the target checkout."
 )
+#: The draft each protected report owner leaves in its scratch directory.
+REPORT_DRAFT_NAME = "report.md"
 
 #: The dated advisory calibration table in the runtime contract is the one place
 #: naming a vendor model, and this driver reads its Claude column rather than
@@ -6662,7 +6671,15 @@ def build_protected_launch_bundle(
         raise WaveDriverError(f"WAVE_DRIVER_DISPATCH: unknown launch role {role!r}")
     inventory_root = inventory_root or root
     request = {
-        "schema": "protected-dispatch-request-v1",
+        # v156 CR-01: a Claude owner reads its bound originals on demand, as the
+        # terminal owner does (`tools/terminal_owner.py`): a 40-writer round's three
+        # originals held 1,295,980 B, which no single session reads in full. The
+        # Codex transport keeps v1.
+        "schema": (
+            context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA
+            if runtime == LAUNCH_RUNTIME
+            else context_packet.PROTECTED_REQUEST_SCHEMA
+        ),
         "root": str(root),
         "toolkit_root": str(toolkit),
         "expected_base": expected_base,
@@ -6707,6 +6724,22 @@ def build_protected_launch_bundle(
         "launch_context": launch_context,
         "dispatch_call": call,
     }
+
+
+def read_source_command(toolkit: Path, launch_context: Path, binding: Path) -> str:
+    """The `read-source` call an on-demand owner appends `--source` (and `--selector`) to."""
+
+    return shlex.join(
+        [
+            sys.executable,
+            str(toolkit / "tools" / "context_packet.py"),
+            "read-source",
+            "--context",
+            str(launch_context),
+            "--payload-binding",
+            str(binding),
+        ]
+    )
 
 
 def workflow_agent_launch_call(
@@ -7285,6 +7318,10 @@ def launch_verify(
                 "start_profile": "promoted",
                 **judgment_fields,
                 "verdict_owner": f"verdict:{inputs.run_nonce}",
+                "read_source_command": read_source_command(
+                    toolkit, paths["launch-context"], paths["binding"]
+                ),
+                "report_draft": str(scratch / REPORT_DRAFT_NAME),
                 "verifier_scratch": str(scratch),
                 "workspace_mode": "dedicated clean checkout, read-only for the verifier; drafts and logs under verifier_scratch",
             }
@@ -7427,7 +7464,9 @@ def launch_verify(
                 resolved["efforts"],
             )
             launch.update(
-                arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
+                arguments=arguments,
+                dispatch_calls=str(paths["dispatch-calls"]),
+                report_draft=str(out / "verifier" / REPORT_DRAFT_NAME),
             )
             log.keep(StepResult(name, "ok", 0, f"{paths['dispatch-calls']}"))
 
@@ -8516,6 +8555,16 @@ def launch_outcome(
                 "dispatch_calls": str(paths["dispatch-calls"]),
                 "outcome_scratch": str(scratch),
                 "publication": OUTCOME_PUBLICATION,
+                "report_draft": str(scratch / REPORT_DRAFT_NAME),
+                **(
+                    {
+                        "read_source_command": read_source_command(
+                            toolkit, paths["launch-context"], paths["binding"]
+                        )
+                    }
+                    if launch_runtime == LAUNCH_RUNTIME
+                    else {}
+                ),
                 "launch_preconditions": {
                     "exit": 0,
                     "command": shlex.join(
@@ -8627,7 +8676,9 @@ def launch_outcome(
                 resolved["efforts"],
             )
             launch.update(
-                arguments=arguments, dispatch_calls=str(paths["dispatch-calls"])
+                arguments=arguments,
+                dispatch_calls=str(paths["dispatch-calls"]),
+                report_draft=str(out / "outcome" / REPORT_DRAFT_NAME),
             )
             if inputs.runtime == "codex":
                 launch.update(runtime="codex", argv=call["argv"])

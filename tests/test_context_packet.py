@@ -1486,5 +1486,103 @@ class LosslessContextPacketTests(unittest.TestCase):
                     )
 
 
+class OnDemandArtifactRootTests(unittest.TestCase):
+    """v156 CR-02: a card selector reads in both artifact layouts.
+
+    `docs/audits/pragmatic-review-report-v156.md#CR-02`. A guide card's Source ref
+    is read through the lifecycle reader, which names a `docs/plumbrule/` report by
+    its canonical `docs/` identity; the bound tuple names the physical path. The
+    selected card's dependency and its Expected effects row must resolve to the
+    bound original, never to an unbound name.
+    """
+
+    def repository(
+        self, artifact_root: str, *, bind_source: bool = True
+    ) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+
+        def run(*argv: str) -> str:
+            return subprocess.run(
+                ["git", *argv], cwd=root, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        def moved(text: str) -> str:
+            return text.replace("docs/audits/", f"{artifact_root}audits/").replace(
+                "docs/impl-guides/", f"{artifact_root}impl-guides/"
+            )
+
+        source = f"{artifact_root}audits/source.md"
+        guide = f"{artifact_root}impl-guides/guide.md"
+        for relative, text in ((source, SOURCE), (guide, GUIDE)):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(moved(text), encoding="utf-8")
+        run("init", "-q")
+        run("config", "user.email", "packet@example.com")
+        run("config", "user.name", "Packet Test")
+        run("add", "--all")
+        run("commit", "-qm", "fixture")
+        request = {
+            "schema": context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
+            "root": str(root.resolve()),
+            "toolkit_root": str(Path(__file__).resolve().parents[1]),
+            "expected_base": run("rev-parse", "HEAD"),
+            "source_paths": [guide, *([source] if bind_source else [])],
+            "envelope": {"task_class": "verification"},
+            "instruction": "Verify the admitted implementation.",
+        }
+        _, binding = context_packet.protected_payload(request)
+        return request, binding, guide, source
+
+    def test_a_card_selector_reads_its_bound_dependency_in_both_layouts(self) -> None:
+        readings = {}
+        for artifact_root in ("docs/", "docs/plumbrule/"):
+            request, binding, guide, source = self.repository(artifact_root)
+            try:
+                _, reading = context_packet.read_source(
+                    request, binding, guide, selector="IMPL-01"
+                )
+            except context_packet.PacketRefused as error:
+                readings[artifact_root] = str(error)
+                continue
+            readings[artifact_root] = (
+                reading["decision"],
+                sorted({row["path"] for row in reading["ranges"]}),
+                reading["reasons"],
+            )
+        self.assertEqual(
+            {
+                artifact_root: (
+                    "selected-original",
+                    [
+                        f"{artifact_root}audits/source.md",
+                        f"{artifact_root}impl-guides/guide.md",
+                    ],
+                    [],
+                )
+                for artifact_root in ("docs/", "docs/plumbrule/")
+            },
+            readings,
+        )
+
+    def test_an_unbound_dependency_still_refuses_in_both_layouts(self) -> None:
+        refusals = {}
+        for artifact_root in ("docs/", "docs/plumbrule/"):
+            request, binding, guide, _source = self.repository(
+                artifact_root, bind_source=False
+            )
+            with self.assertRaises(context_packet.PacketRefused) as raised:
+                context_packet.read_source(request, binding, guide, selector="IMPL-01")
+            refusals[artifact_root] = (str(raised.exception), raised.exception.blocking)
+        self.assertEqual(
+            dict.fromkeys(
+                ("docs/", "docs/plumbrule/"), ("PROTECTED_DEPENDENCY_NOT_BOUND", True)
+            ),
+            refusals,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

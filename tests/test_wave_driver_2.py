@@ -26,6 +26,7 @@ from itertools import pairwise
 from pathlib import Path
 from tools import (
     claude_models,
+    context_packet,
     evidence_retention,
     round_close,
     round_evidence,
@@ -4814,6 +4815,107 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 False,
             ),
             (verify_err, outcome_err),
+        )
+
+    def test_both_claude_protected_launches_read_on_demand_and_return_a_draft_path(
+        self,
+    ) -> None:
+        # v156 CR-01: a Claude verifier or outcome owner is dispatched with the
+        # on-demand original reads and its own read-source call, and returns the
+        # draft it leaves in its scratch directory by path, never inline.
+        verify = LaunchVerifyTests(
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
+        )
+        verify.setUp()
+        try:
+            verify_code, verify_result, verify_err = verify.launch_verify()
+            verify_context = json.loads(
+                (verify.out / "launch-context.json").read_text()
+            )
+            verify_out = verify.out
+        finally:
+            verify.doCleanups()
+            os.environ["WAVE_DRIVER_STUB_LOG"] = str(self.log)
+            os.environ["WAVE_DRIVER_STUB_COLLECT_OUT"] = str(
+                self.directory / "outcome-collect.json"
+            )
+        outcome_code, outcome_result, outcome_err = self.launch_outcome()
+        outcome_context = json.loads((self.out / "launch-context.json").read_text())
+        readings = []
+        for context, out, scratch, result in (
+            (verify_context, verify_out, "verifier", verify_result),
+            (outcome_context, self.out, "outcome", outcome_result),
+        ):
+            request = context["protected_dispatch"]
+            argv = shlex.split(request["envelope"]["read_source_command"])
+            real = os.path.realpath
+            readings.append(
+                (
+                    request["schema"],
+                    Path(argv[1]).parts[-2:],
+                    [*argv[2:4], real(argv[4]), argv[5], real(argv[6])],
+                    real(request["envelope"]["report_draft"]),
+                    real(result["launch"]["report_draft"]),
+                )
+            )
+            expected_draft = real(out / scratch / subject.REPORT_DRAFT_NAME)
+            self.assertEqual(
+                (
+                    context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
+                    ("tools", "context_packet.py"),
+                    [
+                        "read-source",
+                        "--context",
+                        real(out / "launch-context.json"),
+                        "--payload-binding",
+                        real(out / "binding.json"),
+                    ],
+                    expected_draft,
+                    expected_draft,
+                ),
+                readings[-1],
+                (verify_err, outcome_err),
+            )
+        self.assertEqual((0, 0), (verify_code, outcome_code))
+
+    def test_a_codex_outcome_launch_keeps_the_full_read_request(self) -> None:
+        # v156 CR-01: the Codex transport keeps v1, as the terminal owner's does.
+        catalogue = self.directory / "codex-catalogue-v1.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [
+                        {
+                            "model": "gpt-6-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        code, result, err = self.launch_outcome(
+            "--runtime",
+            "codex",
+            "--codex-catalogue",
+            str(catalogue),
+            model="gpt-6-astra",
+            effort="ultra",
+        )
+        request = json.loads((self.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]
+        self.assertEqual(
+            (0, "ok", context_packet.PROTECTED_REQUEST_SCHEMA, False),
+            (
+                code,
+                result["status"],
+                request["schema"],
+                "read_source_command" in request["envelope"],
+            ),
+            err,
         )
 
     def test_launch_outcome_codex_assembles_protected_app_server_dispatch(self) -> None:
