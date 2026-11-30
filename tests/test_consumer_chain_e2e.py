@@ -68,6 +68,12 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " their round, so they stop at a refusal and never reach terminal; both layouts"
         " run in tests/test_replan_admission_e2e.py and tests/test_replan_admission_e2e_2.py"
     ),
+    "docs/audits/pragmatic-review-report-v155.md": (
+        "a resume-side round-numbering defect: a same-guide repair whose reports carry"
+        " the previous round's Delivery round label now resumes as the next round; both"
+        " layouts run through observe and resume in tests/test_repair_round_label_e2e.py"
+        " and tests/test_repair_round_label_e2e_2.py, and the terminal step is unchanged"
+    ),
 }
 
 

@@ -1561,8 +1561,15 @@ class DeliveryFlowFixture(unittest.TestCase):
         guide: str | None = None,
         supplement: str | None = None,
         verification_findings: dict[str, Any] | None = None,
+        delivery_rounds: tuple[str, str] = ("2 of 2", "2 of 2"),
+        launch_feedback: bool = False,
     ) -> tuple[str, str, tuple[Path, ...]]:
-        """Run and publish one selected same-guide repair card and its verification."""
+        """Run and publish one selected same-guide repair card and its verification.
+
+        ``delivery_rounds`` are the implementation and verification reports' own
+        `Delivery round` labels; ``launch_feedback`` passes the previous head to
+        launch-verify as `--verification`.
+        """
         delivered = guide or self.guide
         run_id = f"{path}-repair-run"
         wave = next(item.wave for item in self.package_cards if item.card == card)
@@ -1597,7 +1604,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                 self.artifact_root,
                 f"docs/impl-guides/{path}-repair-impl-report-20261130-1200.md",
             ),
-            delivery_round="2 of 2",
+            delivery_round=delivery_rounds[0],
             summary={
                 "Invocation mode": "same-guide selective repair",
                 "Verification feedback": f"`{previous_verification}`",
@@ -1619,6 +1626,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             wave=wave,
             guide=delivered,
             suffix="-repair",
+            verification=previous_verification if launch_feedback else None,
         )
         self.assertEqual(
             ("ok", "launch-verify"), (launched["status"], launched["command"])
@@ -1635,7 +1643,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             ),
             log_path=path,
             guide=delivered,
-            delivery_round="2 of 2",
+            delivery_round=delivery_rounds[1],
             previous_verification=previous_verification,
             findings=verification_findings,
         )
@@ -2640,6 +2648,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         refusal: tuple[int, str] | None = None,
         guide: str | None = None,
         suffix: str = "",
+        verification: str | None = None,
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
@@ -2675,6 +2684,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--collection", str(collection)])
         for card in cards:
             args.extend(["--cards", card])
+        if verification is not None:
+            args.extend(["--verification", verification])
         return self.step(path, step, "wave_driver.py", *args, refusal=refusal)
 
     def _report_publish(

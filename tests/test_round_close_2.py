@@ -4111,6 +4111,33 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
             self.assertEqual(0, drive(*argv)[0])
 
 
+class AttemptRoundsTests(unittest.TestCase):
+    """pragmatic v155 CR-01: `resume` numbers chain links by attempt order alone."""
+
+    def test_a_new_implementation_opens_the_next_round_and_a_reuse_keeps_it(
+        self,
+    ) -> None:
+        g = "docs/impl-guides/g.md"
+        links = [
+            f"docs/impl-guides/g-impl-report-20260101-{stamp}.md"
+            for stamp in ("0100", "0200", "0200", "0300")
+        ]
+        self.assertEqual([1, 2, 2, 3], subject.attempt_rounds(links, first=1))
+        self.assertEqual([4, 5, 5, 6], subject.attempt_rounds(links, first=4))
+        self.assertEqual([], subject.attempt_rounds([], first=1))
+        # Both layouts name one attempt: the alias is the same implementation.
+        self.assertEqual(
+            [1, 1],
+            subject.attempt_rounds(
+                [
+                    f"{g[:-3]}-impl-report-20260101-0100.md",
+                    f"docs/plumbrule/{g[5:-3]}-impl-report-20260101-0100.md",
+                ],
+                first=1,
+            ),
+        )
+
+
 class RemeasurementResumeTests(unittest.TestCase):
     """A verification that re-measures the implementation report its head verified.
 
@@ -4266,6 +4293,11 @@ class RemeasurementResumeTests(unittest.TestCase):
         )
 
     def test_a_remeasurement_keeps_its_implementations_delivery_round(self) -> None:
+        """pragmatic v155 CR-01: the round is the attempt's position, never the label.
+
+        The re-measurement's own `Delivery round` says 5; it reuses round 4's
+        implementation report, so `resume` places it in round 4 and spends nothing.
+        """
         helper = self.helper
         report = self.remeasure(
             implementation=helper.impl,
@@ -4274,15 +4306,16 @@ class RemeasurementResumeTests(unittest.TestCase):
             delivery=5,
         )
         code, _, err = self.observe()
+        self.assertEqual(0, code, err)
+        helper.commit()
+        result = self.resume(report)
         self.assertEqual(
+            (report, [4, 4], 4),
             (
-                1,
-                [
-                    f"round close blocked: resume: re-measurement {report} "
-                    "must keep its implementation's delivery round"
-                ],
+                result["verification_head"],
+                result["guide_chain"][0]["rounds"],
+                result["spent_rounds"],
             ),
-            (code, err.strip().splitlines()[-1:]),
         )
 
     def test_reusing_an_implementation_the_chain_moved_past_still_refuses(

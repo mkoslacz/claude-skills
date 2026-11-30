@@ -34,7 +34,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
@@ -5957,6 +5957,29 @@ class _GuideSegment:
     source_outcome: str | None = None
 
 
+def attempt_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
+    """Each chain link's delivery round, by attempt order alone.
+
+    A delivery round is one implementation attempt and its fresh verification
+    (`review-cycle/SKILL.md` "Delivery-round identity"). A link whose
+    implementation report differs from its predecessor's opens the next round;
+    one reusing it is a re-measurement and keeps the round. A report's own
+    `**Delivery round:**` ordinal is an author's label and is never read here:
+    a repair report that copied its predecessor's label must not cost the
+    cycle its ledger (pragmatic v155 CR-01).
+    """
+    rounds: list[int] = []
+    previous: str | None = None
+    for implementation in implementations:
+        identity = canonical_ref(implementation)
+        if not rounds:
+            rounds.append(first)
+        else:
+            rounds.append(rounds[-1] + (identity != previous))
+        previous = identity
+    return rounds
+
+
 def _guide_links(
     root: Path,
     *,
@@ -6014,9 +6037,7 @@ def _guide_links(
                     "resume: report Source reports differ from Goal roots"
                 )
         round_match = DELIVERY_ROUND_FIELD.search(verify_text)
-        if round_match is None or not (
-            int(round_match[1]) <= int(round_match[2]) <= bound
-        ):
+        if round_match is None or int(round_match[2]) > bound:
             raise RoundCloseError(
                 "resume: verification needs a Delivery round within its recorded bound and the current package bound"
             )
@@ -6041,7 +6062,9 @@ def _guide_links(
             )
         if defects:
             raise RoundCloseError("resume: " + "; ".join(defects))
-        chain.append((current, verify_text, impl_path, impl_text, int(round_match[1])))
+        # The link's round is its attempt's position (`attempt_rounds`, read by
+        # `resume_machine`); the recorded bound stands in until then.
+        chain.append((current, verify_text, impl_path, impl_text, int(round_match[2])))
         current = previous
     chain.reverse()
     return chain
@@ -6645,11 +6668,12 @@ def resume_machine(
             raise RoundCloseError(
                 "Global-gate resumption: successor reports do not follow the exact blocked attempt"
             )
+        # The successor's round is the blocked attempt's + 1 by attempt order: its
+        # implementation is new and its verification follows the blocked report.
         order = DELIVERY_ROUND_FIELD.search(impl_text)
         verify_order = DELIVERY_ROUND_FIELD.search(verify_text)
-        expected_order = (act["implementation_order"] + 1, act["round_bound"])
         if any(
-            match is None or (int(match[1]), int(match[2])) != expected_order
+            match is None or int(match[2]) != act["round_bound"]
             for match in (order, verify_order)
         ):
             raise RoundCloseError(
@@ -6696,6 +6720,30 @@ def resume_machine(
             rows = [*rows, (-1, candidate_row)]
     baseline = _ledger_spent_rounds(ledger, rows[0][1])
     spent = _ledger_spent_rounds(ledger, rows[-1][1])
+    # Every link's round is its attempt's position after the ledger's baseline;
+    # a report's `Delivery round` ordinal never places an attempt.
+    numbers = iter(
+        attempt_rounds(
+            [link[2] for segment in segments for link in segment.links],
+            first=baseline + 1,
+        )
+    )
+    segments = [
+        replace(
+            segment,
+            links=tuple((*link[:4], next(numbers)) for link in segment.links),
+        )
+        for segment in segments
+    ]
+    if any(
+        link[4] > int(match[2])
+        for segment in segments
+        for link in segment.links
+        if (match := DELIVERY_ROUND_FIELD.search(link[1])) is not None
+    ):
+        raise RoundCloseError(
+            "resume: verification needs a Delivery round within its recorded bound and the current package bound"
+        )
     latest_row = dict(
         zip(
             _table_columns(ledger, LEDGER_HEADER, step="resume/ledger"),
@@ -6838,10 +6886,9 @@ def resume_machine(
         for report, _, _, _, number in segment.links
     }
     act_resumed_rounds = {
-        act["implementation_order"]
+        linked_rounds[act["report"]]
         for act in acts.values()
         if act["report"] in linked_rounds
-        and linked_rounds[act["report"]] == act["implementation_order"]
     }
     unobserved_rounds = set(range(spent + 1, completed + 1))
     resumable_rounds = max(0, len(act_resumed_rounds) - 1)
@@ -7286,14 +7333,6 @@ def resume_machine(
                 and previous_link[0] == canonical_ref(implementation)
                 else 0
             )
-            if (
-                previous_link is not None
-                and remeasurement
-                and number != previous_link[1]
-            ):
-                raise RoundCloseError(
-                    f"resume: re-measurement {report} must keep its implementation's delivery round"
-                )
             previous_link = (canonical_ref(implementation), number, remeasurement)
             if segment.source_outcome is not None:
                 guide_commit = _adding_commit(root, history_head, segment.physical)
