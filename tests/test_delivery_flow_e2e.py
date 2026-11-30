@@ -691,7 +691,9 @@ class DeliveryFlowFixture(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = self.temporary_root / self._testMethodName
         self.directory.mkdir()
-        self.root = self.directory / "repository"
+        self.repository_temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.repository_temporary.cleanup)
+        self.root = (Path(self.repository_temporary.name) / "repository").resolve()
         subprocess.run(
             [
                 "git",
@@ -2829,6 +2831,9 @@ class DeliveryFlowFixture(unittest.TestCase):
 
 
 class DeliveryFlowE2ETests(DeliveryFlowFixture):
+    def test_repository_clone_is_outside_fixture_parent(self) -> None:
+        self.assertFalse(self.root.resolve().is_relative_to(fixture_parent().resolve()))
+
     def test_helper_fails_without_logging_a_nonzero_toolkit_step(self) -> None:
         log = self.directory / "steps.jsonl"
         previous = os.environ.get("PLUMBRULE_E2E_STEP_LOG")
