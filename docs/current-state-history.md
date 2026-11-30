@@ -94,7 +94,9 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   v144-v146): one shared Source reader; discharge names every foreclosed card; template rows match headers. 16.12.50 (pragmatic
   v146/v147, D10-A): opt-in `round_close.py preflight --staged-gate` dry run, wired into every report producer. 16.12.51 (pragmatic
   v149): every cited lifecycle artifact opens through its resolved artifact root (layout `new`). 16.12.52 (pragmatic
-  v148, D1-B): the P1 targeted gate runs every module for a staged non-.py path outside docs/ or an __init__.py.
+  v148, D1-B): the P1 targeted gate runs every module for a staged non-.py path outside docs/ or an __init__.py. 16.12.53 (D8-A,
+  v150-v152): the consumer-chain end-to-end matrix; a multi-wave final close reads every wave; any admitted decision
+  releases a dirty card whose Sources it closed.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

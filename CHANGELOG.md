@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.53] - 2026-11-30
+
+Evidence: the D8-A consumer-chain cycle (`docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md` OP-01..OP-03; three verified rounds, verification heads [`…-0755`](docs/impl-guides/operator-findings-20261129-2129-consumer-chain-e2e-impl-guide-20261129-2325-verify-report-20261130-0755.md) and [`…-1107`](docs/impl-guides/operator-findings-20261129-2129-consumer-chain-e2e-impl-guide-20261130-0807-verify-report-20261130-1107.md); its closing outcome follows this release), [`pragmatic-review-report-v150.md`](docs/audits/pragmatic-review-report-v150.md) (G-407), [`pragmatic-review-report-v151.md`](docs/audits/pragmatic-review-report-v151.md) (G-409) and [`pragmatic-review-report-v152.md`](docs/audits/pragmatic-review-report-v152.md) (G-410), all landed.
+
+### Added
+- **The consumer-chain end-to-end matrix** (D8-A, G-391 option A). Twelve cells — six chain shapes (base, target-IV replan, discharge residue, landed, decision supplement, scoped outcome) in both artifact layouts — each run the real toolkit CLIs to the terminal step on a synthetic consumer repository, in `tests/test_consumer_chain_e2e*.py` and the `tests/test_delivery_flow_e2e*.py` shards. Each cell is logged against its declared steps. `unshaped_consumer_reports` refuses a consumer-reported release item that no cell cites. CLAUDE.md now says how to add a shape. A cell's repository lives outside the checkout, so the matrix runs from a checkout root of any depth. The whole-tree gate grew from about 200 s to about 360–420 s on this host; the per-module 150 s sizing (G-406) is measured by the cycle's closing outcome.
+
+### Fixed
+- **The facts route carries `## Carried target IVs`, and scoped outcomes replay past a repair head and in layout `new`** (v150 CR-01..CR-03). Found by the new matrix before any consumer hit them.
+- **A multi-wave attempt final-closes as the union of its waves** (v151 CR-01, consumer-reported by travelio-creative). The no-writer-commit stop, the required readings, the handover's `--cards` and the Codex final readings now read every wave of the attempt. A card the plan marks `**Record-only.**` owns no file at that stop (CR-02), and a cardless integration wave is never handed to `prepare` (CR-03). A code card whose attempt committed nothing still refuses.
+- **A dirty card whose every Source an admitted decision closed leaves the dirty set, whatever the decision word** (v152 CR-01, consumer-reported by szallas cr-v5). Before, only `discharged` released such a card, so a `landed` or `rejected` closure under abandoned planning left the cycle unable to reach `cycle_complete`. The card keeps its outcome, is never counted verified and refunds no round.
+
 ## [16.12.52] - 2026-11-29
 
 Evidence: [`pragmatic-review-report-v148.md`](docs/audits/pragmatic-review-report-v148.md) (CR-01 landed, G-402;
