@@ -1,0 +1,801 @@
+"""Drive the delivery chain consumers run, cell by cell, through the real CLIs.
+
+`CHAIN_MATRIX` is the committed coverage map: each cell names one layout, one
+chain shape, the chain steps it drives, the test that drives them and the
+consumer reports behind it. Every declared cell runs under its own step log, and
+the fixture refuses it at its end when a declared step was never logged.
+
+The fixture is reached through `tests.test_delivery_flow_e2e` by attribute.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, NamedTuple
+from unittest.mock import patch
+
+from tests import test_delivery_flow_e2e as base
+from tools import inner_redispatch
+
+CHAIN_STEPS = (
+    "package",
+    "prepare",
+    "close-round",
+    "report",
+    "launch-verify",
+    "verify-publication",
+    "observe",
+    "resume",
+    "replan-prepare",
+    "launch-outcome",
+    "outcome-publication",
+    "observe-outcome",
+    "resume-cycle-complete",
+    "terminal",
+)
+
+
+class ChainCell(NamedTuple):
+    layout: str
+    shape: str
+    steps: tuple[str, ...]
+    module: str
+    test: str
+    provenance: tuple[str, ...]
+
+
+THROUGH_LAUNCH_OUTCOME = (
+    "package",
+    "prepare",
+    "close-round",
+    "report",
+    "launch-verify",
+    "verify-publication",
+    "observe",
+    "resume",
+    "launch-outcome",
+)
+REPLAN_THROUGH_LAUNCH_OUTCOME = (
+    *THROUGH_LAUNCH_OUTCOME[:-1],
+    "replan-prepare",
+    "launch-outcome",
+)
+
+CHAIN_MATRIX = (
+    ChainCell(
+        "legacy",
+        "base",
+        THROUGH_LAUNCH_OUTCOME,
+        "tests.test_delivery_flow_e2e_2",
+        "DeliveryFlowSlowE2ETests.test_full_flow",
+        (
+            "docs/audits/operator-findings-20261023-1707-e2e-delivery-flow-gate.md#OP-01",
+        ),
+    ),
+    ChainCell(
+        "new",
+        "base",
+        THROUGH_LAUNCH_OUTCOME,
+        "tests.test_consumer_chain_e2e",
+        "LayoutNewChainTests.test_base",
+        ("docs/audits/pragmatic-review-report-v142.md#CR-01",),
+    ),
+    ChainCell(
+        "new",
+        "target-iv-replan",
+        REPLAN_THROUGH_LAUNCH_OUTCOME,
+        "tests.test_consumer_chain_e2e",
+        "LayoutNewChainTests.test_target_iv_replan",
+        (
+            "docs/audits/pragmatic-review-report-v144.md#CR-01",
+            "docs/audits/pragmatic-review-report-v149.md#CR-01",
+        ),
+    ),
+    ChainCell(
+        "new",
+        "discharge-residue",
+        THROUGH_LAUNCH_OUTCOME,
+        "tests.test_consumer_chain_e2e",
+        "LayoutNewChainTests.test_discharge_residue",
+        ("docs/audits/pragmatic-review-report-v145.md#CR-01",),
+    ),
+)
+
+# A `round_close.py report` call is named by the role it publishes.
+REPORT_STEPS = {
+    "implementation": "report",
+    "verification": "verify-publication",
+    "outcome": "outcome-publication",
+}
+WAVE_DRIVER_STEPS = frozenset({"close-round", "launch-verify", "launch-outcome"})
+
+
+def logged_chain_steps(records: list[dict[str, Any]]) -> list[str]:
+    """Map step-log records, as `run_toolkit_step` writes them, to `CHAIN_STEPS`.
+
+    `package` needs both `ledger-init` and `package-preflight`. A prepare of any
+    guide other than the first one prepared is the replan's first pass.
+    """
+    steps: list[str] = []
+    package: set[str] = set()
+    first_guide: str | None = None
+    for record in records:
+        script, command, *rest = [Path(record["argv"][1]).name, *record["argv"][2:]]
+        step: str | None = None
+        if script == "round_close.py":
+            if command in {"ledger-init", "package-preflight"}:
+                package.add(command)
+                step = "package" if len(package) == 2 else None
+            elif command == "report":
+                step = REPORT_STEPS.get(record.get("role") or "")
+            elif command in {"observe", "resume"}:
+                outcome = "--outcome" in rest
+                step = {
+                    "observe": "observe-outcome" if outcome else "observe",
+                    "resume": "resume-cycle-complete" if outcome else "resume",
+                }[command]
+            elif command == "terminal":
+                step = "terminal"
+        elif script == "wave_driver.py":
+            if command == "prepare":
+                first_guide = first_guide or rest[0]
+                step = "prepare" if rest[0] == first_guide else "replan-prepare"
+            elif command in WAVE_DRIVER_STEPS:
+                step = command
+        if step is not None and step not in steps:
+            steps.append(step)
+    return steps
+
+
+def chain_step_census(cell: ChainCell, logged: list[str]) -> list[str]:
+    """The cell's declared steps absent from ``logged``."""
+    return [step for step in cell.steps if step not in set(logged)]
+
+
+def _resolved_test(cell: ChainCell) -> type | None:
+    try:
+        module = importlib.import_module(cell.module)
+    except ImportError:
+        return None
+    class_name, _, method = cell.test.partition(".")
+    owner = getattr(module, class_name, None)
+    if not isinstance(owner, type) or not callable(getattr(owner, method, None)):
+        return None
+    return owner
+
+
+def chain_matrix_defects(cells: tuple[ChainCell, ...]) -> list[str]:
+    """Unresolved tests, unknown steps, repeated cells and unchecked classes."""
+    defects: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    fixture = base.DeliveryFlowFixture
+    for cell in cells:
+        name = f"{cell.layout}/{cell.shape}"
+        owner = _resolved_test(cell)
+        if owner is None:
+            defects.append(f"{name}: {cell.module}.{cell.test} does not resolve")
+        elif not issubclass(owner, fixture) or (
+            owner._chain_self_check is not fixture._chain_self_check
+        ):
+            defects.append(f"{name}: {cell.test} does not run the step self-check")
+        unknown = [step for step in cell.steps if step not in CHAIN_STEPS]
+        if unknown:
+            defects.append(f"{name}: steps outside CHAIN_STEPS {unknown}")
+        if (cell.layout, cell.shape) in seen:
+            defects.append(f"{name}: repeated cell")
+        seen.add((cell.layout, cell.shape))
+    return defects
+
+
+def declared_cell(test_id: str) -> ChainCell | None:
+    """The cell whose `module.test` is ``test_id``, a `TestCase.id()`."""
+    return next(
+        (cell for cell in CHAIN_MATRIX if f"{cell.module}.{cell.test}" == test_id),
+        None,
+    )
+
+
+def census_failure(test_id: str, records: list[dict[str, Any]]) -> str | None:
+    """Why a declared cell's logged steps refuse it; None when they do not."""
+    cell = declared_cell(test_id)
+    if cell is None:
+        return None
+    missing = chain_step_census(cell, logged_chain_steps(records))
+    if not missing:
+        return None
+    return (
+        f"chain cell {cell.layout}/{cell.shape} ({test_id}) never logged its "
+        f"declared steps {missing}"
+    )
+
+
+GUIDE_PATH = "docs/plumbrule/impl-guides/g.md"
+REPLAN_PATH = "docs/plumbrule/impl-guides/g-verify-report-r-impl-guide-s.md"
+# One step-log record per chain step, as `run_toolkit_step` would write it.
+STEP_RECORDS: dict[str, list[tuple[str, tuple[str, ...], str | None]]] = {
+    "package": [
+        ("round_close.py", ("package-preflight",), None),
+        ("round_close.py", ("ledger-init",), None),
+    ],
+    "prepare": [("wave_driver.py", ("prepare", GUIDE_PATH, "1"), None)],
+    "close-round": [("wave_driver.py", ("close-round", "1", "run"), None)],
+    "report": [("round_close.py", ("report",), "implementation")],
+    "launch-verify": [("wave_driver.py", ("launch-verify",), None)],
+    "verify-publication": [("round_close.py", ("report",), "verification")],
+    "observe": [("round_close.py", ("observe",), None)],
+    "resume": [("round_close.py", ("resume",), None)],
+    "replan-prepare": [("wave_driver.py", ("prepare", REPLAN_PATH, "1"), None)],
+    "launch-outcome": [("wave_driver.py", ("launch-outcome",), None)],
+    "outcome-publication": [("round_close.py", ("report",), "outcome")],
+    "observe-outcome": [("round_close.py", ("observe", "--outcome", "o.md"), None)],
+    "resume-cycle-complete": [
+        ("round_close.py", ("resume", "--outcome", "o.md"), None)
+    ],
+    "terminal": [("round_close.py", ("terminal",), None)],
+}
+
+
+def _records(steps: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:
+    return [
+        {"argv": ["python3", f"tools/{script}", *arguments], "role": role}
+        for step in steps
+        for script, arguments, role in STEP_RECORDS[step]
+    ]
+
+
+class _SelfCheckProbe:
+    """The attributes the fixture's self-check reads, with two real step logs."""
+
+    def __init__(self, test_id: str, directory: Path) -> None:
+        self.test_id = test_id
+        self.class_step_log = directory / "class-steps.jsonl"
+        self.test_step_log = directory / "chain-steps.jsonl"
+
+    def write(self, log: Path, steps: tuple[str, ...] | list[str]) -> None:
+        log.write_text(
+            "".join(json.dumps(record) + "\n" for record in _records(steps)),
+            encoding="utf-8",
+        )
+
+    def id(self) -> str:
+        return self.test_id
+
+    def fail(self, message: str) -> None:
+        raise AssertionError(message)
+
+
+class ChainCensusTests(unittest.TestCase):
+    def test_the_committed_matrix_has_no_defect(self) -> None:
+        self.assertEqual([], chain_matrix_defects(CHAIN_MATRIX))
+
+    def test_a_repeated_cell_is_a_defect(self) -> None:
+        self.assertEqual(
+            ["legacy/base: repeated cell"],
+            chain_matrix_defects(CHAIN_MATRIX + CHAIN_MATRIX[:1]),
+        )
+
+    def test_an_unresolved_test_or_unknown_step_is_a_defect(self) -> None:
+        cell = CHAIN_MATRIX[0]._replace(
+            shape="probe",
+            test="DeliveryFlowSlowE2ETests.test_absent",
+            steps=("retain",),
+        )
+        self.assertEqual(
+            [
+                "legacy/probe: tests.test_delivery_flow_e2e_2."
+                "DeliveryFlowSlowE2ETests.test_absent does not resolve",
+                "legacy/probe: steps outside CHAIN_STEPS ['retain']",
+            ],
+            chain_matrix_defects((cell,)),
+        )
+
+    def test_a_class_without_the_self_check_is_a_defect(self) -> None:
+        cell = CHAIN_MATRIX[0]._replace(
+            shape="probe",
+            module=__name__,
+            test="ChainCensusTests.test_a_repeated_cell_is_a_defect",
+        )
+        self.assertEqual(
+            [
+                "legacy/probe: ChainCensusTests.test_a_repeated_cell_is_a_defect "
+                "does not run the step self-check"
+            ],
+            chain_matrix_defects((cell,)),
+        )
+
+    def test_a_log_missing_one_declared_step_names_that_step(self) -> None:
+        cell = CHAIN_MATRIX[1]
+        logged = logged_chain_steps(
+            _records([step for step in cell.steps if step != "observe"])
+        )
+        self.assertEqual(["observe"], chain_step_census(cell, logged))
+
+    def test_package_is_logged_only_with_both_of_its_commands(self) -> None:
+        preflight, ledger = _records(("package",))
+        self.assertEqual(
+            ([], [], ["package"]),
+            (
+                logged_chain_steps([ledger]),
+                logged_chain_steps([preflight]),
+                logged_chain_steps([preflight, ledger]),
+            ),
+        )
+
+    def test_records_map_by_script_subcommand_and_published_role(self) -> None:
+        records = _records(CHAIN_STEPS)
+        records.insert(2, {"argv": ["python3", "tools/round_close.py", "report-kit"]})
+        self.assertEqual(list(CHAIN_STEPS), logged_chain_steps(records))
+
+    def _self_check(
+        self, test_id: str, class_steps: tuple[str, ...], test_steps: tuple[str, ...]
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            probe = _SelfCheckProbe(test_id, Path(directory))
+            probe.write(probe.class_step_log, class_steps)
+            probe.write(probe.test_step_log, test_steps)
+            base.DeliveryFlowFixture._chain_self_check(probe)  # type: ignore[arg-type]
+
+    def test_a_declared_cell_missing_a_step_is_refused_naming_cell_and_step(
+        self,
+    ) -> None:
+        cell = CHAIN_MATRIX[1]
+        test_id = f"{cell.module}.{cell.test}"
+        with self.assertRaises(AssertionError) as raised:
+            self._self_check(test_id, ("package",), cell.steps[1:-1])
+        self.assertEqual(
+            f"chain cell new/base ({test_id}) never logged its declared steps "
+            "['launch-outcome']",
+            str(raised.exception),
+        )
+
+    def test_a_class_step_counts_for_every_cell_of_its_class(self) -> None:
+        for cell in CHAIN_MATRIX:
+            with self.subTest(cell=cell.test):
+                self._self_check(
+                    f"{cell.module}.{cell.test}", ("package",), cell.steps[1:]
+                )
+
+    def test_a_test_outside_the_matrix_runs_no_census(self) -> None:
+        cell = CHAIN_MATRIX[1]
+        self._self_check(f"{cell.module}.LayoutNewChainTests.test_undeclared", (), ())
+
+
+class ChildEnvironmentTests(unittest.TestCase):
+    """`run_toolkit_step` starts every child without the toolkit root on `PYTHONPATH`."""
+
+    KEEP = "/plan/keep"
+
+    def child(self, environment: dict[str, str] | None) -> dict[str, str]:
+        seen: list[dict[str, str]] = []
+
+        def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+            seen.append(options["env"])
+            return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+        with patch.object(base.subprocess, "run", run):
+            base.run_toolkit_step(
+                None,
+                "probe",
+                "environment",
+                "round_close.py",
+                ["--help"],
+                cwd=Path("."),
+                environment=environment,
+            )
+        return seen[0]
+
+    def test_an_inherited_pythonpath_loses_only_the_toolkit_root(self) -> None:
+        inherited = os.pathsep.join([str(base.ROOT), self.KEEP])
+        with patch.dict(os.environ, {"PYTHONPATH": inherited}):
+            child = self.child(None)
+        self.assertEqual(self.KEEP, child["PYTHONPATH"])
+
+    def test_an_explicit_environment_keeps_every_other_entry_and_variable(
+        self,
+    ) -> None:
+        # A symlinked spelling of the root, as `/var` is of `/private/var`.
+        with tempfile.TemporaryDirectory() as directory:
+            link = Path(directory) / "toolkit"
+            link.symlink_to(base.ROOT, target_is_directory=True)
+            child = self.child(
+                {"PYTHONPATH": os.pathsep.join([str(link), self.KEEP]), "LEAD": "1"}
+            )
+        self.assertEqual({"PYTHONPATH": self.KEEP, "LEAD": "1"}, child)
+
+    def test_a_pythonpath_holding_only_the_root_is_dropped(self) -> None:
+        child = self.child({"PYTHONPATH": str(base.ROOT), "LEAD": "1"})
+        self.assertEqual({"LEAD": "1"}, child)
+
+
+# One code-review finding planned by three cards, all in the first wave: its row
+# carries a `Class:` clause (v149), and three cards give v145's residue form.
+THREE_CARD_PACKAGE = (
+    base.FixtureCard("IMPL-1", "CR-01", 1, "src/a.py"),
+    base.FixtureCard("IMPL-2", "CR-01", 1, "src/b.py"),
+    base.FixtureCard("IMPL-3", "CR-01", 1, "src/c.py"),
+)
+THREE_CARDS = tuple(card.card for card in THREE_CARD_PACKAGE)
+
+
+class LayoutNewChainTests(base.DeliveryFlowFixture):
+    """The chain in layout `new`: artifacts under `docs/plumbrule/`."""
+
+    artifact_root = base.LAYOUT_NEW_ROOT
+    package_cards = THREE_CARD_PACKAGE
+
+    def first_round(self, path: str, run_id: str) -> tuple[str, tuple[Path, ...]]:
+        """Round 1 through launch-verify; returns its report and collections."""
+        self.prepare(path, run_id, wave=1)
+        self.writer_commits(run_id)
+        closed = self.close_round(path, run_id, 1, final=True)
+        self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(run_id)
+        implementation = self.stub_implementation_report(
+            path,
+            (run_id,),
+            cards=THREE_CARDS,
+            wave_status="wave 1: 0 (marker present, log 13B)",
+        )
+        collections = (self.records / run_id / "collect.json",)
+        verified = self.launch_verify(
+            path, implementation, collections=collections, cards=THREE_CARDS, wave=1
+        )
+        self.assertEqual(
+            ("ok", "launch-verify"), (verified["status"], verified["command"])
+        )
+        return implementation, collections
+
+    def observe_resume_outcome(
+        self, path: str, verification: str, collections: tuple[Path, ...]
+    ) -> dict[str, Any]:
+        observed = self.observe_verify(path)
+        self.commit_observation(observed)
+        resumed = self.resume(path, verification)
+        self.assertEqual(("verify clean", []), (resumed["phase"], resumed["dirty"]))
+        outcome = self.launch_outcome(
+            path,
+            verification,
+            collections=(
+                *collections,
+                self.records / f"verify-{path}" / "collect-final.json",
+            ),
+            include_ledger=False,
+        )
+        self.assertEqual(
+            ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
+        )
+        return resumed
+
+    def test_base(self) -> None:
+        self.assertEqual(
+            (
+                "package-identity-preflight-v1",
+                self.guide,
+                [f"{base.CODE_REVIEW_SOURCE}#CR-01"],
+            ),
+            (
+                self.package_preflight["schema"],
+                self.package_admission["guide"],
+                json.loads(
+                    (self.temporary_root / "package-facts.json").read_text(
+                        encoding="utf-8"
+                    )
+                )["target_findings"],
+            ),
+        )
+        implementation, collections = self.first_round("new_base", "new-base-run")
+        verification = self._verification_report(
+            implementation,
+            card_outcomes=dict.fromkeys(THREE_CARDS, "verified"),
+            log_path="new_base",
+        )
+        self.observe_resume_outcome("new_base", verification, collections)
+
+    def iv_finding(self, head: str, card: str) -> dict[str, Any]:
+        """A target `IV-01` on ``card``, its row carrying its `Class:` clause."""
+        return {
+            "Findings": {
+                "columns": [
+                    "ID",
+                    "Type",
+                    "Severity",
+                    "Source",
+                    "Location",
+                    "Problem",
+                    "Recommendation",
+                ],
+                "rows": [
+                    [
+                        "IV-01",
+                        "Fixture drift",
+                        "⚠️ med.",
+                        card,
+                        "`src/a.py`",
+                        "The first fixture product file is stale. Class: singular — "
+                        "one named fixture file; Reach: pipeline; trigger: fixture "
+                        "reading; evidence: fixture",
+                        "Refresh the first fixture product file.",
+                    ]
+                ],
+            },
+            "Expected effects": {
+                "columns": ["Finding", "Observable", "Read how", "Value at emission"],
+                "rows": [
+                    [
+                        f"`{head}#IV-01`",
+                        "first fixture output",
+                        "`python3 -c \"print('fixture')\"`",
+                        "stale",
+                    ]
+                ],
+            },
+        }
+
+    def observe_round(
+        self, path: str, guide: str, iteration: int, previous: str, *targets: str
+    ) -> dict[str, Any]:
+        """The committed post-verification observation of delivery round ``iteration``."""
+        observed = self.step(
+            path,
+            "observe",
+            "round_close.py",
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.root / self.ledger),
+            "--guide",
+            guide,
+            "--iter",
+            str(iteration),
+            "--delivery-round",
+            str(iteration),
+            "--phase",
+            "verify",
+            "--round-cost",
+            "1",
+            "--progress-render",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            previous,
+            *(argument for ref in targets for argument in ("--target-subset", ref)),
+        )
+        self.commit_observation(observed)
+        return observed
+
+    def replan_guide(self, head: str, cards: dict[str, str]) -> str:
+        """Commit a target-IV replan guide as `impl-guide` writes one in layout `new`.
+
+        Its `**Source:**` names the head bare, in the canonical alias
+        `finding_guard open` prints; its cards cite the IV physically and all sit
+        in wave 1. The dispatcher commits it through its staged-role gate.
+        """
+        replan = head.removesuffix(".md") + "-impl-guide-20261024-0400.md"
+        alias = base.alias(self.artifact_root, head)
+        sections = "".join(
+            f"""### {card}: Refresh fixture product file `{file}`
+
+**Source:** `{head}#IV-01`
+**Severity/Priority:** medium
+**Wave:** 1
+**Reasoning tier:** standard
+
+#### What to do
+
+Refresh the stale fixture product file.
+
+#### Scope
+- Files: `{file}`
+- New files: none
+- Dependencies: none
+
+#### Reading at guide time
+
+`{head}#IV-01` — From the repository root: `python3 -c "print('fixture')"`
+
+Value at emission: stale
+
+#### Definition of Done
+- [ ] The fixture reading prints `fixture`.
+
+"""
+            for card, file in cards.items()
+        )
+        agents = "".join(
+            f"- **Agent {index + 1} — Workstream {chr(ord('A') + index)}: fixture "
+            f"refresh {index + 1}** — {card} — files: `{file}` — complexity: S "
+            "— reasoning: standard\n"
+            for index, (card, file) in enumerate(cards.items())
+        )
+        version = (base.ROOT / "version.txt").read_text(encoding="utf-8").strip()
+        base._write(
+            self.root / replan,
+            f"""# Implementation guide — fixture target-IV replan
+
+**Toolkit version:** {version}
+**Source:** {alias}
+**Generated:** 2026-10-24 04:00 CET
+**Severity filter:** medium
+**Start profile:** default
+**Goal doc:** `{self.goal}`
+**First guide:** `{self.guide}`
+**Parent cycle:** `{self.plan}`
+**Acceptance sweep:** none
+
+{sections}## Execution plan
+
+### Guide execution wave 1 (parallel)
+{agents}
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies | Target repository | Fast lane | Wave lane | Full lane |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | {len(cards)} | {len(cards)} | S | standard | default | none | `fixture repository` | `full — no shallower recall admission` | `full — no shallower recall admission` | `python3 -c "print('fixture gate')"` |
+
+## Handoff
+- Source: `{head}`
+- Scope: `{head}#IV-01`
+- State: `planned`
+- Evidence: `fixture replan`
+- Next: `/start-impl {replan}`
+""",
+        )
+        plan = self.dispatcher_commit(replan, "fixture target-IV replan guide")
+        self.assertEqual(
+            [(replan, "guide-goal-plan")],
+            [(entry["path"], entry["role"]) for entry in plan["paths"]],
+        )
+        return replan
+
+    def test_target_iv_replan(self) -> None:
+        path = "new_target_iv_replan"
+        implementation, collections = self.first_round(path, "new-replan-run-1")
+        head = base.rooted(self.artifact_root, base.VERIFICATION_REPORT)
+        alias = base.alias(self.artifact_root, head)
+        verification = self._verification_report(
+            implementation,
+            card_outcomes=dict.fromkeys(THREE_CARDS, "verified"),
+            log_path=path,
+            findings=self.iv_finding(head, "IMPL-1"),
+        )
+        observed = self.observe_round(
+            path, self.guide, 1, str(self.initial_snapshot_path), f"{alias}#IV-01"
+        )
+        resumed = self.resume(path, verification)
+        self.assertEqual(
+            ("verify dirty", [f"{alias}#IV-01"], True),
+            (
+                resumed["phase"],
+                resumed["open_target_ivs"],
+                resumed["next_action"].startswith("target-IV replan required"),
+            ),
+        )
+
+        # The auto first pass: budget feedback `initial`, no --verification/--cards.
+        # A fixture writer writes its agent's name, so each replan agent takes a
+        # file another agent wrote in round 1, and its commit changes bytes.
+        replan_cards = {"IMPL-1": "src/b.py", "IMPL-2": "src/c.py"}
+        replan = self.replan_guide(head, replan_cards)
+        replan_path, run_id = f"{path}-replan", "new-replan-run-2"
+        self.prepare(replan_path, run_id, guide=replan)
+        launch = json.loads(
+            (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
+        )
+        rows = inner_redispatch._rows((self.root / self.ledger).read_text("utf-8"))
+        self.assertEqual(
+            ([(replan, head, "planned", "Agent 1,Agent 2")], list(replan_cards)),
+            (
+                [(row[0], row[1], row[4], row[6]) for row in rows if row[7] == run_id],
+                sorted(card for agent in launch["agents"] for card in agent["cards"]),
+            ),
+        )
+
+        self.writer_commits(run_id)
+        closed = self.close_round(replan_path, run_id, 1, final=True)
+        self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(run_id)
+        stem = replan.removesuffix(".md")
+        replan_implementation = self.stub_implementation_report(
+            replan_path,
+            (run_id,),
+            cards=tuple(replan_cards),
+            wave_status="wave 1: 0 (marker present, log 13B)",
+            guide=replan,
+            report=f"{stem}-impl-report-20261024-0500.md",
+            delivery_round="2 of 2",
+            summary={"Verification feedback": f"`{head}`"},
+            step="replan-report-publish",
+        )
+        replan_collections = (self.records / run_id / "collect.json",)
+        verified = self.launch_verify(
+            replan_path,
+            replan_implementation,
+            collections=replan_collections,
+            cards=tuple(replan_cards),
+            wave=1,
+            guide=replan,
+        )
+        self.assertEqual("ok", verified["status"])
+        replan_verification = self._verification_report(
+            replan_implementation,
+            card_outcomes=dict.fromkeys(replan_cards, "verified"),
+            path=f"{stem}-verify-report-20261024-0600.md",
+            log_path=replan_path,
+            guide=replan,
+            delivery_round="2 of 2",
+        )
+        self.observe_round(replan_path, replan, 2, observed["snapshot"])
+        resumed = self.resume(replan_path, replan_verification, guide=replan)
+        self.assertEqual(
+            ("verify clean", [], []),
+            (resumed["phase"], resumed["dirty"], resumed["open_target_ivs"]),
+        )
+        outcome = self.launch_outcome(
+            replan_path,
+            replan_verification,
+            collections=(
+                *replan_collections,
+                self.records / f"verify-{replan_path}" / "collect-final.json",
+            ),
+            include_ledger=False,
+            guide=replan,
+        )
+        self.assertEqual(
+            ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
+        )
+
+    def test_discharge_residue(self) -> None:
+        path = "new_discharge_residue"
+        implementation, collections = self.first_round(path, "new-discharge-run")
+        verification = self._verification_report(
+            implementation,
+            card_outcomes={
+                "IMPL-1": "verified",
+                "IMPL-2": "partial",
+                "IMPL-3": "failed",
+            },
+            log_path=path,
+        )
+        decision = base.rooted(
+            self.artifact_root, "docs/audits/fixture-e2e-decision-20261024-0300.md"
+        )
+        convergence = (
+            f"`{self.guide}#IMPL-1` verified; `{self.guide}#IMPL-2` partial, cannot "
+            f"converge; `{self.guide}#IMPL-3` failed, cannot converge"
+        )
+        base._write(
+            self.root / decision,
+            "# Fixture operator decision\n\n"
+            "## Finding decisions\n"
+            "| Finding | Decision | Confirmed by | Reason | Revisit when | Convergence evidence |\n"
+            "|---|---|---|---|---|---|\n"
+            f"| `{self.source}#CR-01` | discharged | operator fixture | one operator "
+            "decision forecloses what IMPL-2 and IMPL-3 still owe | that decision is "
+            f"reversed | {convergence} |\n\n"
+            "## Handoff\n"
+            f"- Source: `{self.source}`\n"
+            f"- Scope: `{self.source}#CR-01`\n"
+            "- State: `decided`\n- Evidence: `fixture decision`\n- Next: `none`\n",
+        )
+        plan = self.dispatcher_commit(decision, "fixture discharge with residue cards")
+        row = next(
+            line
+            for line in base.git(self.root, "show", f"HEAD:{decision}").splitlines()
+            if "| discharged |" in line
+        )
+        self.assertEqual(
+            ([(decision, "outcome-decision-merge")], list(THREE_CARDS)),
+            (
+                [(entry["path"], entry["role"]) for entry in plan["paths"]],
+                re.findall(r"#(IMPL-\d+)`", row.rsplit("|", 2)[1]),
+            ),
+        )
+        self.observe_resume_outcome(path, verification, collections)

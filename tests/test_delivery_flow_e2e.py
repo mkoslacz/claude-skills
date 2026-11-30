@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
@@ -38,20 +38,79 @@ def fixture_parent() -> Path:
     return evidence_retention.provision_kind(ROOT, "scratch")
 
 
+# The legacy-layout paths; a fixture class moves them under its own artifact root.
 SOURCE = "docs/audits/fixture-e2e-findings.md"
+CODE_REVIEW_SOURCE = "docs/audits/fixture-e2e-code-review.md"
 GUIDE = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000.md"
 GOAL = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-goal.md"
 PLAN = "docs/impl-guides/review-cycle-fixture-e2e-20261024-0000.md"
-PACKAGE_IDENTITY = (
-    f"**Goal doc:** `{GOAL}`\n"
-    f"**First guide:** `{GUIDE}`\n"
-    f"**Parent cycle:** `{PLAN}`\n"
-    "**Severity floor:** medium\n"
-    "**Start profile:** default\n"
+IMPLEMENTATION_REPORT = "docs/impl-guides/fixture-e2e-impl-report-20261024-0100.md"
+VERIFICATION_REPORT = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0200.md"
+STEP_LOG = "PLUMBRULE_E2E_STEP_LOG"
+LEGACY_ROOT = "docs/"
+LAYOUT_NEW_ROOT = "docs/plumbrule/"
+
+
+def rooted(artifact_root: str, legacy: str) -> str:
+    """Move one legacy `docs/…` path under ``artifact_root``."""
+    return artifact_root + legacy.removeprefix(LEGACY_ROOT)
+
+
+def alias(artifact_root: str, physical: str) -> str:
+    """The canonical `docs/…` ref `finding_guard open` prints for ``physical``."""
+    return rooted(LEGACY_ROOT, physical.removeprefix(artifact_root))
+
+
+def reading(source: str, finding: str = "OP-01") -> str:
+    return f"`{source}#{finding}` — From the repository root: `python3 -c \"print('fixture')\"`"
+
+
+READING = reading(SOURCE)
+
+
+class FixtureCard(NamedTuple):
+    """One card of a fixture package: its id, the finding it plans, wave and file."""
+
+    card: str
+    finding: str
+    wave: int
+    file: str
+
+
+# Today's package: each OP planned by one card, one card per wave.
+TWO_CARD_PACKAGE = (
+    FixtureCard("IMPL-1", "OP-01", 1, "src/a.py"),
+    FixtureCard("IMPL-2", "OP-02", 2, "src/b.py"),
 )
-READING = (
-    f"`{SOURCE}#OP-01` — From the repository root: `python3 -c \"print('fixture')\"`"
-)
+ORDINALS = ("first", "second", "third", "fourth")
+
+
+def package_source(artifact_root: str, cards: tuple[FixtureCard, ...]) -> str:
+    """The package's one source report: code review for `CR-` findings."""
+    code_review = cards[0].finding.startswith("CR-")
+    if any(card.finding.startswith("CR-") != code_review for card in cards):
+        raise ValueError("a fixture package plans findings of one report")
+    return rooted(artifact_root, CODE_REVIEW_SOURCE if code_review else SOURCE)
+
+
+def child_environment(environment: dict[str, str] | None) -> dict[str, str]:
+    """A toolkit child's environment, without the toolkit root on `PYTHONPATH`.
+
+    Each entry is resolved before the comparison, so `/var/…` and `/private/var/…`
+    spellings of the root are one path; every other entry and variable is kept.
+    """
+    child = dict(os.environ if environment is None else environment)
+    root = ROOT.resolve()
+    kept = [
+        entry
+        for entry in child.get("PYTHONPATH", "").split(os.pathsep)
+        if entry and Path(entry).resolve() != root
+    ]
+    if kept:
+        child["PYTHONPATH"] = os.pathsep.join(kept)
+    else:
+        child.pop("PYTHONPATH", None)
+    return child
 
 
 def git(root: Path, *args: str) -> str:
@@ -70,6 +129,21 @@ def _new_status_lines(before: str, after: str) -> set[str]:
     return set(after.splitlines()) - set(before.splitlines())
 
 
+def _published_role(arguments: list[str], cwd: Path) -> str | None:
+    """The lifecycle role a `round_close.py report` call publishes, else None.
+
+    Mechanical facts name their role; v1 implementation facts carry no schema.
+    """
+    if arguments[:1] != ["report"] or "--facts" not in arguments:
+        return None
+    facts = json.loads(
+        (cwd / arguments[arguments.index("--facts") + 1]).read_text(encoding="utf-8")
+    )
+    if facts.get("schema") == report_preflight.SCHEMA:
+        return str(facts.get("role"))
+    return "implementation"
+
+
 def run_toolkit_step(
     case: unittest.TestCase | None,
     path: str,
@@ -86,7 +160,7 @@ def run_toolkit_step(
     completed = subprocess.run(
         argv,
         cwd=cwd,
-        env=environment,
+        env=child_environment(environment),
         capture_output=True,
         text=True,
         check=False,
@@ -147,7 +221,7 @@ def run_toolkit_step(
         except ValueError:
             payload = {"refusal": completed.stderr.strip()}
 
-    log_path = os.environ.get("PLUMBRULE_E2E_STEP_LOG")
+    log_path = os.environ.get(STEP_LOG)
     if log_path and script in {"wave_driver.py", "round_close.py"}:
         target = Path(log_path)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +234,7 @@ def run_toolkit_step(
                         "argv": argv,
                         "exit": completed.returncode,
                         "outcome": outcome,
+                        "role": _published_role(arguments, cwd),
                     },
                     sort_keys=True,
                 )
@@ -168,101 +243,152 @@ def run_toolkit_step(
     return payload
 
 
+def _restore_environment(name: str, value: str | None) -> None:
+    if value is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = value
+
+
+def _step_records(log: Path) -> list[dict[str, Any]]:
+    if not log.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _forward_steps(log: Path, outer: str | None) -> None:
+    """Append a fixture-owned step log to the caller's `PLUMBRULE_E2E_STEP_LOG`."""
+    if outer is None or not log.exists():
+        return
+    with Path(outer).open("a", encoding="utf-8") as stream:
+        stream.write(log.read_text(encoding="utf-8"))
+
+
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
-def _fixture_package(root: Path) -> None:
-    guide_identity = PACKAGE_IDENTITY
-    source = f"""# Operator findings — fixture
+def _fixture_package(
+    root: Path, artifact_root: str, cards: tuple[FixtureCard, ...]
+) -> None:
+    source_path = package_source(artifact_root, cards)
+    guide_path = rooted(artifact_root, GUIDE)
+    goal_path = rooted(artifact_root, GOAL)
+    plan_path = rooted(artifact_root, PLAN)
+    guide_identity = (
+        f"**Goal doc:** `{goal_path}`\n"
+        f"**First guide:** `{guide_path}`\n"
+        f"**Parent cycle:** `{plan_path}`\n"
+        "**Severity floor:** medium\n"
+        "**Start profile:** default\n"
+    )
+    findings = list(dict.fromkeys(card.finding for card in cards))
+    finding_rows = "".join(
+        f"| {finding} | medium | Deliver the {ORDINALS[index]} fixture product change. |\n"
+        for index, finding in enumerate(findings)
+    )
+    title = "Operator findings"
+    findings_table = f"""| ID | Severity | Description |
+|---|---|---|
+{finding_rows}"""
+    if findings[0].startswith("CR-"):
+        title = "Code review"
+        # A code-review row declares its finding class (`references/finding-class.md`).
+        findings_table = (
+            "| ID | Area | Severity | Location | Problem | Recommendation |\n"
+        )
+        findings_table += "|---|---|---|---|---|---|\n" + "".join(
+            f"| {finding} | 1 | medium | `src/` | The {ORDINALS[index]} fixture "
+            "product change is missing. Class: singular — one synthetic fixture "
+            f"subject | Deliver the {ORDINALS[index]} fixture product change. |\n"
+            for index, finding in enumerate(findings)
+        )
+    effect_rows = "".join(
+        f"| `{source_path}#{finding}` | {ORDINALS[index]} fixture output "
+        "| `python3 -c \"print('fixture')\"` | absent |\n"
+        for index, finding in enumerate(findings)
+    )
+    source = f"""# {title} — fixture
 
 ## Findings
 
-| ID | Severity | Description |
-|---|---|---|
-| OP-01 | medium | Deliver the first fixture product change. |
-| OP-02 | medium | Deliver the second fixture product change. |
-
+{findings_table}
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `{SOURCE}#OP-01` | first fixture output | `python3 -c \"print('fixture')\"` | absent |
-| `{SOURCE}#OP-02` | second fixture output | `python3 -c \"print('fixture')\"` | absent |
-
+{effect_rows}
 ## Handoff
 - Source: `operator request`
-- Scope: `OP-01`, `OP-02`
+- Scope: {", ".join(f"`{finding}`" for finding in findings)}
 - State: `reviewed`
 - Evidence: `fixture`
-- Next: `/impl-guide {SOURCE}`
+- Next: `/impl-guide {source_path}`
 """
+    card_sections = "".join(
+        f"""### {card.card}: Write the {ORDINALS[index]} fixture product file
+
+**Source:** `{source_path}#{card.finding}`
+**Wave:** {card.wave}
+**Reasoning tier:** standard
+
+#### What to do
+
+Create the {ORDINALS[index]} fixture product file.
+
+#### Scope
+- Files: `{card.file}`
+- New files: none
+- Dependencies: none
+
+#### Reading at guide time
+
+{reading(source_path, findings[0])}
+
+Value at emission: absent
+
+"""
+        for index, card in enumerate(cards)
+    )
+    waves = sorted({card.wave for card in cards})
+    plan_sections = "".join(
+        (
+            "### Guide execution wave 1 (parallel)\n"
+            if wave == 1
+            else f"### Guide execution wave {wave} (after wave {wave - 1})\n"
+        )
+        + "".join(
+            f"- **Agent {index + 1} — Workstream {chr(ord('A') + index)}: fixture "
+            f"{ORDINALS[index]}** — {card.card} — files: `{card.file}` — "
+            "complexity: S — reasoning: standard\n"
+            for index, card in enumerate(cards)
+            if card.wave == wave
+        )
+        + "\n"
+        for wave in waves
+    )
     guide = f"""# Implementation guide — fixture delivery flow
 
 {guide_identity}
 
-### IMPL-1: Write the first fixture product file
+{card_sections}## Execution plan
 
-**Source:** `{SOURCE}#OP-01`
-**Wave:** 1
-**Reasoning tier:** standard
-
-#### What to do
-
-Create the first fixture product file.
-
-#### Scope
-- Files: `src/a.py`
-- New files: none
-- Dependencies: none
-
-#### Reading at guide time
-
-{READING}
-
-Value at emission: absent
-
-### IMPL-2: Write the second fixture product file
-
-**Source:** `{SOURCE}#OP-02`
-**Wave:** 2
-**Reasoning tier:** standard
-
-#### What to do
-
-Create the second fixture product file.
-
-#### Scope
-- Files: `src/b.py`
-- New files: none
-- Dependencies: none
-
-#### Reading at guide time
-
-{READING}
-
-Value at emission: absent
-
-## Execution plan
-
-### Guide execution wave 1 (parallel)
-- **Agent 1 — Workstream A: fixture first** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: standard
-
-### Guide execution wave 2 (after wave 1)
-- **Agent 2 — Workstream B: fixture second** — IMPL-2 — files: `src/b.py` — complexity: S — reasoning: standard
-
-## Handoff
-- Source: `{SOURCE}`
-- Scope: `{SOURCE}#OP-01`, `{SOURCE}#OP-02`
+{plan_sections}## Handoff
+- Source: `{source_path}`
+- Scope: {", ".join(f"`{source_path}#{finding}`" for finding in findings)}
 - State: `planned`
 - Evidence: `fixture package`
-- Next: `/start-impl {GUIDE}`
+- Next: `/start-impl {guide_path}`
 """
     goal = f"""# Goal — fixture delivery flow
 
 {guide_identity}
-**Source reports:** `{SOURCE}`
+**Source reports:** `{source_path}`
 **Round bound:** 2
 
 ## Business acceptance criteria
@@ -278,43 +404,56 @@ Value at emission: absent
 **Execution mode:** run
 """
     for relative, text in (
-        (SOURCE, source),
-        (GUIDE, guide),
-        (GOAL, goal),
-        (PLAN, plan),
-        ("src/a.py", "VALUE = 'base-a'\n"),
-        ("src/b.py", "VALUE = 'base-b'\n"),
+        (source_path, source),
+        (guide_path, guide),
+        (goal_path, goal),
+        (plan_path, plan),
+        *((card.file, f"VALUE = 'base-{Path(card.file).stem}'\n") for card in cards),
     ):
         _write(root / relative, text)
 
 
-def _package_facts(root: Path) -> dict[str, Any]:
-    target_findings = [f"{SOURCE}#OP-01", f"{SOURCE}#OP-02"]
-    cards = [f"{GUIDE}#IMPL-1", f"{GUIDE}#IMPL-2"]
+def _package_facts(
+    root: Path, artifact_root: str, cards: tuple[FixtureCard, ...]
+) -> dict[str, Any]:
+    """Package facts as `impl-guide` writes them: canonical finding refs (v142).
+
+    Under `docs/plumbrule/` the open refs carry the `docs/audits/…` alias
+    `finding_guard open` prints; every other pointer names the physical file.
+    """
+    source = package_source(artifact_root, cards)
+    guide = rooted(artifact_root, GUIDE)
+    goal = rooted(artifact_root, GOAL)
+    canonical = alias(artifact_root, source)
+    target_findings = [
+        f"{canonical}#{finding}"
+        for finding in dict.fromkeys(card.finding for card in cards)
+    ]
+    card_refs = [f"{guide}#{card.card}" for card in cards]
     return {
         "pointers": {
-            "root_sources": [SOURCE],
-            "work_source": SOURCE,
-            "closure_guide": GUIDE,
-            "current_guide": GUIDE,
+            "root_sources": [source],
+            "work_source": source,
+            "closure_guide": guide,
+            "current_guide": guide,
             "severity_floor": "medium",
             "round_bound": 2,
             "target_open_refs": target_findings,
             "global_open_set": target_findings,
         },
         "terminal_context": {
-            "goal_doc": GOAL,
-            "goal_sha256": hashlib.sha256((root / GOAL).read_bytes()).hexdigest(),
-            "first_guide": GUIDE,
-            "parent_cycle": PLAN,
-            "entry_guide": GUIDE,
+            "goal_doc": goal,
+            "goal_sha256": hashlib.sha256((root / goal).read_bytes()).hexdigest(),
+            "first_guide": guide,
+            "parent_cycle": rooted(artifact_root, PLAN),
+            "entry_guide": guide,
             "severity_floor": "medium",
             "start_profile": "default",
             "business_criterion_ids": ["BC-1"],
         },
-        "target_cards": cards,
+        "target_cards": card_refs,
         "target_findings": target_findings,
-        "attempted_cards": cards,
+        "attempted_cards": card_refs,
     }
 
 
@@ -336,8 +475,35 @@ class FixtureResidueTests(unittest.TestCase):
 class DeliveryFlowFixture(unittest.TestCase):
     """One base package, then an independent shared clone for each scenario.
 
-    The slow shard reaches this fixture through the module by attribute.
+    The slow shard reaches this fixture through the module by attribute. A class
+    picks its layout with ``artifact_root`` and its card graph with
+    ``package_cards``; every helper reads the paths both derive.
     """
+
+    artifact_root = LEGACY_ROOT
+    package_cards: tuple[FixtureCard, ...] = TWO_CARD_PACKAGE
+
+    # Properties read the module constants at call time, so a test patching
+    # `GUIDE` still redirects every helper it calls.
+    @property
+    def source(self) -> str:
+        return package_source(self.artifact_root, self.package_cards)
+
+    @property
+    def guide(self) -> str:
+        return rooted(self.artifact_root, GUIDE)
+
+    @property
+    def goal(self) -> str:
+        return rooted(self.artifact_root, GOAL)
+
+    @property
+    def plan(self) -> str:
+        return rooted(self.artifact_root, PLAN)
+
+    @property
+    def reading(self) -> str:
+        return reading(self.source, self.package_cards[0].finding)
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -443,7 +609,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        _fixture_package(cls.base_repository)
+        _fixture_package(cls.base_repository, cls.artifact_root, cls.package_cards)
         git(cls.base_repository, "init", "--quiet", "--initial-branch", "main")
         git(cls.base_repository, "config", "user.email", "fixture@example.com")
         git(cls.base_repository, "config", "user.name", "Fixture")
@@ -451,7 +617,25 @@ class DeliveryFlowFixture(unittest.TestCase):
         git(cls.base_repository, "commit", "--quiet", "--message", "fixture package")
         facts = cls.temporary_root / "package-facts.json"
         facts.write_text(
-            json.dumps(_package_facts(cls.base_repository)), encoding="utf-8"
+            json.dumps(
+                _package_facts(
+                    cls.base_repository, cls.artifact_root, cls.package_cards
+                )
+            ),
+            encoding="utf-8",
+        )
+        # The class's own step log: what setUpClass runs counts for each cell.
+        cls.outer_step_log = os.environ.get(STEP_LOG)
+        cls.addClassCleanup(_restore_environment, STEP_LOG, cls.outer_step_log)
+        cls.class_step_log = cls.temporary_root / "class-steps.jsonl"
+        os.environ[STEP_LOG] = str(cls.class_step_log)
+        cls.package_preflight = run_toolkit_step(
+            None,
+            "fixture",
+            "package-preflight",
+            "round_close.py",
+            ["package-preflight", "--facts", str(facts)],
+            cwd=cls.base_repository,
         )
         package = run_toolkit_step(
             None,
@@ -467,6 +651,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             ],
             cwd=cls.base_repository,
         )
+        cls.package_admission = package["admission"]
         cls.ledger = package["ledger"]
         cls.initial_snapshot = package["snapshot"]
         git(cls.base_repository, "add", "--all", "--")
@@ -489,6 +674,7 @@ class DeliveryFlowFixture(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        _forward_steps(cls.class_step_log, cls.outer_step_log)
         cls._temporary.cleanup()
         current_status = git(ROOT, "status", "--porcelain")
         new_status_lines = _new_status_lines(cls.source_status, current_status)
@@ -520,6 +706,10 @@ class DeliveryFlowFixture(unittest.TestCase):
         git(self.root, "config", "user.name", "Fixture")
         self.records = self.directory / "records"
         self.records.mkdir()
+        self.test_step_log = self.directory / "chain-steps.jsonl"
+        os.environ[STEP_LOG] = str(self.test_step_log)
+        self.addCleanup(self._close_test_step_log)
+        self.addCleanup(self._chain_self_check)
         self.initial_snapshot_path = self.root / self.initial_snapshot
         self.parent_record = self.directory / "native-parent.jsonl"
         self.parent_record.write_text(
@@ -552,6 +742,21 @@ class DeliveryFlowFixture(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _close_test_step_log(self) -> None:
+        os.environ[STEP_LOG] = str(self.class_step_log)
+        _forward_steps(self.test_step_log, self.outer_step_log)
+
+    def _chain_self_check(self) -> None:
+        """Refuse a declared chain cell whose logs miss one of its declared steps."""
+        from tests import test_consumer_chain_e2e as chain
+
+        failure = chain.census_failure(
+            self.id(),
+            _step_records(self.class_step_log) + _step_records(self.test_step_log),
+        )
+        if failure is not None:
+            self.fail(failure)
+
     def step(
         self,
         path: str,
@@ -581,6 +786,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         *,
         wave: int = 1,
         cards: str | None = None,
+        guide: str | None = None,
         environment: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         budget = self.directory / f"{run_id}-execution-budget.json"
@@ -598,7 +804,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         )
         args = [
             "prepare",
-            GUIDE,
+            guide or self.guide,
             str(wave),
             git(self.root, "rev-parse", "HEAD"),
             "--root",
@@ -709,7 +915,7 @@ class DeliveryFlowFixture(unittest.TestCase):
     def _rewrite_plan(
         self, *, both_in_wave_one: bool = False, measure_only: bool = False
     ) -> None:
-        guide = self.root / GUIDE
+        guide = self.root / self.guide
         text = guide.read_text(encoding="utf-8")
         if both_in_wave_one:
             text = text.replace("**Wave:** 2", "**Wave:** 1")
@@ -720,7 +926,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         if measure_only:
             text = text.replace("- Files: `src/a.py`", "- Files: none", 1)
         guide.write_text(text, encoding="utf-8")
-        git(self.root, "add", "--", GUIDE)
+        git(self.root, "add", "--", self.guide)
         git(self.root, "commit", "--quiet", "--message", "fixture plan variant")
 
     def _native_child(
@@ -1121,7 +1327,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--root",
             str(self.root),
             "--guide",
-            GUIDE,
+            self.guide,
             "--wave",
             str(launch["wave"]),
             "--capture",
@@ -1171,7 +1377,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--root",
             str(self.root),
             "--guide",
-            GUIDE,
+            self.guide,
             "--wave",
             str(launch["wave"]),
             "--capture",
@@ -1252,6 +1458,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         run_ids: tuple[str, ...],
         *,
         draft: Path | None = None,
+        guide: str | None = None,
     ) -> dict[str, Any]:
         kit = self.records / f"{path}-report-kit"
         run_dirs = [self.records / run_id for run_id in run_ids]
@@ -1261,7 +1468,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--root",
             str(self.root),
             "--guide",
-            GUIDE,
+            guide or self.guide,
         ]
         for run_dir in run_dirs:
             args.extend(["--run-dir", str(run_dir)])
@@ -1295,19 +1502,32 @@ class DeliveryFlowFixture(unittest.TestCase):
         outcome: str = "implemented",
         wave_status: str | None = None,
         step: str = "report-publish",
+        guide: str | None = None,
+        report: str | None = None,
+        delivery_round: str = "1 of 2",
+        summary: dict[str, str] | None = None,
     ) -> str:
-        report = "docs/impl-guides/fixture-e2e-impl-report-20261024-0100.md"
+        """Publish an implementation report through the report route.
+
+        ``guide``, ``delivery_round`` and ``summary`` describe a later guide's
+        delivery, such as a target-IV replan's first pass.
+        """
+        report = report or rooted(self.artifact_root, IMPLEMENTATION_REPORT)
+        guide = guide or self.guide
         facts = self._report_facts(
             report,
+            guide=guide,
+            delivery_round=delivery_round,
+            overrides=summary,
             cards=cards,
             outcome=outcome,
             wave_status=wave_status
             or "wave 1: blocked — the fixture closes this wave before its final integration gate; wave 2: blocked — no second wave was attempted",
         )
-        draft = self._render_implementation_draft(report, facts)
+        draft = self._render_implementation_draft(report, facts, guide=guide)
         draft_path = self.directory / f"{path}-implementation-draft.md"
         draft_path.write_text(draft, encoding="utf-8")
-        kit = self.report_route(path, run_ids, draft=draft_path)
+        kit = self.report_route(path, run_ids, draft=draft_path, guide=guide)
         signer_native = self._report_native(
             kit["roles"]["signer"]["route"], "signer", path
         )
@@ -1317,7 +1537,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                 {
                     "signer_run_id": f"fixture-report-signer-{path}",
                     "report_sha256": implementation_authorship.content_digest(draft),
-                    "card_outcomes": {f"{GUIDE}#{card}": outcome for card in cards},
+                    "card_outcomes": {f"{guide}#{card}": outcome for card in cards},
                 }
             ),
             encoding="utf-8",
@@ -1347,7 +1567,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             str(required_readings),
         )
         facts["authorship"] = signer
-        self._report_publish(path, report, facts, step=step)
+        self._report_publish(path, report, facts, step=step, guide=guide)
         return report
 
     def _report_native(self, route_path: str, role: str, path: str) -> Path:
@@ -1376,20 +1596,24 @@ class DeliveryFlowFixture(unittest.TestCase):
         outcome: str,
         wave_status: str,
         card_outcomes: dict[str, str] | None = None,
+        guide: str | None = None,
+        delivery_round: str = "1 of 2",
+        overrides: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        delivered = guide or self.guide
         labels, section_names = round_close.template_shape(
             round_close.report_template(ROOT / "start-impl" / "SKILL.md")
         )
         sections = dict.fromkeys(section_names, "none")
-        refs = [f"{GUIDE}#{card}" for card in cards]
+        refs = [f"{delivered}#{card}" for card in cards]
         summary = dict.fromkeys(labels, "fixture evidence")
         summary.update(
             {
-                "Source guide": f"`{GUIDE}`",
-                "Source report": f"`{SOURCE}`",
-                "Goal doc": f"`{GOAL}`",
-                "First guide": f"`{GUIDE}`",
-                "Parent cycle": f"`{PLAN}`",
+                "Source guide": f"`{delivered}`",
+                "Source report": f"`{self.source}`",
+                "Goal doc": f"`{self.goal}`",
+                "First guide": f"`{self.guide}`",
+                "Parent cycle": f"`{self.plan}`",
                 "Severity floor": "medium",
                 "Start profile": "default",
                 "Invocation mode": "initial/full",
@@ -1423,14 +1647,15 @@ class DeliveryFlowFixture(unittest.TestCase):
                 "Cards merged (shared root cause)": "none",
             }
         )
+        summary.update(overrides or {})
         evidence = (
-            f"fixture writer committed the card's owned bytes; reading {READING}; output: fixture"
+            f"fixture writer committed the card's owned bytes; reading {self.reading}; output: fixture"
             if outcome == "implemented"
-            else f"fixture writer capture contains no product bytes; reading {READING}; output: no change"
+            else f"fixture writer capture contains no product bytes; reading {self.reading}; output: no change"
         )
         handoff_state = "implemented" if outcome == "implemented" else "partial"
         sections["Handoff"] = (
-            f"- Source: `{GUIDE}`\n"
+            f"- Source: `{delivered}`\n"
             f"- Scope: {', '.join(f'`{ref}`' for ref in refs)}\n"
             f"- State: {handoff_state}\n- Evidence: fixture report\n- Next: verification"
         )
@@ -1438,12 +1663,12 @@ class DeliveryFlowFixture(unittest.TestCase):
         sections["Probe results"] = "none — fixture guide names no probe"
         return {
             "title": "Fixture delivery",
-            "delivery_round": "1 of 2",
-            "source": f"`{GUIDE}`, `none`",
+            "delivery_round": delivery_round,
+            "source": f"`{delivered}`, `none`",
             "summary": summary,
             "cards": [
                 {
-                    "card": f"{GUIDE}#{card}",
+                    "card": f"{delivered}#{card}",
                     "outcome": (card_outcomes or {}).get(card, outcome),
                     "evidence": evidence,
                 }
@@ -1452,9 +1677,13 @@ class DeliveryFlowFixture(unittest.TestCase):
             "sections": sections,
         }
 
-    def _render_implementation_draft(self, report: str, facts: dict[str, Any]) -> str:
+    def _render_implementation_draft(
+        self, report: str, facts: dict[str, Any], *, guide: str | None = None
+    ) -> str:
         template = round_close.report_template(ROOT / "start-impl" / "SKILL.md")
-        rendered = round_close.render_report(template, self.root / GUIDE, facts)
+        rendered = round_close.render_report(
+            template, self.root / (guide or self.guide), facts
+        )
         return rendered
 
     def _manual_implementation_report(
@@ -1468,7 +1697,7 @@ class DeliveryFlowFixture(unittest.TestCase):
     ) -> str:
         from tests.report_authorship_fixture import signed_authorship
 
-        report = "docs/impl-guides/fixture-e2e-impl-report-20261024-0100.md"
+        report = rooted(self.artifact_root, IMPLEMENTATION_REPORT)
         facts = self._report_facts(
             report,
             cards=cards,
@@ -1498,10 +1727,14 @@ class DeliveryFlowFixture(unittest.TestCase):
         implementation: str,
         *,
         card_outcomes: dict[str, str],
-        path: str = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0200.md",
+        path: str | None = None,
         log_path: str = "verification_report",
         findings: dict[str, Any] | None = None,
+        guide: str | None = None,
+        delivery_round: str = "1 of 2",
     ) -> str:
+        delivered = guide or self.guide
+        path = path or rooted(self.artifact_root, VERIFICATION_REPORT)
         head = git(self.root, "rev-parse", "HEAD")
         admission_started = datetime.now(UTC)
         model = "claude-opus-5-5"
@@ -1522,9 +1755,9 @@ class DeliveryFlowFixture(unittest.TestCase):
                 "root": str(self.root),
                 "toolkit_root": str(ROOT),
                 "expected_base": head,
-                "source_paths": [GUIDE, implementation, SOURCE],
+                "source_paths": [delivered, implementation, self.source],
                 "envelope": admission_envelope,
-                "instruction": f"/impl-verify {GUIDE} {implementation}",
+                "instruction": f"/impl-verify {delivered} {implementation}",
             }
         )
         admission = {
@@ -1557,17 +1790,17 @@ class DeliveryFlowFixture(unittest.TestCase):
             "schema": report_preflight.SCHEMA,
             "role": "verification",
             "title": "Fixture verification",
-            "delivery_round": "1 of 2",
-            "sources": [GUIDE, implementation, "none"],
-            "source_reports": [SOURCE],
+            "delivery_round": delivery_round,
+            "sources": [delivered, implementation, "none"],
+            "source_reports": [self.source],
             "admission": admission,
             "sections": {
                 "Verification moment": {
                     "fields": {
                         "Commit": f"`{head}`",
-                        "Goal doc": f"`{GOAL}`",
-                        "First guide": f"`{GUIDE}`",
-                        "Parent cycle": f"`{PLAN}`",
+                        "Goal doc": f"`{self.goal}`",
+                        "First guide": f"`{self.guide}`",
+                        "Parent cycle": f"`{self.plan}`",
                         "Severity floor": "medium",
                         "Start profile": "default",
                     }
@@ -1597,7 +1830,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                     "columns": ["Card", "Outcome", "Evidence"],
                     "rows": [
                         [
-                            f"`{GUIDE}#{card}`",
+                            f"`{delivered}#{card}`",
                             result,
                             "independent fixture reading of the committed card output",
                         ]
@@ -1615,8 +1848,51 @@ class DeliveryFlowFixture(unittest.TestCase):
         }
         if findings is not None:
             facts["sections"].update(findings)
-        self._report_publish(log_path, path, facts)
+        self._report_publish(log_path, path, facts, guide=delivered)
         return path
+
+    def dispatcher_commit(self, relative: str, message: str) -> dict[str, Any]:
+        """Commit one lifecycle artifact through its staged-role gate.
+
+        Returns the gate plan the dispatcher prints; a refusal fails the test.
+        """
+        git(self.root, "add", "--", relative)
+        message_file = self.directory / f"{Path(relative).stem}-message.txt"
+        message_file.write_text(message + "\n", encoding="utf-8")
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
+                "--root",
+                str(self.root),
+                "--path",
+                relative,
+                "--execute",
+                "--then-commit",
+                "--message-file",
+                str(message_file),
+                "--capture-base",
+                git(self.root, "rev-parse", "HEAD"),
+                "--capture-output",
+                str(self.directory / f"{Path(relative).stem}-capture.json"),
+                "--capture-owner",
+                f"fixture:dispatch-{Path(relative).stem}",
+            ],
+            cwd=self.root,
+            env=child_environment(None),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            0,
+            completed.returncode,
+            f"dispatcher refused {relative}: {completed.stderr or completed.stdout}",
+        )
+        plan = next(
+            line for line in completed.stdout.splitlines() if line.startswith("{")
+        )
+        return dict(json.loads(plan))
 
     def observe_verify(self, path: str) -> dict[str, Any]:
         args = [
@@ -1632,7 +1908,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--phase",
             "verify",
             "--guide",
-            GUIDE,
+            self.guide,
             "--round-cost",
             "fixture",
             "--progress-render",
@@ -1656,7 +1932,9 @@ class DeliveryFlowFixture(unittest.TestCase):
         )
         git(self.root, "commit", "--quiet", "--message", "fixture observation")
 
-    def resume(self, path: str, verification: str) -> dict[str, Any]:
+    def resume(
+        self, path: str, verification: str, *, guide: str | None = None
+    ) -> dict[str, Any]:
         return self.step(
             path,
             "resume",
@@ -1665,7 +1943,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--root",
             str(self.root),
             "--guide",
-            GUIDE,
+            guide or self.guide,
             "--verification",
             verification,
             "--ledger",
@@ -1679,6 +1957,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         collections: tuple[Path, ...] = (),
         *,
         include_ledger: bool = True,
+        guide: str | None = None,
     ) -> dict[str, Any]:
         target = self.directory / f"{path}-outcome-target"
         target.mkdir(exist_ok=True)
@@ -1689,11 +1968,11 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--toolkit",
             str(ROOT),
             "--source",
-            SOURCE,
+            self.source,
             "--verification",
             verification,
             "--guide",
-            GUIDE,
+            guide or self.guide,
             "--head",
             git(self.root, "rev-parse", "HEAD"),
             "--records-root",
@@ -1727,6 +2006,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         wave: int = 2,
         step: str = "launch-verify",
         refusal: tuple[int, str] | None = None,
+        guide: str | None = None,
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
@@ -1738,7 +2018,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--toolkit",
             str(ROOT),
             "--guide",
-            GUIDE,
+            guide or self.guide,
             "--report",
             report,
             "--head",
@@ -1771,6 +2051,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         facts: dict[str, Any],
         *,
         step: str = "report-publish",
+        guide: str | None = None,
     ) -> dict[str, Any]:
         facts_path = self.directory / f"{step}-facts.json"
         facts_path.write_text(json.dumps(facts), encoding="utf-8")
@@ -1784,7 +2065,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--root",
             str(self.root),
             "--guide",
-            GUIDE,
+            guide or self.guide,
             "--facts",
             str(facts_path),
             "--output",
@@ -1807,9 +2088,9 @@ class DeliveryFlowFixture(unittest.TestCase):
         # it could not have carried.
         self.prepare_writers_close("mid_round_observation", "mid-run-1", 1)
         self.prepare_writers_close("mid_round_observation", "mid-run-2", 2)
-        targets = (f"{SOURCE}#OP-01", f"{SOURCE}#OP-02")
+        targets = (f"{self.source}#OP-01", f"{self.source}#OP-02")
         ledger = str(self.root / self.ledger)
-        common = ("--root", str(self.root), "--ledger", ledger, "--guide", GUIDE)
+        common = ("--root", str(self.root), "--ledger", ledger, "--guide", self.guide)
         tail = ("--progress-render", "--gate", "none", "--terminator", "none")
         mid = self.step(
             "mid_round_observation",
@@ -1835,7 +2116,10 @@ class DeliveryFlowFixture(unittest.TestCase):
             cards=("IMPL-1", "IMPL-2"),
             wave_status="wave 1: blocked — non-final wave close; wave 2: blocked — mid-round fixture",
         )
-        path = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0220.md"
+        path = rooted(
+            self.artifact_root,
+            "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0220.md",
+        )
         iv = f"{path}#IV-01"
         verification = self._verification_report(
             implementation,
@@ -1908,7 +2192,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         self.commit_observation(observed)
         resumed = self.resume("mid_round_observation", verification)
         self.assertEqual(
-            ("verify dirty", [f"{GUIDE}#IMPL-1"]),
+            ("verify dirty", [f"{self.guide}#IMPL-1"]),
             (resumed["phase"], resumed["dirty"]),
         )
 
