@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.55] - 2026-11-30
+
+Evidence: [`pragmatic-review-report-v155.md`](docs/audits/pragmatic-review-report-v155.md) (CR-01 landed, G-415), consumer-reported by travelio-creative; the D8-A consumer-chain cycle completion (G-413, G-414).
+
+### Fixed
+- **A same-guide repair round resumes as the next delivery round whatever its reports' `Delivery round` label says** (v155 CR-01). No tool derives the round: the report signer and the verifier each write it, and in a consumer's repair round both copied the previous round's `1 of 5`. `resume` took each attempt's position from the verification's label, so `observe` refused the repair's O(2) with "linked completed attempts do not cover ledger baseline + 1 through current cost", and no legal route was left. `round_close.attempt_rounds` now numbers chain links from the ledger baseline + 1. A new implementation report opens the next round, and a re-measurement keeps its round. The label keeps only its recorded bound. The Global-gate successor check and the resumed-act count use the derived numbers. Both layouts drive the consumer's shape through `observe` and `resume` (`tests/test_repair_round_label_e2e*.py`).
+
+### Changed
+- **Each consumer-chain matrix module runs one chain** (D8-A EFF-01 IMPL-1). The two-cell shards split into `tests/test_consumer_chain_e2e_7.py`..`_10.py` and `tests/test_delivery_flow_e2e_6.py`, and the census refuses a cell whose class is defined in another module. The slowest matrix module fell from 417 s to 255 s. The residual against the 150 s sizing is rejected until G-408 item 4, a chain-cell prefix state built once per layout (G-414).
+
 ## [16.12.54] - 2026-11-30
 
 Evidence: [`pragmatic-review-report-v153.md`](docs/audits/pragmatic-review-report-v153.md) (CR-01 landed, G-412), consumer-reported by travelio-creative; and the D8-A precondition register G-411.
