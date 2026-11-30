@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261129-2129-consumer-chain-e2e-impl-guide-20261129-2325.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-cce-w1 | launch:dbf6c459d26a4191126ec8226457dfe50508d012cc72ebd40b04493258279582 |
+| docs/impl-guides/operator-findings-20261129-2129-consumer-chain-e2e-impl-guide-20261129-2325.md | initial | 1 | 0 | planned | 2 | Agent 2 | c30-cce-w2 | launch:ac89e00b35de7c0b3aca210e0b63a1bfb9311eac53458ed0ff547d0097c98c98 |
