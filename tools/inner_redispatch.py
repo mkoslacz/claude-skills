@@ -1036,6 +1036,8 @@ def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, 
         "*.md",
         optional=True,
     ).splitlines()
+    from tools.round_close import canonical_ref
+
     found = []
     for entry in listed:
         if tree in {"HEAD"} or commit_tree is not None:
@@ -1047,7 +1049,8 @@ def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, 
             path = entry
             text = (root / entry).read_text(encoding="utf-8", errors="replace")
         ledger = ledger_parent(text)
-        if ledger == parent:
+        # An identity comparison: callers pass the written or the folded plan path.
+        if ledger is not None and canonical_ref(ledger) == canonical_ref(parent):
             found.append(path)
     return tuple(found)
 
@@ -1126,7 +1129,7 @@ def admit(
     # A guide's own verification head feeds its later passes; a target-IV
     # replan guide's first pass is fed by its replan source instead, and an EFF
     # replan guide's by its closing outcome source (no verification to check).
-    own_head = False
+    own_head = replan_first_pass = False
     if feedback != "initial" and not eff_replan_feedback(
         root, guide_path, guide_text, feedback
     ):
@@ -1155,6 +1158,7 @@ def admit(
         own_head = round_close.canonical_ref(source[0]) == round_close.canonical_ref(
             guide_path
         )
+        replan_first_pass = not own_head
     kind, cycle, dispatch = request["kind"], request["cycle"], request["dispatch"]
     if kind not in KINDS or type(cycle) is not int or cycle < 0:
         raise InnerRedispatchError("INNER_REDISPATCH: invalid dispatch kind or cycle")
@@ -1230,6 +1234,20 @@ def admit(
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: cycle has another execution ledger; retain its original record identity"
             )
+        if replan_first_pass and _field(guide_text, "Goal doc") is not None:
+            # A target-IV replan's first dispatch spends a round: admit only what
+            # the phase oracle admits, by `resume`'s own reading of it.
+            try:
+                round_close.resume_machine(
+                    root=root,
+                    guide=guide_path,
+                    verification=str(feedback),
+                    ledger=root / record,
+                )
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise InnerRedispatchError(
+                    f"INNER_REDISPATCH: the phase oracle refuses this target-IV replan: {error}"
+                ) from error
     else:
         if not _mutable_standalone_record(record, committed):
             raise InnerRedispatchError(

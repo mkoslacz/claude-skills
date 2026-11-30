@@ -117,6 +117,7 @@ Value at emission: stale
 
 **Source:** {base.alias(self.artifact_root, head)}
 **Start profile:** default
+**Severity filter:** medium
 **Goal doc:** `{self.goal}`
 **First guide:** `{self.guide}`
 **Parent cycle:** `{self.plan}`
@@ -216,7 +217,7 @@ Value at emission: stale
         path = "record_only_final_waves"
         head = base.rooted(self.artifact_root, base.VERIFICATION_REPORT)
         _report, verification, _collections, _observed, _resumed = (
-            self.first_chain_round(path, findings=self.iv_finding(head), observe=False)
+            self.first_chain_round(path, findings=self.iv_finding(head))
         )
         guide = self.replan(head)
         for wave in (1, 2, 3):

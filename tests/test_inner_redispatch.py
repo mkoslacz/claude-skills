@@ -1431,6 +1431,28 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.cycle_ledgers(self.root, "cycle.md"),
         )
 
+    def test_cycle_ledger_scan_compares_the_plan_identity_in_both_layouts(
+        self,
+    ) -> None:
+        # v153 CR-01: the staged replan reading passes the folded `Parent cycle`;
+        # a layout-new ledger writes the physical plan path, so it found none.
+        for number, root in enumerate(("docs/", "docs/plumbrule/")):
+            with self.subTest(root=root):
+                plan = f"{root}impl-guides/review-cycle-x-{number}.md"
+                ledger = f"docs/cycle-state/review-cycle-x-{number}-ledger.md"
+                (self.root / ledger).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / ledger).write_text(
+                    f"# Iteration ledger\n\n**Cycle plan:** `{plan}`\n"
+                )
+                self.commit()
+                trees = (*budget.LEDGER_TREES, self.git("rev-parse", "HEAD"))
+                for spelling in (plan, f"docs/impl-guides/review-cycle-x-{number}.md"):
+                    for tree in trees:
+                        self.assertEqual(
+                            (ledger,),
+                            budget.cycle_ledgers(self.root, spelling, tree=tree),
+                        )
+
     def test_cycle_identity_error_and_replay_measure_each_row(self) -> None:
         cases = (
             ("planned", 0, 0, 1, None),

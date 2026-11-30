@@ -63,6 +63,11 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " (DecisionCardResumeTests, both words, three layout spellings); a terminal"
         " matrix cell for it is a queued follow-up (G-411)"
     ),
+    "docs/audits/pragmatic-review-report-v153.md": (
+        "an admission-parity defect: the replan shapes it covers are refused before"
+        " their round, so they stop at a refusal and never reach terminal; both layouts"
+        " run in tests/test_replan_admission_e2e.py and tests/test_replan_admission_e2e_2.py"
+    ),
 }
 
 
