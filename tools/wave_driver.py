@@ -1500,6 +1500,17 @@ def prepare(
         raise WaveDriverError(f"WAVE_DRIVER_GUIDE: {error}") from error
     from tools import inner_redispatch, round_evidence
 
+    if round_evidence.effect_first_pass_admission(
+        root.resolve(),
+        guide_path.resolve().relative_to(root.resolve()).as_posix(),
+        text,
+        execution_budget,
+        cards,
+        attempt_context,
+        verification,
+    ):
+        # The oracle admitted it; the pass launches fed by its outcome report.
+        verification = attempt_context = None
     if verification is None and isinstance(execution_budget, Mapping):
         # A direct target-IV replan's first pass: resolve `initial` to the
         # verification report the guide's Source names, as the hand recipe types it.
@@ -5560,6 +5571,25 @@ def close_round(
     attempt_cards = _combined_round_cards(
         inputs.cards, [*((run, launch) for run, launch, _path in attempt), *runs]
     )
+    if (
+        inputs.final
+        and declared.get("verification")
+        and not declared.get("attempt_context")
+    ):
+        # A context-free repair or replan attempt is whole only here: the oracle
+        # admits its every card before a gate, report or verifier runs
+        # (`pragmatic-review-report-v154.md#CR-01`).
+        from tools import round_evidence
+
+        refused = round_evidence.oracle_attempt_errors(
+            root.resolve(),
+            guide,
+            str(declared["verification"]),
+            declared.get("measurement_repairs"),
+            attempt_cards,
+        )
+        if refused:
+            raise WaveDriverError("WAVE_DRIVER_ATTEMPT: " + "; ".join(refused))
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]

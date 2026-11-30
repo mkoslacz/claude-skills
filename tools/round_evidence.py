@@ -3051,6 +3051,191 @@ def repair_preflight(
     }
 
 
+#: The context-free dispatch refusal: the oracle's own reason follows it.
+ORACLE_DISPATCH_REFUSAL = "the phase oracle refuses this dispatch: "
+#: The final close's refusal of a context-free attempt: the oracle's reason follows.
+ORACLE_ATTEMPT_REFUSAL = "the phase oracle refuses this attempt: "
+
+
+#: The oracle's own refusals of a replay missing its caller's explicit inputs:
+#: committed outcome reports, entering-ref accounting. Only an attempt context
+#: carries them, so a context-free reading cannot judge such a cycle and abstains.
+_REPLAY_INPUT_REFUSALS = (
+    "resume/outcome: committed ",
+    "resume/outcome: omitted EFF or missing entering-ref accounting",
+)
+
+
+def _needs_replay_inputs(error: ValueError) -> bool:
+    message = str(error)
+    return message.startswith(_REPLAY_INPUT_REFUSALS[1]) or (
+        message.startswith(_REPLAY_INPUT_REFUSALS[0])
+        and "omitted from explicit replay" in message
+    )
+
+
+def _attempt_refs(root: Path, guide: str, cards: Sequence[str]) -> frozenset[str]:
+    """Each card as the phase machine keys it: the guide's own spelling."""
+    from tools import round_close
+    from tools.report_preflight import _guard
+
+    spelled = {
+        tier.normalise_card(card.key.rpartition("#")[2]): card.key.rpartition("#")[2]
+        for card in _guard().parse_artifact(root, root / guide).cards
+    }
+    return frozenset(
+        f"{round_close.canonical_ref(guide)}#"
+        + spelled.get(
+            tier.normalise_card(card.rpartition("#")[2]), card.rpartition("#")[2]
+        )
+        for card in cards
+    )
+
+
+def _oracle_dispatch_reading(
+    root: Path, guide: str, verification: str, ledger: Path, cards: Sequence[str]
+) -> None:
+    """Refuse a dispatch whose replay the oracle refuses or whose cards it would not select."""
+    from tools import round_close
+
+    try:
+        machine, state = round_close.resume_machine(
+            root=root, guide=guide, verification=verification, ledger=ledger
+        )
+        if state["stop_reason"] is not None:
+            reason = str(state["stop_reason"]).upper()
+        elif state["spent_rounds"] >= state["round_bound"]:
+            reason = "BOUND"
+        else:
+            required = machine.required_implementation_cards()
+            outside = _attempt_refs(root, guide, cards) - required
+            reason = (
+                "cards outside the repair selection "
+                f"{sorted(required)}: {sorted(outside)}"
+                if outside
+                else ""
+            )
+    except RoundEvidenceError:
+        raise
+    except ValueError as error:
+        reason = "" if _needs_replay_inputs(error) else str(error)
+    if reason:
+        raise RoundEvidenceError(ORACLE_DISPATCH_REFUSAL + reason)
+
+
+def oracle_attempt_errors(
+    root: Path,
+    guide: str,
+    verification: str,
+    supplement: str | None,
+    cards: Sequence[str],
+) -> list[str]:
+    """The oracle's admission of a context-free attempt's whole card set.
+
+    A final close knows every wave's cards, so it reads `repair-preflight`'s own
+    admission before any gate, report or verifier; an attempt context was read
+    at dispatch already, and a standalone guide has no ledger to replay.
+    """
+    ledger = _oracle_ledger(root, (root / guide).read_text(encoding="utf-8"))
+    if ledger is None or not cards:
+        return []
+    try:
+        admitted = repair_preflight(
+            root, guide, verification, ledger, supplement, list(cards)
+        )
+    except ValueError as error:
+        if _needs_replay_inputs(error):
+            return []
+        return [ORACLE_ATTEMPT_REFUSAL + str(error)]
+    if not admitted["launch_admitted"]:
+        return [ORACLE_ATTEMPT_REFUSAL + str(admitted["reason"])]
+    return []
+
+
+def _oracle_ledger(root: Path, guide_text: str) -> Path | None:
+    """The one live ledger of a Goal-package cycle guide, which the oracle replays.
+
+    A standalone guide or Goal keeps no cycle ledger, so no oracle reads it.
+    """
+    from tools import inner_redispatch
+
+    parent = inner_redispatch._parent_cycle(guide_text)
+    if parent is None or inner_redispatch._field(guide_text, "Goal doc") is None:
+        return None
+    ledgers = inner_redispatch.cycle_ledgers(root, parent)
+    return root / ledgers[0] if len(ledgers) == 1 else None
+
+
+def effect_first_pass_admission(
+    root: Path,
+    guide: str,
+    guide_text: str,
+    request: object,
+    cards: Sequence[str] | None,
+    attempt_context: Path | None,
+    verification: str | None,
+) -> bool:
+    """Admit an EFF replan guide's first dispatch only through the phase oracle.
+
+    Its oracle inputs, the ordered closing outcomes and the entering-ref
+    accounting, exist only in `repair-preflight`'s JSON
+    (`references/continuous-mode.md`), so this pass carries it as the attempt
+    context; `--verification` may name the outcome's closing report. Returns
+    whether the dispatch was such a pass; the caller then launches it without a
+    verification, as its budget feedback is the outcome report.
+    """
+    from tools import inner_redispatch, round_close
+
+    feedback = request.get("feedback") if isinstance(request, Mapping) else None
+    if (
+        not isinstance(feedback, str)
+        or feedback == "initial"
+        or not inner_redispatch.eff_replan_feedback(root, guide, guide_text, feedback)
+        or _oracle_ledger(root, guide_text) is None
+    ):
+        return False
+    _, outcome_text = round_close._committed_text(root, feedback)
+    closing = round_close.canonical_ref(
+        round_close._unquoted(
+            round_close._package_field(outcome_text, "Closing report")
+        )
+        or ""
+    )
+    if verification is not None and round_close.canonical_ref(verification) != closing:
+        raise RoundEvidenceError(
+            "an EFF replan's first pass takes its outcome's Closing report as --verification"
+        )
+    if attempt_context is None:
+        raise RoundEvidenceError(
+            "an EFF replan's first pass needs the phase oracle's admission: run "
+            "round_evidence.py repair-preflight with its closing report as --verification, "
+            "every card, the ordered --outcome reports and --outcome-accounting, and "
+            "pass its JSON as --attempt-context"
+        )
+    try:
+        recorded = json.loads(attempt_context.read_text(encoding="utf-8"))["inputs"]
+        context_verification = recorded["verification"]
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise RoundEvidenceError(f"invalid attempt context: {error}") from error
+    if (
+        not isinstance(context_verification, str)
+        or round_close.canonical_ref(context_verification) != closing
+    ):
+        raise RoundEvidenceError(
+            "invalid attempt context: an EFF replan's first pass is admitted from its "
+            "outcome's Closing report"
+        )
+    repair_dispatch_context(
+        root,
+        guide,
+        context_verification,
+        None,
+        list(cards) if cards else list(card_sections(guide_text)),
+        attempt_context,
+    )
+    return True
+
+
 def repair_dispatch_context(
     root: Path,
     guide: str,
@@ -3145,6 +3330,13 @@ def repair_dispatch_context(
                 )
         except (OSError, KeyError, TypeError, ValueError) as error:
             raise RoundEvidenceError(f"invalid attempt context: {error}") from error
+    elif recheck_readers and cards:
+        # No context: the dispatch may be one wave of its attempt, so the oracle
+        # bounds its cards here and judges the whole attempt at its final close
+        # (`oracle_attempt_errors`; `pragmatic-review-report-v154.md#CR-01`).
+        cycle_ledger = _oracle_ledger(root, (root / guide).read_text(encoding="utf-8"))
+        if cycle_ledger is not None:
+            _oracle_dispatch_reading(root, guide, verification, cycle_ledger, cards)
     return repair_feasibility(
         root,
         guide,

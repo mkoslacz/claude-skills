@@ -68,6 +68,11 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " their round, so they stop at a refusal and never reach terminal; both layouts"
         " run in tests/test_replan_admission_e2e.py and tests/test_replan_admission_e2e_2.py"
     ),
+    "docs/audits/pragmatic-review-report-v154.md": (
+        "an admission-parity class sweep: its repair and EFF replan shapes are"
+        " refused before their round, so they stop at a refusal and never"
+        " reach terminal; both layouts run in tests/test_admission_parity_e2e*.py"
+    ),
     "docs/audits/pragmatic-review-report-v155.md": (
         "a resume-side round-numbering defect: a same-guide repair whose reports carry"
         " the previous round's Delivery round label now resumes as the next round; both"

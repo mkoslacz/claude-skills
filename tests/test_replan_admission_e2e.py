@@ -24,6 +24,7 @@ import sys
 from typing import Any
 
 from tests import test_delivery_flow_e2e as base
+from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
 
 #: Two first-round cards, both left `partial` by the re-card cell.
 PACKAGE_CARDS = (
@@ -307,11 +308,9 @@ Value at emission: stale
             (1, f"round close blocked: {oracle}"),
             (resumed.returncode, self.last_line(resumed)),
         )
-        self.prepare_refusal(
-            path,
-            guide,
-            f"INNER_REDISPATCH: the phase oracle refuses this target-IV replan: {oracle}",
-        )
+        # Prepare reads the oracle's admission of the whole first attempt
+        # (`pragmatic-review-report-v154.md#CR-01`) before `admit` would.
+        self.prepare_refusal(path, guide, f"{ORACLE_DISPATCH_REFUSAL}{oracle}")
 
 
 class RecardReplanCell(ReplanAdmissionFixture):
