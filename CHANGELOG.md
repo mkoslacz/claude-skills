@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.54] - 2026-11-30
+
+Evidence: [`pragmatic-review-report-v153.md`](docs/audits/pragmatic-review-report-v153.md) (CR-01 landed, G-412), consumer-reported by travelio-creative; and the D8-A precondition register G-411.
+
+### Fixed
+- **A target-IV replan that the phase oracle would refuse is refused at its first dispatch, before any reservation** (v153 CR-01). A re-card replan passed plan admission, prepare, every close, its implementation report and its verification, and only `observe` refused it, after a full round was spent. The guide's cards cited Sources of the head guide's dirty cards, and dirty cards must be repaired on their own guide first. `inner_redispatch.admit` now asks resume's own admission on a replan's first dispatch in a Goal package. The cycle-ledger scan compares plan identities, so the staged guide gate's check finds the ledger in layout `new` too. Regressions drive the consumer's re-card shape and a partial-card replan in both layouts (`tests/test_replan_admission_e2e*.py`).
+- **The 16.12.53 release section is shaped under the add-a-shape rule** (G-411-Q1): `NO_CHAIN_SHAPE` reasons for v151, v152 and v153. The release gate had run before the changelog edit, so it could not see the missing entries. The coordinator's release check now runs `UnshapedConsumerReportTests` after that edit.
+
 ## [16.12.53] - 2026-11-30
 
 Evidence: the D8-A consumer-chain cycle (`docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md` OP-01..OP-03; three verified rounds, verification heads [`…-0755`](docs/impl-guides/operator-findings-20261129-2129-consumer-chain-e2e-impl-guide-20261129-2325-verify-report-20261130-0755.md) and [`…-1107`](docs/impl-guides/operator-findings-20261129-2129-consumer-chain-e2e-impl-guide-20261130-0807-verify-report-20261130-1107.md); its closing outcome follows this release), [`pragmatic-review-report-v150.md`](docs/audits/pragmatic-review-report-v150.md) (G-407), [`pragmatic-review-report-v151.md`](docs/audits/pragmatic-review-report-v151.md) (G-409) and [`pragmatic-review-report-v152.md`](docs/audits/pragmatic-review-report-v152.md) (G-410), all landed.
