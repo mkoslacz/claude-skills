@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -48,6 +49,9 @@ class ChainCell(NamedTuple):
     module: str
     test: str
     provenance: tuple[str, ...]
+
+
+NO_CHAIN_SHAPE: dict[str, str] = {}
 
 
 THROUGH_TERMINAL = (
@@ -175,6 +179,56 @@ CHAIN_MATRIX = (
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
     ),
 )
+
+
+_CHANGELOG_REPORT = re.compile(
+    r"\[[^\]]+\]\((docs/(?:plumbrule/)?audits/[^)#]+\.md)(?:#[^)]*)?\)"
+)
+_CONSUMER_LABEL = re.compile(r"^\s*-\s+\*\*(?:Scope|Subject|Trigger)\b[^*]*\*\*")
+
+
+def unshaped_consumer_reports(
+    root: Path, version: str, cells: tuple[ChainCell, ...]
+) -> list[str]:
+    """Find consumer reports linked by one release without a matrix cell or reason."""
+    repository = root.resolve()
+    changelog = (repository / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = re.search(
+        rf"(?ms)^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[[^\]]+\][^\n]*$|\Z)",
+        changelog,
+    )
+    if section is None:
+        return []
+
+    cited = {
+        path
+        for cell in cells
+        for provenance in cell.provenance
+        for path, marker, identity in (provenance.partition("#"),)
+        if marker and identity
+    }
+    unshaped: list[str] = []
+    for report in sorted(set(_CHANGELOG_REPORT.findall(section.group(1)))):
+        report_path = (repository / report).resolve()
+        if not report_path.is_relative_to(repository) or not report_path.is_file():
+            continue
+        report_text = report_path.read_text(encoding="utf-8")
+        summary = re.search(r"(?m)^## Summary\b.*$", report_text)
+        review_moment = report_text[: summary.start()] if summary else report_text
+        consumer_report = any(
+            _CONSUMER_LABEL.match(line)
+            and any(
+                re.search(r"\b(?:no|not)\s+$", line[: match.start()], re.IGNORECASE)
+                is None
+                for match in re.finditer(r"\bconsumer\b", line, re.IGNORECASE)
+            )
+            for line in review_moment.splitlines()
+        )
+        reason = NO_CHAIN_SHAPE.get(report)
+        if consumer_report and report not in cited and not (reason and reason.strip()):
+            unshaped.append(report)
+    return unshaped
+
 
 # A `round_close.py report` call is named by the role it publishes.
 REPORT_STEPS = {
@@ -840,4 +894,99 @@ Value at emission: stale
             guide=replan,
             iteration=3,
             delivery_round=2,
+        )
+
+
+class UnshapedConsumerReportTests(unittest.TestCase):
+    def citing_cell(self, report: str) -> tuple[ChainCell, ...]:
+        return (CHAIN_MATRIX[0]._replace(provenance=(f"{report}#CR-01",)),)
+
+    def test_v149_report_requires_a_cell_and_matrix_provenance_cites_it(self) -> None:
+        report = "docs/audits/pragmatic-review-report-v149.md"
+        self.assertEqual([report], unshaped_consumer_reports(base.ROOT, "16.12.51", ()))
+        self.assertEqual(
+            [], unshaped_consumer_reports(base.ROOT, "16.12.51", CHAIN_MATRIX)
+        )
+
+    def test_v145_v142_and_v139_report_shapes_are_exact(self) -> None:
+        v145 = "docs/audits/pragmatic-review-report-v145.md"
+        v142 = "docs/audits/pragmatic-review-report-v142.md"
+        v139 = "docs/audits/pragmatic-review-report-v139.md"
+        self.assertEqual([v145], unshaped_consumer_reports(base.ROOT, "16.12.49", ()))
+        self.assertEqual(
+            [], unshaped_consumer_reports(base.ROOT, "16.12.49", CHAIN_MATRIX)
+        )
+        self.assertEqual([v142], unshaped_consumer_reports(base.ROOT, "16.12.47", ()))
+        self.assertEqual(
+            [], unshaped_consumer_reports(base.ROOT, "16.12.47", CHAIN_MATRIX)
+        )
+        self.assertEqual([v139], unshaped_consumer_reports(base.ROOT, "16.12.45", ()))
+
+    def test_release_16_12_50_has_no_consumer_shaped_report(self) -> None:
+        self.assertEqual([], unshaped_consumer_reports(base.ROOT, "16.12.50", ()))
+
+    def synthetic_repository(self, report_text: str) -> tuple[Path, str]:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        report = "docs/audits/fixture.md"
+        report_path = root / report
+        report_path.parent.mkdir(parents=True)
+        report_path.write_text(report_text, encoding="utf-8")
+        (root / "CHANGELOG.md").write_text(
+            f"## [1.0.0] - fixture\n\nEvidence: [fixture]({report})\n",
+            encoding="utf-8",
+        )
+        return root, report
+
+    def test_subject_label_names_consumer_and_requires_a_cell(self) -> None:
+        root, report = self.synthetic_repository(
+            "## Review moment\n- **Subject.** A consumer reported a chain defect.\n"
+            "\n## Summary\n"
+        )
+        self.assertEqual([report], unshaped_consumer_reports(root, "1.0.0", ()))
+        self.assertEqual(
+            [], unshaped_consumer_reports(root, "1.0.0", self.citing_cell(report))
+        )
+
+    def test_consumer_words_outside_labels_or_after_summary_do_not_trigger(
+        self,
+    ) -> None:
+        for report_text in (
+            "## Review moment\n- **Scope:** no consumer repository was read.\n"
+            "\n## Summary\n",
+            "## Review moment\n- **Evidence:** a consumer reported a defect.\n"
+            "\n## Summary\n",
+            "## Review moment\n\n## Summary\n- **Trigger:** a consumer reported a defect.\n",
+        ):
+            with self.subTest(report=report_text):
+                root, report = self.synthetic_repository(report_text)
+                self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
+
+    def test_blank_exemption_does_not_apply_but_reasoned_exemption_does(self) -> None:
+        report = "docs/audits/pragmatic-review-report-v149.md"
+        with patch.dict(NO_CHAIN_SHAPE, {report: "  "}):
+            self.assertEqual(
+                [report], unshaped_consumer_reports(base.ROOT, "16.12.51", ())
+            )
+        with patch.dict(NO_CHAIN_SHAPE, {report: "release adds no new chain shape"}):
+            self.assertEqual([], unshaped_consumer_reports(base.ROOT, "16.12.51", ()))
+
+    def test_a_link_to_a_missing_report_is_ignored(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "CHANGELOG.md").write_text(
+            "## [1.0.0] - fixture\n\nEvidence: [missing](docs/audits/missing.md)\n",
+            encoding="utf-8",
+        )
+        self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
+
+    def test_newest_release_section_is_shaped(self) -> None:
+        changelog = (base.ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        newest = re.search(r"(?m)^## \[([^\]]+)\]", changelog)
+        self.assertIsNotNone(newest)
+        assert newest is not None
+        self.assertEqual(
+            [], unshaped_consumer_reports(base.ROOT, newest.group(1), CHAIN_MATRIX)
         )

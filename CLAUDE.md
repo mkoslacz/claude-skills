@@ -809,6 +809,7 @@ guard.
   session's exact refs; derive them again before acting. `/open-threads` gives the prioritized view.
 - `tests/test_foreign_repo_gate.py` is the end-to-end guard for an external repository; extend it
   when a finding concerns what a target repository encounters.
+  Add each consumer-reported chain defect to `CHAIN_MATRIX` in `tests/test_consumer_chain_e2e.py`, with its evidence report as provenance; `unshaped_consumer_reports` enforces the newest-release rule, and `NO_CHAIN_SHAPE` records explicit exemptions.
 - Lifecycle identity has one reader-visible representation: CommonMark first identifies quoted
   blocks, then `_reader_visible` masks HTML comments and strikethrough without moving source-line
   positions. Every identity parser and naming-cell residue consumes it; never add a separate
