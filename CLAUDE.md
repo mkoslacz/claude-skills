@@ -274,9 +274,10 @@ scratch inventory and execution, and require complete TAP summaries with every u
   calibrated one (`codex_line_version`, `_newest_offered`). The 12 exact Codex grants in `.claude/settings.json`
   stay exact by operator decision (G-GRANTS A), so a new Codex ID still asks for permission once.
 - Operator gate answers and planning-owner criteria reach a writer only through
-  `wave_driver.py prepare --decisions <json>` (or `codex_wave.py --decisions`): a JSON object of
-  card id to one-line strings, rendered as the brief's `## Operator decisions and approved
-  criteria` section and bound by digest in `writer_dispatch`. Never hand-edit a generated brief.
+  `wave_driver.py prepare --decisions <decisions.json>` (or `codex_wave.py --decisions`): the path
+  of a JSON file mapping each card id to a non-empty list of one-line strings, never inline JSON
+  or a bare string, rendered as the brief's `## Operator decisions and approved criteria` section
+  and bound by digest in `writer_dispatch`. Never hand-edit a generated brief.
 - `tools/concurrent_test_run.py` defaults to one job per **physical** core (`physical_cores()`,
   falling back to half the logical count); `--jobs` still overrides and the module bound stays
   1,800 s. Slow modules are split by `TestCase` into `_2` shards that reach the original module by

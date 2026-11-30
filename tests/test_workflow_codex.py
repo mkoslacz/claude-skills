@@ -2172,7 +2172,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(returned[0]["status"], "DELEGATED_NO_DELIVERY")
         self.assertEqual(
             returned[0]["next"],
-            "A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <json> under a repair execution budget while the internal redispatch limit leaves its wave owner a repair cycle. At the cap no relaunch is admitted (an initial attempt only after an operator inner_redispatch.py --amend-request): report the card undelivered and repair it in the next delivery round with the same --decisions.",
+            "A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <decisions.json> under a repair execution budget while the internal redispatch limit leaves its wave owner a repair cycle. At the cap no relaunch is admitted (an initial attempt only after an operator inner_redispatch.py --amend-request): report the card undelivered and repair it in the next delivery round with the same --decisions.",
         )
         self.assertEqual(script.count(returned[0]["next"]), 1)
 
