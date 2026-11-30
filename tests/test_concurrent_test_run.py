@@ -450,6 +450,12 @@ SPLIT_SHARDS = (
     "tests.test_wave_driver",
     "tests.test_wave_driver_2",
     "tests.test_delivery_flow_e2e_3",
+    "tests.test_delivery_flow_e2e_4",
+    "tests.test_consumer_chain_e2e_2",
+    "tests.test_consumer_chain_e2e_3",
+    "tests.test_consumer_chain_e2e_4",
+    "tests.test_consumer_chain_e2e_5",
+    "tests.test_consumer_chain_e2e_6",
 )
 
 

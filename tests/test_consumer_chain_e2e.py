@@ -13,7 +13,6 @@ from __future__ import annotations
 import importlib
 import json
 import os
-import re
 import subprocess
 import tempfile
 import unittest
@@ -51,7 +50,7 @@ class ChainCell(NamedTuple):
     provenance: tuple[str, ...]
 
 
-THROUGH_LAUNCH_OUTCOME = (
+THROUGH_TERMINAL = (
     "package",
     "prepare",
     "close-round",
@@ -61,18 +60,23 @@ THROUGH_LAUNCH_OUTCOME = (
     "observe",
     "resume",
     "launch-outcome",
+    "outcome-publication",
+    "observe-outcome",
+    "resume-cycle-complete",
+    "terminal",
 )
-REPLAN_THROUGH_LAUNCH_OUTCOME = (
-    *THROUGH_LAUNCH_OUTCOME[:-1],
+REPLAN_THROUGH_TERMINAL = (
+    *THROUGH_TERMINAL[:8],
     "replan-prepare",
     "launch-outcome",
+    *THROUGH_TERMINAL[9:],
 )
 
 CHAIN_MATRIX = (
     ChainCell(
         "legacy",
         "base",
-        THROUGH_LAUNCH_OUTCOME,
+        THROUGH_TERMINAL,
         "tests.test_delivery_flow_e2e_2",
         "DeliveryFlowSlowE2ETests.test_full_flow",
         (
@@ -82,15 +86,15 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "base",
-        THROUGH_LAUNCH_OUTCOME,
-        "tests.test_consumer_chain_e2e",
-        "LayoutNewChainTests.test_base",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_2",
+        "NewBaseChainTests.test_base",
         ("docs/audits/pragmatic-review-report-v142.md#CR-01",),
     ),
     ChainCell(
         "new",
         "target-iv-replan",
-        REPLAN_THROUGH_LAUNCH_OUTCOME,
+        REPLAN_THROUGH_TERMINAL,
         "tests.test_consumer_chain_e2e",
         "LayoutNewChainTests.test_target_iv_replan",
         (
@@ -101,10 +105,74 @@ CHAIN_MATRIX = (
     ChainCell(
         "new",
         "discharge-residue",
-        THROUGH_LAUNCH_OUTCOME,
-        "tests.test_consumer_chain_e2e",
-        "LayoutNewChainTests.test_discharge_residue",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_3",
+        "NewDischargeTests.test_discharge_residue",
         ("docs/audits/pragmatic-review-report-v145.md#CR-01",),
+    ),
+    ChainCell(
+        "legacy",
+        "target-iv-replan",
+        REPLAN_THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_3",
+        "LegacyTargetIVReplanTests.test_target_iv_replan",
+        ("docs/audits/pragmatic-review-report-v149.md#CR-01",),
+    ),
+    ChainCell(
+        "legacy",
+        "discharge-residue",
+        THROUGH_TERMINAL,
+        "tests.test_delivery_flow_e2e_3",
+        "DischargedPartialE2ETests.test_discharged_partial",
+        ("docs/audits/pragmatic-review-report-v145.md#CR-01",),
+    ),
+    ChainCell(
+        "legacy",
+        "landed",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_4",
+        "LegacyLandedTests.test_landed",
+        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
+    ),
+    ChainCell(
+        "new",
+        "landed",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_4",
+        "NewLandedTests.test_landed",
+        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
+    ),
+    ChainCell(
+        "legacy",
+        "decision-supplement",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_5",
+        "LegacyDecisionSupplementTests.test_decision_supplement",
+        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
+    ),
+    ChainCell(
+        "new",
+        "decision-supplement",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_5",
+        "NewDecisionSupplementTests.test_decision_supplement",
+        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
+    ),
+    ChainCell(
+        "legacy",
+        "scoped-outcome",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_6",
+        "LegacyScopedOutcomeTests.test_scoped_outcome",
+        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
+    ),
+    ChainCell(
+        "new",
+        "scoped-outcome",
+        THROUGH_TERMINAL,
+        "tests.test_consumer_chain_e2e_6",
+        "NewScopedOutcomeTests.test_scoped_outcome",
+        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
     ),
 )
 
@@ -272,6 +340,33 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
+    def test_matrix_has_all_twelve_layout_shape_pairs_and_ends_at_terminal(
+        self,
+    ) -> None:
+        expected = {
+            (layout, shape)
+            for layout in ("legacy", "new")
+            for shape in (
+                "base",
+                "target-iv-replan",
+                "discharge-residue",
+                "landed",
+                "decision-supplement",
+                "scoped-outcome",
+            )
+        }
+        self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
+        self.assertEqual(
+            [], [cell for cell in CHAIN_MATRIX if cell.steps[-1] != "terminal"]
+        )
+        self.assertTrue(
+            all(
+                "replan-prepare" in cell.steps
+                for cell in CHAIN_MATRIX
+                if cell.shape == "target-iv-replan"
+            )
+        )
+
     def test_the_committed_matrix_has_no_defect(self) -> None:
         self.assertEqual([], chain_matrix_defects(CHAIN_MATRIX))
 
@@ -351,7 +446,7 @@ class ChainCensusTests(unittest.TestCase):
             self._self_check(test_id, ("package",), cell.steps[1:-1])
         self.assertEqual(
             f"chain cell new/base ({test_id}) never logged its declared steps "
-            "['launch-outcome']",
+            "['terminal']",
             str(raised.exception),
         )
 
@@ -413,6 +508,12 @@ class ChildEnvironmentTests(unittest.TestCase):
         child = self.child({"PYTHONPATH": str(base.ROOT), "LEAD": "1"})
         self.assertEqual({"LEAD": "1"}, child)
 
+    def test_tmux_variables_are_removed_from_every_child_environment(self) -> None:
+        child = self.child(
+            {"TMUX": "/tmp/tmux.sock,1,0", "TMUX_PANE": "%1", "LEAD": "1"}
+        )
+        self.assertEqual({"LEAD": "1"}, child)
+
 
 # One code-review finding planned by three cards, all in the first wave: its row
 # carries a `Class:` clause (v149), and three cards give v145's residue form.
@@ -471,32 +572,7 @@ class LayoutNewChainTests(base.DeliveryFlowFixture):
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
         )
-        return resumed
-
-    def test_base(self) -> None:
-        self.assertEqual(
-            (
-                "package-identity-preflight-v1",
-                self.guide,
-                [f"{base.CODE_REVIEW_SOURCE}#CR-01"],
-            ),
-            (
-                self.package_preflight["schema"],
-                self.package_admission["guide"],
-                json.loads(
-                    (self.temporary_root / "package-facts.json").read_text(
-                        encoding="utf-8"
-                    )
-                )["target_findings"],
-            ),
-        )
-        implementation, collections = self.first_round("new_base", "new-base-run")
-        verification = self._verification_report(
-            implementation,
-            card_outcomes=dict.fromkeys(THREE_CARDS, "verified"),
-            log_path="new_base",
-        )
-        self.observe_resume_outcome("new_base", verification, collections)
+        return self.finish_closing_outcome(path, verification, collections, observed)
 
     def iv_finding(self, head: str, card: str) -> dict[str, Any]:
         """A target `IV-01` on ``card``, its row carrying its `Class:` clause."""
@@ -732,7 +808,9 @@ Value at emission: stale
             guide=replan,
             delivery_round="2 of 2",
         )
-        self.observe_round(replan_path, replan, 2, observed["snapshot"])
+        replan_observation = self.observe_round(
+            replan_path, replan, 2, observed["snapshot"]
+        )
         resumed = self.resume(replan_path, replan_verification, guide=replan)
         self.assertEqual(
             ("verify clean", [], []),
@@ -751,51 +829,15 @@ Value at emission: stale
         self.assertEqual(
             ("ok", "launch-outcome"), (outcome["status"], outcome["command"])
         )
-
-    def test_discharge_residue(self) -> None:
-        path = "new_discharge_residue"
-        implementation, collections = self.first_round(path, "new-discharge-run")
-        verification = self._verification_report(
-            implementation,
-            card_outcomes={
-                "IMPL-1": "verified",
-                "IMPL-2": "partial",
-                "IMPL-3": "failed",
-            },
-            log_path=path,
-        )
-        decision = base.rooted(
-            self.artifact_root, "docs/audits/fixture-e2e-decision-20261024-0300.md"
-        )
-        convergence = (
-            f"`{self.guide}#IMPL-1` verified; `{self.guide}#IMPL-2` partial, cannot "
-            f"converge; `{self.guide}#IMPL-3` failed, cannot converge"
-        )
-        base._write(
-            self.root / decision,
-            "# Fixture operator decision\n\n"
-            "## Finding decisions\n"
-            "| Finding | Decision | Confirmed by | Reason | Revisit when | Convergence evidence |\n"
-            "|---|---|---|---|---|---|\n"
-            f"| `{self.source}#CR-01` | discharged | operator fixture | one operator "
-            "decision forecloses what IMPL-2 and IMPL-3 still owe | that decision is "
-            f"reversed | {convergence} |\n\n"
-            "## Handoff\n"
-            f"- Source: `{self.source}`\n"
-            f"- Scope: `{self.source}#CR-01`\n"
-            "- State: `decided`\n- Evidence: `fixture decision`\n- Next: `none`\n",
-        )
-        plan = self.dispatcher_commit(decision, "fixture discharge with residue cards")
-        row = next(
-            line
-            for line in base.git(self.root, "show", f"HEAD:{decision}").splitlines()
-            if "| discharged |" in line
-        )
-        self.assertEqual(
-            ([(decision, "outcome-decision-merge")], list(THREE_CARDS)),
+        self.finish_closing_outcome(
+            replan_path,
+            replan_verification,
             (
-                [(entry["path"], entry["role"]) for entry in plan["paths"]],
-                re.findall(r"#(IMPL-\d+)`", row.rsplit("|", 2)[1]),
+                *replan_collections,
+                self.records / f"verify-{replan_path}" / "collect-final.json",
             ),
+            replan_observation,
+            guide=replan,
+            iteration=3,
+            delivery_round=2,
         )
-        self.observe_resume_outcome(path, verification, collections)

@@ -1,0 +1,180 @@
+"""Decision-supplement cells for both artifact layouts."""
+
+from __future__ import annotations
+
+from tests import test_consumer_chain_e2e as chain
+from tests import test_delivery_flow_e2e as base
+
+
+class DecisionSupplementChainCell(base.DeliveryFlowFixture):
+    package_cards = base.TWO_CARD_PACKAGE
+
+    def exercise_decision_supplement(self, path: str) -> None:
+        initial_verification = base.rooted(self.artifact_root, base.VERIFICATION_REPORT)
+        source_ref = f"{base.alias(self.artifact_root, self.source)}#OP-01"
+        card_ref = f"{self.guide}#IMPL-1"
+        iv_ref = f"{initial_verification}#IV-01"
+        adopted_reading = "Read the fixture value at the target while preserving the source requirement."
+        findings = {
+            "Findings": {
+                "columns": [
+                    "ID",
+                    "Type",
+                    "Severity",
+                    "Card",
+                    "Location",
+                    "Problem",
+                    "Recommendation",
+                ],
+                "rows": [
+                    [
+                        "IV-01",
+                        "Probe defect",
+                        "💡 low",
+                        "IMPL-1",
+                        "`src/a.py`",
+                        "The probe reads the wrong fixture property.",
+                        adopted_reading,
+                    ]
+                ],
+            },
+            "Reader adjudications": {
+                "columns": [
+                    "Finding",
+                    "Source",
+                    "Card",
+                    "Reader scope",
+                    "Preserved acceptance",
+                ],
+                "rows": [
+                    [
+                        iv_ref,
+                        source_ref,
+                        card_ref,
+                        "`src/a.py`",
+                        "source requirement; at_target; all other acceptance conjuncts",
+                    ]
+                ],
+            },
+            "Expected effects": {
+                "columns": ["Finding", "Observable", "Read how", "Value at emission"],
+                "rows": [
+                    [
+                        iv_ref,
+                        "fixture reader",
+                        '`python3 -c "print(1)"`',
+                        "probe rejected",
+                    ]
+                ],
+            },
+        }
+        initial_impl, verification, _initial_collections, observed_one, resumed_one = (
+            self.first_chain_round(
+                path,
+                card_outcomes={"IMPL-1": "partial", "IMPL-2": "verified"},
+                findings=findings,
+                observe=True,
+            )
+        )
+        assert observed_one is not None
+        assert resumed_one is not None
+        self.assertEqual("verify dirty", resumed_one["phase"])
+        self.assertEqual([f"{self.guide}#IMPL-1"], resumed_one["dirty"])
+
+        supplement = f"docs/impl-guides/{path}-measurement-repair-20261130-1240.md"
+        physical_supplement = base.rooted(self.artifact_root, supplement)
+        base._write(
+            self.root / physical_supplement,
+            "# Measurement repair supplement\n\n"
+            "## Repair measurement corrections\n\n"
+            "| Source | Card | Adjudication | Reader scope | Preserved acceptance |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{source_ref}` | `{card_ref}` | `{iv_ref}` | `src/a.py` | "
+            "source requirement; at_target; all other acceptance conjuncts |\n",
+        )
+        self.dispatcher_commit(
+            physical_supplement, "commit reader correction supplement"
+        )
+        admitted = self.step(
+            path,
+            "measurement-repair",
+            "round_evidence.py",
+            "measurement-repair",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.guide,
+            "--verification",
+            verification,
+            "--supplement",
+            supplement,
+        )
+        self.assertEqual(
+            adopted_reading,
+            admitted["measurement_corrections"][0]["adopted_reading"],
+        )
+
+        repair_findings = {
+            "Repair measurement verification": {
+                "columns": ["Adjudication", "Outcome", "Evidence"],
+                "rows": [
+                    [
+                        iv_ref,
+                        "checked",
+                        "The result commit preserves at_target and all other acceptance readings.",
+                    ]
+                ],
+            }
+        }
+        _repair_implementation, repair_verification, repair_collections = (
+            self.repair_chain_card(
+                path,
+                "IMPL-1",
+                initial_impl,
+                verification,
+                supplement=supplement,
+                verification_findings=repair_findings,
+            )
+        )
+        observed_two = chain.LayoutNewChainTests.observe_round(
+            self, path, self.guide, 2, observed_one["snapshot"]
+        )
+        resumed_two = self.resume(path, repair_verification)
+        self.assertEqual("verify clean", resumed_two["phase"])
+        self.assertEqual([], resumed_two["dirty"])
+        self.assertIn(f"{self.guide}#IMPL-1", resumed_two["verified"])
+        launched = self.launch_outcome(
+            path,
+            repair_verification,
+            (
+                *repair_collections,
+                self.records / f"verify-{path}" / "collect-final.json",
+            ),
+            include_ledger=False,
+        )
+        self.assertEqual(
+            ("ok", "launch-outcome"), (launched["status"], launched["command"])
+        )
+        self.finish_closing_outcome(
+            path,
+            repair_verification,
+            (
+                *repair_collections,
+                self.records / f"verify-{path}" / "collect-final.json",
+            ),
+            observed_two,
+            iteration=3,
+            delivery_round=2,
+        )
+
+
+class LegacyDecisionSupplementTests(DecisionSupplementChainCell):
+    def test_decision_supplement(self) -> None:
+        self.exercise_decision_supplement("legacy_decision_supplement")
+
+
+class NewDecisionSupplementTests(DecisionSupplementChainCell):
+    artifact_root = base.LAYOUT_NEW_ROOT
+
+    def test_decision_supplement(self) -> None:
+        self.exercise_decision_supplement("new_decision_supplement")

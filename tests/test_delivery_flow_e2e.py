@@ -110,12 +110,15 @@ def child_environment(environment: dict[str, str] | None) -> dict[str, str]:
         child["PYTHONPATH"] = os.pathsep.join(kept)
     else:
         child.pop("PYTHONPATH", None)
+    child.pop("TMUX", None)
+    child.pop("TMUX_PANE", None)
     return child
 
 
 def git(root: Path, *args: str) -> str:
     completed = subprocess.run(
         ["git", "-C", str(root), *args],
+        env=child_environment(None),
         capture_output=True,
         text=True,
         check=False,
@@ -698,6 +701,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                 str(self.base_repository),
                 str(self.root),
             ],
+            env=child_environment(None),
             check=True,
             capture_output=True,
             text=True,
@@ -706,6 +710,9 @@ class DeliveryFlowFixture(unittest.TestCase):
         git(self.root, "config", "user.name", "Fixture")
         self.records = self.directory / "records"
         self.records.mkdir()
+        child_env_patch = patch.dict(os.environ, child_environment(None), clear=True)
+        child_env_patch.start()
+        self.addCleanup(child_env_patch.stop)
         self.test_step_log = self.directory / "chain-steps.jsonl"
         os.environ[STEP_LOG] = str(self.test_step_log)
         self.addCleanup(self._close_test_step_log)
@@ -787,16 +794,19 @@ class DeliveryFlowFixture(unittest.TestCase):
         wave: int = 1,
         cards: str | None = None,
         guide: str | None = None,
+        verification: str | None = None,
+        measurement_repairs: str | None = None,
         environment: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         budget = self.directory / f"{run_id}-execution-budget.json"
+        repair = verification is not None
         budget.write_text(
             json.dumps(
                 {
                     "record": self.ledger,
-                    "feedback": "initial",
-                    "kind": "planned",
-                    "cycle": 0,
+                    "feedback": verification or "initial",
+                    "kind": "repair" if repair else "planned",
+                    "cycle": 1 if repair else 0,
                     "dispatch": run_id,
                 }
             ),
@@ -840,6 +850,10 @@ class DeliveryFlowFixture(unittest.TestCase):
             )
         if cards is not None:
             args.extend(["--cards", cards])
+        if verification is not None:
+            args.extend(["--verification", verification])
+        if measurement_repairs is not None:
+            args.extend(["--measurement-repairs", measurement_repairs])
         return self.step(
             path, "prepare", "wave_driver.py", *args, environment=environment
         )
@@ -1452,6 +1466,154 @@ class DeliveryFlowFixture(unittest.TestCase):
         self.writer_commits(run_id, stacked=stacked)
         return self.close_round(path, run_id, wave, final=wave == 2)
 
+    def first_chain_round(
+        self,
+        path: str,
+        *,
+        card_outcomes: dict[str, str] | None = None,
+        findings: dict[str, Any] | None = None,
+        verification_path: str | None = None,
+        guide: str | None = None,
+        observe: bool = True,
+    ) -> tuple[
+        str,
+        str,
+        tuple[Path, ...],
+        dict[str, Any] | None,
+        dict[str, Any] | None,
+    ]:
+        """Build the package's first real attempt and protected verification."""
+        delivered = guide or self.guide
+        waves = sorted({card.wave for card in self.package_cards})
+        run_ids = tuple(f"{path}-run-{wave}" for wave in waves)
+        for index, (wave, run_id) in enumerate(zip(waves, run_ids, strict=True)):
+            self.prepare(path, run_id, wave=wave, guide=delivered)
+            self.writer_commits(run_id)
+            closed = self.close_round(path, run_id, wave, final=index == len(waves) - 1)
+            self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(run_ids[-1])
+        cards = tuple(card.card for card in self.package_cards)
+        wave_status = "; ".join(
+            f"wave {wave}: "
+            + (
+                "0 (marker present, log 13B)"
+                if index == len(waves) - 1
+                else "blocked — the fixture closes this wave before final integration"
+            )
+            for index, wave in enumerate(waves)
+        )
+        implementation = self.stub_implementation_report(
+            path,
+            run_ids,
+            cards=cards,
+            wave_status=wave_status,
+            guide=delivered,
+        )
+        collections = tuple(self.records / run / "collect.json" for run in run_ids)
+        verified = self.launch_verify(
+            path,
+            implementation,
+            collections=collections,
+            cards=cards,
+            wave=max(waves),
+            guide=delivered,
+        )
+        self.assertEqual(
+            ("ok", "launch-verify"), (verified["status"], verified["command"])
+        )
+        verification = self._verification_report(
+            implementation,
+            card_outcomes=card_outcomes or dict.fromkeys(cards, "verified"),
+            path=verification_path,
+            log_path=path,
+            findings=findings,
+            guide=delivered,
+        )
+        observed = self.observe_verify(path) if observe else None
+        if observed is not None:
+            self.commit_observation(observed)
+            resumed = self.resume(path, verification, guide=delivered)
+        else:
+            resumed = None
+        return implementation, verification, collections, observed, resumed
+
+    def repair_chain_card(
+        self,
+        path: str,
+        card: str,
+        previous_implementation: str,
+        previous_verification: str,
+        *,
+        guide: str | None = None,
+        supplement: str | None = None,
+        verification_findings: dict[str, Any] | None = None,
+    ) -> tuple[str, str, tuple[Path, ...]]:
+        """Run and publish one selected same-guide repair card and its verification."""
+        delivered = guide or self.guide
+        run_id = f"{path}-repair-run"
+        self.prepare(
+            path,
+            run_id,
+            wave=1,
+            cards=card,
+            guide=delivered,
+            verification=previous_verification,
+            measurement_repairs=supplement,
+        )
+        self.writer_commits(run_id)
+        closed = self.close_round(path, run_id, 1, final=True)
+        self.assertEqual("ok", closed["status"])
+        self.retain_final_writer_captures(run_id)
+        implementation = self.stub_implementation_report(
+            path,
+            (run_id,),
+            cards=(card,),
+            wave_status="wave 1: 0 (marker present, log 13B)",
+            guide=delivered,
+            report=rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-repair-impl-report-20261130-1200.md",
+            ),
+            delivery_round="2 of 2",
+            summary={
+                "Invocation mode": "same-guide selective repair",
+                "Verification feedback": f"`{previous_verification}`",
+                "Previous verification-chain head": f"`{previous_verification}`",
+                "Newest prior implementation evidence": f"`{previous_implementation}`",
+            },
+            deviations=(
+                f"- **Measurement repair supplement:** `{supplement}`"
+                if supplement
+                else None
+            ),
+        )
+        collections = (self.records / run_id / "collect.json",)
+        launched = self.launch_verify(
+            path,
+            implementation,
+            collections=collections,
+            cards=(card,),
+            wave=1,
+            guide=delivered,
+        )
+        self.assertEqual(
+            ("ok", "launch-verify"), (launched["status"], launched["command"])
+        )
+        verification = self._verification_report(
+            implementation,
+            card_outcomes={card: "verified"},
+            path=rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-repair-verify-report-20261130-1210.md",
+            ),
+            log_path=path,
+            guide=delivered,
+            delivery_round="2 of 2",
+            previous_verification=previous_verification,
+            findings=verification_findings,
+        )
+        return implementation, verification, collections
+
     def report_route(
         self,
         path: str,
@@ -1506,6 +1668,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         report: str | None = None,
         delivery_round: str = "1 of 2",
         summary: dict[str, str] | None = None,
+        deviations: str | None = None,
     ) -> str:
         """Publish an implementation report through the report route.
 
@@ -1524,6 +1687,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             wave_status=wave_status
             or "wave 1: blocked — the fixture closes this wave before its final integration gate; wave 2: blocked — no second wave was attempted",
         )
+        if deviations is not None:
+            facts["sections"]["Deviations from plan"] = deviations
         draft = self._render_implementation_draft(report, facts, guide=guide)
         draft_path = self.directory / f"{path}-implementation-draft.md"
         draft_path.write_text(draft, encoding="utf-8")
@@ -1648,6 +1813,12 @@ class DeliveryFlowFixture(unittest.TestCase):
             }
         )
         summary.update(overrides or {})
+        feedback = str(summary["Verification feedback"])
+        previous = (
+            feedback[1:-1]
+            if feedback.startswith("`") and feedback.endswith("`")
+            else "none"
+        )
         evidence = (
             f"fixture writer committed the card's owned bytes; reading {self.reading}; output: fixture"
             if outcome == "implemented"
@@ -1664,7 +1835,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         return {
             "title": "Fixture delivery",
             "delivery_round": delivery_round,
-            "source": f"`{delivered}`, `none`",
+            "source": f"`{delivered}`, `{previous}`",
             "summary": summary,
             "cards": [
                 {
@@ -1732,12 +1903,14 @@ class DeliveryFlowFixture(unittest.TestCase):
         findings: dict[str, Any] | None = None,
         guide: str | None = None,
         delivery_round: str = "1 of 2",
+        previous_verification: str | None = None,
     ) -> str:
         delivered = guide or self.guide
         path = path or rooted(self.artifact_root, VERIFICATION_REPORT)
         head = git(self.root, "rev-parse", "HEAD")
         admission_started = datetime.now(UTC)
         model = "claude-opus-5-5"
+        verifier_id = Path(path).stem
         self.assertIn(
             model, claude_models.models(claude_models.capture(self.claude_catalogue))
         )
@@ -1745,9 +1918,9 @@ class DeliveryFlowFixture(unittest.TestCase):
             "resolved_model": model,
             "resolved_effort": "high",
             "expected_base": head,
-            "no_history_run_id": "fixture-verifier-run",
-            "execution_owner": "execution:fixture-verifier",
-            "verdict_owner": "verdict:fixture-verifier",
+            "no_history_run_id": f"fixture-verifier-run-{verifier_id}",
+            "execution_owner": f"execution:fixture-verifier-{verifier_id}",
+            "verdict_owner": f"verdict:fixture-verifier-{verifier_id}",
         }
         _payload, dispatch_binding = context_packet.protected_payload(
             {
@@ -1755,9 +1928,17 @@ class DeliveryFlowFixture(unittest.TestCase):
                 "root": str(self.root),
                 "toolkit_root": str(ROOT),
                 "expected_base": head,
-                "source_paths": [delivered, implementation, self.source],
+                "source_paths": [
+                    delivered,
+                    implementation,
+                    *([previous_verification] if previous_verification else []),
+                    self.source,
+                ],
                 "envelope": admission_envelope,
-                "instruction": f"/impl-verify {delivered} {implementation}",
+                "instruction": " ".join(
+                    ["/impl-verify", delivered, implementation]
+                    + ([previous_verification] if previous_verification else [])
+                ),
             }
         )
         admission = {
@@ -1791,18 +1972,24 @@ class DeliveryFlowFixture(unittest.TestCase):
             "role": "verification",
             "title": "Fixture verification",
             "delivery_round": delivery_round,
-            "sources": [delivered, implementation, "none"],
+            "sources": [delivered, implementation, previous_verification or "none"],
             "source_reports": [self.source],
             "admission": admission,
             "sections": {
                 "Verification moment": {
                     "fields": {
                         "Commit": f"`{head}`",
+                        "Impl guide": f"`{delivered}`",
                         "Goal doc": f"`{self.goal}`",
                         "First guide": f"`{self.guide}`",
                         "Parent cycle": f"`{self.plan}`",
                         "Severity floor": "medium",
                         "Start profile": "default",
+                        "Previous verification-chain head": (
+                            f"`{previous_verification}`"
+                            if previous_verification
+                            else "`none`"
+                        ),
                     }
                 },
                 "Global checks": {
@@ -1949,6 +2136,398 @@ class DeliveryFlowFixture(unittest.TestCase):
             "--ledger",
             str(self.root / self.ledger),
         )
+
+    def resume_outcomes(
+        self,
+        path: str,
+        verification: str,
+        outcomes: tuple[str, ...],
+        *,
+        guide: str | None = None,
+        accounting: Path | None = None,
+    ) -> dict[str, Any]:
+        args = [
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            guide or self.guide,
+            "--verification",
+            verification,
+            "--ledger",
+            str(self.root / self.ledger),
+        ]
+        for outcome in outcomes:
+            args.extend(("--outcome", outcome))
+        if accounting is not None:
+            args.extend(("--outcome-accounting", str(accounting)))
+        return self.step(path, "resume", "round_close.py", *args)
+
+    def observe_outcomes(
+        self,
+        path: str,
+        outcomes: tuple[str, ...],
+        previous: str,
+        *,
+        iteration: int = 2,
+        delivery_round: int = 1,
+        guide: str | None = None,
+        accounting: Path | None = None,
+    ) -> dict[str, Any]:
+        args = [
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.root / self.ledger),
+            "--iter",
+            str(iteration),
+            "--delivery-round",
+            str(delivery_round),
+            "--phase",
+            "verify-complete",
+            "--guide",
+            guide or self.guide,
+            "--round-cost",
+            "1",
+            "--progress-render",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            previous,
+        ]
+        for outcome in outcomes:
+            args.extend(("--outcome", outcome))
+        if accounting is not None:
+            args.extend(("--outcome-accounting", str(accounting)))
+        observed = self.step(path, "observe", "round_close.py", *args)
+        self.commit_observation(observed)
+        return observed
+
+    def publish_outcome(
+        self,
+        path: str,
+        verification: str,
+        *,
+        finding_refs: tuple[str, ...] | None = None,
+        mode: str = "closing",
+        guide: str | None = None,
+        measured_commit: str | None = None,
+        scoped_measured_commit: str | None = None,
+        scoped_outcome: str | None = None,
+        scoped_card: str | None = None,
+    ) -> str:
+        """Publish a protected, mechanical outcome report for this fixture cycle."""
+        delivered = guide or self.guide
+        source = self.source
+        report = rooted(
+            self.artifact_root,
+            f"docs/audits/outcome-review-{path}-20261130-1200.md",
+        )
+        findings = finding_refs or tuple(
+            f"{alias(self.artifact_root, source)}#{finding}"
+            for finding in dict.fromkeys(card.finding for card in self.package_cards)
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        admission_started = datetime.now(UTC)
+        model = "claude-opus-5-5"
+        owner = f"fixture-outcome-{path}"
+        envelope = {
+            "resolved_model": model,
+            "resolved_effort": "high",
+            "expected_base": head,
+            "no_history_run_id": f"{owner}-run",
+            "execution_owner": f"{owner}-execution",
+            "verdict_owner": f"{owner}-verdict",
+        }
+        _payload, binding = context_packet.protected_payload(
+            {
+                "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+                "root": str(self.root),
+                "toolkit_root": str(ROOT),
+                "expected_base": head,
+                "source_paths": [
+                    source,
+                    verification,
+                    delivered,
+                    *([scoped_outcome] if scoped_outcome else []),
+                ],
+                "envelope": envelope,
+                "instruction": " ".join(
+                    ["/outcome-review", source, verification]
+                    + ([scoped_outcome] if scoped_outcome else [])
+                ),
+            }
+        )
+        admission = {
+            "admission_started_at": admission_started.isoformat(),
+            "admitted_writer_rows": [
+                {
+                    "owner": "fixture-writer",
+                    "final_head": head,
+                    "joined_at": (admission_started - timedelta(seconds=1)).isoformat(),
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                }
+            ],
+            "direct_launch_receipt": {
+                "accepted_effort": envelope["resolved_effort"],
+                "accepted_model": model,
+                "admitted_writer_owners": ["fixture-writer"],
+                "execution_owner": envelope["execution_owner"],
+                "expected_base": head,
+                "issued_at": admission_started.isoformat(),
+                "no_history_run_id": envelope["no_history_run_id"],
+                "verdict_owner": envelope["verdict_owner"],
+            },
+            "dispatch_payload_binding": binding,
+            "schema": "direct-protected-admission-v2",
+            "verifier_resolved_effort": envelope["resolved_effort"],
+            "verifier_resolved_model": model,
+        }
+        moment: dict[str, Any] = {
+            "Commit": f"`{measured_commit or head}`",
+            "Mode": mode,
+        }
+        if mode == "scoped":
+            assert scoped_card is not None
+            card = next(item for item in self.package_cards if item.card == scoped_card)
+            moment.update(
+                {
+                    "Guide": f"`{delivered}`",
+                    "Closing report": "none — scoped",
+                    "Scoped findings": f"`{findings[0]}`",
+                    "Scoped card evidence": (
+                        f"`{findings[0]}` → `{delivered}#{scoped_card}` verified; "
+                        f"Files: `{card.file}`; New files: none"
+                    ),
+                    "Findings": "1 in source — 1 freshly measured, 0 reused, 0 excluded",
+                    "Reviewer": "fixture",
+                    "Toolkit version": (ROOT / "version.txt")
+                    .read_text(encoding="utf-8")
+                    .strip(),
+                }
+            )
+        sections: dict[str, Any] = {
+            "Review moment": {"fields": moment},
+            "Measurements": {
+                "columns": [
+                    "Finding",
+                    "Class",
+                    "Observable",
+                    "Value at emission",
+                    "Value now",
+                    "Read how",
+                ],
+                "rows": [
+                    [
+                        ref,
+                        "achieved",
+                        "fixture output",
+                        "absent",
+                        "present",
+                        "fixture reading",
+                    ]
+                    for ref in findings
+                ],
+            },
+        }
+        if mode == "closing" and scoped_outcome is not None:
+            assert scoped_card is not None
+            card = next(item for item in self.package_cards if item.card == scoped_card)
+            sections["Reused scoped achievements (closing only)"] = {
+                "columns": [
+                    "Finding",
+                    "Scoped report",
+                    "Named measured commit",
+                    "Covering cards and declared scope",
+                    "Scope-change evidence",
+                ],
+                "rows": [
+                    [
+                        f"{alias(self.artifact_root, source)}#{card.finding}",
+                        f"`{scoped_outcome}`",
+                        f"`{scoped_measured_commit or measured_commit}`",
+                        f"`{delivered}#{scoped_card}` Files: `{card.file}`; New files: none",
+                        "no declared scope changes since the named measured commit",
+                    ]
+                ],
+            }
+        facts = {
+            "schema": report_preflight.SCHEMA,
+            "role": "outcome",
+            "title": "Fixture outcome",
+            "sources": [source, verification],
+            "admission": admission,
+            "sections": sections,
+            "handoff": {
+                "State": "reviewed" if mode == "scoped" else "achieved",
+                "Evidence": "protected fixture measurement",
+                "Next": "none",
+            },
+        }
+        self._report_publish(
+            path, report, facts, step="outcome-publication", guide=delivered
+        )
+        return report
+
+    def terminal_cell(
+        self,
+        path: str,
+        verification: str,
+        outcomes: tuple[str, ...],
+        collections: tuple[Path, ...],
+        *,
+        guide: str | None = None,
+        accounting: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Run the account-free terminal-owner protocol against this synthetic cycle."""
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        from tests.test_terminal_owner import TerminalOwnerTests
+        from tools import terminal_owner
+
+        records = self.records / f"{path}-terminal"
+        records.mkdir()
+        context = records / "context.json"
+        output = rooted(
+            self.artifact_root,
+            f"docs/impl-guides/{path}-terminal-ledger.md",
+        )
+        spec: dict[str, Any] = {
+            "schema": terminal_owner.ROLE,
+            "root": str(self.root),
+            "guide": guide or self.guide,
+            "verification": verification,
+            "ledger": self.ledger,
+            "outcomes": list(outcomes),
+            "output": output,
+            "expected_base": git(self.root, "rev-parse", "HEAD"),
+            "orchestrator_owner": f"fixture-terminal-{path}",
+            "collected": [str(item.resolve()) for item in collections],
+            "message_file": str(records / "commit.txt"),
+        }
+        if accounting is not None and accounting.get("rows"):
+            spec["outcome_accounting"] = accounting
+        metadata = {
+            "task_class": "verification",
+            "orchestrator_runtime": "claude-code",
+            "execution_runtime": "claude",
+            "record": str(records / "native.jsonl"),
+            "catalogue": str(self.claude_catalogue),
+            "calls": str(records / "calls.json"),
+            "terminal_owner": spec,
+        }
+        context.write_text(json.dumps(metadata), encoding="utf-8")
+        machine, _summary = terminal_owner._subject(metadata)
+        self.context = context
+        self.records = records
+        self.result = {
+            "schema": terminal_owner.RESULT,
+            "state": machine.phase.value,
+            "assessment": "Fixture owner independently confirms the cycle is complete.",
+            "business_criteria": [
+                {
+                    "id": identifier,
+                    "passed": True,
+                    "evidence": "synthetic committed fixture artifacts",
+                }
+                for identifier in machine.terminal_package_context.business_criterion_ids
+            ],
+            "global_gates": [
+                {"id": name, "passed": True, "evidence": "fixture gate"}
+                for name in round_close._phase_contract().TERMINAL_GLOBAL_GATE_NAMES
+            ],
+            "costs": {
+                "tokens": "fixture unavailable",
+                "money": "fixture unavailable",
+                "wall clock": "account-free protocol fixture",
+                "coordination": "one terminal owner",
+            },
+        }
+        self.addCleanup(patch.stopall)
+        TerminalOwnerTests.claude_fixture(self, bootstrap=False)
+        real_step = round_close.run_step
+
+        def fixture_gate(step: str, argv: list[str], *, cwd: Path | None = None):
+            if step == "terminal/gate":
+                return "fixture staged-role gate passed"
+            return real_step(step, argv, cwd=cwd)
+
+        results: list[dict[str, Any]] = []
+        for arguments in (
+            ["terminal", "--context", str(context)],
+            ["terminal", "--context", str(context), "--collect"],
+        ):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch.object(round_close, "run_step", side_effect=fixture_gate),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+                patch.dict(os.environ, child_environment(None)),
+            ):
+                status = round_close.main(arguments)
+            self.assertEqual((0, ""), (status, stderr.getvalue()))
+            result = json.loads(stdout.getvalue().splitlines()[0])
+            self.assertTrue(result.get("goal_handoff"))
+            results.append(result)
+            with self.test_step_log.open("a", encoding="utf-8") as stream:
+                stream.write(
+                    json.dumps(
+                        {
+                            "path": path,
+                            "step": "terminal",
+                            "argv": [
+                                sys.executable,
+                                str(ROOT / "tools" / "round_close.py"),
+                                *arguments,
+                            ],
+                            "exit": status,
+                            "outcome": "ok",
+                            "role": None,
+                        },
+                        sort_keys=True,
+                    )
+                    + "\n"
+                )
+        self.assertEqual(results[0], results[1])
+        self.assertIn("goal_handoff", results[0])
+        return results[0]
+
+    def finish_closing_outcome(
+        self,
+        path: str,
+        verification: str,
+        collections: tuple[Path, ...],
+        first_observation: dict[str, Any],
+        *,
+        guide: str | None = None,
+        iteration: int = 2,
+        delivery_round: int = 1,
+    ) -> dict[str, Any]:
+        outcome = self.publish_outcome(path, verification, guide=guide)
+        self.observe_outcomes(
+            path,
+            (outcome,),
+            first_observation["snapshot"],
+            iteration=iteration,
+            delivery_round=delivery_round,
+            guide=guide,
+        )
+        resumed = self.resume_outcomes(path, verification, (outcome,), guide=guide)
+        self.assertIs(resumed.get("cycle_complete"), True)
+        self.terminal_cell(
+            path,
+            verification,
+            (outcome,),
+            collections,
+            guide=guide,
+            accounting=resumed.get("outcome_accounting"),
+        )
+        return resumed
 
     def launch_outcome(
         self,
@@ -2851,6 +3430,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                     "--",
                     "src",
                 ],
+                env=child_environment(None),
                 check=False,
                 capture_output=True,
                 text=True,
