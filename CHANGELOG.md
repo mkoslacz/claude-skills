@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.56] - 2026-11-30
+
+Evidence: [`pragmatic-review-report-v154.md`](docs/audits/pragmatic-review-report-v154.md) (CR-01 landed, G-416, the operator-requested admission-parity sweep G-413), [`pragmatic-review-report-v156.md`](docs/audits/pragmatic-review-report-v156.md) (CR-01, CR-02 landed, G-417), consumer-reported by szallas; and a consumer-reported documentation mismatch from travelio-creative.
+
+### Fixed
+- **A Claude protected verifier or outcome owner fits a round of any size** (v156 CR-01). `launch-verify` and `launch-outcome` hard-coded `protected-dispatch-request-v1`, which makes the owner read every bound original in full. The publication text also made the owner return its whole report inline, admission included. A consumer round with 18 cards and 40 writers carried 1,295,980 B of originals and a 255,974 B admission, so its verifier stopped before reading a card. A Claude owner now gets the v2 on-demand request, which the contracts already sanctioned. It receives the launch's own `read_source_command`, writes its report to `report_draft`, preflights it, and returns only the path, byte count and SHA-256. The admission stays embedded in the report and is validated as before. The Codex transport keeps v1. Regressions: `tests/test_protected_on_demand_e2e*.py`.
+- **On-demand card and section selectors resolve in layout `new`** (v156 CR-02). `read-source --selector IMPL-n` refused with `PROTECTED_DEPENDENCY_NOT_BOUND` because a card's Source ref and the bound tuple spelled the artifact root differently. The terminal owner was affected too.
+- **Admission points ask the phase oracle instead of re-deriving it** (v154 CR-01, 4 of 6 instances). v138, v142 and v153 shared one shape: an admission point accepted what `observe` refused after a spent round. Fixed points:
+  - repair dispatch (`round_evidence.repair_dispatch_context`) refuses a card outside the oracle's repair selection;
+  - `close-round --final` of a context-free repair reads the oracle's full `repair_preflight` before any gate, report or verifier;
+  - `wave_driver.py prepare` and `codex_wave.py prepare` require the `repair-preflight` JSON as `--attempt-context` on an EFF guide's first pass.
+
+  `tests/test_admission_parity_census.py` derives every subcommand of the eight lifecycle tools and fails on an unclassified one. The staged EFF-guide gate and `launch-outcome` remain recorded exceptions (G-416-Q1, Q2).
+- **`prepare --decisions` is documented as the path of a JSON file mapping each card to a list of one-line strings**, as `wave_driver.py` reads it. `CLAUDE.md` and the delegated relaunch hint described inline JSON with string values.
+
+### Changed
+- **An EFF guide's first-pass `prepare` now needs `--attempt-context <repair-preflight JSON>`**, as `references/continuous-mode.md` already prescribed. A context-free repair that leaves out a dirty card now stops at its final close.
+
 ## [16.12.55] - 2026-11-30
 
 Evidence: [`pragmatic-review-report-v155.md`](docs/audits/pragmatic-review-report-v155.md) (CR-01 landed, G-415), consumer-reported by travelio-creative; the D8-A consumer-chain cycle completion (G-413, G-414).
