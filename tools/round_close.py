@@ -4805,6 +4805,8 @@ def _blob_at(root: Path, commit: str, identity: str) -> bytes | None:
         path = refusal.present[0]
     except (lifecycle_paths.AbsentArtifact, lifecycle_paths.GitReadFailed):
         return None
+    if not identity.startswith(lifecycle_paths.ARTIFACT_ROOTS) and path != identity:
+        return None  # not a bare artifact identity: read only as written
     try:
         return _committed_blob(root, commit, path, label="resume/decision-order")
     except RoundCloseError:

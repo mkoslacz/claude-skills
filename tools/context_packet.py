@@ -1452,7 +1452,6 @@ def read_source(
         _refuse("PROTECTED_SOURCE_NOT_BOUND", (path,), blocking=True)
     root = Path(exact["root"])
     commit = str(exact["expected_base"])
-    from tools import lifecycle_paths
 
     def bound(name: str) -> str | None:
         """The bound original ``name`` reads, by either artifact-root spelling.
@@ -1460,14 +1459,12 @@ def read_source(
         v156 CR-02: a dependency reached through a card's canonical `docs/` ref is
         the same committed blob as a bound `docs/plumbrule/` original.
         """
-        identity = lifecycle_paths.canonical_ref(name)
-        for source in source_paths:
-            if identity == lifecycle_paths.canonical_ref(source):
-                if name in source_paths:
-                    return name
-                physical = committed_artifact_path(root, commit, name)
-                return physical if physical in source_paths else source
-        return None
+        # No `tools.` import here: the sandboxed read-source grant reads only
+        # this script, so the exact spelling is matched before any resolver.
+        if name in source_paths:
+            return name
+        physical = committed_artifact_path(root, commit, name)
+        return physical if physical in source_paths else None
 
     builder = PacketBuilder(root, commit)
     spans: list[tuple[str, int, int]] = []
