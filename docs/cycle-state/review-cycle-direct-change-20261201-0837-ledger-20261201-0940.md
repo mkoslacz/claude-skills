@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261201-0831-layout-differential-lane-impl-guide-20261201-0837.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-ldr-w1 | launch:d4b4a755425be7c7223ed28b9c6f423cc446582b7698ef719ef974aed282b0ec |
+| docs/impl-guides/operator-findings-20261201-0831-layout-differential-lane-impl-guide-20261201-0837.md | initial | 1 | 0 | planned | 2 | Agent 2,Agent 3,Agent 4,Agent 5,Agent 6,Agent 7 | c30-ldr-w2 | launch:2215d2756694a4bcac3f6eab95359c86a88a1a40fe7daed8f3ac6981a82debf8 |
