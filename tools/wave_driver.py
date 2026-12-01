@@ -4464,6 +4464,7 @@ def _collect_between_collections(
     output: Path,
     toolkit: Path,
     attempt_base: str | None = None,
+    adopting: Sequence[Path] = (),
 ) -> list[Path]:
     if not collections or (len(collections) < 2 and attempt_base is None):
         return list(collections)
@@ -4508,6 +4509,31 @@ def _collect_between_collections(
                     for changed_path in changed_paths
                     if not changed_path.startswith(round_evidence.LIFECYCLE_ROOTS)
                 ]
+            product = [
+                changed_path
+                for changed_path in changed_paths
+                if not worker_terminal_record.lifecycle_record(changed_path)
+            ]
+            # The gap rule launch-outcome and the terminal owner apply to the same
+            # range: refused here, before the verifier is paid for (v157 CR-01).
+            if (
+                index
+                and product
+                and not _gap_commits_admitted(
+                    root,
+                    previous,
+                    next_base,
+                    (*collections, *adopting),
+                    error_prefix="WAVE_DRIVER_VERIFY",
+                )
+            ):
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_VERIFY: commits between collections {previous} and "
+                    f"{next_base} change non-lifecycle paths no admission covers: "
+                    + ", ".join(product)
+                    + "; adopt each at the close with --integration-path P "
+                    "--integration-repair 'P=REASON naming the commit'"
+                )
             if changed_paths:
                 if index == 0:
                     collection_path = output / "collection-leading-gap.json"
@@ -7180,6 +7206,7 @@ def launch_verify(
                 output=out / "integration-collections",
                 toolkit=toolkit,
                 attempt_base=leading_attempt_base,
+                adopting=(paths["collect-final"],),
             )
             collected = [
                 str(path) for path in (*collection_paths, paths["collect-final"])
@@ -7671,6 +7698,161 @@ def _declared_gate_commits(
     return admitted
 
 
+COMMIT_WORD = re.compile(r"\b[0-9a-f]{7,40}\b")
+
+
+def _adopted_gap_commits(
+    root: Path, commit_paths: Mapping[str, Sequence[str]], adopting: Sequence[Path]
+) -> set[str]:
+    """Gap commits an integration adoption binds by commit and paths.
+
+    `--integration-path P --integration-repair P=REASON` at a close or a
+    launch-verify records P in the collection's `integration_declaration` and its
+    reason in `integration_repair` (`references/implementation-report-authorship.md`).
+    A first-parent gap commit is adopted when a supplied collection whose base
+    descends from it carries, for every non-lifecycle path of the commit's own diff,
+    a declared repair row whose reason names the commit by 7 or more hex digits.
+    The binding is read from those collection bytes and that diff alone; a gap or
+    operator-act collection's generated reason names no commit and adopts nothing.
+    """
+    rows: list[tuple[str, str, str]] = []
+    for path in adopting:
+        try:
+            collection = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(collection, Mapping):
+            continue
+        declared = collection.get("integration_declaration")
+        repairs = collection.get("integration_repair")
+        if not isinstance(declared, list) or not isinstance(repairs, list):
+            continue
+        base = _collection_expected_base(root, Path(path))
+        if base is None:
+            continue
+        rows.extend(
+            (base, row["path"], row["reason"])
+            for row in repairs
+            if isinstance(row, Mapping)
+            and isinstance(row.get("path"), str)
+            and isinstance(row.get("reason"), str)
+            and row["path"] in declared
+        )
+    adopted: set[str] = set()
+    for commit, paths in commit_paths.items():
+        bound = {
+            path
+            for base, path, reason in rows
+            if path in paths
+            and any(commit.startswith(word) for word in COMMIT_WORD.findall(reason))
+            and _is_ancestor(root, commit, base)
+        }
+        if paths and bound == set(paths):
+            adopted.add(commit)
+    return adopted
+
+
+def _gap_commits_admitted(
+    root: Path,
+    start: str,
+    end: str,
+    adopting: Sequence[Path],
+    *,
+    error_prefix: str,
+) -> bool:
+    """Whether every product commit of a gap between a round's collections is admitted.
+
+    The one rule of every reader that derives such a gap: `launch-verify`'s
+    between-collection gaps and the gaps `launch-outcome` and the terminal owner
+    derive. A first-parent commit whose own diff changes a non-lifecycle path is
+    admitted when a committed `landed` row names it, a kept act declares it as its
+    gate commit, an integration adoption binds it (`_adopted_gap_commits`), or it
+    carries one admitted `Inline-repair:` trailer.
+    """
+    from tools import report_preflight, round_close
+    from tools.worker_terminal_record import lifecycle_record
+
+    commits = _git(
+        root, "rev-list", "--first-parent", "--reverse", f"{start}..{end}"
+    ).splitlines()
+    commit_paths: dict[str, list[str]] = {}
+    for commit in commits:
+        paths = _git(
+            root, "diff", "--name-only", "--no-renames", "-z", f"{commit}^1", commit
+        ).split("\0")
+        product = [path for path in paths if path and not lifecycle_record(path)]
+        if product:
+            commit_paths[commit] = product
+    non_lifecycle_commits = list(commit_paths)
+    if not non_lifecycle_commits:
+        return False
+    guard = report_preflight._guard()
+    artifacts = guard.analyze(root).artifacts
+    landed_tokens = {
+        token
+        for artifact in artifacts
+        if artifact.active
+        for ref, token in artifact.landed.items()
+        if ref in artifact.decisions
+    }
+    landed_commits = [
+        commit
+        for commit in non_lifecycle_commits
+        if any(commit.startswith(token) for token in landed_tokens)
+    ]
+    if landed_commits:
+        try:
+            round_close._require_committed_lifecycle_corpus(
+                root, boundary="launch-outcome: a landed gap commit"
+            )
+        except round_close.RoundCloseError as error:
+            raise WaveDriverError(f"{error_prefix}: {error}") from error
+        non_lifecycle_commits = [
+            commit for commit in non_lifecycle_commits if commit not in landed_commits
+        ]
+    declared = _declared_gate_commits(root, artifacts, non_lifecycle_commits)
+    if declared:
+        try:
+            round_close._require_committed_lifecycle_corpus(
+                root, boundary="launch-outcome: a declared gate commit"
+            )
+        except round_close.RoundCloseError as error:
+            raise WaveDriverError(f"{error_prefix}: {error}") from error
+        non_lifecycle_commits = [
+            commit for commit in non_lifecycle_commits if commit not in declared
+        ]
+    adopted = _adopted_gap_commits(
+        root,
+        {commit: commit_paths[commit] for commit in non_lifecycle_commits},
+        adopting,
+    )
+    non_lifecycle_commits = [
+        commit for commit in non_lifecycle_commits if commit not in adopted
+    ]
+    if not non_lifecycle_commits:
+        return True
+    trailers = guard._inline_repair_trailers(
+        _git(
+            root,
+            "log",
+            "--no-walk=unsorted",
+            "-z",
+            guard.INLINE_REPAIR_FORMAT,
+            *non_lifecycle_commits,
+        )
+    )
+    for commit in non_lifecycle_commits:
+        refs = trailers.get(commit, set())
+        if len(refs) != 1 or (
+            guard.inline_repair_refusal(
+                root, artifacts, next(iter(refs)), commit=commit
+            )
+            is not None
+        ):
+            return False
+    return True
+
+
 def _outcome_collections_with_gaps(
     root: Path,
     collections: Sequence[Path],
@@ -7743,98 +7925,13 @@ def _outcome_collections_with_gaps(
         non_lifecycle = [
             path for path in changed if path and not lifecycle_record(path)
         ]
-        if non_lifecycle:
-            from tools import report_preflight, round_close
-
-            commits = _git(
-                root,
-                "rev-list",
-                "--first-parent",
-                "--reverse",
-                f"{start}..{end}",
-            ).splitlines()
-            non_lifecycle_commits = []
-            for commit in commits:
-                paths = _git(
-                    root,
-                    "diff",
-                    "--name-only",
-                    "--no-renames",
-                    "-z",
-                    f"{commit}^1",
-                    commit,
-                ).split("\0")
-                if any(path and not lifecycle_record(path) for path in paths):
-                    non_lifecycle_commits.append(commit)
-
-            guard = report_preflight._guard()
-            artifacts = guard.analyze(root).artifacts
-            admitted = bool(non_lifecycle_commits)
-            landed_tokens = {
-                token
-                for artifact in artifacts
-                if artifact.active
-                for ref, token in artifact.landed.items()
-                if ref in artifact.decisions
-            }
-            landed_commits = [
-                commit
-                for commit in non_lifecycle_commits
-                if any(commit.startswith(token) for token in landed_tokens)
-            ]
-            if landed_commits:
-                try:
-                    round_close._require_committed_lifecycle_corpus(
-                        root, boundary="launch-outcome: a landed gap commit"
-                    )
-                except round_close.RoundCloseError as error:
-                    raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
-                non_lifecycle_commits = [
-                    commit
-                    for commit in non_lifecycle_commits
-                    if commit not in landed_commits
-                ]
-            declared = _declared_gate_commits(root, artifacts, non_lifecycle_commits)
-            if declared:
-                try:
-                    round_close._require_committed_lifecycle_corpus(
-                        root, boundary="launch-outcome: a declared gate commit"
-                    )
-                except round_close.RoundCloseError as error:
-                    raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
-                non_lifecycle_commits = [
-                    commit for commit in non_lifecycle_commits if commit not in declared
-                ]
-            if admitted and non_lifecycle_commits:
-                trailer_output = _git(
-                    root,
-                    "log",
-                    "--no-walk=unsorted",
-                    "-z",
-                    guard.INLINE_REPAIR_FORMAT,
-                    *non_lifecycle_commits,
-                )
-                trailers = guard._inline_repair_trailers(trailer_output)
-                for commit in non_lifecycle_commits:
-                    refs = trailers.get(commit, set())
-                    if len(refs) != 1:
-                        admitted = False
-                        break
-                    finding_ref = next(iter(refs))
-                    if (
-                        guard.inline_repair_refusal(
-                            root, artifacts, finding_ref, commit=commit
-                        )
-                        is not None
-                    ):
-                        admitted = False
-                        break
-
-            if not admitted:
-                raise WaveDriverError(
-                    "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
-                    + ", ".join(sorted(non_lifecycle))
-                )
+        if non_lifecycle and not _gap_commits_admitted(
+            root, start, end, collections, error_prefix="WAVE_DRIVER_OUTCOME"
+        ):
+            raise WaveDriverError(
+                "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
+                + ", ".join(sorted(non_lifecycle))
+            )
         gap_path = output / f"collection-outcome-gap-{index}.json"
         owner = f"orchestrator:outcome-gap-{index}-{end[:12]}"
         try:

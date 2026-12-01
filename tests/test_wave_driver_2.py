@@ -4296,6 +4296,122 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
                 self.directory / "code-gap-outcome",
             )
 
+    def test_launch_outcome_derives_a_gap_over_an_adopted_integration_commit(
+        self,
+    ) -> None:
+        # v157 CR-01: an orchestrator integration commit between two waves, which
+        # the next close adopted with `--integration-path P --integration-repair
+        # P=REASON` naming the commit, is admitted by both gap derivers; an
+        # adoption that names no commit, or no adoption, is refused by both.
+        from tools import round_evidence
+
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        first = round_evidence.capture(
+            self.root, self.head, integration_owner="orchestrator:integration-w1"
+        )
+        first_path = self.directory / "adopted-first.json"
+        first_path.write_text(
+            json.dumps(
+                round_evidence.generate_round(
+                    self.root,
+                    guide_text,
+                    1,
+                    [first],
+                    self.head,
+                    integration_only=True,
+                )
+            ),
+            encoding="utf-8",
+        )
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src" / "between.py").write_text("VALUE = 1\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/between.py")
+        git(self.root, "commit", "--quiet", "--message", "integration between waves")
+        between = git(self.root, "rev-parse", "HEAD")
+        second = round_evidence.capture(
+            self.root, between, integration_owner="orchestrator:integration-w2"
+        )
+
+        def adopting(reason: str | None, label: str) -> Path:
+            value = round_evidence.generate_round(
+                self.root,
+                guide_text,
+                2,
+                [second],
+                between,
+                declared=["src/between.py"] if reason else [],
+                integration_repairs={"src/between.py": reason} if reason else {},
+                integration_only=True,
+            )
+            path = self.directory / f"adopted-{label}.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            return path
+
+        bound = adopting(f"orchestrator integration commit {between[:8]}", "bound")
+        self.assertEqual(
+            [
+                first_path,
+                (
+                    self.directory / "adopted-out" / "collection-outcome-gap-1.json"
+                ).resolve(),
+                bound,
+            ],
+            subject._outcome_collections_with_gaps(
+                self.root,
+                (first_path, bound),
+                between,
+                GUIDE_PATH,
+                2,
+                self.directory / "adopted-out",
+            ),
+        )
+        self.assertEqual(
+            3,
+            len(
+                subject._collect_between_collections(
+                    root=self.root,
+                    collections=(first_path, bound),
+                    guide=GUIDE_PATH,
+                    wave=2,
+                    admitted_head=between,
+                    output=self.directory / "adopted-verify",
+                    toolkit=subject.TOOLKIT_ROOT,
+                )
+            ),
+        )
+        for label, reason in (
+            ("unnamed", "an orchestrator repair between the waves"),
+            ("undeclared", None),
+        ):
+            collection = adopting(reason, label)
+            with self.subTest(control=label):
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    "^WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle "
+                    "paths: src/between.py$",
+                ):
+                    subject._outcome_collections_with_gaps(
+                        self.root,
+                        (first_path, collection),
+                        between,
+                        GUIDE_PATH,
+                        2,
+                        self.directory / f"{label}-out",
+                    )
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    "change non-lifecycle paths no admission covers: src/between.py;",
+                ):
+                    subject._collect_between_collections(
+                        root=self.root,
+                        collections=(first_path, collection),
+                        guide=GUIDE_PATH,
+                        wave=2,
+                        admitted_head=between,
+                        output=self.directory / f"{label}-verify",
+                        toolkit=subject.TOOLKIT_ROOT,
+                    )
+
     def _landed_delivery_gap(
         self,
         label: str,

@@ -252,6 +252,13 @@ that writer refuses its bytes until each such path is passed as `--integration-p
 `integration_adoption`, and the implementation report lists each adopted path as a deviation. A
 change that needs another card or layer takes a target-IV replan whose card's Scope names it.
 
+An orchestrator integration commit between two waves is adopted the same way by the next close and
+`launch-verify`: each non-lifecycle path of its own diff takes `--integration-path P
+--integration-repair P=REASON` whose REASON names that commit by at least 7 hex digits.
+`launch-verify`'s between-collection gaps and the gaps `launch-outcome` and the terminal owner
+derive apply one rule: such a commit is admitted when that adoption, a `landed` row, a kept act's
+declared gate commit or an admitted `Inline-repair:` trailer covers it, and refused otherwise.
+
 ## Delegated Codex CLI calibration
 
 This continues `references/runtime-execution.md` → `### Delegated Codex CLI calibration`; the
