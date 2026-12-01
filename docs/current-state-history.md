@@ -100,7 +100,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   a target-IV replan the phase oracle would refuse is refused at its first dispatch. 16.12.55 (v155):
   resume derives each attempt's delivery round from the attempt chain, never from a report's label. 16.12.56 (v154, v156):
   admission points ask the phase oracle; protected Claude owners read originals on demand. 16.12.57 (G-408 item 1, v157):
-  LifecycleRef and PhysicalPath are distinct types; one gap predicate for verify and outcome.
+  LifecycleRef and PhysicalPath are distinct types; one gap predicate for verify and outcome. 16.12.58 (hotfix, v159):
+  one accepted Source reports set before commit; correct-source restates a verification.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

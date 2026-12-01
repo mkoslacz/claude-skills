@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.58] - 2026-12-01
+
+Hotfix from `main` (16.12.57) for a consumer cycle stopped at its round-4 verification.
+
+Evidence:
+- [`pragmatic-review-report-v159.md`](docs/audits/pragmatic-review-report-v159.md) (CR-01, CR-02 landed, G-424), reported by the consumer session travelio-creative (cycle 5).
+
+### Fixed
+- **Every admission point judges `Source reports` by resume's one accepted set** (v159 CR-01). `round_close.source_report_tuples` holds the set resume already accepts: the Goal roots, or an EFF or target-IV replan guide's own Source. Draft preflight, implementation readiness, the staged-gate reader and resume all judge by it, and the verifier payload names its authoritative member. A wrong value now stops before commit, instead of after it at `observe`/`resume` ("report Source reports differ from Goal roots").
+- **`round_close.py correct-source` corrects a committed verification whose only defect is its `Source reports` line** (v159 CR-02). It writes a later-stamped restatement of the original's bytes with only that line corrected. Resume reads the corrected value and keeps the original as the attempt's link: same round, cost, verdicts and IV identities. The guard proves the restatement byte for byte, and no chain reader counts it as a tip. Any other changed byte is refused. Both layouts run the consumer's shape end to end.
+
 ## [16.12.57] - 2026-12-01
 
 Evidence:
