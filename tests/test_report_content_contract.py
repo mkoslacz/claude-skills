@@ -3297,6 +3297,72 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         self.assertTrue(chain_head_violates(guide, f"`{parent_verify}`"))
 
 
+def staged_new_delivery_reports(root: Path) -> list[str] | None:
+    """Implementation and verification reports staged as new, by their last role token."""
+    from tools import round_close
+
+    listed = subprocess.run(
+        ["git", "-C", str(root), "diff", "--cached", "--name-only", "-z"]
+        + ["--diff-filter=A", "HEAD", "--", "docs/impl-guides"]
+        + ["docs/plumbrule/impl-guides"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode:
+        return None
+    return [
+        path
+        for path in listed.stdout.split("\0")
+        if path and round_close._role(path) in {"impl-report", "verify-report"}
+    ]
+
+
+class SourceReportsAdmissionTests(unittest.TestCase):
+    """pragmatic v159 CR-01: the staged gate reads `Source reports` as resume does.
+
+    Resume refuses a committed report whose `Source reports` lies outside
+    `round_close.source_report_tuples`; this sweep refuses it while it is staged,
+    because once committed it is immutable. A committed report is resume's own
+    subject, so only a report staged as new is read here.
+    """
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_staged_delivery_report_names_source_reports_resume_accepts(
+        self,
+    ) -> None:
+        target = artifact_target_root()
+        reports = staged_new_delivery_reports(target)
+        if reports is None:
+            self.skipTest("no Git work tree")
+        staged = [
+            path
+            for path, _ in narrow_to_staged_subject(
+                [(path, path) for path in reports], staged_subject_paths()
+            )
+        ]
+        if not staged:
+            self.skipTest(
+                "no implementation or verification report is staged as new; "
+                "resume itself reads every committed one"
+            )
+        defects = [
+            defect
+            for path in staged
+            for defect in report_preflight.source_reports_errors(
+                subprocess.run(
+                    ["git", "-C", str(target), "show", f":{path}"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout,
+                root=target,
+                artifact_path=path,
+            )
+        ]
+        self.assertEqual(defects, [], "\n".join(defects))
+
+
 SOURCE_INTEGRITY_RULE_COMMIT = "0864f06"
 
 

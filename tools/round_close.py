@@ -6007,6 +6007,88 @@ def correct_supplement(
     }
 
 
+def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
+    """Write the same-attempt successor correcting only a verification's `Source reports`.
+
+    ``report`` is a committed verification report whose `Source reports` resume
+    refuses (`source_reports_refusal`). The successor at ``output`` — the same
+    guide's verification name with a later stamp — restates it byte for byte with
+    that one line set to the value `accepted_source_reports` names first, plus a
+    `## Superseded report` section (the guard's `restate_source_reports`). The
+    original stays the attempt's verification for resume, observe, progress and
+    the terminal — its cards, verdicts, admission, round, cost and findings —
+    and resume reads its `Source reports` from the correction. It is written,
+    never staged or committed (pragmatic v159 CR-02).
+    """
+
+    root = root.resolve()
+    old, text = _committed_text(root, report)
+    sources = source_field(text)
+    if (
+        _role(old) != "verify-report"
+        or not CARD_VERIFICATION.search(_unfenced(text))
+        or len(sources) != 3
+        or superseded_report(text) is not None
+    ):
+        raise RoundCloseError(
+            "correct-source: needs one committed verification report that supersedes none"
+        )
+    accepted = accepted_source_reports(root, sources[0])
+    if source_reports_refusal(text, accepted) is None:
+        raise RoundCloseError(
+            f"correct-source: resume already accepts the Source reports of {old}"
+        )
+    candidates = dict(_head_texts(root, VERIFICATION_REPORT_PATTERNS))
+    for pattern in VERIFICATION_REPORT_PATTERNS:
+        for file in sorted(root.glob(pattern)):
+            if file.is_file() and not file.is_symlink():
+                candidates[file.relative_to(root).as_posix()] = file.read_text(
+                    encoding="utf-8", errors="replace"
+                )
+    replacing = sorted(
+        path
+        for path, candidate in candidates.items()
+        if canonical_ref(path) != canonical_ref(old)
+        and canonical_ref(superseded_report(candidate) or "") == canonical_ref(old)
+    )
+    if replacing:
+        raise RoundCloseError(
+            f"correct-source: {replacing[0]} already supersedes {old}"
+        )
+    new = output.resolve().relative_to(root).as_posix()
+    stem = Path(old).name.rpartition("-verify-report-")[0]
+    if (
+        Path(new).parent != Path(old).parent
+        or _role(new) != "verify-report"
+        or _stamp(new) <= _stamp(old)
+        or Path(new).name.rpartition("-verify-report-")[0] != stem
+    ):
+        raise RoundCloseError(
+            "correct-source: the successor is the same guide's verification report "
+            "with a later stamp"
+        )
+    guard = report_preflight._guard()
+    corrected = guard.restate_source_reports(
+        text, old, ", ".join(f"`{path}`" for path in accepted[0])
+    )
+    if (
+        corrected is None
+        or not guard.source_reports_restatement(text, corrected, old)
+        or source_reports_refusal(corrected, accepted) is not None
+    ):
+        raise RoundCloseError(
+            "correct-source: the report's Source reports line is not exact"
+        )
+    _write_exclusive(root / new, corrected, step="correct-source")
+    return {
+        "schema": "round-close-source-correction-v1",
+        "supersedes": old,
+        "report": new,
+        "source_reports": list(accepted[0]),
+        "committed": False,
+    }
+
+
 @dataclass(frozen=True)
 class _GuideSegment:
     """One guide of a Goal package's delivery and the attempts it completed."""
@@ -6043,6 +6125,53 @@ def attempt_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
     return rounds
 
 
+def source_report_tuples(
+    roots: tuple[str, ...], own: tuple[str, ...] = ()
+) -> tuple[tuple[str, ...], ...]:
+    """The `Source reports` values one guide's reports may declare, the one to write first.
+
+    An EFF or target-IV replan guide's reports write that guide's own Source
+    (``own``); the Goal's roots stay accepted there too (2026-10-07 OP-01, v94
+    CR-01). Every other guide's reports write the Goal's roots. Resume, draft
+    preflight, the staged gate and the verifier payload read this one set
+    (pragmatic v159 CR-01).
+    """
+    return (own, roots) if own else (roots,)
+
+
+def accepted_source_reports(root: Path, guide: str) -> tuple[tuple[str, ...], ...]:
+    """`source_report_tuples` for ``guide`` as `resume` derives it, physical paths at HEAD.
+
+    Empty for a guide outside a Goal package, whose reports resume never reads.
+    """
+    root = root.resolve()
+    physical, text = _committed_text(root, guide)
+    if _package_field(text, "Goal doc") is None:
+        return ()
+    package = _resume_package_tuple(text)
+    goal_text = _committed_text(root, package["Goal doc"])[1]
+    roots = tuple(
+        _committed_text(root, path)[0]
+        for path in source_field(goal_text, "Source reports")
+    )
+    predecessor = _replan_predecessor(root, canonical_ref(physical), text, package)
+    own = () if predecessor is None else (predecessor[3] or predecessor[1],)
+    return source_report_tuples(roots, own)
+
+
+def source_reports_refusal(
+    text: str, accepted: Sequence[tuple[str, ...]]
+) -> str | None:
+    """Resume's refusal of the `Source reports` ``text`` declares; None when accepted or absent."""
+    declared = _logical_field(text, "Source reports")
+    if declared is None or not accepted:
+        return None
+    value = tuple(canonical_ref(ref) for ref in source_entries(declared))
+    if value in {tuple(canonical_ref(ref) for ref in item) for item in accepted}:
+        return None
+    return "resume: report Source reports differ from Goal roots"
+
+
 def _guide_links(
     root: Path,
     *,
@@ -6055,10 +6184,11 @@ def _guide_links(
 ) -> list[tuple[str, str, str, str, int]]:
     """Walk one guide's committed verification chain back from ``head``.
 
-    A report's ``Source reports`` is the Goal's roots, or, for an EFF replan
-    or target-IV replan guide, that guide's own Source (``effect_source``).
+    Each report's ``Source reports`` is judged by `source_reports_refusal` against
+    `source_report_tuples` of the Goal's roots and, for an EFF replan or target-IV
+    replan guide, that guide's own Source (``effect_source``).
     """
-    accepted = (roots, effect_source) if effect_source else (roots,)
+    accepted = source_report_tuples(roots, effect_source)
     chain: list[tuple[str, str, str, str, int]] = []
     seen: set[str] = set()
     current: str | None = head
@@ -6077,6 +6207,16 @@ def _guide_links(
             raise RoundCloseError(
                 "resume: verification belongs to another Goal package"
             )
+        corrected = superseded_report(verify_text)
+        if (
+            corrected is not None
+            and _source_correction(root, corrected, _committed_text(root, corrected)[1])
+            == verify_text
+        ):
+            raise RoundCloseError(
+                f"resume: {current} corrects the Source reports of {corrected}; "
+                f"resume from {corrected}"
+            )
         previous = _unquoted(_field(verify_text, "Previous verification-chain head"))
         if canonical_ref(source[2]) != canonical_ref(previous or "none"):
             raise RoundCloseError(
@@ -6089,16 +6229,18 @@ def _guide_links(
             raise RoundCloseError(
                 "resume: implementation belongs to another Goal package"
             )
-        for report_text in (impl_text, verify_text):
-            declared_roots = _logical_field(report_text, "Source reports")
-            if (
-                declared_roots is not None
-                and tuple(canonical_ref(ref) for ref in source_entries(declared_roots))
-                not in accepted
-            ):
-                raise RoundCloseError(
-                    "resume: report Source reports differ from Goal roots"
+        for report_text, report_path in (
+            (impl_text, impl_path),
+            (verify_text, current),
+        ):
+            refusal = source_reports_refusal(report_text, accepted)
+            if refusal is not None and report_path == current:
+                # The one field `correct-source` corrects is read from its correction.
+                refusal = source_reports_refusal(
+                    _source_correction(root, current, verify_text), accepted
                 )
+            if refusal is not None:
+                raise RoundCloseError(refusal)
         round_match = DELIVERY_ROUND_FIELD.search(verify_text)
         if round_match is None or int(round_match[2]) > bound:
             raise RoundCloseError(
@@ -6455,6 +6597,14 @@ def _refuse_effect_report_forks(
             implementations.append(path)
         else:
             verifications.add(canonical_ref(path))
+    # A proven `Source reports` correction is its original's, never a parallel report.
+    verifications -= _source_corrections(
+        {
+            path: text
+            for path, text in texts.items()
+            if canonical_ref(path) in verifications
+        }
+    )
     expected_verifications = {canonical_ref(link[0]) for link in links}
     if verifications != expected_verifications:
         raise RoundCloseError(
@@ -8604,14 +8754,55 @@ def _named_attempts(text: str) -> set[LifecycleRef]:
     return {canonical_ref(value) for value in values}
 
 
+def _source_corrections(reports: Mapping[str, str]) -> frozenset[str]:
+    """The proven `Source reports` corrections among one guide's ``reports``.
+
+    `round_close.py correct-source` writes one beside the verification it
+    corrects, and the guard's `source_reports_restatement` proves it byte for
+    byte. The original stays the attempt's chain link, whose `Source reports`
+    resume reads from its correction, so a correction is never a chain tip
+    (pragmatic v159 CR-02).
+    """
+    guard = report_preflight._guard()
+    by_identity = {canonical_ref(path): path for path in reports}
+    corrections: set[str] = set()
+    for path, text in reports.items():
+        old = by_identity.get(canonical_ref(superseded_report(text) or ""))
+        if (
+            old is not None
+            and old != path
+            and guard.source_reports_restatement(reports[old], text, old)
+        ):
+            corrections.add(canonical_ref(path))
+    return frozenset(corrections)
+
+
+def _source_correction(root: Path, path: str, text: str) -> str:
+    """The committed `Source reports` correction of verification ``path``, else ``text``."""
+    guard = report_preflight._guard()
+    found = [
+        candidate
+        for name, candidate in _head_texts(root, VERIFICATION_REPORT_PATTERNS).items()
+        if canonical_ref(name) != canonical_ref(path)
+        and canonical_ref(superseded_report(candidate) or "") == canonical_ref(path)
+        and guard.source_reports_restatement(text, candidate, path)
+    ]
+    if len(found) > 1:
+        raise RoundCloseError(
+            f"resume: {path} has more than one Source reports correction"
+        )
+    return found[0] if found else text
+
+
 def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
-    """One guide's pre-admission blocks that a later verification of the attempt retried.
+    """One guide's reports that are no chain tip of their own.
 
     A canonical `pre-admission-blocked-v1` report records no verdict, and
     `resume` never walks it as a chain link. A later verification naming the
     same attempt and the same previous head retries it, so the block is no
     second chain tip. A report with verdicts is never dropped: two of those
-    still fork the chain.
+    still fork the chain. A proven `Source reports` correction of a verification
+    is no tip of its own either (`_source_corrections`).
     """
     blocked = {
         path
@@ -8630,7 +8821,7 @@ def _retried_blocks(reports: Mapping[str, str]) -> frozenset[str]:
             and _previous_head(text) == _previous_head(reports[path])
             for other, text in reports.items()
         )
-    )
+    ) | _source_corrections(reports)
 
 
 def _attempt_feed(text: str) -> str | None:
@@ -9784,6 +9975,15 @@ def _parser() -> argparse.ArgumentParser:
     correction.add_argument("--report", required=True)
     correction.add_argument("--output", type=Path, required=True)
 
+    source_correction = commands.add_parser(
+        "correct-source",
+        help="write the same-attempt successor correcting only a verification's "
+        "Source reports",
+    )
+    source_correction.add_argument("--root", type=Path, default=Path("."))
+    source_correction.add_argument("--report", required=True)
+    source_correction.add_argument("--output", type=Path, required=True)
+
     supplement_correction = commands.add_parser(
         "correct-supplement",
         help="write the same-attempt successor adding a measurement supplement",
@@ -10085,6 +10285,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif args.command == "correct-head":
             result = correct_head(
+                root=args.root, report=args.report, output=args.output
+            )
+        elif args.command == "correct-source":
+            result = correct_source(
                 root=args.root, report=args.report, output=args.output
             )
         elif args.command == "correct-supplement":

@@ -268,6 +268,10 @@ class Artifact:
     finding_subjects: dict[str, tuple[str, ...]] = field(default_factory=dict)
     carried_ivs: dict[str, frozenset[str]] = field(default_factory=dict)
     previous_verification: str | None = None
+    # The committed verification report this one restates with only its
+    # `Source reports` corrected (`source_reports_restatement`); its rows keep
+    # that report's identity. Cleared by `analyze` unless the bytes prove it.
+    restates: str | None = None
     downgrade_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
@@ -1075,6 +1079,61 @@ def _section(lines: list[str], heading: str) -> list[str]:
     return lines[start + 1 : end]
 
 
+SUPERSEDED_HEADING = "## Superseded report"
+_SUPERSEDES = re.compile(r"This report supersedes `([^`\n]+)`")
+# The field's one line, as the template's bullet or a bare field line.
+_SOURCE_REPORTS_LINE = re.compile(
+    r"(?m)^(?P<lead>(?:- )?\*\*Source reports:\*\* )(?P<value>[^\n]*)$"
+)
+
+
+def restate_source_reports(old: str, old_path: str, value: str) -> str | None:
+    """``old`` restated with only its `Source reports` value set to ``value``.
+
+    The one change a committed verification report admits (pragmatic v159
+    CR-02): its single `Source reports` line, plus a closing
+    `## Superseded report` section naming ``old_path``. None when ``old`` has no
+    single such line, already supersedes a report, or already holds ``value``.
+    """
+    lines = list(_SOURCE_REPORTS_LINE.finditer(old))
+    if (
+        len(lines) != 1
+        or lines[0]["value"] == value
+        or re.search(rf"(?m)^{SUPERSEDED_HEADING}$", old) is not None
+    ):
+        return None
+    return (
+        old[: lines[0].start("value")] + value + old[lines[0].end("value") :]
+    ).rstrip("\n") + (
+        f"\n\n{SUPERSEDED_HEADING}\n\nThis report supersedes `{old_path}` for the "
+        "same delivery round and attempted card subset. It corrects only its "
+        "`Source reports` to the value resume reads for its guide; every verdict, "
+        "finding and admission it records is unchanged.\n"
+    )
+
+
+def source_reports_restatement(old: str, new: str, old_path: str) -> bool:
+    """``new`` is ``old`` restated by `restate_source_reports`, byte for byte."""
+    found = list(_SOURCE_REPORTS_LINE.finditer(new))
+    return len(found) == 1 and new == restate_source_reports(
+        old, old_path, found[0]["value"]
+    )
+
+
+def _parse_restatement(lines: list[str], artifact: Artifact) -> None:
+    """A verification report naming the one verification it supersedes restates it."""
+    if "## Card verification" not in lines:
+        return
+    claims = _SUPERSEDES.findall("\n".join(_section(lines, SUPERSEDED_HEADING)))
+    roles = (
+        re.findall(r"-(impl-guide|impl-report|verify-report)(?=-)", claims[0])
+        if len(claims) == 1
+        else []
+    )
+    if roles[-1:] == ["verify-report"]:
+        artifact.restates = _canonical_artifact_path(claims[0])
+
+
 def _finding_sections(lines: list[str]) -> list[str]:
     collected: list[str] = []
     for index, line in enumerate(lines):
@@ -1524,6 +1583,13 @@ def finding_identity_aliases(
     direct: dict[str, str] = {}
     errors: list[str] = []
     for path, artifact in reports.items():
+        if artifact.restates in reports:
+            # A proven restatement (`_prove_restatements`) repeats its
+            # predecessor's rows byte for byte: each keeps that report's identity.
+            direct.update(
+                (f"{path}#{identifier}", f"{artifact.restates}#{identifier}")
+                for identifier in artifact.findings
+            )
         for identifier, parent in artifact.finding_carries.items():
             parent_path, _, parent_id = parent.rpartition("#")
             previous = reports.get(parent_path)
@@ -1591,6 +1657,41 @@ def finding_identity_aliases(
                     f"{path}: carried target IV must retain an original ref from the exact predecessor: {ref}"
                 )
     return aliases, errors
+
+
+def _prove_restatements(root: Path, artifacts: Sequence[Artifact]) -> list[str]:
+    """Keep a verification's restatement claim only where its bytes prove it.
+
+    The claimed report must be another active verification report, and the
+    claimant its exact `restate_source_reports` restatement as both read here;
+    anything else keeps the claimant's own identities and is refused.
+    """
+    reports = {artifact.ref_path: artifact for artifact in artifacts if artifact.active}
+    errors: list[str] = []
+    for artifact in artifacts:
+        if artifact.restates is None or not artifact.active:
+            continue
+        previous = reports.get(artifact.restates)
+        try:
+            proven = (
+                previous is not None
+                and previous is not artifact
+                and bool(previous.verifications)
+                and source_reports_restatement(
+                    (root / previous.path).read_text(encoding="utf-8"),
+                    (root / artifact.path).read_text(encoding="utf-8"),
+                    previous.path,
+                )
+            )
+        except (OSError, UnicodeDecodeError):
+            proven = False
+        if not proven:
+            errors.append(
+                f"{artifact.path}: supersedes `{artifact.restates}` but is not its "
+                "restatement with only `Source reports` corrected"
+            )
+            artifact.restates = None
+    return errors
 
 
 def finding_is_holistic(artifact: Artifact, identifier: str) -> bool:
@@ -2249,7 +2350,9 @@ def _parse_effects(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(
             f"## Expected effects: duplicate rows: {', '.join(duplicates)}"
         )
-    emitted = {f"{artifact.ref_path}#{finding}" for finding in artifact.findings}
+    # A restatement's rows keep the identity of the report it restates.
+    owner = artifact.restates or artifact.ref_path
+    emitted = {f"{owner}#{finding}" for finding in artifact.findings}
     foreign = sorted(set(artifact.effects) - emitted)
     if foreign:
         artifact.errors.append(
@@ -2303,6 +2406,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     _parse_cards(lines, artifact)
     _parse_projection(lines, artifact)
     _parse_decisions(lines, artifact)
+    _parse_restatement(lines, artifact)
     _parse_effects(lines, artifact)
     artifact.results = _parse_outcomes(
         lines,
@@ -3359,6 +3463,7 @@ def analyze(root: Path) -> Analysis:
     parsed = _parse_corpus(root, discovered)
     artifacts = [item.artifact for item in parsed]
     parse_errors = [error for item in parsed for error in item.errors]
+    parse_errors.extend(_prove_restatements(root, artifacts))
     active = [artifact for artifact in artifacts if artifact.active]
     aliases, identity_errors = finding_identity_aliases(active)
 
@@ -3971,6 +4076,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     )
     _parse_projection(lines, artifact)
     _parse_decisions(lines, artifact)
+    _parse_restatement(lines, artifact)
     _parse_effects(lines, artifact)
     artifact.results = _parse_outcomes(
         lines,
@@ -4806,7 +4912,8 @@ def _committed_verified_card_refs(
     committed `verified` stays history when a later report re-measures the
     card, because closure is the optimistic union and only an `IV-nn` row
     carries the regression. The same-attempt `## Superseded report` rule names
-    implementation reports only, which record no `verified` rows.
+    implementation reports, which record no `verified` rows, and a verification's
+    `Source reports` restatement, whose rows are its original's byte for byte.
 
     `current` is the caller's parse of the working tree: a file whose bytes
     hash to its HEAD blob reuses that parse, in memory and with no checkout
