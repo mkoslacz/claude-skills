@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.59] - 2026-12-01
+
+Evidence:
+- the layout-differential lane cycle (Mateusz's G-408 item 2): source [`operator-findings-20261201-0831-layout-differential-lane.md`](docs/audits/operator-findings-20261201-0831-layout-differential-lane.md), closing outcome [`outcome-review-operator-findings-20261201-0831-layout-differential-lane-20261201-1834.md`](docs/audits/outcome-review-operator-findings-20261201-0831-layout-differential-lane-20261201-1834.md) with OP-01..OP-03 achieved, 1 round;
+- [`pragmatic-review-report-v158.md`](docs/audits/pragmatic-review-report-v158.md) (CR-01, the lane's first product differentials, filed and held; fix queued for 16.12.60);
+- decisions G-422, G-423, G-425 and G-426 (`docs/audits/operator-decisions-*-ldr-cycle-and-consumer-queue.md`).
+- Includes 16.12.58 (hotfix from `main`).
+
+### Added
+- **A layout-differential lane inside the full gate** (G-408 item 2). `tests/artifact_layout.py` is one test layout seam: `PLUMBRULE_TEST_ARTIFACT_LAYOUT=new` rewrites the lifecycle path literals of `tests.*` modules to the `docs/plumbrule/` layout, `identity()` marks a folded identity, and a census places every lifecycle test module in `LANE` or `NOT_IN_LANE` with a reason. `python3 tools/concurrent_test_run.py` at depth `full` runs the 11 lane modules a second time in layout `new` (no coverage shard); a test whose outcome differs is re-run alone in each layout and printed `DIFFERENTIAL` (the run fails), `HELD` under a filed ref in `KNOWN_DIFFERENTIAL`, `STALE` or `FLAKE`. `--layout-differential` runs the lane alone (about 264 s). The first run held 26 product differentials under v158 CR-01.
+- **Every new `CR-`, `LCR-` and `IV-` row records who first found it.** `references/finding-class.md` adds the `First found by:` clause (`consumer`, `matrix`, `review` or `differential`, optional ` — {evidence}`); `finding_classes` refuses a missing, doubled or unknown-word clause in new source and verification reports. `tools/first_found_by.py` holds a seed of the 35 class rows of pragmatic reviews v130–v157 (consumer 21, review 11, matrix 3) and prints the counts per release.
+
 ## [16.12.58] - 2026-12-01
 
 Hotfix from `main` (16.12.57) for a consumer cycle stopped at its round-4 verification.
