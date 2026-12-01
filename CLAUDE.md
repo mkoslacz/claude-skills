@@ -108,7 +108,7 @@ verified/dirty cards, open IVs and spent rounds. A committed direct-only target-
 verification report of the earlier guide) is followed back through its predecessor chain and
 re-admitted from Markdown, so public resume, repair-preflight and the terminal owner need no direct
 driver and the cost never restarts. Alias folding belongs to identity comparisons and
-open-set digests; Git reads use the uniquely resolved physical artifact path. A report explicitly
+open-set digests; Git reads use the uniquely resolved physical artifact path through `tools/lifecycle_paths.py`; `tests/test_lifecycle_path_census.py` requires every sink to be typed or classified. A report explicitly
 superseding the same implementation attempt does not consume another delivery round.
 
 Before an implementation verifier launches, compare collected receipts with the report's attempted
