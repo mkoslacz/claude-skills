@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261130-2340-lifecycle-path-types-impl-guide-20261130-2344.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-ptc-w1 | launch:e83c3ef20c8850411f94694cfe9ab4ca46ab2a2a7bf3a8ccb416e60639da88aa |
 | docs/impl-guides/operator-findings-20261130-2340-lifecycle-path-types-impl-guide-20261130-2344.md | initial | 1 | 0 | planned | 2 | Agent 2,Agent 3,Agent 4,Agent 5,Agent 6 | c30-ptc-w2 | launch:97374cebd82c8a68c03ad58bcb514f1cef0d785d6ffd3bdb6f01b7587ab5b656 |
+| docs/impl-guides/operator-findings-20261130-2340-lifecycle-path-types-impl-guide-20261130-2344.md | initial | 1 | 0 | planned | 3 | Agent 7 | c30-ptc-w3 | launch:5b0236305a919d75d1a6d7efcf61250e70ed143daf867a69a747c68c244fbf45 |
