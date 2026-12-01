@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Read, refuse and render a repository's critical-path record.
+
+`docs/plumbrule/critical-paths.md` describes which business paths a repository has, how
+its application starts, and whether a running-app lane exists. It is a repository
+description, not lifecycle state. Every reader here is pure text over reader-visible lines
+(`report_preflight._visible`), so a fenced, quoted, commented or struck example is never
+read, and none calls Git. `references/critical-paths.md` owns the rule text; the
+`skeleton` CLI prints its `## Repository record` section beside the skeleton it renders.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+RECORD_PATH = "docs/plumbrule/critical-paths.md"
+REFERENCE = Path(__file__).resolve().parents[1] / "references" / "critical-paths.md"
+RECORD_SECTION = "## Repository record"
+PATHS_HEADING = "## Critical business paths"
+KNOWN_ISSUES_HEADING = "## Known Issues & Tech Debt"
+
+APPLICATION = "**Running application:**"
+LANE = "**Running-app lane:**"
+CI = "**CI:**"
+FIELDS = (APPLICATION, LANE, CI)
+FILL = "{{FILL:"
+DASH = "—"
+NONE_PREFIX = "none " + DASH + " "
+NOT_APPLICABLE = "not applicable"
+LANE_IN_CI = "ci:"
+
+COLUMNS = ("Path", "Entry points", "Callers", "Flow")
+FLOWS = ("money", "document", "booking", "access", "other")
+NON_CLICKABLE_MARKS = ("cron", "cli", "callback", "partner")
+CI_PATTERNS = (
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml",
+    ".gitlab-ci.yml",
+    "bitbucket-pipelines.yml",
+    "Jenkinsfile",
+    ".circleci/config.yml",
+    "azure-pipelines.yml",
+)
+
+LANE_GRAMMARS = (
+    re.compile(r"ci: `[^`]+` job `[^`]+` " + DASH + r" entry `[^`]+`"),
+    re.compile(r"local only: `[^`]+` " + DASH + r" \S.*"),
+    re.compile(r"absent"),
+    re.compile(NOT_APPLICABLE),
+)
+CI_GRAMMAR = re.compile(r"[^`:\s][^`:]*: `[^`]+`(?:, `[^`]+`)*")
+NONE_VALUE = re.compile(r"none\b", re.IGNORECASE)
+CALLER_EVIDENCE = re.compile(r"\S+:\d+(?:\s|$)")
+HEADING = re.compile(r"(#{1,6})\s")
+ENTRY_MARK = re.compile(r"\s\(([^()]+)\)$")
+CARD_HEADING = re.compile(r"### (IMPL-\d+):")
+CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
+TABLE_RULE_CELL = re.compile(r":?-+:?")
+HIGH_IMPACT = re.compile(r"\bhigh\b", re.IGNORECASE)
+LIST_SEPARATOR = ", "
+
+
+@dataclass(frozen=True)
+class EntryPoint:
+    text: str
+    mark: str | None
+
+    @property
+    def clickable(self) -> bool:
+        return self.mark is None
+
+
+@dataclass(frozen=True)
+class CriticalPath:
+    name: str
+    entry_points: tuple[EntryPoint, ...]
+    callers: tuple[str, ...]
+    flow: str
+
+
+# --- shared text readers ---------------------------------------------------------------
+
+
+def visible_lines(text: str) -> list[str]:
+    from tools.report_preflight import _visible
+
+    return _visible(text)
+
+
+def _heading_level(line: str) -> int | None:
+    match = HEADING.match(line)
+    return len(match.group(1)) if match else None
+
+
+def _body_after(lines: Sequence[str], index: int) -> list[str]:
+    level = _heading_level(lines[index]) or 0
+    body: list[str] = []
+    for line in lines[index + 1 :]:
+        found = _heading_level(line)
+        if found is not None and found <= level:
+            break
+        body.append(line)
+    return body
+
+
+def _section_lines(lines: Sequence[str], heading: str) -> list[str]:
+    for index, line in enumerate(lines):
+        if line.rstrip() == heading:
+            return _body_after(lines, index)
+    return []
+
+
+def _field_values(lines: Sequence[str], label: str) -> list[str]:
+    return [line[len(label) :].strip() for line in lines if line.startswith(label)]
+
+
+def _cells(row: str) -> list[str]:
+    inner = row[1:-1] if row.endswith("|") and not row.endswith("\\|") else row[1:]
+    return [cell.strip() for cell in CELL_SEPARATOR.split(inner)]
+
+
+def _table_rows(lines: Sequence[str]) -> list[dict[str, str]]:
+    header: list[str] | None = None
+    rows: list[dict[str, str]] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            if header is not None:
+                break
+            continue
+        cells = _cells(stripped)
+        if header is None:
+            header = cells
+        elif not all(TABLE_RULE_CELL.fullmatch(cell) for cell in cells):
+            padded = cells + [""] * (len(header) - len(cells))
+            rows.append(dict(zip(header, padded, strict=False)))
+    return rows
+
+
+def field_values(text: str, label: str) -> list[str]:
+    """Every value of a labelled field (`**CI:** value`), one per visible line."""
+    return _field_values(visible_lines(text), label)
+
+
+def section(text: str, heading: str) -> list[str]:
+    """The visible lines under `heading`, ending at the next heading of its level or higher."""
+    return _section_lines(visible_lines(text), heading)
+
+
+def table_rows(text: str, heading: str) -> list[dict[str, str]]:
+    """The rows of the first pipe table under `heading`, keyed by its header cells."""
+    return _table_rows(section(text, heading))
+
+
+def card_blocks(text: str) -> list[tuple[str, list[str]]]:
+    """A guide's `### IMPL-n:` card blocks in order; each block's lines begin with its heading."""
+    lines = visible_lines(text)
+    return [
+        (match.group(1), [line, *_body_after(lines, index)])
+        for index, line in enumerate(lines)
+        if (match := CARD_HEADING.match(line))
+    ]
+
+
+# --- the repository record -------------------------------------------------------------
+
+
+def _items(cell: str) -> list[str]:
+    return [item.strip() for item in cell.split(LIST_SEPARATOR) if item.strip()]
+
+
+def _entry_point(item: str) -> EntryPoint:
+    text = item.replace("`", "").strip()
+    match = ENTRY_MARK.search(text)
+    if match is None:
+        return EntryPoint(text, None)
+    return EntryPoint(text[: match.start()].strip(), match.group(1).strip())
+
+
+def _critical_path(row: dict[str, str]) -> CriticalPath:
+    return CriticalPath(
+        name=row.get("Path", ""),
+        entry_points=tuple(
+            _entry_point(item) for item in _items(row.get("Entry points", ""))
+        ),
+        callers=tuple(item.replace("`", "") for item in _items(row.get("Callers", ""))),
+        flow=row.get("Flow", ""),
+    )
+
+
+def record_paths(text: str) -> list[CriticalPath]:
+    """The parsed `## Critical business paths` rows of a record."""
+    rows = _table_rows(_section_lines(visible_lines(text), PATHS_HEADING))
+    return [_critical_path(row) for row in rows]
+
+
+def _is_none_with_reason(value: str) -> bool:
+    return value.startswith(NONE_PREFIX) and bool(value[len(NONE_PREFIX) :].strip())
+
+
+def _row_errors(number: int, row: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    name = row.get("Path") or f"row {number}"
+    errors.extend(
+        f"path {name}: the {column} cell is empty"
+        for column in COLUMNS
+        if not row.get(column, "").strip()
+    )
+    parsed = _critical_path(row)
+    errors.extend(
+        f"path {name}: caller {caller!r} carries no path:line evidence"
+        for caller in parsed.callers
+        if not CALLER_EVIDENCE.match(caller)
+    )
+    if parsed.flow and parsed.flow not in FLOWS:
+        errors.append(
+            f"path {name}: flow {parsed.flow!r} is not one of {', '.join(FLOWS)}"
+        )
+    errors.extend(
+        f"path {name}: entry point {entry.text!r} carries the unknown mark ({entry.mark})"
+        for entry in parsed.entry_points
+        if entry.mark is not None and entry.mark not in NON_CLICKABLE_MARKS
+    )
+    return errors
+
+
+def record_errors(text: str) -> list[str]:
+    """Every defect of a critical-path record, one error each; `[]` means complete."""
+    lines = visible_lines(text)
+    errors = [
+        f"an unfilled {FILL} marker is left: {line.strip()}"
+        for line in lines
+        if FILL in line
+    ]
+    values: dict[str, str] = {}
+    for label in FIELDS:
+        found = _field_values(lines, label)
+        if not found:
+            errors.append(f"{label} is missing")
+        elif len(found) > 1:
+            errors.append(
+                f"{label} appears {len(found)} times; the record carries it once"
+            )
+        elif not found[0]:
+            errors.append(f"{label} has no value")
+        elif FILL not in found[0]:
+            values[label] = found[0]
+
+    runs: bool | None = None
+    application = values.get(APPLICATION)
+    if application is not None:
+        runs = not NONE_VALUE.match(application)
+        if not runs and not _is_none_with_reason(application):
+            errors.append(
+                f"{APPLICATION} none names no reason: write none {DASH} {{reason}}"
+            )
+
+    lane = values.get(LANE)
+    if lane is not None:
+        if not any(grammar.fullmatch(lane) for grammar in LANE_GRAMMARS):
+            errors.append(f"{LANE} {lane!r} is outside its grammar")
+        elif runs is False and lane != NOT_APPLICABLE:
+            errors.append(
+                f"{LANE} is {NOT_APPLICABLE} for a none application, not {lane!r}"
+            )
+        elif runs is True and lane == NOT_APPLICABLE:
+            errors.append(
+                f"{LANE} {NOT_APPLICABLE} stands beside a running application"
+            )
+
+    ci = values.get(CI)
+    if ci is not None and not (CI_GRAMMAR.fullmatch(ci) or _is_none_with_reason(ci)):
+        errors.append(f"{CI} {ci!r} is outside its grammar")
+
+    rows = _table_rows(_section_lines(lines, PATHS_HEADING))
+    if runs is True and not rows:
+        errors.append(f"a running application lists no row under {PATHS_HEADING}")
+    for number, row in enumerate(rows, start=1):
+        errors.extend(_row_errors(number, row))
+    return errors
+
+
+def _ci_files(root: Path) -> list[str]:
+    found: list[str] = []
+    for pattern in CI_PATTERNS:
+        for path in sorted(root.glob(pattern)):
+            name = path.relative_to(root).as_posix()
+            if path.is_file() and name not in found:
+                found.append(name)
+    return found
+
+
+def record_skeleton(root: Path | str) -> str:
+    """The record to fill: three fields as `{{FILL: …}}` markers and an empty path table."""
+    found = _ci_files(Path(root))
+    if found:
+        ci = (
+            "{{FILL: {system} running the files after the colon }}: "
+            + LIST_SEPARATOR.join(f"`{name}`" for name in found)
+        )
+    else:
+        ci = (
+            f"{{{{FILL: none {DASH} searched {', '.join(CI_PATTERNS)}; "
+            "or {system}: `{file}` }}"
+        )
+    return (
+        "# Critical-path record\n\n"
+        f"{APPLICATION} {{{{FILL: the one command that starts the application, "
+        f"or none {DASH} {{reason}} }}}}\n"
+        f"{LANE} {{{{FILL: ci: `{{file}}` job `{{job}}` {DASH} entry `{{command}}`; "
+        f"local only: `{{command}}` {DASH} {{why not in CI}}; absent; "
+        f"or {NOT_APPLICABLE} exactly when no application runs }}}}\n"
+        f"{CI} {ci}\n\n"
+        f"{PATHS_HEADING}\n\n"
+        f"| {' | '.join(COLUMNS)} |\n"
+        f"|{'---|' * len(COLUMNS)}\n"
+    )
+
+
+def _names_record_with_high_impact(root: Path, record: str) -> bool:
+    claude = root / "CLAUDE.md"
+    if not claude.is_file():
+        return False
+    known_issues = _section_lines(
+        visible_lines(claude.read_text(encoding="utf-8")), KNOWN_ISSUES_HEADING
+    )
+    return any(record in line and HIGH_IMPACT.search(line) for line in known_issues)
+
+
+def check(root: Path, record: str) -> list[str]:
+    """`record_errors` of the record, plus the `CLAUDE.md` line a non-CI lane owes."""
+    try:
+        text = (root / record).read_text(encoding="utf-8")
+    except OSError as error:
+        return [f"{record}: cannot be read ({error.strerror or error})"]
+    errors = record_errors(text)
+    if errors:
+        return errors
+    lines = visible_lines(text)
+    application = _field_values(lines, APPLICATION)[0]
+    lane = _field_values(lines, LANE)[0]
+    runs = not NONE_VALUE.match(application)
+    if (
+        runs
+        and not lane.startswith(LANE_IN_CI)
+        and not _names_record_with_high_impact(root, record)
+    ):
+        return [
+            f"the running-app lane is {lane!r}, not {LANE_IN_CI}, and CLAUDE.md has no line "
+            f"under {KNOWN_ISSUES_HEADING} naming {record} with impact high"
+        ]
+    return []
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="critical_paths.py", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    checker = commands.add_parser(
+        "check", help="refuse an incomplete critical-path record"
+    )
+    checker.add_argument("--root", type=Path, required=True)
+    checker.add_argument("--record", required=True)
+    skeleton = commands.add_parser(
+        "skeleton", help="render the record to fill, then its rules"
+    )
+    skeleton.add_argument("--root", type=Path, required=True)
+    arguments = parser.parse_args(argv)
+    if arguments.command == "skeleton":
+        rules = _section_lines(
+            REFERENCE.read_text(encoding="utf-8").splitlines(), RECORD_SECTION
+        )
+        if not rules:
+            print(f"{REFERENCE} has no {RECORD_SECTION} section", file=sys.stderr)
+            return 1
+        sys.stdout.write(record_skeleton(arguments.root))
+        sys.stdout.write("\n" + "\n".join([RECORD_SECTION, *rules]).rstrip() + "\n")
+        return 0
+    errors = check(arguments.root, arguments.record)
+    for error in errors:
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

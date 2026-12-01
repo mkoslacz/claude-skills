@@ -41,7 +41,14 @@ CLAUDE_MD_TEMPLATE = ROOT / "references" / "claude-md-template.md"
 # base; `learn-project` is in no context family, so this line is the only budget it
 # has). 61,110 x 1.10 = 67,221.0, rounded up to 68,000 B. The decision is recorded in
 # docs/audits/operator-decisions-20260904-0055.md.
-LEARN_PROJECT_INVOCATION_BUDGET = 68_000
+#
+# Re-recorded the same way for IMPL-1 of
+# docs/impl-guides/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane-impl-guide-20261201-2136.md,
+# under decision G-429-Q2 (option A): learn-project's own `--critical-paths` line, which
+# names the skeleton command and `record_errors`, took it to 68,133 B, measured over the
+# wave-1 tree on base 802efabd0c4f3327d233cd7906defe75bc59f797 (67,906 B at that base).
+# 68,133 x 1.10 = 74,946.3, rounded up to 75,000 B.
+LEARN_PROJECT_INVOCATION_BUDGET = 75_000
 
 SECTION_HEADING = re.compile(
     r"^## `((?:facts|gotchas|gaps|injection_attempts)\[\])`$", re.MULTILINE

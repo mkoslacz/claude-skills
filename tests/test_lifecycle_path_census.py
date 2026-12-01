@@ -20,6 +20,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/context_budget_rerecord.py:apply_with_provenance": "Reads the context-budget fixture and installed skill source.",
     "tools/context_budget_rerecord.py:check": "Reads the selected Python module for context-budget measurement.",
     "tools/context_budget_rerecord.py:measure_commit": "Lists committed skill files for context-budget measurement.",
+    "tools/critical_paths.py:check": "Reads the repository's critical-path record, a repository description outside every lifecycle role that the dispatcher classifies documentation.",
     "tools/global_gate_resumption.py:_check_kept_verdicts": "Checks the declared quality-gate source file at its named commit.",
     "tools/implementation_authorship.py:_identity_contract": "Reads the toolkit runtime contract by its pinned source path.",
     "tools/implementation_authorship.py:resolve_route": "Builds a model-and-effort route label, not a Git object name.",

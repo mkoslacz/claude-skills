@@ -154,8 +154,8 @@ REFERENCE_PATTERN = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
 # reachable from no active instruction, and both stated falsehoods that a citation
 # would have forced someone to notice and fix. Deliberate exceptions are named entries
 # here, in the `TARGET_EXEMPTIONS` shape `tools/skill_payload_budget.py` already uses —
-# never a silent skip — and the dict is empty exactly because every reference is cited
-# by at least one active instruction today.
+# never a silent skip — and every reference outside it is cited by at least one active
+# instruction today.
 #
 # Decision (IMPL-8 edge case): a reference cited only from CLAUDE.md or README.md
 # counts as cited. Both are tracked, active, repository-root instruction text read
@@ -163,7 +163,13 @@ REFERENCE_PATTERN = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
 # status by not excluding them — so a citation there is as real as one inside a
 # SKILL.md; only `docs/`, `tests/`, and CHANGELOG.md (a
 # historical record that legitimately names retired paths) are excluded.
-REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {}
+REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {
+    "critical-paths.md": (
+        "Included by tooling rather than prose: tools/critical_paths.py prints its "
+        "`## Repository record` section beside the skeleton and includes its role "
+        "sections, and G-428-Q15 rules that no SKILL.md cites it."
+    ),
+}
 
 
 def cited_reference_names(paths: list[Path]) -> set[str]:

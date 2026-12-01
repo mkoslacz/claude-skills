@@ -47,6 +47,8 @@ Use this brief throughout Phase 1 to prioritize discovery. If no brief — proce
 
 When invoked with `--inventory` for the Review Cycle's one-time repository inventory, follow `references/repo-inventory.md`: run Phases 1b and 1e only and write the results to `docs/plumbrule/repo-conventions.md`, never to `CLAUDE.md`.
 
+On every run, and alone under `--critical-paths`, fill `docs/plumbrule/critical-paths.md` from `python3 <resolved-toolkit>/tools/critical_paths.py skeleton --root .`; report it only once its `check` (`record_errors`) exits 0.
+
 ### Phase 1: Project Discovery
 
 Read and analyze EVERYTHING below. Do not skip any step.
