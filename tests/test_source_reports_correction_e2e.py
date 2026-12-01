@@ -1,0 +1,202 @@
+"""A committed verification whose `Source reports` resume refuses is corrected, not lost.
+
+`docs/audits/pragmatic-review-report-v159.md#CR-02`. The consumer's round-4
+verification of a target-IV replan (cycle 5, toolkit 16.12.57) verified both cards
+and emitted one below-floor IV-01, then named its guide's Source plus the two IV
+originals as `Source reports`. Committed, `observe` and `resume` refused it, an edit
+is refused as a rewrite, and a second verification of the same attempt cannot drop
+it from the walked chain.
+
+Each cell commits that report as 16.12.57 history, writes its correction with
+`round_close.py correct-source`, commits the correction through the dispatcher's
+staged gate, and reruns the refused commands unchanged: `observe` records O(2) and
+`resume` from the original reads both cards verified, IV-01 open below the floor
+under the original report's identity and the original's round. The fixture is reached through
+`tests.test_source_reports_admission_e2e` by attribute.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+
+from tests import test_delivery_flow_e2e as base
+from tests import test_source_reports_admission_e2e as admission
+
+
+class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
+    def open_refs(self) -> list[str]:
+        opened = subprocess.run(
+            [
+                sys.executable,
+                str(base.ROOT / "references" / "finding_guard.py"),
+                "open",
+                "--root",
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return sorted(set(re.findall(r"docs/[^\s|`]+\.md#IV-\d+", opened.stdout)))
+
+    def exercise(self, path: str) -> None:
+        state = self.replan_attempt(path)
+        head, report = state["head"], state["verification"]
+        corrected = report.replace("20261130-1310", "20261130-1311")
+        facts = dict(self.verification_facts(state), source_reports=[head])
+        facts_path = self.directory / "facts.json"
+        facts_path.write_text(json.dumps(facts), encoding="utf-8")
+        rendered = self.tool(
+            "round_close.py",
+            "draft",
+            "--root",
+            str(self.root),
+            "--facts",
+            str(facts_path),
+            "--artifact-path",
+            report,
+        )
+        self.assertEqual(0, rendered.returncode, rendered.stderr)
+        named = f"- **Source reports:** `{head}`"
+        self.assertEqual(1, rendered.stdout.count(named + "\n"))
+        consumer = "- **Source reports:** " + ", ".join(
+            f"`{ref}`" for ref in self.consumer_source_reports(head)
+        )
+        # The consumer's report, committed under 16.12.57, whose gates admitted it.
+        (self.root / report).write_text(
+            rendered.stdout.replace(named, consumer), encoding="utf-8"
+        )
+        base.git(self.root, "add", "--", report)
+        base.git(self.root, "commit", "--quiet", "--message", "fixture 16.12.57 report")
+        observe = (
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.root / self.ledger),
+            "--guide",
+            state["replan"],
+            "--iter",
+            "2",
+            "--delivery-round",
+            "2",
+            "--phase",
+            "verify",
+            "--round-cost",
+            "1",
+            "--progress-render",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+            "--previous",
+            state["snapshot"],
+        )
+        resume = (
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            state["replan"],
+            "--ledger",
+            str(self.root / self.ledger),
+            "--verification",
+        )
+        refusal = (
+            "round close blocked: resume: report Source reports differ from Goal roots"
+        )
+        refused = [self.tool("round_close.py", *observe)]
+        refused.append(self.tool("round_close.py", *resume, report))
+        self.assertEqual(
+            [(1, refusal), (1, refusal)],
+            [
+                (done.returncode, done.stderr.strip().splitlines()[-1])
+                for done in refused
+            ],
+        )
+        written = self.tool(
+            "round_close.py",
+            "correct-source",
+            "--root",
+            str(self.root),
+            "--report",
+            report,
+            "--output",
+            str(self.root / corrected),
+        )
+        self.assertEqual(
+            (0, report, corrected, [head], False),
+            (
+                written.returncode,
+                *(
+                    json.loads(written.stdout or "{}").get(key)
+                    for key in ("supersedes", "report", "source_reports", "committed")
+                ),
+            ),
+            written.stderr,
+        )
+        again = self.tool(
+            "round_close.py",
+            "correct-source",
+            "--root",
+            str(self.root),
+            "--report",
+            report,
+            "--output",
+            str(self.root / report.replace("20261130-1310", "20261130-1312")),
+        )
+        self.assertEqual(
+            (
+                1,
+                f"round close blocked: correct-source: {corrected} already supersedes {report}",
+            ),
+            (again.returncode, again.stderr.strip().splitlines()[-1]),
+        )
+        self.dispatcher_commit(corrected, "fixture Source reports correction")
+        # The consumer reruns its refused commands unchanged: the original stays
+        # the attempt's verification, its IV-01 keeps its identity.
+        resumed = self.observe_and_resume(state, report)
+        original = f"{base.alias(self.artifact_root, report)}#IV-01"
+        from_correction = self.tool("round_close.py", *resume, corrected)
+        self.assertEqual(
+            (
+                "verify clean",
+                [],
+                [],
+                [original],
+                [original],
+                [2],
+                (
+                    1,
+                    f"round close blocked: resume: {corrected} corrects the Source "
+                    f"reports of {report}; resume from {report}",
+                ),
+            ),
+            (
+                resumed["phase"],
+                resumed["dirty"],
+                resumed["open_target_ivs"],
+                resumed["open_below_floor_ivs"],
+                [ref for ref in self.open_refs() if "-1310" in ref or "-1311" in ref],
+                resumed["guide_chain"][-1]["rounds"],
+                (
+                    from_correction.returncode,
+                    from_correction.stderr.strip().splitlines()[-1],
+                ),
+            ),
+        )
+
+
+class LegacySourceReportsCorrectionTests(SourceReportsCorrectionCell):
+    def test_a_committed_source_reports_defect_is_corrected_and_resumes(self) -> None:
+        self.exercise("legacy_source_reports_correction")
+
+
+class NewSourceReportsCorrectionTests(SourceReportsCorrectionCell):
+    artifact_root = base.LAYOUT_NEW_ROOT
+
+    def test_a_committed_source_reports_defect_is_corrected_and_resumes(self) -> None:
+        self.exercise("new_source_reports_correction")

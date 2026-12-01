@@ -86,6 +86,13 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " tests/test_protected_on_demand_e2e_2.py, and every chain cell still runs"
         " launch-verify"
     ),
+    "docs/audits/pragmatic-review-report-v159.md": (
+        "an admission and correction defect of one report field, not a chain shape: a"
+        " target-IV replan's verification naming `Source reports` resume refuses is"
+        " refused before commit (tests/test_source_reports_admission_e2e.py) and a"
+        " committed one is corrected, then observed and resumed"
+        " (tests/test_source_reports_correction_e2e.py), both layouts each"
+    ),
 }
 
 

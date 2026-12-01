@@ -1522,6 +1522,36 @@ def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]
     return errors
 
 
+def source_reports_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
+    """A delivery report's declared `Source reports` against the set resume accepts.
+
+    `source_errors` binds the cells to each other and to a caller-supplied tuple;
+    this binds the value to its guide through `round_close.source_report_tuples`,
+    the set `resume` reads, so a value resume refuses once committed is refused
+    while the report is editable (pragmatic v159 CR-01). ``artifact_path`` names
+    the report in the refusal. A guide or Goal package the set cannot be read
+    from is the refusal of the readers that own it, never this one's.
+    """
+    from tools import round_close
+
+    standalone = standalone_sources(text)
+    try:
+        sources = _tuple(standalone[0]) if len(standalone) == 1 else []
+    except DraftError:
+        return []  # source_errors names the malformed tuple
+    if not sources or round_close._logical_field(text, "Source reports") is None:
+        return []
+    try:
+        accepted = round_close.accepted_source_reports(root, sources[0])
+    except round_close.RoundCloseError:
+        return []
+    refusal = round_close.source_reports_refusal(text, accepted)
+    if refusal is None:
+        return []
+    named = " or ".join(", ".join(f"`{path}`" for path in item) for item in accepted)
+    return [f"{artifact_path}: {refusal}; a report of `{sources[0]}` declares {named}"]
+
+
 def wave_gate_status_errors(
     text: str,
     *,
@@ -1643,6 +1673,7 @@ def implementation_readiness_errors(
     from tools import round_close
 
     errors = chain_head_errors(text, root=root, artifact_path=artifact_path)
+    errors.extend(source_reports_errors(text, root=root, artifact_path=artifact_path))
     errors.extend(
         unadmitted_writer_errors(text, root=root, artifact_path=artifact_path)
     )
@@ -2305,6 +2336,10 @@ def draft_errors(
                 root, text, artifact_path=artifact_path
             )
         )
+        if _guard()._committed_history(root, artifact_path) is not True:
+            errors.extend(
+                source_reports_errors(text, root=root, artifact_path=artifact_path)
+            )
     if role == "verification" and not pre_admission:
         from tools import round_close
 

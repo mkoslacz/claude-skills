@@ -99,6 +99,7 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
         "oracle",
         "measurement_supplement_correction",
     ),
+    ("tools/round_close.py", "correct-source"): ("oracle", "source_report_tuples"),
     ("tools/round_close.py", "terminal"): ("oracle", "resume_machine"),
     ("tools/round_close.py", "replay"): ("oracle", "DeliveryPhaseMachine"),
     ("tools/round_evidence.py", ""): ("none", "a subcommand is required"),

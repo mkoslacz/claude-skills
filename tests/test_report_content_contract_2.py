@@ -1861,11 +1861,30 @@ def _derive_direct_protected_admission_corpus_errors(
         committed=CommittedReport(path=record, data=text.encode("utf-8")),
     )
     admitted_head = _verification_report_admitted_head(text)
+    judged = restated_verification(record, text, root=root) or record
     if admitted_head is not None and (
-        commit_error := report_commit_error(record, admitted_head, root=root)
+        commit_error := report_commit_error(judged, admitted_head, root=root)
     ):
         errors.append(f"direct-admission Commit is not legitimate: {commit_error}")
     return errors
+
+
+def restated_verification(record: str, text: str, *, root: Path = ROOT) -> str | None:
+    """The committed verification report ``text`` restates, else None (v159 CR-02).
+
+    `round_close.py correct-source` writes it: that report's bytes with only its
+    `Source reports` corrected. Its admission is that report's, so its result
+    commit is judged by that report's history, never as a new dispatch.
+    """
+    claim = re.search(r"This report supersedes `([^`\n]+)`", text)
+    if claim is None or claim[1] == record:
+        return None
+    committed = git_output("show", f"HEAD:{claim[1]}", root=root)
+    if committed is None or not GUARD.source_reports_restatement(
+        committed, text, claim[1]
+    ):
+        return None
+    return claim[1]
 
 
 def bound_dispatch_report_errors(

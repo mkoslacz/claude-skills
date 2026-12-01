@@ -1285,6 +1285,7 @@ def protected_payload(
     )
     _require_clean(root)
     tokens = str(exact["instruction"]).split()
+    source_reports = b""
     if tokens[:1] == ["/impl-verify"] and len(tokens) == 3:
         # Every route to a verifier builds this payload. Apply the same consumer
         # readers as resume before any thread or model turn can begin.
@@ -1314,6 +1315,21 @@ def protected_payload(
                 (report,),
                 blocking=True,
             )
+        # The one `Source reports` value resume accepts for this guide that the
+        # verifier writes (pragmatic v159 CR-01); its draft preflight refuses any other.
+        from tools import round_close
+
+        try:
+            accepted = round_close.accepted_source_reports(root, tokens[1])
+        except round_close.RoundCloseError:
+            accepted = ()  # the readers that own the guide's package refuse it
+        if accepted:
+            source_reports = (
+                "Source reports: write the Verification moment's `Source reports` "
+                "field as exactly "
+                + ", ".join(f"`{path}`" for path in accepted[0])
+                + "; it is the value resume reads for this guide.\n"
+            ).encode("utf-8")
     toolkit = Path(str(exact["toolkit_root"]))
     prefix = full_worker_prefix(toolkit)
     source_rows: list[dict[str, Any]] = []
@@ -1374,6 +1390,7 @@ def protected_payload(
             envelope_bytes,
             b"\n\n--- protected task ---\n",
             post_admission_read,
+            source_reports,
             instruction,
             b"\n",
             hunt,

@@ -21,10 +21,12 @@ staged-role dispatcher, accepting these facts as well as its original implementa
 `decision`), `title`, the ordered `sources`, and an ordered `sections` object. A section is prose,
 structured `fields`, or a table with `columns` and `rows`. `handoff` supplies only `State`,
 `Evidence` and `Next`; Source and Scope are derived from the tuple and the report's own rows.
-Verification facts also supply `source_reports`, the current guide's exact ordered source roots;
-for a raw draft, repeat `preflight --source-report <path>` with that tuple. Historical provenance
-belongs in a separate field. The author obtains roots from the original guide; the checker binds
-these supplied values and infers no other ancestry (see `## Previous head and execution feedback`). Optional `admission` is the code-owned producer
+Verification facts also supply `source_reports`, the value the verifier payload's `Source reports:`
+line names; for a raw draft, repeat `preflight --source-report <path>` with that tuple. Historical
+provenance belongs in a separate field. With `--root`, preflight, publication and the staged gate
+also judge a declared `Source reports` against `round_close.source_report_tuples`, the set `resume`
+accepts: an EFF or target-IV replan guide's own Source, else the Goal's roots (v159 CR-01); a
+supplied tuple never widens it (see `## Previous head and execution feedback`). Optional `admission` is the code-owned producer
 object; optional `cost` supplies runtime inputs (`artifact_commit`, `events`, `local`, optional
 `native`), never a hand-typed digest or cost total. The skill's report template still defines the
 required semantic sections; assembly invents none.
@@ -212,6 +214,21 @@ naming another head still refuses, and `correct-head` refuses an original alread
 (committed, written or staged) or one the chain moved past.
 Commit it through the target's own staged gate. The successor keeps the original's Handoff `Next`
 byte for byte; a later verification is given the successor, which the original's refusal names.
+
+A committed verification report whose only defect is a `Source reports` value resume refuses is
+corrected the same way (v159 CR-02):
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py correct-source --root <target> --report <committed-verification-report> --output <same-guide-verification-name-with-a-later-stamp>
+```
+
+It writes, and never stages or commits, the report byte for byte with only that line set to the
+value `source_report_tuples` names first and a `## Superseded report` section naming the original.
+Commit it through the staged gate, then rerun the refused `observe` and `resume` unchanged: the
+original stays the attempt's verification (cards, verdicts, admission, round, cost and findings,
+which keep its identity), and resume reads its `Source reports` from the correction alone. A
+second correction, one changing any other byte, a value resume already accepts, or a resume
+started from the correction refuses.
 
 The operator-authorized INITIAL continuation in `execution-cost-controls.md` also publishes a
 new minute-stamped implementation report with `## Superseded report` naming its exact failed

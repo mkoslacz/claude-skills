@@ -1699,6 +1699,62 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             results,
         )
 
+    def test_preflight_judges_source_reports_by_resume_s_own_set(self) -> None:
+        """v159 CR-01: preflight refuses exactly the `Source reports` resume refuses.
+
+        The consumer's value is the replan's own Source plus its two IV originals.
+        """
+        paths = build_replan_history(self.helper)
+        source, v4, v5, v6 = (
+            self.helper.fixture.SOURCE,
+            *map(paths.get, ("v4", "v5", "v6")),
+        )
+        accepted = subject.accepted_source_reports(self.root, paths["g1"])
+        text = (self.root / v6).read_text()
+        implementation = (self.root / paths["i6"]).read_text()
+        draft = v6.replace("20260101-1600", "20260101-1601")
+        refusal = "resume: report Source reports differ from Goal roots"
+
+        def refused(errors: list[str]) -> int:
+            return len([error for error in errors if refusal in error])
+
+        readings = []
+        for declared in ((v5,), (source,), (v4,), (v5, f"{v4}#IV-01", f"{v5}#IV-02")):
+            line = "**Source reports:** " + ", ".join(f"`{ref}`" for ref in declared)
+            report = text.replace(
+                "**Previous verification-chain head:** none",
+                f"{line}\n**Previous verification-chain head:** none",
+            )
+            readings.append(
+                (
+                    subject.source_reports_refusal(report, accepted),
+                    refused(
+                        report_preflight.draft_errors(
+                            report,
+                            artifact_path=draft,
+                            role="verification",
+                            root=self.root,
+                        )
+                    ),
+                    refused(
+                        report_preflight.implementation_readiness_errors(
+                            implementation.replace(
+                                "## Summary", f"{line}\n\n## Summary"
+                            ),
+                            root=self.root,
+                            artifact_path=paths["i6"],
+                        )
+                    ),
+                )
+            )
+        self.assertEqual(
+            (
+                ((v5,), (source,)),
+                [(None, 0, 0), (None, 0, 0), (refusal, 1, 1), (refusal, 1, 1)],
+            ),
+            (accepted, readings),
+        )
+
     def test_the_bound_stop_is_reachable_and_admits_no_further_attempt(self) -> None:
         paths = build_replan_history(self.helper)
         machine, result = self.resume(paths["g1"], paths["v6"])
