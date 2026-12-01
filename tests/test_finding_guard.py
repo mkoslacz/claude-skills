@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 from markdown_it import MarkdownIt
 
+from tests.artifact_layout import identity
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
     E2E_LEVEL,
@@ -2257,6 +2258,7 @@ class _FindingGuardSupport:
         (root / "real-audits").mkdir()
         self.write(root, "real-audits/review.md", SOURCE)
         (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/audits").parent.mkdir(parents=True, exist_ok=True)
         os.symlink(root / "real-audits", root / "docs/audits")
         self.write(root, "docs/impl-guides/guide.md", GUIDE)
         self.git(root, "add", ".")
@@ -2370,7 +2372,7 @@ class _FindingGuardSupport:
             GUARD.guard_changes(root, "HEAD", analysis),
             [
                 "docs/impl-guides/reverify.md: downgrades verified "
-                "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                f"{identity('docs/impl-guides/guide.md#IMPL-01')}; reopening a verified card "
                 "requires an IV finding row naming it"
             ],
         )
@@ -2573,7 +2575,7 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
 """
 
     def local_production_guide(self) -> str:
-        return (
+        guide = (
             self.PRODUCTION_GUIDE.replace(
                 "docs/audits/operator-findings-20260906-0010-production-composition.md#OP-01",
                 "docs/audits/review.md#CR-01",
@@ -2587,6 +2589,11 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
                 "docs/audits/review.md",
             )
         )
+        for root in ("docs/audits/", "docs/plumbrule/audits/"):
+            guide = guide.replace(root, identity("docs/audits") + "/")
+        for root in ("docs/impl-guides/", "docs/plumbrule/impl-guides/"):
+            guide = guide.replace(root, identity("docs/impl-guides") + "/")
+        return guide
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_legacy_refusals_name_cards_and_plan_no_sources(self) -> None:
@@ -2792,8 +2799,8 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(opened.returncode, 0, opened.stdout + opened.stderr)
             for finding, card in (
-                ("docs/audits/review.md#CR-01", "IMPL-01"),
-                ("docs/audits/review.md#CR-02", "IMPL-02"),
+                (identity("docs/audits/review.md#CR-01"), "IMPL-01"),
+                (identity("docs/audits/review.md#CR-02"), "IMPL-02"),
             ):
                 rows = [
                     line
@@ -2801,7 +2808,9 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
                     if f"`{finding}`" in line
                 ]
                 self.assertEqual(len(rows), 1, opened.stdout)
-                self.assertIn(f"docs/impl-guides/legacy-guide.md#{card}", rows[0])
+                self.assertIn(
+                    f"{identity('docs/impl-guides/legacy-guide.md#')}{card}", rows[0]
+                )
 
             mixed = self.legacy_guide(
                 "### IMPL-01: Current grammar\n**Source:** `docs/audits/review.md#CR-01`\n\n"
@@ -3114,7 +3123,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 [
                     (
                         "verification open",
-                        "docs/audits/review.md#CR-02",
+                        identity("docs/audits/review.md#CR-02"),
                         "docs/impl-guides/verify.md:partial",
                     )
                 ],
@@ -3243,31 +3252,31 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 "partial exact pair",
                 (direct_iv, origin_op),
                 "partial",
-                frozenset({direct_iv, origin_op}),
+                frozenset({identity(direct_iv), identity(origin_op)}),
             ),
             (
                 "abstaining exact pair",
                 (direct_iv, origin_op),
                 "not checked",
-                frozenset({direct_iv, origin_op}),
+                frozenset({identity(direct_iv), identity(origin_op)}),
             ),
             (
                 "blocked exact pair",
                 (direct_iv, origin_op),
                 "blocked",
-                frozenset({direct_iv, origin_op}),
+                frozenset({identity(direct_iv), identity(origin_op)}),
             ),
             (
                 "foreign-to-IV origin-only card",
                 (origin_op,),
                 "verified",
-                frozenset({direct_iv}),
+                frozenset({identity(direct_iv)}),
             ),
             (
                 "foreign-to-origin IV-only card",
                 (direct_iv,),
                 "verified",
-                frozenset({origin_op}),
+                frozenset({identity(origin_op)}),
             ),
         )
         for name, sources, outcome, expected_open in cases:
@@ -3360,7 +3369,12 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                     for artifact in analysis.artifacts
                     if artifact.projections
                 ],
-                [["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"]],
+                [
+                    [
+                        identity("docs/audits/review.md#CR-01"),
+                        identity("docs/audits/review.md#CR-02"),
+                    ]
+                ],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -3417,10 +3431,10 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 [
                     (
                         "not attempted",
-                        "docs/audits/review.md#CR-01",
-                        "docs/impl-guides/guide.md#IMPL-01",
+                        identity("docs/audits/review.md#CR-01"),
+                        identity("docs/impl-guides/guide.md#IMPL-01"),
                     ),
-                    ("unplanned", "docs/audits/review.md#CR-02", "no guide"),
+                    ("unplanned", identity("docs/audits/review.md#CR-02"), "no guide"),
                 ],
             )
 
@@ -3702,7 +3716,9 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             }
             self.assertEqual(parsed, present)
             self.assertEqual(analysis.errors, [])
-            self.assertIn("docs/audits/archive/nested.md#CR-77", analysis.findings)
+            self.assertIn(
+                identity("docs/audits/archive/nested.md#CR-77"), analysis.findings
+            )
             self.assertIn(
                 "docs/audits/archive/nested.md",
                 [artifact.path for artifact in analysis.artifacts],
@@ -3829,8 +3845,8 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 [(state, ref) for state, ref, _ in GUARD.open_findings(analysis)],
                 [
-                    ("not attempted", "docs/audits/review.md#CR-01"),
-                    ("not attempted", "docs/audits/review.md#CR-02"),
+                    ("not attempted", identity("docs/audits/review.md#CR-01")),
+                    ("not attempted", identity("docs/audits/review.md#CR-02")),
                 ],
             )
 
@@ -3880,7 +3896,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             hidden = GUARD.analyze(root)
 
             self.assertEqual(hidden.errors, [])
-            self.assertIn(finding, self.open_refs(hidden))
+            self.assertIn(identity(finding), self.open_refs(hidden))
             verification = next(
                 artifact
                 for artifact in hidden.artifacts
@@ -3900,13 +3916,13 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             control = GUARD.analyze(root)
 
             self.assertEqual(control.errors, [])
-            self.assertNotIn(finding, self.open_refs(control))
+            self.assertNotIn(identity(finding), self.open_refs(control))
             verification = next(
                 artifact
                 for artifact in control.artifacts
                 if artifact.path == "docs/impl-guides/verify.md"
             )
-            self.assertEqual(verification.verifications, {target: "verified"})
+            self.assertEqual(verification.verifications, {identity(target): "verified"})
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_backslash_does_not_escape_a_pipe_in_a_lifecycle_row(self) -> None:
@@ -3950,7 +3966,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
-                analysis.artifacts[0].effects, ["docs/audits/review.md#CR-01"]
+                analysis.artifacts[0].effects, [identity("docs/audits/review.md#CR-01")]
             )
 
             row = next(
@@ -4143,12 +4159,12 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
-                analysis.cards["docs/impl-guides/guide.md#IMPL-01"].sources,
-                ("docs/audits/review.md#CR-01",),
+                analysis.cards[identity("docs/impl-guides/guide.md#IMPL-01")].sources,
+                (identity("docs/audits/review.md#CR-01"),),
             )
             self.assertEqual(
                 [ref for _state, ref, _by in GUARD.open_findings(analysis)],
-                ["docs/audits/review.md#CR-02"],
+                [identity("docs/audits/review.md#CR-02")],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4173,8 +4189,13 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
                 self.assertEqual(analysis.errors, [])
                 self.assertEqual(
-                    analysis.cards["docs/impl-guides/guide.md#IMPL-01"].sources,
-                    ("docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"),
+                    analysis.cards[
+                        identity("docs/impl-guides/guide.md#IMPL-01")
+                    ].sources,
+                    (
+                        identity("docs/audits/review.md#CR-01"),
+                        identity("docs/audits/review.md#CR-02"),
+                    ),
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4236,7 +4257,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             self.assertIn("docs/impl-guides/guide.md", guide.errors[0])
             self.assertIn("IMPL-01", guide.errors[0])
             self.assertIn(
-                "docs/audits/review.md#CR-01",
+                identity("docs/audits/review.md#CR-01"),
                 {ref for _state, ref, _by in GUARD.open_findings(analysis)},
             )
             self.assertEqual(self.run_guard(root, "check").returncode, 1)
@@ -4286,11 +4307,12 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 if artifact.path == "docs/impl-guides/second.md"
             )
             self.assertEqual(
-                second.verifications, {"docs/impl-guides/guide.md#IMPL-01": "verified"}
+                second.verifications,
+                {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
             )
             self.assertEqual(
                 [ref for _state, ref, _by in GUARD.open_findings(analysis)],
-                ["docs/audits/review.md#CR-02"],
+                [identity("docs/audits/review.md#CR-02")],
             )
             self.assertEqual(len(second.errors), 1)
             self.assertIn("IMPL-02", second.errors[0])
@@ -4319,8 +4341,8 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 verification.verifications,
                 {
-                    "docs/impl-guides/guide.md#IMPL-01": "verified",
-                    "docs/impl-guides/guide.md#IMPL-02": "verified",
+                    identity("docs/impl-guides/guide.md#IMPL-01"): "verified",
+                    identity("docs/impl-guides/guide.md#IMPL-02"): "verified",
                 },
             )
             self.assertEqual(GUARD.open_findings(analysis), [])
@@ -4511,7 +4533,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
                     self.assertEqual(
                         artifact.verifications,
-                        {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                        {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
                     )
 
         with tempfile.TemporaryDirectory() as directory:
@@ -4557,7 +4579,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(
                 dedented.verifications,
-                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4662,7 +4684,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(
                 control.verifications,
-                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
             )
 
         for info in ("markdown example", 'js title="x"', "diff --git"):
@@ -4809,7 +4831,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(
                 control.verifications,
-                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
             )
 
         for separator in SPLITLINES_ONLY_BREAKS:
@@ -5177,7 +5199,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
 
         self.assertEqual(
             registered.verifications,
-            {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+            {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
         )
         self.assertIn("<h2>Card verification</h2>", renderer.render(control))
 
@@ -5408,9 +5430,11 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
         self.assertEqual(
             [card.key for card in artifact.cards],
-            ["docs/impl-guides/guide.md#IMPL-1"],
+            [identity("docs/impl-guides/guide.md#IMPL-1")],
         )
-        self.assertEqual(artifact.cards[0].sources, ("docs/audits/review.md#CR-01",))
+        self.assertEqual(
+            artifact.cards[0].sources, (identity("docs/audits/review.md#CR-01"),)
+        )
         self.assertIn("### IMPL-1: Keep this live card", visible)
         scenario = next(line for line in visible if line.startswith("Exercise both"))
         self.assertIn("`~~~`", scenario)
@@ -6218,9 +6242,9 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertEqual(
             artifact.verifications,
             {
-                "docs/impl-guides/guide.md#IMPL-01": "verified",
-                "docs/impl-guides/guide.md#IMPL-02": "partial",
-                "docs/impl-guides/guide.md#IMPL-03": "not checked",
+                identity("docs/impl-guides/guide.md#IMPL-01"): "verified",
+                identity("docs/impl-guides/guide.md#IMPL-02"): "partial",
+                identity("docs/impl-guides/guide.md#IMPL-03"): "not checked",
             },
         )
         self.assertIn("verifications", shape)
@@ -6240,7 +6264,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertEqual(lone.errors, [])
         self.assertEqual(
             lone.verifications,
-            {"docs/impl-guides/guide.md#IMPL-03": "not checked"},
+            {identity("docs/impl-guides/guide.md#IMPL-03"): "not checked"},
         )
         self.assertIn("verifications", lone_shape)
         self.assertEqual(
@@ -7649,7 +7673,9 @@ class AttemptedCardSubsetHistoryTests(_FindingGuardSupport, unittest.TestCase):
                 # Field problems never reach the channel `analyze` reports.
                 self.assertEqual(parsed.errors, [])
                 self.assertEqual(derived.errors, [])
-                results = frozenset(f"{HISTORY_GUIDE_PATH}#{card}" for card in cards)
+                results = frozenset(
+                    identity(f"{HISTORY_GUIDE_PATH}#{card}") for card in cards
+                )
                 self.assertEqual(
                     GUARD.effective_attempted_cards(parsed, committed=True), results
                 )
@@ -7664,7 +7690,7 @@ class AttemptedCardSubsetHistoryTests(_FindingGuardSupport, unittest.TestCase):
         )
         self.assertEqual(
             GUARD.effective_attempted_cards(parsed, committed=True),
-            frozenset({f"{HISTORY_GUIDE_PATH}#IMPL-03"}),
+            frozenset({identity(f"{HISTORY_GUIDE_PATH}#IMPL-03")}),
         )
         # An accepted shape's declared set is its exact refs alone: prose naming
         # the same IDs again, or a card the round deferred, adds nothing to it.
@@ -7673,7 +7699,7 @@ class AttemptedCardSubsetHistoryTests(_FindingGuardSupport, unittest.TestCase):
                 parsed = GUARD.parse_artifact(root, root / history_report_path(shape))
                 self.assertEqual(
                     parsed.attempted_card_subset,
-                    {f"{HISTORY_GUIDE_PATH}#{card}" for card in cards},
+                    {identity(f"{HISTORY_GUIDE_PATH}#{card}") for card in cards},
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -7839,13 +7865,15 @@ class AttemptedCardSubsetHistoryTests(_FindingGuardSupport, unittest.TestCase):
         self.assertEqual(analysis.errors, [])
 
         errors = GUARD.guard_changes(root, "HEAD", analysis)
+        source_path = analysis.artifacts[0].path
 
         self.assertIn(
-            "docs/audits/review.md: ## Expected effects: "
-            "docs/audits/review.md#CR-01 row splits into 8 cells, not four; "
-            "a literal bar inside a cell separates columns, so the published "
-            "value at emission is a fragment nobody can re-read — write the "
-            "alternation without a bar",
+            (
+                f"{source_path}"
+                + ": ## Expected effects: "
+                + identity("docs/audits/review.md#CR-01")
+                + " row splits into 8 cells, not four; a literal bar inside a cell separates columns, so the published value at emission is a fragment nobody can re-read — write the alternation without a bar"
+            ),
             errors,
         )
 
@@ -8203,15 +8231,15 @@ class ClosedSideListingTests(unittest.TestCase):
             self.assertEqual(
                 GUARD.closed_findings(analysis),
                 [
-                    ("2026-08-03", "docs/audits/review.md#CR-01", decision),
-                    ("2026-08-05", "docs/audits/review.md#CR-02", verify),
+                    ("2026-08-03", identity("docs/audits/review.md#CR-01"), decision),
+                    ("2026-08-05", identity("docs/audits/review.md#CR-02"), verify),
                 ],
             )
             result = self.run_guard(root, "closed")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("closed findings: 2 / 3", result.stdout)
             self.assertIn(
-                f"| — | 2026-08-03 | critical | `docs/audits/review.md#CR-01` | "
+                f"| — | 2026-08-03 | critical | `{identity('docs/audits/review.md#CR-01')}` | "
                 f"{decision} |",
                 result.stdout,
             )
@@ -8236,7 +8264,7 @@ class ClosedSideListingTests(unittest.TestCase):
             self.assertEqual(
                 after,
                 [
-                    ("2026-07-02", "docs/audits/review.md#CR-01", decision),
+                    ("2026-07-02", identity("docs/audits/review.md#CR-01"), decision),
                     before[1],
                 ],
             )
@@ -8255,10 +8283,12 @@ class ClosedSideListingTests(unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertIn(
-                ("2026-08-05", "docs/audits/review.md#CR-02", verify),
+                ("2026-08-05", identity("docs/audits/review.md#CR-02"), verify),
                 GUARD.closed_findings(analysis),
             )
-            self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertNotIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_two_listings_partition_the_tracked_findings(self) -> None:
@@ -8273,7 +8303,7 @@ class ClosedSideListingTests(unittest.TestCase):
 
             self.assertEqual(closed & still_open, set())
             self.assertEqual(closed | still_open, set(analysis.findings))
-            self.assertEqual(still_open, {"docs/audits/review.md#CR-03"})
+            self.assertEqual(still_open, {identity("docs/audits/review.md#CR-03")})
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_listings_print_the_emitted_and_closed_pair(self) -> None:
@@ -8634,6 +8664,25 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         self.write(root, f"{self.TOOLKIT}/impl-guides/impl.md", IMPLEMENTATION)
         self.write(root, f"{self.TOOLKIT}/impl-guides/verify.md", VERIFICATION)
 
+    def under_bare_root(self, root: Path) -> None:
+        def legacy_content(text: str) -> str:
+            return text.replace(
+                "docs/plumbrule/audits/", identity("docs/audits") + "/"
+            ).replace("docs/plumbrule/impl-guides/", identity("docs/impl-guides") + "/")
+
+        self.write(root, identity("docs/audits/review.md"), legacy_content(SOURCE))
+        self.write(root, identity("docs/impl-guides/guide.md"), legacy_content(GUIDE))
+        self.write(
+            root,
+            identity("docs/impl-guides/impl.md"),
+            legacy_content(IMPLEMENTATION),
+        )
+        self.write(
+            root,
+            identity("docs/impl-guides/verify.md"),
+            legacy_content(VERIFICATION),
+        )
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_repository_holding_only_the_toolkit_root_resolves_every_citation(
         self,
@@ -8655,13 +8704,16 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 analysis.findings,
-                {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+                {
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                },
             )
             self.assertEqual(
                 set(analysis.cards),
                 {
-                    "docs/impl-guides/guide.md#IMPL-01",
-                    "docs/impl-guides/guide.md#IMPL-02",
+                    identity("docs/impl-guides/guide.md#IMPL-01"),
+                    identity("docs/impl-guides/guide.md#IMPL-02"),
                 },
             )
 
@@ -8670,14 +8722,17 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         """The established repository, which is this one: nothing about it moves."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.complete_fixture(root)
+            self.under_bare_root(root)
 
             analysis = GUARD.analyze(root)
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 analysis.findings,
-                {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+                {
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                },
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -8693,9 +8748,9 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.write(root, f"{self.TOOLKIT}/audits/review.md", SOURCE)
-            self.write(root, "docs/impl-guides/guide.md", GUIDE)
-            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
-            self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+            self.write(root, identity("docs/impl-guides/guide.md"), GUIDE)
+            self.write(root, identity("docs/impl-guides/impl.md"), IMPLEMENTATION)
+            self.write(root, identity("docs/impl-guides/verify.md"), VERIFICATION)
 
             analysis = GUARD.analyze(root)
 
@@ -8703,12 +8758,13 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(len(analysis.findings), 2)
             self.assertEqual(len(analysis.cards), 2)
 
-            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, identity("docs/audits/review.md"), SOURCE)
             collided = GUARD.analyze(root)
 
             self.assertTrue(
                 any(
-                    "already holds the identity docs/audits/review.md" in error
+                    ("already holds the identity " + identity("docs/audits/review.md"))
+                    in error
                     for error in collided.errors
                 ),
                 collided.errors,
@@ -8729,7 +8785,7 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, identity("docs/audits/review.md"), SOURCE)
             self.write(
                 root,
                 "docs/plumbrule/impl-guides/guide.md",
@@ -8750,8 +8806,8 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
-                analysis.cards["docs/impl-guides/guide.md#IMPL-01"].sources,
-                ("docs/audits/review.md#CR-01",),
+                analysis.cards[identity("docs/impl-guides/guide.md#IMPL-01")].sources,
+                (identity("docs/audits/review.md#CR-01"),),
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -8768,16 +8824,16 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.init_git(root)
-            self.complete_fixture(root)
+            self.under_bare_root(root)
             self.git(root, "add", "-A")
             self.git(root, "commit", "-qm", "artifacts")
 
             code, stderr = self.run_guard_in_process(root, "migrate")
 
             self.assertEqual(code, 1, stderr)
-            self.assertIn("docs/impl-guides/guide.md cites", stderr)
-            self.assertIn("docs/audits/review.md#CR-01", stderr)
-            self.assertTrue((root / "docs/audits/review.md").is_file())
+            self.assertIn((identity("docs/impl-guides/guide.md") + " cites"), stderr)
+            self.assertIn(identity("docs/audits/review.md#CR-01"), stderr)
+            self.assertTrue((root / identity("docs/audits/review.md")).is_file())
             self.assertFalse((root / self.TOOLKIT).exists())
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -8788,7 +8844,7 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.init_git(root)
-            self.complete_fixture(root)
+            self.under_bare_root(root)
 
             code, stderr = self.run_guard_in_process(root, "migrate")
 
@@ -8821,8 +8877,10 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.init_git(root)
-            self.complete_fixture(root)
-            (root / "docs/audits/link.md").symlink_to(root / "docs/audits/review.md")
+            self.under_bare_root(root)
+            (root / identity("docs/audits/link.md")).symlink_to(
+                root / identity("docs/audits/review.md")
+            )
 
             refused = GUARD.migrate_to_toolkit_root(root)
 
@@ -8831,7 +8889,7 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
                 refused.refusals,
             )
             self.assertEqual(refused.moved, ())
-            (root / "docs/audits/link.md").unlink()
+            (root / identity("docs/audits/link.md")).unlink()
 
             self.write(root, f"{self.TOOLKIT}/impl-guides/impl.md", IMPLEMENTATION)
             occupied = GUARD.migrate_to_toolkit_root(root)
@@ -8839,12 +8897,16 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(occupied.moved, ())
             self.assertTrue(
                 any(
-                    "already holds the identity docs/impl-guides/impl.md" in error
+                    (
+                        "already holds the identity "
+                        + identity("docs/impl-guides/impl.md")
+                    )
+                    in error
                     for error in occupied.refusals
                 ),
                 occupied.refusals,
             )
-            self.assertTrue((root / "docs/impl-guides/guide.md").is_file())
+            self.assertTrue((root / identity("docs/impl-guides/guide.md")).is_file())
 
             code, stderr = self.run_guard_in_process(root, "migrate", "--base", "HEAD")
             self.assertEqual(code, 1)
@@ -8869,7 +8931,7 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
             ):
                 root = Path(directory)
                 self.init_git(root)
-                self.complete_fixture(root)
+                self.under_bare_root(root)
                 self.git(root, "add", "-A")
                 self.git(root, "commit", "-qm", "artifacts")
 
@@ -8879,7 +8941,7 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
 
                 self.assertEqual(code, 1, stderr)
                 self.assertIn("timed out", stderr)
-                self.assertTrue((root / "docs/audits/review.md").is_file())
+                self.assertTrue((root / identity("docs/audits/review.md")).is_file())
                 self.assertFalse((root / self.TOOLKIT).exists())
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -8911,7 +8973,7 @@ class ArtifactRootTests(_FindingGuardSupport, unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.init_git(root)
-            self.complete_fixture(root)
+            self.under_bare_root(root)
             before = sorted(
                 path.relative_to(root).as_posix()
                 for path in (root / "docs").rglob("*.md")
@@ -9010,7 +9072,12 @@ class NotReadRecoveryClosureTests(_FindingGuardSupport, unittest.TestCase):
 
     def fixture(self, root: Path) -> SimpleNamespace:
         self.write(root, self.SOURCE_PATH, SOURCE.replace("CR-", "EFF-"))
-        refs = frozenset({f"{self.SOURCE_PATH}#EFF-01", f"{self.SOURCE_PATH}#EFF-02"})
+        refs = frozenset(
+            {
+                identity(f"{self.SOURCE_PATH}#EFF-01"),
+                identity(f"{self.SOURCE_PATH}#EFF-02"),
+            }
+        )
         self.write(root, self.REPORT_PATH, self.report(refs))
         return SimpleNamespace(
             effect_refs=refs,

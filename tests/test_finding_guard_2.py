@@ -43,6 +43,7 @@ from tests.test_finding_guard import (
     EFFECT_ROW_WITH_LITERAL_BARS,
     EFFECT_SOURCE,
     GUARD,
+    identity,
     GUIDE,
     GUIDE_B,
     IMPLEMENTATION,
@@ -373,7 +374,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(
                 control.verifications,
-                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -425,7 +426,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(
                 control.verifications,
-                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                {identity("docs/impl-guides/guide.md#IMPL-01"): "verified"},
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -953,7 +954,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         """
         expected = [
             "docs/impl-guides/reverify.md: downgrades verified "
-            "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+            + identity("docs/impl-guides/guide.md#IMPL-01")
+            + "; reopening a verified card "
             "requires an IV finding row naming it"
         ]
 
@@ -1373,26 +1375,25 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         vacuous and saying so beats a check that can never fail.
         """
         discovered = {"docs/audits/a.md", "docs/audits/b.md"}
-        raw = {"base/project/docs/audits/a.md"}
+        a_path, b_path = sorted(discovered)
+        raw = {f"base/project/{a_path}"}
 
         self.assertEqual(
-            GUARD._namespace_error(
-                discovered, raw, {"docs/audits/a.md"}, "base/project/"
-            ),
+            GUARD._namespace_error(discovered, raw, {a_path}, "base/project/"),
             [],
         )
         self.assertEqual(GUARD._namespace_error(discovered, raw, set(), ""), [])
 
         dropped = GUARD._namespace_error(discovered, raw, set(), "base/project/")
         self.assertEqual(len(dropped), 1, dropped)
-        self.assertIn("dropped: docs/audits/a.md", dropped[0])
+        self.assertIn(f"dropped: {a_path}", dropped[0])
         self.assertNotIn("invented", dropped[0])
 
         invented = GUARD._namespace_error(
-            discovered, raw, {"docs/audits/a.md", "docs/audits/b.md"}, "base/project/"
+            discovered, raw, {a_path, b_path}, "base/project/"
         )
         self.assertEqual(len(invented), 1, invented)
-        self.assertIn("invented: docs/audits/b.md", invented[0])
+        self.assertIn(f"invented: {b_path}", invented[0])
         self.assertNotIn("dropped", invented[0])
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -1449,10 +1450,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             "elsewhere/docs/audits/other.md",
         }
 
-        self.assertEqual(
-            GUARD._under_root(paths, "base/project/"),
-            {"docs/audits/review.md"},
+        under_root = next(
+            path.removeprefix("base/project/")
+            for path in paths
+            if path.startswith("base/project/")
         )
+        self.assertEqual(GUARD._under_root(paths, "base/project/"), {under_root})
         self.assertEqual(GUARD._under_root(paths, ""), paths)
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -1468,9 +1471,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
-                    "requires an IV finding row naming it"
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guide.md#IMPL-01")
+                        + "; reopening a verified card requires an IV finding row naming it"
+                    )
                 ],
             )
 
@@ -1509,9 +1515,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
-                    "requires an IV finding row naming it"
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guide.md#IMPL-01")
+                        + "; reopening a verified card requires an IV finding row naming it"
+                    )
                 ],
             )
 
@@ -1608,8 +1617,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 GUARD.guard_changes(root, "HEAD", downgraded),
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    f"docs/impl-guides/guide.md#{card}; reopening a verified card "
+                    f"docs/impl-guides/reverify.md: downgrades verified "
+                    f"{identity('docs/impl-guides/guide.md#')}{card}; reopening a verified card "
                     "requires an IV finding row naming it"
                     for card in ("IMPL-01", "IMPL-02")
                 ],
@@ -1667,9 +1676,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guide.md#IMPL-02; reopening a verified card "
-                    "requires an IV finding row naming it"
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guide.md#IMPL-02")
+                        + "; reopening a verified card requires an IV finding row naming it"
+                    )
                 ],
             )
 
@@ -1714,14 +1726,18 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guideA.md#IMPL-01; reopening a verified "
-                    "card requires an IV finding row naming it by exact ref — a "
-                    "bare ID collides across the guides this report downgrades",
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guideB.md#IMPL-01; reopening a verified "
-                    "card requires an IV finding row naming it by exact ref — a "
-                    "bare ID collides across the guides this report downgrades",
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guideA.md#IMPL-01")
+                        + "; reopening a verified card requires an IV finding row naming it by exact ref — a bare ID collides across the guides this report downgrades"
+                    ),
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guideB.md#IMPL-01")
+                        + "; reopening a verified card requires an IV finding row naming it by exact ref — a bare ID collides across the guides this report downgrades"
+                    ),
                 ],
             )
 
@@ -1797,9 +1813,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
-                    "requires an IV finding row naming it"
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guide.md#IMPL-01")
+                        + "; reopening a verified card requires an IV finding row naming it"
+                    )
                 ],
             )
 
@@ -1899,18 +1918,20 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         """
         naming = {
             "`docs/impl-guides/guide.md#IMPL-01`": {
-                "docs/impl-guides/guide.md#IMPL-01"
+                identity("docs/impl-guides/guide.md#IMPL-01")
             },
-            "docs/impl-guides/guide.md#IMPL-01": {"docs/impl-guides/guide.md#IMPL-01"},
+            "docs/impl-guides/guide.md#IMPL-01": {
+                identity("docs/impl-guides/guide.md#IMPL-01")
+            },
             "`docs/impl-guides/guide.md#IMPL-01`.": {
-                "docs/impl-guides/guide.md#IMPL-01"
+                identity("docs/impl-guides/guide.md#IMPL-01")
             },
             "**`docs/impl-guides/guide.md#IMPL-01`**": {
-                "docs/impl-guides/guide.md#IMPL-01"
+                identity("docs/impl-guides/guide.md#IMPL-01")
             },
             "`docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`": {
-                "docs/impl-guides/guide.md#IMPL-01",
-                "docs/impl-guides/guide.md#IMPL-02",
+                identity("docs/impl-guides/guide.md#IMPL-01"),
+                identity("docs/impl-guides/guide.md#IMPL-02"),
             },
             "IMPL-01": {"IMPL-01"},
             "`IMPL-01`": {"IMPL-01"},
@@ -1950,15 +1971,19 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 "`docs/audits/r.md#OP-07`, `#OP-09`, `#OP-12`, `#OP-13`"
             ),
             [
-                f"{report}#OP-07",
-                f"{report}#OP-09",
-                f"{report}#OP-12",
-                f"{report}#OP-13",
+                identity(f"{report}#OP-07"),
+                identity(f"{report}#OP-09"),
+                identity(f"{report}#OP-12"),
+                identity(f"{report}#OP-13"),
             ],
         )
         self.assertEqual(
             GUARD._extract_refs("`docs/audits/r.md#{OP-01,OP-02}`, `#OP-03`"),
-            [f"{report}#OP-01", f"{report}#OP-02", f"{report}#OP-03"],
+            [
+                identity(f"{report}#OP-01"),
+                identity(f"{report}#OP-02"),
+                identity(f"{report}#OP-03"),
+            ],
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -1972,12 +1997,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         """
         for text in ("`#OP-09`", "`#OP-03`, `docs/audits/a.md#OP-01`"):
             with self.subTest(text=text):
-                self.assertNotIn("docs/audits/a.md#OP-03", GUARD._extract_refs(text))
+                self.assertNotIn(
+                    identity("docs/audits/a.md#OP-03"), GUARD._extract_refs(text)
+                )
         self.assertEqual(GUARD._extract_refs("`#OP-09`"), [])
         self.assertEqual(GUARD._bare_ids("`#OP-09`"), {"OP-09"})
         self.assertEqual(
             GUARD._extract_refs("`#OP-03`, `docs/audits/a.md#OP-01`"),
-            ["docs/audits/a.md#OP-01"],
+            [identity("docs/audits/a.md#OP-01")],
         )
         self.assertEqual(
             GUARD._bare_ids("`#OP-03`, `docs/audits/a.md#OP-01`"), {"OP-03"}
@@ -1993,7 +2020,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         """
         self.assertEqual(
             GUARD._extract_refs("docs/audits/a.md#OP-01, `#OP-02`"),
-            ["docs/audits/a.md#OP-01"],
+            [identity("docs/audits/a.md#OP-01")],
         )
         self.assertEqual(GUARD._bare_ids("docs/audits/a.md#OP-01, `#OP-02`"), {"OP-02"})
 
@@ -2010,10 +2037,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
         refs = GUARD._extract_refs(line, problems)
 
-        self.assertEqual(refs, ["docs/audits/a.md#OP-01", "docs/audits/b.md#OP-02"])
+        self.assertEqual(
+            refs,
+            [identity("docs/audits/a.md#OP-01"), identity("docs/audits/b.md#OP-02")],
+        )
         self.assertEqual(len(problems), 1)
         self.assertIn("`#OP-03` abbreviates a ref", problems[0])
-        self.assertIn("docs/audits/a.md, docs/audits/b.md", problems[0])
+        self.assertIn(
+            (identity("docs/audits/a.md") + ", " + identity("docs/audits/b.md")),
+            problems[0],
+        )
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2022,10 +2055,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/impl-guides/guide.md: IMPL-01: `#CR-02` abbreviates a ref, "
-                "but 2 different report paths precede it on that line "
-                "(docs/audits/other.md, docs/audits/review.md); name the exact "
-                "`path#ID` ref",
+                (
+                    "docs/impl-guides/guide.md"
+                    + ": IMPL-01: `#CR-02` abbreviates a ref, but 2 different report paths precede it on that line ("
+                    + identity("docs/audits/other.md")
+                    + ", "
+                    + identity("docs/audits/review.md")
+                    + "); name the exact `path#ID` ref"
+                ),
                 analysis.errors,
             )
 
@@ -2042,13 +2079,15 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         wrapped = f"**Source:** `{report}#LCR-01`,\n`{report}#LCR-02`\n"
 
         self.assertEqual(
-            GUARD._extract_refs(wrapped), [f"{report}#LCR-01", f"{report}#LCR-02"]
+            GUARD._extract_refs(wrapped),
+            [identity(f"{report}#LCR-01"), identity(f"{report}#LCR-02")],
         )
 
         abbreviated = wrapped.replace(f"`{report}#LCR-02`", "`#LCR-02`")
 
         self.assertEqual(
-            GUARD._extract_refs(abbreviated), [f"{report}#LCR-01", f"{report}#LCR-02"]
+            GUARD._extract_refs(abbreviated),
+            [identity(f"{report}#LCR-01"), identity(f"{report}#LCR-02")],
         )
         self.assertEqual(GUARD._bare_ids(abbreviated), set())
 
@@ -2071,7 +2110,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
         self.assertEqual(
             GUARD._extract_refs(text),
-            ["docs/audits/report.md#OP-01", "docs/audits/report.md#OP-02"],
+            [
+                identity("docs/audits/report.md#OP-01"),
+                identity("docs/audits/report.md#OP-02"),
+            ],
         )
         self.assertEqual(GUARD._bare_ids(text), {"OP-02", "IMPL-1"})
 
@@ -2100,7 +2142,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 list(guide.cards[0].sources),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                ],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -2140,10 +2185,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guideA.md#IMPL-02; reopening a verified "
-                    "card requires an IV finding row naming it by exact ref — a "
-                    "bare ID collides across the guides this report downgrades"
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guideA.md#IMPL-02")
+                        + "; reopening a verified card requires an IV finding row naming it by exact ref — a bare ID collides across the guides this report downgrades"
+                    )
                 ],
             )
 
@@ -2178,8 +2225,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 self.assertIn(
                     f"docs/impl-guides/paired.md: {heading}: one card per row, "
                     "each with its own outcome and evidence; row names "
-                    "docs/impl-guides/guide.md#IMPL-01, "
-                    "docs/impl-guides/guide.md#IMPL-02",
+                    f"{identity('docs/impl-guides/guide.md#IMPL-01')}, "
+                    f"{identity('docs/impl-guides/guide.md#IMPL-02')}",
                     analysis.errors,
                 )
                 paired = next(
@@ -2189,7 +2236,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 )
 
                 self.assertNotIn(
-                    "docs/impl-guides/guide.md#IMPL-01",
+                    identity("docs/impl-guides/guide.md#IMPL-01"),
                     {**paired.results, **paired.verifications},
                 )
 
@@ -2218,9 +2265,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/impl-guides/reverify.md: downgrades verified "
-                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
-                    "requires an IV finding row naming it"
+                    (
+                        "docs/impl-guides/reverify.md"
+                        + ": downgrades verified "
+                        + identity("docs/impl-guides/guide.md#IMPL-01")
+                        + "; reopening a verified card requires an IV finding row naming it"
+                    )
                 ],
             )
 
@@ -2544,7 +2594,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(len(before), 3)
             self.assertEqual(
                 GUARD.open_findings(analysis),
-                [("unplanned", "docs/audits/review.md#CR-01", "no guide")],
+                [("unplanned", identity("docs/audits/review.md#CR-01"), "no guide")],
             )
             self.assertEqual(len(analysis.findings), 3)
             result = self.run_guard(root, "open")
@@ -2571,8 +2621,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 self.open_refs(before),
                 [
-                    "docs/audits/outcome.md#EFF-01",
-                    "docs/audits/outcome.md#EFF-02",
+                    identity("docs/audits/outcome.md#EFF-01"),
+                    identity("docs/audits/outcome.md#EFF-02"),
                 ],
             )
 
@@ -2584,9 +2634,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             confirmed = GUARD.analyze(root)
 
             self.assertEqual(confirmed.errors, [])
-            self.assertEqual(confirmed.decided, {"docs/audits/outcome.md#EFF-01"})
             self.assertEqual(
-                self.open_refs(confirmed), ["docs/audits/outcome.md#EFF-02"]
+                confirmed.decided, {identity("docs/audits/outcome.md#EFF-01")}
+            )
+            self.assertEqual(
+                self.open_refs(confirmed), [identity("docs/audits/outcome.md#EFF-02")]
             )
 
             self.write(
@@ -2598,8 +2650,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             )
             duplicate = GUARD.analyze(root)
             self.assertIn(
-                "docs/audits/eff-decisions.md: duplicate decision rows: "
-                "docs/audits/outcome.md#EFF-01",
+                (
+                    "docs/audits/eff-decisions.md"
+                    + ": duplicate decision rows: "
+                    + identity("docs/audits/outcome.md#EFF-01")
+                ),
                 duplicate.errors,
             )
 
@@ -2611,10 +2666,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.write(root, "docs/audits/eff-decisions.md", planned_report)
             planned = GUARD.analyze(root)
             self.assertIn(
-                "docs/audits/eff-decisions.md: decision on "
-                "docs/audits/outcome.md#EFF-02 conflicts with "
-                "docs/impl-guides/eff-guide.md#IMPL-01; a rejection closes only "
-                "work no active guide plans",
+                (
+                    "docs/audits/eff-decisions.md"
+                    + ": decision on "
+                    + identity("docs/audits/outcome.md#EFF-02")
+                    + " conflicts with "
+                    + identity("docs/impl-guides/eff-guide.md#IMPL-01")
+                    + "; a rejection closes only work no active guide plans"
+                ),
                 planned.errors,
             )
             result = self.run_guard(root, "open")
@@ -2647,7 +2706,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_reads_severity_from_each_tables_own_header(self) -> None:
@@ -2678,11 +2739,15 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis = GUARD.analyze(root)
 
                 self.assertEqual(
-                    GUARD.finding_severity(analysis, "docs/audits/review.md#CR-01"),
+                    GUARD.finding_severity(
+                        analysis, identity("docs/audits/review.md#CR-01")
+                    ),
                     "critical",
                 )
                 self.assertEqual(
-                    GUARD.finding_severity(analysis, "docs/audits/review.md#CR-02"),
+                    GUARD.finding_severity(
+                        analysis, identity("docs/audits/review.md#CR-02")
+                    ),
                     "medium",
                 )
 
@@ -2797,7 +2862,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-01", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-01"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_outcome_row_naming_no_card_id_still_creates_nothing(self) -> None:
@@ -2847,12 +2914,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 self.assertTrue(
                     any(
                         f"empty {name} field" in error
-                        and "docs/audits/review.md#CR-02" in error
+                        and identity("docs/audits/review.md#CR-02") in error
                         for error in analysis.errors
                     ),
                     analysis.errors,
                 )
-                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+                self.assertIn(
+                    identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_decision_row_with_fewer_than_five_cells(self) -> None:
@@ -2872,7 +2941,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 any("needs five cells" in error for error in analysis.errors),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_rejection_is_only_valid_for_work_no_guide_plans(self) -> None:
@@ -2896,7 +2967,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(unplanned.errors, [])
             self.assertEqual(
                 self.open_refs(unplanned),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                ],
             )
 
             self.write(
@@ -2907,9 +2981,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             planned = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: decision on docs/audits/review.md#CR-02 "
-                "conflicts with docs/impl-guides/guide.md#IMPL-02; a rejection "
-                "closes only work no active guide plans",
+                (
+                    "docs/audits/decisions.md"
+                    + ": decision on "
+                    + identity("docs/audits/review.md#CR-02")
+                    + " conflicts with "
+                    + identity("docs/impl-guides/guide.md#IMPL-02")
+                    + "; a rejection closes only work no active guide plans"
+                ),
                 planned.errors,
             )
 
@@ -2926,8 +3005,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: missing decided finding "
-                "docs/audits/review.md#CR-99",
+                (
+                    "docs/audits/decisions.md"
+                    + ": missing decided finding "
+                    + identity("docs/audits/review.md#CR-99")
+                ),
                 analysis.errors,
             )
 
@@ -2944,8 +3026,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: duplicate decision rows: "
-                "docs/audits/review.md#CR-02",
+                (
+                    "docs/audits/decisions.md"
+                    + ": duplicate decision rows: "
+                    + identity("docs/audits/review.md#CR-02")
+                ),
                 analysis.errors,
             )
 
@@ -2966,13 +3051,18 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertTrue(
                 any(
-                    "invalid decision 'deferred' for docs/audits/review.md#CR-02"
+                    (
+                        "invalid decision 'deferred' for "
+                        + identity("docs/audits/review.md#CR-02")
+                    )
                     in error
                     for error in analysis.errors
                 ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_two_findings_sharing_one_decision_row(self) -> None:
@@ -2996,8 +3086,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 any("one decision per row" in error for error in analysis.errors),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
-            self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
+            self.assertIn(
+                identity("docs/audits/review.md#CR-03"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_inline_hidden_decision_closes_nothing_but_a_visible_ref_beside_it_does(
@@ -3021,7 +3115,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(hidden.errors, [])
             self.assertEqual(hidden.decided, set())
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(hidden))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(hidden)
+            )
 
             self.write(
                 root,
@@ -3035,9 +3131,13 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             control = GUARD.analyze(root)
 
             self.assertEqual(control.errors, [])
-            self.assertEqual(control.decided, {"docs/audits/review.md#CR-03"})
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(control))
-            self.assertNotIn("docs/audits/review.md#CR-03", self.open_refs(control))
+            self.assertEqual(control.decided, {identity("docs/audits/review.md#CR-03")})
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(control)
+            )
+            self.assertNotIn(
+                identity("docs/audits/review.md#CR-03"), self.open_refs(control)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_struck_decision_ref_closes_nothing_but_a_visible_ref_beside_it_does(
@@ -3061,7 +3161,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(struck.errors, [])
             self.assertEqual(struck.decided, set())
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(struck))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(struck)
+            )
 
             self.write(
                 root,
@@ -3075,9 +3177,13 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             control = GUARD.analyze(root)
 
             self.assertEqual(control.errors, [])
-            self.assertEqual(control.decided, {"docs/audits/review.md#CR-03"})
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(control))
-            self.assertNotIn("docs/audits/review.md#CR-03", self.open_refs(control))
+            self.assertEqual(control.decided, {identity("docs/audits/review.md#CR-03")})
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(control)
+            )
+            self.assertNotIn(
+                identity("docs/audits/review.md#CR-03"), self.open_refs(control)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_decision_row_closes_nothing(self) -> None:
@@ -3090,7 +3196,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(analysis.decided, set())
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_decision_section_under_docs_audits_closes_its_finding(self) -> None:
@@ -3109,8 +3217,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertEqual(analysis.errors, [])
-            self.assertEqual(analysis.decided, {"docs/audits/review.md#CR-02"})
-            self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertEqual(
+                analysis.decided, {identity("docs/audits/review.md#CR-02")}
+            )
+            self.assertNotIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
             result = self.run_guard(root, "check")
             self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -3137,10 +3249,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/impl-guides/decisions.md: ## Finding decisions: an operator "
-                "decision report lives under docs/audits/; "
-                "docs/impl-guides/decisions.md does not, so this section closes "
-                "nothing — move it to a docs/audits/operator-decisions-*.md report",
+                (
+                    "docs/impl-guides/decisions.md"
+                    + ": ## Finding decisions: an operator decision report lives under "
+                    + identity("docs/audits")
+                    + "/; "
+                    + "docs/impl-guides/decisions.md"
+                    + " does not, so this section closes nothing — move it to a "
+                    + identity("docs/audits/operator-decisions-")
+                    + "*.md report"
+                ),
                 analysis.errors,
             )
             result = self.run_guard(root, "check")
@@ -3166,7 +3284,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertEqual(analysis.decided, set())
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_decision_section_outside_docs_audits_is_not_refused(self) -> None:
@@ -3185,7 +3305,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(analysis.decided, set())
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_new_decision_rows_without_handoff(self) -> None:
@@ -3232,9 +3354,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: Handoff Scope exact refs differ: "
-                "## Finding decisions rows name docs/audits/review.md#CR-03, "
-                "which Scope omits",
+                (
+                    "docs/audits/decisions.md"
+                    + ": Handoff Scope exact refs differ: ## Finding decisions rows name "
+                    + identity("docs/audits/review.md#CR-03")
+                    + ", which Scope omits"
+                ),
                 analysis.errors,
             )
 
@@ -3256,10 +3381,14 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/impl-guides/guide.md: Handoff Scope exact refs differ: "
-                "Scope names docs/audits/review.md#CR-03, which no card "
-                "**Source:** line does; card **Source:** lines name "
-                "docs/audits/review.md#CR-02 (IMPL-02), which Scope omits",
+                (
+                    "docs/impl-guides/guide.md"
+                    + ": Handoff Scope exact refs differ: Scope names "
+                    + identity("docs/audits/review.md#CR-03")
+                    + ", which no card **Source:** line does; card **Source:** lines name "
+                    + identity("docs/audits/review.md#CR-02")
+                    + " (IMPL-02), which Scope omits"
+                ),
                 analysis.errors,
             )
 
@@ -3286,7 +3415,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 [ref for _state, ref, _evidence in GUARD.open_findings(analysis)],
-                ["docs/audits/review.md#CR-02"],
+                [identity("docs/audits/review.md#CR-02")],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -3308,8 +3437,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 [ref for _state, ref, _evidence in GUARD.open_findings(analysis)],
                 [
-                    "docs/audits/review.md#CR-01",
-                    "docs/audits/review.md#CR-02",
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
                 ],
             )
 
@@ -3324,9 +3453,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/impl-guides/guide.md: Handoff Scope exact refs differ: "
-                "Scope names docs/audits/review.md#CR-01, which no "
-                "## Finding decisions row does",
+                (
+                    "docs/impl-guides/guide.md"
+                    + ": Handoff Scope exact refs differ: Scope names "
+                    + identity("docs/audits/review.md#CR-01")
+                    + ", which no ## Finding decisions row does"
+                ),
                 analysis.errors,
             )
 
@@ -3350,7 +3482,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 self.open_refs(analysis),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-03"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-03"),
+                ],
             )
             self.assertEqual(len(analysis.findings), 3)
             result = self.run_guard(root, "open")
@@ -3371,13 +3506,17 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: discharged decision on "
-                "docs/audits/review.md#CR-02: convergence evidence must name one "
-                "`verified` card carrying the finding's substance and every card that "
-                "cannot converge; 0 of the 2 are verified",
+                (
+                    "docs/audits/decisions.md"
+                    + ": discharged decision on "
+                    + identity("docs/audits/review.md#CR-02")
+                    + ": convergence evidence must name one `verified` card carrying the finding's substance and every card that cannot converge; 0 of the 2 are verified"
+                ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_naming_no_card_that_could_still_converge_is_refused(
@@ -3390,10 +3529,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: discharged decision on "
-                "docs/audits/review.md#CR-02: convergence evidence must name one "
-                "`verified` card carrying the finding's substance and every card that "
-                "cannot converge; 2 of the 2 are verified",
+                (
+                    "docs/audits/decisions.md"
+                    + ": discharged decision on "
+                    + identity("docs/audits/review.md#CR-02")
+                    + ": convergence evidence must name one `verified` card carrying the finding's substance and every card that cannot converge; 2 of the 2 are verified"
+                ),
                 analysis.errors,
             )
 
@@ -3433,11 +3574,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis = GUARD.analyze(root)
 
                 self.assertIn(
-                    "docs/audits/decisions.md: decision on "
-                    "docs/audits/review.md#CR-02 conflicts with "
-                    "docs/impl-guides/discharge-guide.md#IMPL-01, "
-                    "docs/impl-guides/discharge-guide.md#IMPL-02; a rejection closes "
-                    "only work no active guide plans",
+                    (
+                        "docs/audits/decisions.md"
+                        + ": decision on "
+                        + identity("docs/audits/review.md#CR-02")
+                        + " conflicts with "
+                        + identity("docs/impl-guides/discharge-guide.md#IMPL-01")
+                        + ", "
+                        + identity("docs/impl-guides/discharge-guide.md#IMPL-02")
+                        + "; a rejection closes only work no active guide plans"
+                    ),
                     analysis.errors,
                 )
                 result = self.run_guard(root, "open")
@@ -3461,13 +3607,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis = GUARD.analyze(root)
 
                 self.assertIn(
-                    "## Finding decisions: docs/audits/review.md#CR-02 row is "
-                    "discharged and needs a sixth convergence evidence cell naming "
-                    "the verified card that carried the finding and every card that "
-                    "cannot converge",
+                    (
+                        "## Finding decisions: "
+                        + identity("docs/audits/review.md#CR-02")
+                        + " row is discharged and needs a sixth convergence evidence cell naming the verified card that carried the finding and every card that cannot converge"
+                    ),
                     [error.split(": ", 1)[1] for error in analysis.errors],
                 )
-                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+                self.assertIn(
+                    identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_naming_no_card_ref_is_refused(self) -> None:
@@ -3488,13 +3637,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "## Finding decisions: docs/audits/review.md#CR-02 row needs exact "
-                "card refs in convergence evidence — the verified card and every "
-                "card that cannot converge — or one, for a finding a single card "
-                "plans; row names 0",
+                (
+                    "## Finding decisions: "
+                    + identity("docs/audits/review.md#CR-02")
+                    + " row needs exact card refs in convergence evidence — the verified card and every card that cannot converge — or one, for a finding a single card plans; row names 0"
+                ),
                 [error.split(": ", 1)[1] for error in analysis.errors],
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     def foreclosed_tree(
         self, root: Path, outcomes: dict[int, str], cited: tuple[int, ...]
@@ -3567,7 +3719,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 self.assertEqual(analysis.errors, [])
                 self.assertEqual(
                     self.open_refs(analysis),
-                    ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-03"],
+                    [
+                        identity("docs/audits/review.md#CR-01"),
+                        identity("docs/audits/review.md#CR-03"),
+                    ],
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -3581,24 +3736,25 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         the finding open: a refused row records no decision.
         """
         guide = "docs/impl-guides/foreclosed-guide.md"
+        guide_ref = identity(f"{guide}#IMPL-03")
         cases = (
             (
                 {1: "verified", 2: "failed", 3: "partial"},
                 (1, 2),
-                f"{guide}#IMPL-03 is neither `verified` nor the named card that "
+                f"{guide_ref} is neither `verified` nor the named card that "
                 "cannot converge, so the finding's planned work has not landed; "
                 "that is ordinary open work",
             ),
             (
                 {1: "verified", 2: "failed", 3: "blocked"},
                 (1, 2, 3),
-                f"{guide}#IMPL-03 is blocked, not `partial` or `failed`, so it is "
+                f"{guide_ref} is blocked, not `partial` or `failed`, so it is "
                 "not a card that ran and stopped short; that is ordinary open work",
             ),
             (
                 {1: "verified", 2: "failed", 3: "not checked"},
                 (1, 2, 3),
-                f"{guide}#IMPL-03 is not checked, not `partial` or `failed`, so it "
+                f"{guide_ref} is not checked, not `partial` or `failed`, so it "
                 "is not a card that ran and stopped short; that is ordinary open work",
             ),
         )
@@ -3612,11 +3768,13 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis = GUARD.analyze(root)
 
                 self.assertIn(
-                    "docs/audits/decisions.md: discharged decision on "
-                    f"docs/audits/review.md#CR-02: {reason}",
+                    f"docs/audits/decisions.md: discharged decision on "
+                    f"{identity('docs/audits/review.md#CR-02')}: {reason}",
                     analysis.errors,
                 )
-                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+                self.assertIn(
+                    identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_sole_planning_card_discharge_names_one_ref(self) -> None:
@@ -3643,7 +3801,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 self.open_refs(analysis),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-03"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-03"),
+                ],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -3668,14 +3829,19 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "discharged decision on docs/audits/review.md#CR-02: one ref in "
-                "convergence evidence is admissible only where the graph shows a "
-                "sole planning card; this finding is planned by "
-                "docs/impl-guides/discharge-guide.md#IMPL-01, "
-                "docs/impl-guides/discharge-guide.md#IMPL-02",
+                (
+                    "discharged decision on "
+                    + identity("docs/audits/review.md#CR-02")
+                    + ": one ref in convergence evidence is admissible only where the graph shows a sole planning card; this finding is planned by "
+                    + identity("docs/impl-guides/discharge-guide.md#IMPL-01")
+                    + ", "
+                    + identity("docs/impl-guides/discharge-guide.md#IMPL-02")
+                ),
                 [error.split(": ", 1)[1] for error in analysis.errors],
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_one_ref_discharge_is_refused_unless_the_sole_card_is_partial(
@@ -3703,13 +3869,15 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis = GUARD.analyze(root)
 
                 self.assertIn(
-                    "discharged decision on docs/audits/review.md#CR-02: the sole "
-                    "planning card docs/impl-guides/sole-card-guide.md#IMPL-01 is "
+                    f"discharged decision on {identity('docs/audits/review.md#CR-02')}: the sole "
+                    f"planning card {identity('docs/impl-guides/sole-card-guide.md#IMPL-01')} is "
                     f"{outcome}, not `partial`, so it is not a card that has "
                     "converged as far as it can; that is ordinary open work",
                     [error.split(": ", 1)[1] for error in analysis.errors],
                 )
-                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+                self.assertIn(
+                    identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_one_ref_discharge_naming_no_defined_card_is_refused(self) -> None:
@@ -3725,12 +3893,18 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "discharged decision on docs/audits/review.md#CR-02: convergence "
-                "evidence names docs/impl-guides/sole-card-guide.md#IMPL-09, which "
-                "no active guide defines",
+                (
+                    "discharged decision on "
+                    + identity("docs/audits/review.md#CR-02")
+                    + ": convergence evidence names "
+                    + identity("docs/impl-guides/sole-card-guide.md#IMPL-09")
+                    + ", which no active guide defines"
+                ),
                 [error.split(": ", 1)[1] for error in analysis.errors],
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_one_ref_discharge_of_work_no_guide_plans_is_refused(self) -> None:
@@ -3752,12 +3926,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "discharged decision on docs/audits/review.md#CR-03: one ref in "
-                "convergence evidence is admissible only where the graph shows a "
-                "sole planning card; this finding is planned by no active guide",
+                (
+                    "discharged decision on "
+                    + identity("docs/audits/review.md#CR-03")
+                    + ": one ref in convergence evidence is admissible only where the graph shows a sole planning card; this finding is planned by no active guide"
+                ),
                 [error.split(": ", 1)[1] for error in analysis.errors],
             )
-            self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-03"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_of_work_no_guide_plans_is_refused(self) -> None:
@@ -3782,13 +3960,17 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: discharged decision on "
-                "docs/audits/review.md#CR-03: no active guide plans it, so there is "
-                "no landed work to rest on; an unplanned finding is closed by "
-                "`rejected`",
+                (
+                    "docs/audits/decisions.md"
+                    + ": discharged decision on "
+                    + identity("docs/audits/review.md#CR-03")
+                    + ": no active guide plans it, so there is no landed work to rest on; an unplanned finding is closed by `rejected`"
+                ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-03"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_leaving_a_convergent_card_unresolved_is_refused(self) -> None:
@@ -3824,14 +4006,19 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/decisions.md: discharged decision on "
-                "docs/audits/review.md#CR-02: "
-                "docs/impl-guides/discharge-guide.md#IMPL-03 is neither `verified` "
-                "nor the named card that cannot converge, so the finding's planned "
-                "work has not landed; that is ordinary open work",
+                (
+                    "docs/audits/decisions.md"
+                    + ": discharged decision on "
+                    + identity("docs/audits/review.md#CR-02")
+                    + ": "
+                    + identity("docs/impl-guides/discharge-guide.md#IMPL-03")
+                    + " is neither `verified` nor the named card that cannot converge, so the finding's planned work has not landed; that is ordinary open work"
+                ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_citing_a_card_the_graph_does_not_carry_is_refused(
@@ -3863,15 +4050,20 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
                 self.assertTrue(
                     any(
-                        "discharged decision on docs/audits/review.md#CR-02: "
-                        "convergence evidence names"
+                        (
+                            "discharged decision on "
+                            + identity("docs/audits/review.md#CR-02")
+                            + ": convergence evidence names"
+                        )
                         in error
                         and reason in error
                         for error in analysis.errors
                     ),
                     analysis.errors,
                 )
-                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+                self.assertIn(
+                    identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_landed_row_closes_a_finding_no_card_ever_planned(self) -> None:
@@ -3924,7 +4116,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_landed_row_missing_a_tail_cell_closes_nothing(self) -> None:
@@ -3954,7 +4148,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
                 self.assertTrue(analysis.errors, name)
                 self.assertIn(
-                    "docs/audits/review.md#CR-02", self.open_refs(analysis), name
+                    identity("docs/audits/review.md#CR-02"),
+                    self.open_refs(analysis),
+                    name,
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -3983,7 +4179,9 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 ),
                 analysis.errors,
             )
-            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn(
+                identity("docs/audits/review.md#CR-02"), self.open_refs(analysis)
+            )
 
     def inline_tree(self, root: Path, finding: str = "OP-01") -> str:
         """`landed_root` plus a committed report whose `finding` names `pkg/mod.py`."""
@@ -3995,7 +4193,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         self.write(root, "pyproject.toml", "[project]\nname = 'fixture'\n")
         self.git(root, "add", "-A")
         self.git(root, "commit", "-qm", "inline source")
-        return f"docs/audits/inline.md#{finding}"
+        return identity(f"docs/audits/inline.md#{finding}")
 
     def inline_commit(self, root: Path, *trailers: str) -> str:
         """Commit the working tree, one `Inline-repair:` trailer per ref given."""
@@ -4114,7 +4312,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
         self,
     ) -> None:
         """One inline attempt per finding, and the trailer names that finding alone."""
-        other = "docs/audits/inline.md#OP-09"
+        other = identity("docs/audits/inline.md#OP-09")
         cases = {
             "a second attempt": (
                 (inline_module(range(2, 3)), inline_module(range(1, 3))),
@@ -4129,7 +4327,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             "two findings": (
                 (inline_module(range(1, 2)),),
                 ("ref+other",),
-                f"its trailer names docs/audits/inline.md#OP-01, {other}",
+                f"its trailer names {identity('docs/audits/inline.md#OP-01')}, {other}",
             ),
         }
         for name, (contents, trailers, reason) in cases.items():
@@ -4351,9 +4549,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertEqual(analysis.errors, [])
-            self.assertEqual(analysis.findings, {"docs/audits/outcome.md#EFF-01"})
             self.assertEqual(
-                self.open_refs(analysis), ["docs/audits/outcome.md#EFF-01"]
+                analysis.findings, {identity("docs/audits/outcome.md#EFF-01")}
+            )
+            self.assertEqual(
+                self.open_refs(analysis), [identity("docs/audits/outcome.md#EFF-01")]
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4369,7 +4569,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(
                 self.effects(root, "docs/audits/review.md"),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                ],
             )
             result = self.run_guard(root, "check")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -4418,13 +4621,16 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/review.md: ## Expected effects: every emitted "
-                "finding needs one row; missing: docs/audits/review.md#CR-02",
+                (
+                    "docs/audits/review.md"
+                    + ": ## Expected effects: every emitted finding needs one row; missing: "
+                    + identity("docs/audits/review.md#CR-02")
+                ),
                 analysis.errors,
             )
             self.assertEqual(
                 self.effects(root, "docs/audits/review.md"),
-                ["docs/audits/review.md#CR-01"],
+                [identity("docs/audits/review.md#CR-01")],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4455,12 +4661,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis.errors,
             )
             self.assertIn(
-                "missing: docs/audits/review.md#CR-01",
+                ("missing: " + identity("docs/audits/review.md#CR-01")),
                 " ".join(analysis.errors),
             )
             self.assertEqual(
                 self.effects(root, "docs/audits/review.md"),
-                ["docs/audits/review.md#CR-02"],
+                [identity("docs/audits/review.md#CR-02")],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4487,9 +4693,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/review.md: ## Expected effects: an expected effect "
-                "belongs to the report that emits the finding; "
-                "docs/audits/other.md#CR-01 is emitted elsewhere",
+                (
+                    "docs/audits/review.md"
+                    + ": ## Expected effects: an expected effect belongs to the report that emits the finding; "
+                    + identity("docs/audits/other.md#CR-01")
+                    + " is emitted elsewhere"
+                ),
                 analysis.errors,
             )
 
@@ -4519,13 +4728,13 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 analysis = GUARD.analyze(root)
 
                 self.assertIn(
-                    "docs/audits/review.md: ## Expected effects: "
-                    f"docs/audits/review.md#CR-01 row has an empty {name} field",
+                    f"docs/audits/review.md: ## Expected effects: "
+                    f"{identity('docs/audits/review.md#CR-01')} row has an empty {name} field",
                     analysis.errors,
                 )
                 self.assertEqual(
                     self.effects(root, "docs/audits/review.md"),
-                    ["docs/audits/review.md#CR-02"],
+                    [identity("docs/audits/review.md#CR-02")],
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4542,14 +4751,17 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/review.md: ## Expected effects: "
-                "docs/audits/review.md#CR-01 row needs four cells "
-                "(finding, observable, read how, value at emission)",
+                (
+                    "docs/audits/review.md"
+                    + ": ## Expected effects: "
+                    + identity("docs/audits/review.md#CR-01")
+                    + " row needs four cells (finding, observable, read how, value at emission)"
+                ),
                 analysis.errors,
             )
             self.assertEqual(
                 self.effects(root, "docs/audits/review.md"),
-                ["docs/audits/review.md#CR-02"],
+                [identity("docs/audits/review.md#CR-02")],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4577,11 +4789,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/audits/review.md: ## Expected effects: "
-                    "docs/audits/review.md#CR-01 row splits into 8 cells, not four; "
-                    "a literal bar inside a cell separates columns, so the published "
-                    "value at emission is a fragment nobody can re-read — write the "
-                    "alternation without a bar"
+                    (
+                        "docs/audits/review.md"
+                        + ": ## Expected effects: "
+                        + identity("docs/audits/review.md#CR-01")
+                        + " row splits into 8 cells, not four; a literal bar inside a cell separates columns, so the published value at emission is a fragment nobody can re-read — write the alternation without a bar"
+                    )
                 ],
             )
 
@@ -4613,7 +4826,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(
                 self.effects(root, "docs/audits/review.md"),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                ],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4655,8 +4871,11 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertIn(
-                "docs/audits/review.md: ## Expected effects: duplicate rows: "
-                "docs/audits/review.md#CR-01",
+                (
+                    "docs/audits/review.md"
+                    + ": ## Expected effects: duplicate rows: "
+                    + identity("docs/audits/review.md#CR-01")
+                ),
                 analysis.errors,
             )
 
@@ -4684,8 +4903,8 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertTrue(
                 any(
                     "## Expected effects: one expected effect per row" in error
-                    and "docs/audits/review.md#CR-01" in error
-                    and "docs/audits/review.md#CR-02" in error
+                    and identity("docs/audits/review.md#CR-01") in error
+                    and identity("docs/audits/review.md#CR-02") in error
                     for error in analysis.errors
                 ),
                 analysis.errors,
@@ -4715,7 +4934,10 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(
                 self.effects(root, "docs/audits/quoted.md"),
-                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+                [
+                    identity("docs/audits/review.md#CR-01"),
+                    identity("docs/audits/review.md#CR-02"),
+                ],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4761,12 +4983,15 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             # IMPL-01 reads `verified` in one report and `failed` in a later one.
             # The union is optimistic, and both readings stay visible beside it
             # rather than the worse one disappearing into the collapsed state.
-            self.assertEqual(rows["docs/impl-guides/guide.md#IMPL-01"][1], "verified")
             self.assertEqual(
-                rows["docs/impl-guides/guide.md#IMPL-01"][3], "failed, verified"
+                rows[identity("docs/impl-guides/guide.md#IMPL-01")][1], "verified"
             )
             self.assertEqual(
-                rows["docs/impl-guides/guide.md#IMPL-01"][2], "implemented"
+                rows[identity("docs/impl-guides/guide.md#IMPL-01")][3],
+                "failed, verified",
+            )
+            self.assertEqual(
+                rows[identity("docs/impl-guides/guide.md#IMPL-01")][2], "implemented"
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -4786,10 +5011,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 ["not verified", "not verified"],
             )
             self.assertEqual(
-                attempted["docs/impl-guides/guide.md#IMPL-01"][2], "implemented"
+                attempted[identity("docs/impl-guides/guide.md#IMPL-01")][2],
+                "implemented",
             )
             self.assertEqual(
-                attempted["docs/impl-guides/guide.md#IMPL-01"][3], GUARD.UNKNOWN_CELL
+                attempted[identity("docs/impl-guides/guide.md#IMPL-01")][3],
+                GUARD.UNKNOWN_CELL,
             )
 
             self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
@@ -4798,9 +5025,12 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             rows = {row[0]: row for row in GUARD.card_states(analysis)}
 
             self.assertEqual(
-                rows["docs/impl-guides/guide.md#IMPL-02"][1], "verification open"
+                rows[identity("docs/impl-guides/guide.md#IMPL-02")][1],
+                "verification open",
             )
-            self.assertEqual(rows["docs/impl-guides/guide.md#IMPL-02"][3], "partial")
+            self.assertEqual(
+                rows[identity("docs/impl-guides/guide.md#IMPL-02")][3], "partial"
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_states_report_a_planned_but_untouched_card(self) -> None:
@@ -4816,13 +5046,13 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 rows,
                 [
                     (
-                        "docs/impl-guides/guide.md#IMPL-01",
+                        identity("docs/impl-guides/guide.md#IMPL-01"),
                         "not attempted",
                         GUARD.UNKNOWN_CELL,
                         GUARD.UNKNOWN_CELL,
                     ),
                     (
-                        "docs/impl-guides/guide.md#IMPL-02",
+                        identity("docs/impl-guides/guide.md#IMPL-02"),
                         "not attempted",
                         GUARD.UNKNOWN_CELL,
                         GUARD.UNKNOWN_CELL,
@@ -4858,13 +5088,19 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertIn("cards: 2 / 1 verified", printed)
             self.assertIn("| Card | Outcome | Attempted | Verified |", printed)
             self.assertIn(
-                "| `docs/impl-guides/guide.md#IMPL-01` | verified | implemented "
-                "| verified |",
+                (
+                    "| `"
+                    + identity("docs/impl-guides/guide.md#IMPL-01")
+                    + "` | verified | implemented | verified |"
+                ),
                 printed,
             )
             self.assertIn(
-                "| `docs/impl-guides/guide.md#IMPL-02` | verification open "
-                "| implemented | partial |",
+                (
+                    "| `"
+                    + identity("docs/impl-guides/guide.md#IMPL-02")
+                    + "` | verification open | implemented | partial |"
+                ),
                 printed,
             )
 
@@ -5052,9 +5288,9 @@ class AbandonedPlanningTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(self.conflicts(analysis), [])
             self.assertEqual(analysis.errors, [])
-            self.assertIn(self.FINDING, analysis.decided)
+            self.assertIn(identity(self.FINDING), analysis.decided)
             self.assertNotIn(
-                self.FINDING,
+                identity(self.FINDING),
                 [ref for _state, ref, _detail in GUARD.open_findings(analysis)],
             )
 
@@ -5077,10 +5313,12 @@ class AbandonedPlanningTests(_FindingGuardSupport, unittest.TestCase):
 
             self.assertEqual(len(self.conflicts(analysis)), 1, analysis.errors)
             self.assertIn(
-                "docs/impl-guides/abandoned-impl-guide-20260201-1000.md#IMPL-01",
+                identity(
+                    "docs/impl-guides/abandoned-impl-guide-20260201-1000.md#IMPL-01"
+                ),
                 self.conflicts(analysis)[0],
             )
-            self.assertNotIn(self.FINDING, analysis.decided)
+            self.assertNotIn(identity(self.FINDING), analysis.decided)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_verified_card_anywhere_refuses_the_route(self) -> None:
@@ -5125,7 +5363,7 @@ class AbandonedPlanningTests(_FindingGuardSupport, unittest.TestCase):
             analysis = GUARD.analyze(root)
 
             self.assertEqual(analysis.errors, [])
-            self.assertIn(self.FINDING, analysis.decided)
+            self.assertIn(identity(self.FINDING), analysis.decided)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_only_not_checked_is_an_abstention_and_keeps_the_finding_open(
@@ -5165,7 +5403,7 @@ class AbandonedPlanningTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(analysis.decided, set())
             self.assertIn(
-                self.FINDING,
+                identity(self.FINDING),
                 [ref for _state, ref, _detail in GUARD.open_findings(analysis)],
             )
 
@@ -5277,8 +5515,8 @@ class RepairInvocationGuardTests(_FindingGuardSupport, unittest.TestCase):
                     for state, ref, _detail in GUARD.open_findings(GUARD.analyze(root))
                 ],
                 [
-                    ("verification open", "docs/audits/review.md#CR-02"),
-                    ("unplanned", f"{REPAIR_REPORT}#IV-01"),
+                    ("verification open", identity("docs/audits/review.md#CR-02")),
+                    ("unplanned", identity(f"{REPAIR_REPORT}#IV-01")),
                 ],
             )
 
