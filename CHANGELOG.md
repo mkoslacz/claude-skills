@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.57] - 2026-12-01
+
+Evidence:
+- the lifecycle path types cycle (Mateusz's G-408 item 1): source [`operator-findings-20261130-2340-lifecycle-path-types.md`](docs/audits/operator-findings-20261130-2340-lifecycle-path-types.md), closing outcome [`outcome-review-operator-findings-20261130-2340-lifecycle-path-types-20261201-0730.md`](docs/audits/outcome-review-operator-findings-20261130-2340-lifecycle-path-types-20261201-0730.md) with OP-01..OP-03 achieved, 2 rounds;
+- [`pragmatic-review-report-v157.md`](docs/audits/pragmatic-review-report-v157.md) (CR-01 landed, G-420);
+- a consumer-reported documentation gap (travelio-creative).
+
+### Changed
+- **A folded lifecycle identity and a physical repository path are distinct types** (G-408 item 1). `tools/lifecycle_paths.py` is the one owner:
+  - it defines `LifecycleRef` and `PhysicalPath` (`NewType`);
+  - it holds the only conversions, `canonical_ref`, `physical_path` and `committed_physical_path`;
+  - it holds the typed Git and disk sinks `blob_at`, `history` and `read_artifact`.
+
+  Strict mypy now refuses a folded ref or a bare `str` at a sink, and a physical path compared with an identity. Ten releases since 16.8.1 repaired one instance of this class at a time. Every lifecycle Git and disk read in `tools/` routes through the sinks. `tests/test_lifecycle_path_census.py` fails on a new one that is neither typed nor classified with a reason. There is no runtime behaviour change. Named residuals: a bare-`str` comparison, batch `cat-file` reads and indirect `root / x` reads.
+
+### Fixed
+- **One gap rule serves `launch-verify` and `launch-outcome`** (v157 CR-01). An orchestrator integration commit between waves that the final close adopted through `--integration-path`/`--integration-repair` was admitted at verification and refused at the closing outcome ("lifecycle gap contains non-lifecycle paths"). Both now call `_gap_commits_admitted`, which accepts such a commit when a supplied collection's `integration_repair` declares each of its non-lifecycle paths with a reason naming the commit. An unadopted gap commit is now refused at `launch-verify`, before the verifier runs. Both layouts run the chain to terminal (`tests/test_integration_gap_e2e.py`).
+- **A target-IV replan's first `prepare` is documented completely.** Besides the replan-source `feedback`, it needs `--verification <that report>` and an explicit `--cards`, and an EFF first pass also needs `--attempt-context` (`references/execution-cost-controls.md`).
+
 ## [16.12.56] - 2026-11-30
 
 Evidence: [`pragmatic-review-report-v154.md`](docs/audits/pragmatic-review-report-v154.md) (CR-01 landed, G-416, the operator-requested admission-parity sweep G-413), [`pragmatic-review-report-v156.md`](docs/audits/pragmatic-review-report-v156.md) (CR-01, CR-02 landed, G-417), consumer-reported by szallas; and a consumer-reported documentation mismatch from travelio-creative.
