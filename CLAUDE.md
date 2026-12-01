@@ -284,7 +284,8 @@ scratch inventory and execution, and require complete TAP summaries with every u
   attribute — importing a `TestCase` by name collects it twice (`SplitShardCollectionTests`).
 - Lifecycle layout checks use `tests/artifact_layout.py`'s selector and `identity()`; `--layout-differential`
   runs the lane in `full` and reports `DIFFERENTIAL` or `HELD`. Finding records use the
-  `First found by:` clause in `references/finding-class.md`, enforced by `tools/first_found_by.py`.
+  `First found by:` clause in `references/finding-class.md`, which `tools/report_preflight.py`
+  `finding_classes` enforces in the staged gates; `tools/first_found_by.py` only counts it.
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
   implementation and verification reports copy that identity; a parent plan need not pre-name

@@ -2527,10 +2527,23 @@ def replay(
             start_profile=package["start_profile"],
             business_criterion_ids=tuple(package["business_criterion_ids"]),
         )
+        # The facts fold card and finding refs and keep path fields as written;
+        # the contract compares its scope, pointers and context exactly.
+        roots = tuple(map(canonical_ref, pointers["root_sources"]))
+        bootstrap = replace(
+            bootstrap,
+            current_guide=canonical_ref(bootstrap.current_guide),
+            root_sources=roots,
+            outcome_pending=roots,
+            work_source=canonical_ref(bootstrap.work_source),
+        )
+        terminal_context = replace(
+            terminal_context, entry_guide=canonical_ref(terminal_context.entry_guide)
+        )
         resume_scope = contract.ContinuationResumeScope(
             package_identity=identity,
-            resume_guide=pointers["current_guide"],
-            resume_roots=tuple(pointers["root_sources"]),
+            resume_guide=bootstrap.current_guide,
+            resume_roots=roots,
             active_round_bound=pointers["round_bound"],
             resume_cards=frozenset(facts["target_cards"]),
             target_findings=frozenset(facts["target_findings"]),
@@ -2552,7 +2565,7 @@ def replay(
             terminal_context=terminal_context,
         )
     blocked = machine.begin_implementation_attempt(
-        guide=pointers["current_guide"],
+        guide=bootstrap.current_guide,
         attempted_cards=frozenset(facts["attempted_cards"]),
     )
     if draft_root is not None and blocked is not None:
@@ -3978,10 +3991,7 @@ def _replay_scoped_outcome(
             table_files = re.sub(r"`", "", cells[3]).strip()
             table_new_files = re.sub(r"`", "", cells[4]).strip()
             if (
-                finding != pair[0]
-                or card != pair[1]
-                or pair in table_pairs
-                or verification_match.group(1) != verification_ref
+                pair in table_pairs
                 or verification_ref != canonical_ref(f"{verification_report}#{card_id}")
                 or outcome != "verified"
                 or verification_sha != declared_verification_commit
@@ -4027,7 +4037,9 @@ def _replay_scoped_outcome(
     ):
         raise RoundCloseError("resume/outcome: scoped findings section is invalid")
     outstanding = {ref for ref, result in measured.items() if result != "achieved"}
-    emitted = tuple(f"{physical}#{finding}" for finding in artifact.findings)
+    emitted = tuple(
+        f"{canonical_ref(physical)}#{finding}" for finding in artifact.findings
+    )
     if emitted and observation_commit is not None:
         _require_history_order(
             root,
@@ -5929,9 +5941,10 @@ def correct_supplement(
     if (
         _role(old) != "impl-report"
         or _role(guide) != "impl-guide"
-        or Path(old).parent != Path(guide).parent
+        or Path(canonical_ref(old)).parent != Path(canonical_ref(guide)).parent
         or not Path(old).name.startswith(guide_prefix)
-        or _unquoted(_field(text, "Source guide")) != guide
+        or canonical_ref(_unquoted(_field(text, "Source guide")) or "")
+        != canonical_ref(guide)
     ):
         raise RoundCloseError("correct-supplement: report belongs to another guide")
     if _visible_fields(text, "Measurement repair supplement"):
@@ -8267,7 +8280,8 @@ def _continued_initial_attempt(
     sources = source_field(texts[old])
     if len(sources) != 2 or sources[1] != "none":
         return False
-    guide = sources[0]
+    # The ledger's rows name the guide's physical path; the Source may spell either root.
+    guide = artifact_file(root, sources[0]).relative_to(root.resolve()).as_posix()
     try:
         package = _resume_package_tuple(texts[old])
         if package != _resume_package_tuple(texts[path]):
@@ -8310,7 +8324,8 @@ def _continued_initial_attempt(
         grants = [
             row
             for row in budget._amendments(cutoff_text)
-            if row[:2] == (guide, "initial") and row[7].rpartition("@")[0] == old
+            if row[:2] == (guide, "initial")
+            and canonical_ref(row[7].rpartition("@")[0]) == canonical_ref(old)
         ]
         if not grants:
             raise RoundCloseError(

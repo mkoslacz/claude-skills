@@ -1780,6 +1780,91 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             (accepted, readings),
         )
 
+    def test_a_pre_clause_verification_s_correction_passes_its_staged_reader(
+        self,
+    ) -> None:
+        """G-424-Q4: a `correct-source` restatement is judged by its original's history.
+
+        Round 6's verification is committed as a release before 16.12.59 wrote it:
+        its IV row has a Class clause and no `First found by:`, and its `Source
+        reports` is the consumer's. Its restatement passes the staged verification
+        reader. A successor that changes or adds an IV row is no restatement: that
+        reader reads it as new and refuses it, and the guard refuses it too.
+        """
+        from tests import test_falsifiable_card_contract as staged
+
+        paths = build_replan_history(self.helper)
+        v4, v5, v6 = paths["v4"], paths["v5"], paths["v6"]
+        row = (
+            "| IV-01 | Fixture drift | 💡 low | holistic | `src/a.py` | The fixture "
+            "reading is stale. Class: singular — one named fixture reading; Reach: "
+            "pipeline; trigger: fixture reading; evidence: fixture | Refresh it. |"
+        )
+        consumer = ", ".join(f"`{ref}`" for ref in (v5, f"{v4}#IV-01", f"{v5}#IV-02"))
+        report = self.root / v6
+        report.write_text(
+            report.read_text()
+            .replace(
+                "**Previous verification-chain head:** none",
+                f"- **Source reports:** {consumer}\n"
+                "**Previous verification-chain head:** none",
+            )
+            .replace(
+                "\n## Handoff",
+                "\n## Findings (sorted by severity)\n\n"
+                "| ID | Type | Severity | Source | Location | Problem | Recommendation |\n"
+                f"|---|---|---|---|---|---|---|\n{row}\n\n## Handoff",
+            )
+        )
+        self.helper.commit()
+        correction = v6.replace("20260101-1600", "20260101-1601")
+        subject.correct_source(root=self.root, report=v6, output=self.root / correction)
+        restatement = (self.root / correction).read_text()
+        added = row.replace("IV-01", "IV-02").replace(
+            "stale. Class:", "stale. First found by: review — verifier. Class:"
+        )
+        successors = {
+            "changed": restatement.replace("reading is stale.", "reading is wrong."),
+            "added": restatement.replace(row, f"{row}\n{added}"),
+        }
+        reader = staged.StagedFindingClassTests(
+            "test_staged_verification_reports_have_class_and_control_readings"
+        )
+        guard = report_preflight._guard()
+
+        def restatement_errors() -> list[str]:
+            errors = guard.analyze(self.root).errors
+            return [error for error in errors if "restatement" in error]
+
+        with (
+            patch.object(
+                staged, "staged_subject_paths", return_value=frozenset({correction})
+            ),
+            patch(
+                "tests.test_runtime_execution_contract.artifact_target_root",
+                return_value=self.root,
+            ),
+        ):
+            selected = staged.StagedFindingClassTests.staged_artifacts()
+            self.assertEqual((correction,), (selected or {})["verification"])
+            reader.test_staged_verification_reports_have_class_and_control_readings()
+            self.assertEqual([], restatement_errors())
+            for name, successor in successors.items():
+                self.assertNotEqual(restatement, successor)
+                (self.root / correction).write_text(successor)
+                with self.subTest(successor=name):
+                    with self.assertRaisesRegex(
+                        AssertionError, "IV-01: declares no First found by clause"
+                    ):
+                        reader.test_staged_verification_reports_have_class_and_control_readings()
+                    self.assertEqual(
+                        [
+                            f"{correction}: supersedes `{identity(v6)}` but is not its "
+                            "restatement with only `Source reports` corrected"
+                        ],
+                        restatement_errors(),
+                    )
+
     def test_the_bound_stop_is_reachable_and_admits_no_further_attempt(self) -> None:
         paths = build_replan_history(self.helper)
         machine, result = self.resume(paths["g1"], paths["v6"])
@@ -2591,6 +2676,21 @@ class InitialContinuationTests(base.GitFixture):
             subject._attempt_report(
                 self.root, self.NEW, guide_id=self.GUIDE_REF, previous=None
             )
+
+    def test_amend_reads_the_ledger_current_guide_in_either_root_spelling(
+        self,
+    ) -> None:
+        # docs/audits/pragmatic-review-report-v158.md#CR-01: `observe` records the
+        # guide it is handed; the pending-implementation check compares identities.
+        text = self.ledger.read_text(encoding="utf-8")
+        self.ledger.write_text(
+            text.replace(f"`{self.GUIDE}`", f"`{self.GUIDE_REF}`"), encoding="utf-8"
+        )
+        self.commit("the ledger names the guide's folded identity")
+        self.grant(reserve=False)
+        self.assertEqual(
+            1, len(self.budget._amendments(self.ledger.read_text(encoding="utf-8")))
+        )
 
     def test_correct_supplement_successor_is_exact_and_resume_reads_it(self) -> None:
         supplement = "docs/impl-guides/repair-measurements-20261001-0920.md"

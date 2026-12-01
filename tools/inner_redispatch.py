@@ -699,11 +699,13 @@ def replay_cycle_identities(
 
 def _pending_implementation(text: str, guide: str) -> bool:
     """The last observation must still be this guide's unfinished implementation."""
+    from tools.lifecycle_paths import canonical_ref
+
     latest = _latest_ledger_row(text)
     return bool(
         latest is not None
         and latest.get("Phase") in {"implement", "implementation"}
-        and latest.get("Current guide") == guide
+        and canonical_ref(latest.get("Current guide", "")) == canonical_ref(guide)
     )
 
 

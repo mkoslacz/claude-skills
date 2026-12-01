@@ -759,6 +759,12 @@ class PacketBuilder:
             )
         return self.documents[path]
 
+    def committed_ref(self, ref: str) -> str:
+        path, identity = parse_ref(ref)
+        return (
+            f"{committed_artifact_path(self.root, self.content_tree, path)}#{identity}"
+        )
+
     def anchor(
         self,
         key: str,
@@ -849,7 +855,11 @@ class PacketBuilder:
             self.selections[canonical] = selection
             linked = _linked_refs(_reader_visible_slice(document, start, end), document)
             selection["linked_refs"] = list(linked)
-            dependencies = tuple(dict.fromkeys((*sources, *linked)))
+            # The guard folds Source refs and links keep their written root: name each
+            # original once, by the path its commit holds.
+            dependencies = tuple(
+                dict.fromkeys(map(self.committed_ref, (*sources, *linked)))
+            )
             for source in dependencies:
                 source_path, _ = parse_ref(source)
                 self.document(source_path)

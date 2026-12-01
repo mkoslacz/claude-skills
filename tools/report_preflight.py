@@ -1828,7 +1828,11 @@ def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> li
     for act in in_attempt:
         for card in act["cards"]:
             if card in attempted:
-                key = (card, act["decision"], tuple(act["commits"]))
+                key: tuple[str, str, tuple[str, ...]] = (
+                    card,
+                    canonical_ref(act["decision"]),
+                    tuple(act["commits"]),
+                )
                 line = (
                     f"unadmitted-writer: {card} — launch not admitted; decision "
                     f"`{act['decision']}`; commits "
@@ -1845,7 +1849,7 @@ def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> li
         line = deviation["line"]
         key = (
             deviation["card"],
-            deviation["decision"],
+            canonical_ref(deviation["decision"]),
             tuple(deviation["commits"]),
         )
         seen[key] = seen.get(key, 0) + 1

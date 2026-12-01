@@ -5233,6 +5233,27 @@ class RoundCloseProgressTests(GitFixture):
                     self.line(rendered, "**Toolkit version:**"),
                 )
 
+    def test_a_deviation_names_its_decision_in_either_root_spelling(self) -> None:
+        # docs/audits/pragmatic-review-report-v158.md#CR-01: readiness keys an
+        # unadmitted-writer deviation's decision by its identity, as resume does.
+        recovered = _unadmitted_resume_history(self, recovered=True)
+        root, implementation = recovered["root"], recovered["implementation"]
+        text = (root / implementation).read_text(encoding="utf-8")
+        decision = recovered["deviation"].split("`")[1]
+        path, _, entry = decision.partition("#")
+        for spelling in sorted(
+            {identity(decision), f"{physical_path(root, path)}#{entry}"}
+        ):
+            with self.subTest(spelling=spelling):
+                self.assertEqual(
+                    [],
+                    report_preflight.unadmitted_writer_errors(
+                        text.replace(decision, spelling),
+                        root=root,
+                        artifact_path=implementation,
+                    ),
+                )
+
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_progress_resume_and_terminal_print_the_unadmitted_writer_deviation(
         self,

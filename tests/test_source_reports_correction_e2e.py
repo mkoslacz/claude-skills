@@ -7,9 +7,11 @@ originals as `Source reports`. Committed, `observe` and `resume` refused it, an 
 is refused as a rewrite, and a second verification of the same attempt cannot drop
 it from the walked chain.
 
-Each cell commits that report as 16.12.57 history, writes its correction with
+Each cell commits that report as 16.12.57 history, its IV row without the
+`First found by:` clause that release never wrote, writes its correction with
 `round_close.py correct-source`, commits the correction through the dispatcher's
-staged gate, and reruns the refused commands unchanged: `observe` records O(2) and
+staged gate, which reads it as the original's history (G-424-Q4), and reruns the
+refused commands unchanged: `observe` records O(2) and
 `resume` from the original reads both cards verified, IV-01 open below the floor
 under the original report's identity and the original's round. The fixture is reached through
 `tests.test_source_reports_admission_e2e` by attribute.
@@ -24,6 +26,9 @@ import sys
 
 from tests import test_delivery_flow_e2e as base
 from tests import test_source_reports_admission_e2e as admission
+
+#: The verifier fixture's origin clause, which no report before 16.12.59 carried.
+ORIGIN_CLAUSE = "First found by: review — verifier. "
 
 
 class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
@@ -62,12 +67,14 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
         self.assertEqual(0, rendered.returncode, rendered.stderr)
         named = f"- **Source reports:** `{head}`"
         self.assertEqual(1, rendered.stdout.count(named + "\n"))
+        self.assertEqual(1, rendered.stdout.count(ORIGIN_CLAUSE))
         consumer = "- **Source reports:** " + ", ".join(
             f"`{ref}`" for ref in self.consumer_source_reports(head)
         )
         # The consumer's report, committed under 16.12.57, whose gates admitted it.
         (self.root / report).write_text(
-            rendered.stdout.replace(named, consumer), encoding="utf-8"
+            rendered.stdout.replace(named, consumer).replace(ORIGIN_CLAUSE, ""),
+            encoding="utf-8",
         )
         base.git(self.root, "add", "--", report)
         base.git(self.root, "commit", "--quiet", "--message", "fixture 16.12.57 report")

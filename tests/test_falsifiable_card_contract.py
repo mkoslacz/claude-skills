@@ -75,7 +75,10 @@ from tests.gate_scope import (
     staged_subject_paths,
     sweeping_the_whole_corpus,
 )
-from tests.test_report_content_contract_2 import probe_naming_dod_bullets
+from tests.test_report_content_contract_2 import (
+    probe_naming_dod_bullets,
+    restated_verification,
+)
 from tools import probe_runner, report_preflight
 
 # OP-01 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
@@ -8074,6 +8077,13 @@ class StagedFindingClassTests(unittest.TestCase):
         defects: list[str] = []
         for relative in selected["verification"]:
             text = (target / relative).read_text(encoding="utf-8")
+            if restated_verification(relative, text, root=target) is not None:
+                # G-424-Q4: a proven `correct-source` restatement (v159 CR-02) is its
+                # committed original but for `Source reports`, which nothing here
+                # reads. Its rows are that report's history and these rules are
+                # prospective, so it is judged as the original, as the admission
+                # reader judges its commit.
+                continue
             defects.extend(
                 f"{relative}: {defect}"
                 for defect in report_preflight.finding_class_errors(text)
