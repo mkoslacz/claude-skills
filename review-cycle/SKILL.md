@@ -411,11 +411,11 @@ Every shipped tool needs a step.
 
 | Step of a round | Performed by |
 |---|---|
-| read open set and parked branches | `references/finding_guard.py open`; `tools/lifecycle_paths.py` |
-| read flat role directories in a layout reading or for a writer's new file | `<resolved-toolkit>/tools/layout_census.py` |
-| plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
+| read open set and parked branches | `references/finding_guard.py open`; `tools/lifecycle_paths.py`; `tools/first_found_by.py` |
+| read flat role directories in layout reading or for a writer's new file | `<resolved-toolkit>/tools/layout_census.py` |
+| plan code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
 | prepare a clean local PR export branch | `<resolved-toolkit>/tools/pr_export.py` |
-| register guardian folder trust and install its Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
+| register guardian folder trust and install Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | worker packets | `<resolved-toolkit>/tools/context_packet.py` |
@@ -424,7 +424,7 @@ Every shipped tool needs a step.
 | check launch tier against plan | `<resolved-toolkit>/tools/tier_honouring.py` |
 | worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close wave | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
-| close this cycle's evidence run at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
+| close evidence run at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
 | run suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
 | gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
