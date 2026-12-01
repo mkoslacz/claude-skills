@@ -487,7 +487,7 @@ class WaveDriverRouteTests(unittest.TestCase):
             "test_launch_verify_writes_every_launch_input_and_the_dispatch_call",
         )
         first_head = fixture.head
-        inter_wave = fixture.root / "docs" / "impl-guides" / "commit-index-note.md"
+        inter_wave = fixture.root / "docs/impl-guides" / "commit-index-note.md"
         inter_wave.write_text("index commit\n", encoding="utf-8")
         git(fixture.root, "add", "--", str(inter_wave.relative_to(fixture.root)))
         git(
@@ -680,7 +680,7 @@ class WaveDriverRouteTests(unittest.TestCase):
         self.assertEqual([same], equal)
         self.assertFalse((equal_output / "collection-leading-gap.json").exists())
 
-        lifecycle = fixture.root / "docs" / "impl-guides" / "lifecycle-note.md"
+        lifecycle = fixture.root / "docs/impl-guides" / "lifecycle-note.md"
         lifecycle.write_text(
             "# Implementation guide\n\n"
             "### IMPL-1: Lifecycle note\n\n"
@@ -760,7 +760,7 @@ class WaveDriverRouteTests(unittest.TestCase):
 
         fixture = self.fixture()
         guide_path = (
-            fixture.root / "docs" / "impl-guides" / "replan-impl-guide-20261022-0956.md"
+            fixture.root / "docs/impl-guides" / "replan-impl-guide-20261022-0956.md"
         )
         verification_ref = "docs/impl-guides/replan-verify.md"
         verification_text = (

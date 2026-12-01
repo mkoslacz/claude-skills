@@ -883,7 +883,7 @@ class RoundCloseObserveTests(GitFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        (self.root / "docs" / "audits").mkdir(parents=True)
+        (self.root / "docs/audits").mkdir(parents=True)
         self.write_report("first-report.md")
         self.commit("one open finding")
         self.ledger = self.root / "ledger.md"
@@ -896,7 +896,7 @@ class RoundCloseObserveTests(GitFixture):
         self.addCleanup(lineage.stop)
 
     def write_report(self, name: str) -> None:
-        (self.root / "docs" / "audits" / name).write_text(
+        (self.root / "docs/audits" / name).write_text(
             REPORT.format(name=name), encoding="utf-8"
         )
 
@@ -1027,7 +1027,7 @@ class RoundCloseObserveTests(GitFixture):
         previous = self.directory / "observation-0.json"
         previous.write_text(json.dumps(first), encoding="utf-8")
         self.write_report("second-report.md")
-        (self.root / "docs" / "audits" / "first-report.md").unlink()
+        (self.root / "docs/audits" / "first-report.md").unlink()
         self.commit("one finding leaves, another enters")
 
         second = self.observe(1, "--previous", str(previous))
@@ -1159,7 +1159,7 @@ class RoundCloseObserveTests(GitFixture):
     def test_a_guard_that_prints_no_open_row_refuses_rather_than_writing_an_empty_set(
         self,
     ) -> None:
-        (self.root / "docs" / "audits" / "first-report.md").unlink()
+        (self.root / "docs/audits" / "first-report.md").unlink()
         self.commit("no findings left")
         error = refuses(
             self,
@@ -1916,8 +1916,8 @@ class RoundCloseReportCommandTests(GitFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        (self.root / "docs" / "impl-guides").mkdir(parents=True)
-        self.guide = self.root / "docs" / "impl-guides" / "guide.md"
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        self.guide = self.root / "docs/impl-guides" / "guide.md"
         self.guide.write_text(
             "**Goal doc:** `docs/impl-guides/goal.md`\n"
             "**First guide:** `docs/impl-guides/first.md`\n"
@@ -1933,7 +1933,7 @@ class RoundCloseReportCommandTests(GitFixture):
         self.labels, self.sections = subject.template_shape(self.template)
         self.message = self.directory / "message.txt"
         self.message.write_text("chore: report\n", encoding="utf-8")
-        self.output = self.root / "docs" / "impl-guides" / "guide-impl-report.md"
+        self.output = self.root / "docs/impl-guides" / "guide-impl-report.md"
         self.capture_output = self.directory / "capture.json"
 
     def facts(self, **overrides: Any) -> dict[str, Any]:
@@ -5078,9 +5078,9 @@ class RoundCloseProgressTests(GitFixture):
 
     def setUp(self) -> None:
         super().setUp()
-        (self.root / "docs" / "audits").mkdir(parents=True)
-        (self.root / "docs" / "impl-guides").mkdir(parents=True)
-        (self.root / "docs" / "audits" / "review.md").write_text(
+        (self.root / "docs/audits").mkdir(parents=True)
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        (self.root / "docs/audits" / "review.md").write_text(
             REPORT.format(name="review.md"), encoding="utf-8"
         )
         (self.root / self.GUIDE).write_text(PROGRESS_GUIDE, encoding="utf-8")

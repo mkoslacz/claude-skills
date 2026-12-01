@@ -1959,7 +1959,7 @@ class CardCellReaderPreflightTests(unittest.TestCase):
             alternates = root / ".git" / "objects" / "info" / "alternates"
             alternates.write_text(f"{common}/objects\n", encoding="utf-8")
             parents = ["-p", subject.REPORT_CELL_RULE_COMMIT]
-        guide = root / "docs" / "impl-guides" / "guide.md"
+        guide = root / "docs/impl-guides" / "guide.md"
         guide.parent.mkdir(parents=True)
         guide.write_text(self.GUIDE_TEXT, encoding="utf-8")
         # The readers take an uncommitted guide from the work tree; HEAD only places

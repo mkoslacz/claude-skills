@@ -646,7 +646,7 @@ class CloseRoundTests(base.StubToolkitFixture):
     def test_close_round_captures_orchestrator_commits_made_before_integration(
         self,
     ) -> None:
-        lifecycle_path = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle_path = self.root / "docs/impl-guides" / "between-waves.md"
         lifecycle_path.parent.mkdir(parents=True, exist_ok=True)
         lifecycle_path.write_text(
             "# Lifecycle report\n\n## Card results\n\n"
@@ -985,7 +985,7 @@ class CloseRoundTests(base.StubToolkitFixture):
         git(proof_root, "merge", "--quiet", "--ff-only", writer_head)
 
         ledger = proof_root / "docs" / "cycle-state" / "single-wave-ledger.md"
-        report = proof_root / "docs" / "impl-guides" / "single-wave-report.md"
+        report = proof_root / "docs/impl-guides" / "single-wave-report.md"
         ledger.parent.mkdir(parents=True, exist_ok=True)
         report.parent.mkdir(parents=True, exist_ok=True)
         ledger.write_text(
@@ -3918,9 +3918,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ),
             encoding="utf-8",
         )
-        (self.root / "docs" / "audits").mkdir(parents=True, exist_ok=True)
+        (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
         for name in ("a.md", "b.md"):
-            (self.root / "docs" / "audits" / name).write_text(
+            (self.root / "docs/audits" / name).write_text(
                 "# source\n", encoding="utf-8"
             )
         git(self.root, "add", "--all", "--")
@@ -5879,7 +5879,7 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
             (prefix, owner[: len("orchestrator:integration-w1-")], middle, path, close),
         )
 
-        lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle = self.root / "docs/impl-guides" / "between-waves.md"
         lifecycle.parent.mkdir(parents=True, exist_ok=True)
         lifecycle.write_text(
             "# Lifecycle report\n\n## Card results\n\n"
@@ -6407,7 +6407,7 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
         self.assertEqual(original, archived[0].read_text(encoding="utf-8"))
 
         previous = capture.read_bytes()
-        lifecycle = self.root / "docs" / "impl-guides" / "between-waves.md"
+        lifecycle = self.root / "docs/impl-guides" / "between-waves.md"
         lifecycle.parent.mkdir(parents=True, exist_ok=True)
         lifecycle.write_text(
             "# Lifecycle report\n\n## Card results\n\n"

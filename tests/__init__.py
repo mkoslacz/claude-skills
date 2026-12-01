@@ -38,6 +38,8 @@ import sys
 import tempfile
 from collections.abc import Iterator
 
+from tests.artifact_layout import install_selected_layout
+
 # The shim directory names itself so a child can recognise the one it inherited on `PATH`
 # instead of resolving the toolchain and building a second directory of its own.
 GIT_SHIM_PREFIX = "plumbrule-suite-git-"
@@ -324,3 +326,7 @@ def isolate_host_gate_lock() -> str | None:
 
 #: The lock this process uses instead of the host's, or ``None`` under a real holder.
 HOST_GATE_LOCK = isolate_host_gate_lock()
+
+#: The artifact layout this process runs in, read once; `tests/artifact_layout.py` hooks
+#: every later ``tests.*`` import under ``new`` and hides the selector from children.
+ARTIFACT_LAYOUT = install_selected_layout()

@@ -2257,7 +2257,7 @@ class _FindingGuardSupport:
         (root / "real-audits").mkdir()
         self.write(root, "real-audits/review.md", SOURCE)
         (root / "docs").mkdir(exist_ok=True)
-        os.symlink(root / "real-audits", root / "docs" / "audits")
+        os.symlink(root / "real-audits", root / "docs/audits")
         self.write(root, "docs/impl-guides/guide.md", GUIDE)
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "symlinked audits")
@@ -5995,8 +5995,8 @@ class CorpusParseFanOutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for index in range(threshold + 4):
-                (root / "docs" / "audits").mkdir(parents=True, exist_ok=True)
-                (root / "docs" / "audits" / f"review-{index:03d}.md").write_text(
+                (root / "docs/audits").mkdir(parents=True, exist_ok=True)
+                (root / "docs/audits" / f"review-{index:03d}.md").write_text(
                     SOURCE, encoding="utf-8"
                 )
             program = PARSE_ROUTE_DIFFERENTIAL.format(root=str(ROOT), corpus=str(root))

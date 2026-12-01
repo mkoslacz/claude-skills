@@ -387,7 +387,7 @@ class GitFixture(unittest.TestCase):
         self.claude_catalogue = write_cache(self.directory / "claude-catalogue.json")
         self.root = self.directory / "repository"
         (self.root / "src").mkdir(parents=True)
-        (self.root / "docs" / "impl-guides").mkdir(parents=True)
+        (self.root / "docs/impl-guides").mkdir(parents=True)
         git(self.root, "init", "--quiet", "--initial-branch", "main")
         git(self.root, "config", "user.email", "wave@example.com")
         git(self.root, "config", "user.name", "Wave")

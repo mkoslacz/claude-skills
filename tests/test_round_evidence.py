@@ -937,8 +937,8 @@ class RoundEvidenceTests(unittest.TestCase):
         # OP-01/F-27: the round-7 guide declared the `YYYYMMDD-HHMM` placeholder no
         # reader can match; a `docs/audits/` trailing-slash boundary admits the
         # writer's actual stamped path, and the placeholder form still refuses it.
-        (self.root / "docs" / "audits").mkdir(parents=True)
-        (self.root / "docs" / "audits" / "open-threads-20260906-0451.md").write_text(
+        (self.root / "docs/audits").mkdir(parents=True)
+        (self.root / "docs/audits" / "open-threads-20260906-0451.md").write_text(
             "open threads\n"
         )
         head = self.commit("stamped capture")
@@ -3548,8 +3548,8 @@ class RoundEvidenceTests(unittest.TestCase):
             ],
         )
         # The label grants no part of the integration owner's own boundary.
-        (self.root / "docs" / "audits").mkdir(parents=True)
-        (self.root / "docs" / "audits" / "relabel.md").write_text("lifecycle\n")
+        (self.root / "docs/audits").mkdir(parents=True)
+        (self.root / "docs/audits" / "relabel.md").write_text("lifecycle\n")
         head = self.commit("writer changes a lifecycle path")
         with self.assertRaises(evidence.OwnershipRefusal) as raised:
             evidence.generate_round(
