@@ -26,6 +26,7 @@ from tools.launch_preconditions import (
     resolve_codex_pair,
     resolve_judgment_route,
 )
+from tools.lifecycle_paths import canonical_ref
 from tools.protected_runtime_record import produce_record
 
 
@@ -139,7 +140,7 @@ class AdmissionBroker:
             self.cards = sorted(ref.rsplit("#", 1)[-1] for ref in attempted_refs)
             if not self.cards:
                 raise ValueError("PROTECTED_CARD_EVIDENCE_REQUIRED")
-            canonical = guard._canonical_artifact_path
+            canonical = canonical_ref
             if {canonical(ref.rpartition("#")[0]) for ref in attempted_refs} != {
                 canonical(guide_path)
             }:

@@ -1996,6 +1996,7 @@ def assert_verifier_readiness(
         return
     from tools import report_preflight
     from tools.context_packet import committed_artifact_path
+    from tools.lifecycle_paths import canonical_ref
     from tools.round_evidence import git
 
     request = metadata["protected_dispatch"]
@@ -2032,10 +2033,8 @@ def assert_verifier_readiness(
         "Source guide",
     )
     assert source_guide is not None  # source_errors established the repeated binding
-    guide = guard._canonical_artifact_path(source_guide.strip("`"))
-    if guide not in {
-        guard._canonical_artifact_path(source) for source in request["source_paths"]
-    }:
+    guide = canonical_ref(source_guide.strip("`"))
+    if guide not in {canonical_ref(source) for source in request["source_paths"]}:
         raise ValueError(
             "BEFORE_VERIFIER: implementation Source guide is absent from protected source tuple"
         )

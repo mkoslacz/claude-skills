@@ -61,6 +61,7 @@ from tools.launch_preconditions import (
     model_at_or_above,
     parse_skip_declarations,
 )
+from tools.lifecycle_paths import canonical_ref
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -6842,8 +6843,8 @@ def launch_verify(
     from tools.outcome_measurement_recovery import _physical
 
     guard = report_preflight._guard()
-    canonical_guide = guard._canonical_artifact_path(inputs.guide)
-    canonical_report = guard._canonical_artifact_path(inputs.report)
+    canonical_guide = canonical_ref(inputs.guide)
+    canonical_report = canonical_ref(inputs.report)
     physical_guide = _physical(root, inputs.head, canonical_guide)
     physical_report = _physical(root, inputs.head, canonical_report)
     physical_verification: str | None = None
@@ -6982,7 +6983,7 @@ def launch_verify(
         if repair_input and not verification:
             raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {flag} needs --verification")
     if verification is not None:
-        verification = report_preflight._guard()._canonical_artifact_path(verification)
+        verification = canonical_ref(verification)
     physical_verification = (
         _physical(root, inputs.head, verification) if verification is not None else None
     )
@@ -7877,7 +7878,7 @@ def launch_outcome(
 
     guard = report_preflight._guard()
     input_sources = [inputs.source, inputs.verification, inputs.guide]
-    identities = [guard._canonical_artifact_path(path) for path in input_sources]
+    identities = [canonical_ref(path) for path in input_sources]
     if len(set(identities)) != 3:
         raise refuse("source, verification and guide must be unique canonical paths")
     from tools.outcome_measurement_recovery import _physical
@@ -7899,10 +7900,7 @@ def launch_outcome(
         report_preflight._visible(verification_text), "## Verification moment"
     )
     bound_guides = [(report_preflight._field(moment, "Impl guide") or "").strip("` ")]
-    if (
-        len(bound_guides) != 1
-        or guard._canonical_artifact_path(bound_guides[0]) != identities[2]
-    ):
+    if len(bound_guides) != 1 or canonical_ref(bound_guides[0]) != identities[2]:
         raise refuse("verification must bind exactly the supplied guide")
     artifact, _ = guard._artifact_from_text(physical_verification, verification_text)
     verified_refs = sorted(
@@ -7915,7 +7913,7 @@ def launch_outcome(
     waves: list[int] = []
     for ref in verified_refs:
         card = ref.rsplit("#", 1)[-1]
-        if guard._canonical_artifact_path(ref.rpartition("#")[0]) != identities[2]:
+        if canonical_ref(ref.rpartition("#")[0]) != identities[2]:
             raise refuse(f"verified card {ref} belongs to another guide")
         body = sections.get(tier.normalise_card(card))
         values = re.findall(r"(?m)^\*\*Wave:\*\*\s*(\d+)\s*$", body or "")

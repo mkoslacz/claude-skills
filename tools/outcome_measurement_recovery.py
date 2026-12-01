@@ -26,7 +26,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import context_packet, report_preflight, round_close, round_evidence  # noqa: E402
-from tools import tier_honouring  # noqa: E402
+from tools import lifecycle_paths, tier_honouring  # noqa: E402
 from tools import codex_native, protected_runtime_record as runtime  # noqa: E402
 from tools import worker_terminal_record  # noqa: E402
 from tools.worker_terminal_record import CommittedReport  # noqa: E402
@@ -117,40 +117,20 @@ def _blob(root: Path, commit: str, path: str) -> str:
 
 @lru_cache(maxsize=256)
 def _physical(root: Path, commit: str, path: str) -> str:
-    identity = round_close.canonical_ref(path)
-    choices = {path, identity}
-    if identity.startswith(("docs/audits/", "docs/impl-guides/")):
-        choices.add(identity.replace("docs/", "docs/plumbrule/", 1))
-    # One listing answers every candidate; a name it was not asked for sends
-    # each candidate back to its own listing, exactly as before.
-    listed = round_close.git(
-        root, "outcome recovery/source", "ls-tree", "-z", commit, "--", *choices
-    )
-    entries = {
-        name: meta
-        for record in listed.split("\0")
-        if record
-        for meta, _, name in [record.partition("\t")]
-    }
-    present = []
-    for candidate in choices:
-        entry = (
-            entries.get(candidate, "")
-            if entries.keys() <= choices
-            else round_close.git(
-                root, "outcome recovery/source", "ls-tree", commit, "--", candidate
-            )
-        )
-        if entry:
-            _require(
-                entry.split()[0] in {"100644", "100755"},
-                "source must be a regular Git blob",
-            )
-            present.append(candidate)
+    try:
+        modes = lifecycle_paths.committed_modes(root, commit, path)
+    except lifecycle_paths.GitReadFailed as failure:
+        raise round_close.RoundCloseError(
+            f"outcome recovery/source: exit {failure.returncode}: {failure.detail}"
+        ) from None
     _require(
-        len(present) == 1, "source has missing or ambiguous physical identity: " + path
+        all(mode in {"100644", "100755"} for mode in modes.values()),
+        "source must be a regular Git blob",
     )
-    return present[0]
+    _require(
+        len(modes) == 1, "source has missing or ambiguous physical identity: " + path
+    )
+    return next(iter(modes))
 
 
 @lru_cache(maxsize=256)

@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from tools import lifecycle_paths
+from tools.lifecycle_paths import canonical_ref
 from tools.report_preflight import _field, _guard, _visible
 from tools.worker_terminal_record import CommittedReport
 
@@ -37,7 +39,7 @@ def read_reader_adjudications(
     Problem/Recommendation prose and a probe filename never infer source identity.
     """
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     lines = _visible(text)
     findings = {}
     for line in guard._finding_sections(lines):
@@ -216,10 +218,11 @@ def reader_adjudication_errors(
     def load(path: str) -> Any:
         assert root is not None
         target = root / path
-        if not target.exists() and path.startswith(
-            ("docs/audits/", "docs/impl-guides/")
-        ):
-            target = root / path.replace("docs/", "docs/plumbrule/", 1)
+        if not target.exists() and path.startswith(lifecycle_paths.ARTIFACT_ROOTS):
+            try:
+                target = root / lifecycle_paths.physical_path(root, path)
+            except lifecycle_paths.AbsentArtifact as refusal:
+                target = root / refusal.candidates[-1]
         if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
             raise ReaderAdjudicationError(
                 "reader adjudication artifact escapes repository"
@@ -273,7 +276,7 @@ def historical_measurement_corrections(
     from tools import tier_honouring as tier
 
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     heading = "## Historical measurement corrections"
     visible = _visible(supplement)
     if heading not in visible:
@@ -512,10 +515,7 @@ def validate_historical_attestation(
         )
     record = json.loads(payload)
     binding = record.get("dispatch_payload_binding", {})
-    bound = {
-        guard._canonical_artifact_path(row["path"])
-        for row in binding.get("source_tuple", [])
-    }
+    bound = {canonical_ref(row["path"]) for row in binding.get("source_tuple", [])}
     required = {
         subject["source"].rpartition("#")[0],
         subject["card"].rpartition("#")[0],
@@ -541,7 +541,7 @@ def validate_historical_attestation(
             "fresh historical attestation needs bound original sources and current delivery"
         )
     for row in binding["source_tuple"]:
-        path = guard._canonical_artifact_path(row["path"])
+        path = canonical_ref(row["path"])
         if path not in required:
             continue
         committed = git(root, "show", f"HEAD:{row['path']}")
@@ -615,7 +615,7 @@ def historical_adjudication_subject(
 
     root = root.resolve()
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     source, card = canonical(source), canonical(card)
     if len(guard._extract_refs(source)) != 1 or len(guard._extract_refs(card)) != 1:
         raise ReaderAdjudicationError(

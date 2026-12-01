@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import importlib.util
 import json
 import os
 import re
@@ -17,9 +16,7 @@ import sys
 import tempfile
 from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from types import ModuleType
 from typing import Any, NoReturn
 
 from markdown_it import MarkdownIt
@@ -31,6 +28,7 @@ from tools.durable_projection import (
     artifact_content_digest,
     extract_runtime_cost_receipt,
 )
+from tools.lifecycle_paths import _guard as _guard, canonical_ref
 from tools.pre_admission_report import (
     pre_admission_blocked_report_errors,
     selects_pre_admission_blocked_form,
@@ -130,17 +128,6 @@ def wave_gate_record_defects(report: str, waves: int, field: str) -> list[str]:
 
 class DraftError(ValueError):
     """A draft is mechanically invalid and must remain editable."""
-
-
-@lru_cache(maxsize=1)
-def _guard() -> ModuleType:
-    path = Path(__file__).resolve().parents[1] / "references" / "finding_guard.py"
-    spec = importlib.util.spec_from_file_location("_draft_finding_guard", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def admission_payload(
@@ -746,7 +733,7 @@ def _guide_cards(text: str) -> list[_GuideCard]:
 def _source_class_rows(
     guide_text: str, sources: Mapping[str, str]
 ) -> list[tuple[_GuideCard, str, FindingClass]]:
-    canonical = _guard()._canonical_artifact_path
+    canonical = canonical_ref
     result: list[tuple[_GuideCard, str, FindingClass]] = []
     for card in _guide_cards(guide_text):
         for ref in card.sources:
@@ -769,7 +756,7 @@ def _source_class_rows(
 
 def class_card_errors(guide_text: str, sources: Mapping[str, str]) -> list[str]:
     """Require class-sourced cards to scope every instance and read their target."""
-    canonical = _guard()._canonical_artifact_path
+    canonical = canonical_ref
     errors: list[str] = []
     for card in _guide_cards(guide_text):
         for ref in card.sources:
@@ -834,11 +821,7 @@ def _class_report_rows(text: str, heading: str) -> list[dict[str, str]]:
 
 def _finding_ref_key(value: str) -> str:
     match = FINDING_REF.search(value.strip("` "))
-    return (
-        f"{_guard()._canonical_artifact_path(match['path'])}#{match['finding']}"
-        if match
-        else ""
-    )
+    return f"{canonical_ref(match['path'])}#{match['finding']}" if match else ""
 
 
 def _counted_result(value: str) -> tuple[int, tuple[str, ...]] | None:
@@ -1009,7 +992,7 @@ def source_errors(
             return [
                 f"{role} Source tuple member is not an exact repository-relative Markdown path: {source_path}"
             ]
-    canonical = _guard()._canonical_artifact_path
+    canonical = canonical_ref
 
     def same_tuple(value: str | None, expected: Sequence[str]) -> bool:
         try:
@@ -1415,7 +1398,7 @@ CARD_REF = re.compile(r"(docs/[^\s`,;()]+\.md)#(?:(IMPL-\d+)|\{([^}]*)\})")
 
 def _card_refs(value: str) -> set[str]:
     """Exact card refs, including the `path#{IMPL-1,IMPL-2}` shorthand."""
-    canonical = _guard()._canonical_artifact_path
+    canonical = canonical_ref
     refs: set[str] = set()
     for path, single, group in CARD_REF.findall(value):
         for card in [single] if single else re.findall(r"IMPL-\d+", group):
@@ -1577,8 +1560,7 @@ def wave_gate_status_errors(
     history = guard._committed_history(root, artifact_path)
     attempted = guard.effective_attempted_cards(artifact, committed=history is True)
     attempted_ids = {
-        _card_key(guard._canonical_artifact_path(ref)).rsplit("#", 1)[-1]
-        for ref in attempted
+        _card_key(canonical_ref(ref)).rsplit("#", 1)[-1] for ref in attempted
     }
     selective = bool(attempted_ids) and attempted_ids < all_cards
 
@@ -1709,13 +1691,13 @@ def implementation_readiness_errors(
             artifact, _ = guard._artifact_from_text(artifact_path, text)
             committed = guard._committed_history(root, artifact_path) is True
             attempted = {
-                _card_key(guard._canonical_artifact_path(ref))
+                _card_key(canonical_ref(ref))
                 for ref in guard.effective_attempted_cards(
                     artifact, committed=committed
                 )
             }
             for finding, binding in adjudications.items():
-                card = guard._canonical_artifact_path(binding["card"])
+                card = canonical_ref(binding["card"])
                 if _card_key(card) in attempted:
                     errors.append(
                         f"{previous_path}#{finding} adjudicates a reader defect for "
@@ -1775,7 +1757,7 @@ def unadmitted_writer_errors(text: str, *, root: Path, artifact_path: str) -> li
     artifact, _ = guard._artifact_from_text(artifact_path, text)
     committed = guard._committed_history(root, artifact_path) is True
     attempted = {
-        _card_key(guard._canonical_artifact_path(ref)).rsplit("#", 1)[-1]
+        _card_key(canonical_ref(ref)).rsplit("#", 1)[-1]
         for ref in guard.effective_attempted_cards(artifact, committed=committed)
     }
     visible = _visible(text)
@@ -2598,7 +2580,7 @@ def verifier_readiness_errors(
     }:
         return ["before-verifier needs admitted_head, collection and required_readings"]
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     artifact, _ = guard._artifact_from_text(artifact_path, text)
     errors: list[str] = []
     sources = standalone_sources(text)
@@ -2807,7 +2789,7 @@ def required_readings_errors(
     if not isinstance(required, list):
         return ["required_readings must explicitly list the card recording obligations"]
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     artifact, _ = guard._artifact_from_text(artifact_path, text)
     errors: list[str] = []
     source_lines, detail_lines, _quoted = guard._reader_visible(text)

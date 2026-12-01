@@ -411,7 +411,7 @@ Every shipped tool needs a step.
 
 | Step of a round | Performed by |
 |---|---|
-| read open set and parked branches | `references/finding_guard.py open` |
+| read open set and parked branches | `references/finding_guard.py open`; `tools/lifecycle_paths.py` |
 | read flat role directories in a layout reading or for a writer's new file | `<resolved-toolkit>/tools/layout_census.py` |
 | plan opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
 | prepare a clean local PR export branch | `<resolved-toolkit>/tools/pr_export.py` |
@@ -465,7 +465,7 @@ After round preparation, `/impl-guide`, implementation, `/impl-verify`, repair, 
 `progress-status`'s display for the current guide before moving to the next step. Extend the
 existing reader; a second reader parsing the same registers would be the duplicate state store
 `references/review-lifecycle.md` forbids. Every figure it prints is derived from the registers and
-the graph, never passed in from this run's own memory of what it just did — a caller-asserted number
+graph, never passed in from this run's memory — a caller-asserted number
 defeats the point of an independent after-the-fact read. This never substitutes for the terminal
 report or the iteration ledger: it is the one after-every-stage read a fresh session can also run
 without replaying the whole cycle, and printing it twice for one stage is not a defect — skipping it

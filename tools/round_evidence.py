@@ -50,6 +50,7 @@ from tools.launch_preconditions import (
     resolve_codex_pair,
     unbind_launch_calibration,
 )
+from tools.lifecycle_paths import canonical_ref
 from tools.protected_runtime_record import (
     ADAPTERS,
     NativeAdapter,
@@ -2080,7 +2081,7 @@ def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> li
     source_cards = guard.Artifact(guide_path)
     guard._parse_cards(lines, source_cards)
     retained = {source for card in source_cards.cards for source in card.sources}
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     loaded: dict[str, tuple[Any, str]] = {}
 
     def artifact(path: str) -> tuple[Any, str]:
@@ -2292,7 +2293,7 @@ def repair_measurement_corrections(
     from tools.protected_runtime_record import validate_record_bytes
 
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     loaded: dict[str, tuple[Any, str]] = {}
     physical_paths: dict[str, str] = {}
 
@@ -2476,15 +2477,16 @@ def repair_measurement_corrections(
             origin_path, _, iv_id = adjudication.rpartition("#")
             _, origin_text = artifact(origin_path)
             independent(origin_text)
+            origin = canonical(origin_path)
             try:
-                if origin_path not in adjudicated_reports:
-                    adjudicated_reports[origin_path] = read_reader_adjudications(
+                if origin not in adjudicated_reports:
+                    adjudicated_reports[origin] = read_reader_adjudications(
                         origin_text,
                         artifact_path=origin_path,
                         loader=lambda path: artifact(path)[0],
                         allow_legacy=True,
                     )
-                finding = adjudicated_reports[origin_path].get(iv_id)
+                finding = adjudicated_reports[origin].get(iv_id)
             except ReaderAdjudicationError as error:
                 raise RoundEvidenceError(str(error)) from error
             if finding is not None and report.carried_ivs[identity] != frozenset(

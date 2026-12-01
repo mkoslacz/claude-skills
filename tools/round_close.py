@@ -44,8 +44,14 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import context_packet, implementation_authorship, report_preflight
+from tools import (
+    context_packet,
+    implementation_authorship,
+    lifecycle_paths,
+    report_preflight,
+)
 from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
+from tools.lifecycle_paths import LifecycleRef, canonical_ref as canonical_ref
 from tools.pre_admission_report import (
     pre_admission_blocked_report_errors,
     selects_pre_admission_blocked_form,
@@ -1320,23 +1326,16 @@ def append_row(
     }
 
 
-def canonical_ref(value: str) -> str:
-    """Use the lifecycle reader's identity for comparisons, sets and digests."""
-    return str(report_preflight._guard()._canonical_artifact_path(value))
-
-
 def artifact_file(root: Path, value: str) -> Path:
     """Resolve an identity to its physical file; never use aliases as Git paths."""
     identity = canonical_ref(value).partition("#")[0]
-    choices = [root / identity]
-    if identity.startswith(("docs/audits/", "docs/impl-guides/")):
-        choices.append(root / identity.replace("docs/", "docs/plumbrule/", 1))
-    present = [path for path in choices if path.is_file()]
-    if len(present) != 1:
+    try:
+        physical = lifecycle_paths.physical_path(root, identity)
+    except lifecycle_paths.LifecyclePathError as refusal:
         raise RoundCloseError(
-            f"artifact path {value!r} resolves to {len(present)} files"
-        )
-    result = present[0].resolve()
+            f"artifact path {value!r} resolves to {len(refusal.present)} files"
+        ) from None
+    result = (root / physical).resolve()
     if not result.is_relative_to(root.resolve()):
         raise RoundCloseError(f"artifact path {value!r} escapes the repository")
     return result
@@ -2184,7 +2183,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
     guide = guard.parse_artifact(root, root / guide_path)
     if guide.errors:
         raise RoundCloseError("package: " + "; ".join(guide.errors))
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     guide_cards = {card.key for card in guide.cards}
     target_cards = {canonical(ref) for ref in facts["target_cards"]}
     if guide_cards != target_cards:
@@ -3120,10 +3119,7 @@ def _resume_observations(
         if reading is not None and int(reading[2]) == len(expanded):
             current = expanded
         legacy_physical = {
-            ref.replace("docs/", "docs/plumbrule/", 1)
-            if ref.startswith(("docs/audits/", "docs/impl-guides/"))
-            else ref
-            for ref in current
+            lifecycle_paths.toolkit_root_spelling(ref) for ref in current
         }
         possible_digests = {
             open_set_digest(current),
@@ -3206,7 +3202,7 @@ def _historical_outcome_snapshots(
 
     head = git(root, "resume/head", "rev-parse", "HEAD")
     ledger_path = ledger.resolve().relative_to(root).as_posix()
-    snapshots = {}
+    snapshots: dict[int, tuple[frozenset[str], str]] = {}
     for _, row in rows:
         commit = _row_commit(root, head, ledger=ledger_path, iteration=int(row[0]))
         original = _blob_at(root, commit, ledger_path)
@@ -3248,7 +3244,8 @@ def _outcome_accounting(
     ):
         raise RoundCloseError("resume/outcome: unsupported entering-ref accounting")
     fields = {"subject", "prior_cycle_count", "current_cycle_cost"}
-    result, paths = {}, set()
+    result: dict[str, Any] = {}
+    paths = set()
     contract = _phase_contract()
     for row in supplied["rows"]:
         if (
@@ -4743,13 +4740,23 @@ def _discharged_cards(analysis: Any) -> dict[str, list[tuple[str, str]]]:
 
 
 def _blob_at(root: Path, commit: str, identity: str) -> bytes | None:
-    """One artifact's bytes at ``commit`` under either lifecycle root, else None."""
-    for path in (identity, identity.replace("docs/", "docs/plumbrule/", 1)):
+    """One artifact's bytes at ``commit`` under either lifecycle root, else None.
+
+    The exact spelling wins when both roots hold it; a spelling that is not a bare
+    artifact identity is read only as written.
+    """
+    path: str = identity
+    if identity.startswith(lifecycle_paths.ARTIFACT_ROOTS):
         try:
-            return _committed_blob(root, commit, path, label="resume/decision-order")
-        except RoundCloseError:
-            continue
-    return None
+            path = lifecycle_paths.committed_physical_path(root, commit, identity)
+        except lifecycle_paths.AmbiguousArtifact as refusal:
+            path = refusal.present[0]
+        except (lifecycle_paths.AbsentArtifact, lifecycle_paths.GitReadFailed):
+            return None
+    try:
+        return _committed_blob(root, commit, path, label="resume/decision-order")
+    except RoundCloseError:
+        return None
 
 
 def _history(root: Path, head: str, path: str) -> list[tuple[str, str]]:
@@ -5730,8 +5737,8 @@ def expected_previous_head(
         for identity, path in physical.items()
         if CARD_HEADING.search(_unfenced(texts[path]))
     } | {guide_id}
-    own: dict[str, str | None] = {}
-    naming: dict[str, str | None] = {}
+    own: dict[LifecycleRef, LifecycleRef | None] = {}
+    naming: dict[LifecycleRef, LifecycleRef | None] = {}
     reports: dict[str, str] = {}
     for identity, path in physical.items():
         text = texts[path]
@@ -8482,7 +8489,7 @@ def _report_guide_links(text: str) -> list[str]:
     ]
 
 
-def _previous_head(text: str) -> str | None:
+def _previous_head(text: str) -> LifecycleRef | None:
     """The previous verification-chain head a verification report names, if any."""
     value = _first_fields(text).get("Previous verification-chain head")
     if value is None:
@@ -8495,7 +8502,7 @@ def _previous_head(text: str) -> str | None:
     return canonical_ref(match[0]) if match else None
 
 
-def _named_attempts(text: str) -> set[str]:
+def _named_attempts(text: str) -> set[LifecycleRef]:
     """The implementation report a verification report names as its attempt."""
     values = [
         *(named[1] for named in _source_tuples(text) if len(named) == 3),
@@ -8606,7 +8613,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
     reports = [path for path in tracked if kinds[canonical_ref(path)] is not None]
     reports = [path for path in reports if kinds[canonical_ref(path)] != "guide"]
 
-    def linked(path: str) -> str | None:
+    def linked(path: str) -> LifecycleRef | None:
         for link in _report_guide_links(texts[path]):
             if canonical_ref(link.partition("#")[0]) in guides:
                 return canonical_ref(link.partition("#")[0])
@@ -8645,7 +8652,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
             return by_identity[canonical_ref(source)]
         return None
 
-    def guide_text(identity_ref: str) -> str:
+    def guide_text(identity_ref: LifecycleRef) -> str:
         return (
             text
             if identity_ref == canonical_ref(guide)
@@ -8694,7 +8701,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
             elif feed in first:
                 number = 0
             elif feed in step:
-                number = step[feed] + 1
+                number = step[canonical_ref(feed)] + 1
             elif feed in own:
                 number = len(chain)
             else:
@@ -8764,7 +8771,7 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
             break
         segments.insert(0, predecessor)
     # Forward: a committed replan guide whose only Source is this chain's head.
-    successors: dict[str, list[str]] = {}
+    successors: dict[str, list[LifecycleRef]] = {}
     for identity_ref in guides:
         if (source := replan_source(guide_text(identity_ref))) is not None:
             successors.setdefault(canonical_ref(source), []).append(identity_ref)

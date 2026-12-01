@@ -8,6 +8,7 @@ from typing import Any
 from pathlib import Path
 import subprocess
 
+from tools.lifecycle_paths import canonical_ref
 from tools.report_preflight import _guard, _section, _visible
 from tools.worker_terminal_record import CommittedReport
 
@@ -58,7 +59,7 @@ def report_dependencies(
     not co-occurrence of IDs. Source→card must resolve uniquely in the same guide.
     """
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     current, _ = guard._artifact_from_text(report, text)
     inherited: dict[str, dict[str, str]] = {}
     carried_findings: dict[str, list[str]] = {}
@@ -180,10 +181,7 @@ def bind_dependencies(
             raise ValueError("reader dependency must name another card")
         # A legacy sentence must name the reader requirement as well as its IV.
         evidence_text = report_text
-        if (
-            iv.rpartition("#")[0] != guard._canonical_artifact_path(report)
-            and loader is not None
-        ):
+        if iv.rpartition("#")[0] != canonical_ref(report) and loader is not None:
             _, evidence_text = loader(iv.rpartition("#")[0])
         if REPORT_HEADING not in _visible(evidence_text):
             reader_ids = re.findall(r"OP-\d+", row[3].split(" unless ")[0])[1:]
@@ -242,7 +240,7 @@ def feasibility_errors(
     # Read only its own Expected-effects emission value, never arbitrary prose
     # containing another OP or an unrelated product's failure.
     guard = _guard()
-    canonical = guard._canonical_artifact_path
+    canonical = canonical_ref
     current, _ = guard._artifact_from_text(report, report_text)
     history = {current.ref_path: (current, report_text)}
     if current.carried_ivs and loader is not None:

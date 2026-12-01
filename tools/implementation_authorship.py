@@ -718,9 +718,9 @@ def errors(
             raise AuthorshipError(
                 "REPORT_UNSIGNED_CARD_OUTCOME: signer did not record every card outcome"
             )
-        from tools.report_preflight import _guard
+        from tools.lifecycle_paths import canonical_ref
 
-        canonical_path = _guard()._canonical_artifact_path
+        canonical_path = canonical_ref
         normalized_outcomes: dict[str, str] = {}
         for path, outcome in signer_outcomes.items():
             identity = canonical_path(path)

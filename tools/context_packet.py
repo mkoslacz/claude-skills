@@ -245,20 +245,18 @@ def committed_artifact_path(root: Path, commit: str, path: str) -> str:
     A protected source tuple carries canonical identities (`docs/impl-guides/…`),
     while a repository whose artifacts moved under `docs/plumbrule/` commits them
     there. The exact path wins whenever it exists, so no other repository's read
-    changes.
+    changes, and a path neither root holds is returned unchanged.
     """
+    from tools import lifecycle_paths
 
-    if path.startswith(("docs/audits/", "docs/impl-guides/")):
-        try:
-            _git(root, "cat-file", "-e", f"{commit}:{path}")
-        except PacketRefused:
-            physical = path.replace("docs/", "docs/plumbrule/", 1)
-            try:
-                _git(root, "cat-file", "-e", f"{commit}:{physical}")
-            except PacketRefused:
-                return path
-            return physical
-    return path
+    if not path.startswith(lifecycle_paths.ARTIFACT_ROOTS):
+        return path
+    try:
+        return lifecycle_paths.committed_physical_path(root, commit, path)
+    except lifecycle_paths.AmbiguousArtifact as refusal:
+        return refusal.present[0]
+    except (lifecycle_paths.AbsentArtifact, lifecycle_paths.GitReadFailed):
+        return path
 
 
 def _exact_blob(root: Path, commit: str, path: str) -> bytes | None:
