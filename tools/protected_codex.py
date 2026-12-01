@@ -121,6 +121,12 @@ class AdmissionBroker:
         invocation = request["instruction"].split()
         if invocation[:1] == ["/impl-verify"] and len(invocation) == 3:
             from tools import report_preflight
+            from tools.lifecycle_paths import (
+                blob_at,
+                committed_physical_path,
+                physical_path,
+                read_artifact,
+            )
 
             guide_path, report_path = invocation[1:]
             source_paths = request.get("source_paths")
@@ -130,10 +136,12 @@ class AdmissionBroker:
                 raise ValueError("PROTECTED_VERIFY_SOURCE_UNBOUND")
             root = Path(request["root"])
             head = request["expected_base"]
-            guide_text = round_evidence.git(
-                root, "show", f"{head}:{guide_path}"
+            guide_text = blob_at(
+                root, head, committed_physical_path(root, head, guide_path)
             ).decode("utf-8")
-            report_text = (root / report_path).read_text(encoding="utf-8")
+            report_text = read_artifact(
+                root, physical_path(root, report_path), encoding="utf-8"
+            )
             guard = report_preflight._guard()
             artifact, _ = guard._artifact_from_text(report_path, report_text)
             attempted_refs = guard.effective_attempted_cards(artifact, committed=True)

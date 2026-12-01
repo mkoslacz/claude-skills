@@ -54,6 +54,7 @@ PROJECTION_FIELDS = (
     "next_action",
 )
 COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
+COMMITTED_BLOB_MODES = frozenset({"100644", "100755", "120000"})
 DIGEST_RE = re.compile(r"(?:sha256:)?[0-9a-f]{64}\Z")
 REF_RE = re.compile(r"(?P<path>[^`\s|]+\.md)#(?P<id>[A-Z]+-\d+)")
 JSON_FENCE_RE = re.compile(r"```json[ \t]*\n(?P<body>.*?)\n```", re.DOTALL)
@@ -139,21 +140,38 @@ def _git(root: Path, *args: str) -> bytes:
 
 
 def _committed_artifact(root: Path, path: str, commit: str) -> bytes:
+    from tools.lifecycle_paths import (
+        GitReadFailed,
+        LifecyclePathError,
+        blob_at,
+        committed_modes,
+        committed_physical_path,
+        physical_path,
+        read_artifact_bytes,
+    )
+
     if COMMIT_RE.fullmatch(commit) is None:
         raise ProjectionRefused("artifact commit must be a full lowercase commit SHA")
     try:
         _git(root, "cat-file", "-e", f"{commit}^{{commit}}")
-        content = _git(root, "show", f"{commit}:{path}")
+        modes = committed_modes(root, commit, path)
+        physical = committed_physical_path(root, commit, path)
+        content = blob_at(root, commit, physical)
     except ProjectionRefused:
         raise
-    try:
-        tree_type = _git(root, "cat-file", "-t", f"{commit}:{path}").decode().strip()
-    except ProjectionRefused:
-        tree_type = ""
-    if tree_type != "blob":
+    except GitReadFailed as error:
+        raise ProjectionRefused(
+            f"Git evidence lookup failed: {error.detail or error.returncode}"
+        ) from error
+    except LifecyclePathError as error:
+        raise ProjectionRefused(f"Git evidence lookup failed: {error}") from error
+    if modes[physical] not in COMMITTED_BLOB_MODES:
         raise ProjectionRefused("authoritative artifact is not a committed blob")
-    current = root.joinpath(*path.split("/"))
-    if not current.is_file() or current.read_bytes() != content:
+    try:
+        current = read_artifact_bytes(root, physical_path(root, path))
+    except (LifecyclePathError, OSError):
+        current = None
+    if current != content:
         raise ProjectionRefused(
             "authoritative artifact is not byte-identical to its commit"
         )

@@ -396,6 +396,7 @@ def _identity(metadata: dict[str, Any]) -> str:
 
 def _same_subject(old: dict[str, Any], new: dict[str, Any]) -> None:
     from tools import terminal_owner
+    from tools.lifecycle_paths import blob_at, committed_physical_path
 
     spec, prior = new["terminal_owner"], old["terminal_owner"]
     root = Path(spec["root"]).resolve()
@@ -429,12 +430,11 @@ def _same_subject(old: dict[str, Any], new: dict[str, Any]) -> None:
     )["dispatch_payload_binding"]
     for row in binding["source_tuple"]:
         # Hash exact committed bytes, including the final newline.
-        raw = subprocess.run(
-            ["git", "show", f"{spec['expected_base']}:{row['path']}"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-        ).stdout
+        raw = blob_at(
+            root,
+            spec["expected_base"],
+            committed_physical_path(root, spec["expected_base"], row["path"]),
+        )
         if hashlib.sha256(raw).hexdigest() != row["sha256"] or len(raw) != row["bytes"]:
             raise ValueError("terminal recovery: bound original changed")
     changed = round_close.git(

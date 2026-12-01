@@ -299,15 +299,21 @@ def _dispatch_binding_errors(
         return errors
     if root is None:
         return errors
-    from tools.context_packet import committed_artifact_path
+    from tools.lifecycle_paths import (
+        GitReadFailed,
+        LifecyclePathError,
+        blob_at,
+        committed_physical_path,
+    )
 
     def read(path: str) -> subprocess.CompletedProcess[bytes]:
-        physical = committed_artifact_path(root, expected_base, path)
-        return subprocess.run(
-            ["git", "-C", str(root), "show", f"{expected_base}:{physical}"],
-            check=False,
-            capture_output=True,
-        )
+        args = ["git", "-C", str(root), "show"]
+        try:
+            physical = committed_physical_path(root, expected_base, path)
+            content = blob_at(root, expected_base, physical)
+        except (GitReadFailed, LifecyclePathError) as error:
+            return subprocess.CompletedProcess(args, 1, b"", str(error).encode())
+        return subprocess.CompletedProcess(args, 0, content, b"")
 
     def shown(result: subprocess.CompletedProcess[bytes]) -> bool:
         return result.returncode == 0

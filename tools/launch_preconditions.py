@@ -1995,9 +1995,11 @@ def assert_verifier_readiness(
         validate_context(dict(metadata))
         return
     from tools import report_preflight
-    from tools.context_packet import committed_artifact_path
-    from tools.lifecycle_paths import canonical_ref
-    from tools.round_evidence import git
+    from tools.lifecycle_paths import (
+        blob_at,
+        canonical_ref,
+        committed_physical_path,
+    )
 
     request = metadata["protected_dispatch"]
     root = Path(request["root"])
@@ -2007,8 +2009,8 @@ def assert_verifier_readiness(
         if not path.endswith(".md"):
             continue
         base = request["expected_base"]
-        physical = committed_artifact_path(root, base, path)
-        text = git(root, "show", f"{base}:{physical}").decode("utf-8")
+        physical = committed_physical_path(root, base, path)
+        text = blob_at(root, base, physical).decode("utf-8")
         artifact, _ = guard._artifact_from_text(path, text)
         if (
             artifact.results

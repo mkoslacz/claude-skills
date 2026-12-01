@@ -2572,6 +2572,14 @@ def verifier_readiness_errors(
     from tools.round_evidence import RoundEvidenceError, collection_reaches, git
     from tools.global_gate_resumption import report_errors as resumption_errors
     from tools.worker_terminal_record import WorkerReceiptError
+    from tools.lifecycle_paths import (
+        GitReadFailed,
+        LifecyclePathError,
+        blob_at,
+        committed_physical_path,
+        physical_path,
+        read_artifact_bytes,
+    )
 
     if not isinstance(readiness, Mapping) or set(readiness) != {
         "admitted_head",
@@ -2645,8 +2653,10 @@ def verifier_readiness_errors(
                 raise RoundEvidenceError("implementation report path is not contained")
             expected = text.encode("utf-8")
             if (
-                git(root, "show", f"{head}:{artifact_path}") != expected
-                or local.read_bytes() != expected
+                blob_at(root, head, committed_physical_path(root, head, artifact_path))
+                != expected
+                or read_artifact_bytes(root, physical_path(root, artifact_path))
+                != expected
             ):
                 raise RoundEvidenceError(
                     "implementation report bytes differ from admitted HEAD"
@@ -2661,6 +2671,8 @@ def verifier_readiness_errors(
         except (
             OSError,
             RoundEvidenceError,
+            GitReadFailed,
+            LifecyclePathError,
             WorkerReceiptError,
             KeyError,
             TypeError,

@@ -312,7 +312,20 @@ def _authorship_subject(
     if path.is_absolute() or ".." in path.parts or not artifact_path:
         raise AuthorshipError("REPORT_AUTHORSHIP_CALIBRATION: invalid artifact path")
     relative = path.as_posix()
+    from tools.lifecycle_paths import (
+        GitReadFailed,
+        LifecyclePathError,
+        blob_at,
+        committed_physical_path,
+    )
     from tools import round_close
+
+    def committed_text(path: str) -> str | None:
+        try:
+            physical = committed_physical_path(root, "HEAD", path)
+            return blob_at(root, "HEAD", physical).decode("utf-8")
+        except (GitReadFailed, LifecyclePathError):
+            return None
 
     try:
         predecessor = round_close.superseded_report(text, strict=True)
@@ -324,7 +337,7 @@ def _authorship_subject(
         prior = Path(predecessor)
         if not prior.is_absolute() and ".." not in prior.parts:
             prior_path = prior.as_posix()
-            old = _git_text(root, "show", f"HEAD:{prior_path}")
+            old = committed_text(prior_path)
             if old is not None and (
                 round_close.head_correction(old, text)
                 or round_close.measurement_supplement_correction(
@@ -340,7 +353,7 @@ def _authorship_subject(
                     (payload(old) or {}).get("contract"),
                 )
                 return old, contract, False, True
-    committed = _git_text(root, "show", f"HEAD:{relative}")
+    committed = committed_text(relative)
     if committed == text:
         contract = _report_contract(
             root, relative, live_contract, (payload(text) or {}).get("contract")
