@@ -18,7 +18,10 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
+
+if TYPE_CHECKING:
+    from tools.lifecycle_paths import LifecycleRef
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import normalizeReference
@@ -1463,8 +1466,15 @@ def read_source(
         # this script, so the exact spelling is matched before any resolver.
         if name in source_paths:
             return name
-        physical = committed_artifact_path(root, commit, name)
-        return physical if physical in source_paths else None
+        from tools.lifecycle_paths import canonical_ref
+
+        source_ref: LifecycleRef = canonical_ref(name)
+        for source in source_paths:
+            bound_path: str = source
+            bound_ref: LifecycleRef = canonical_ref(bound_path)
+            if source_ref == bound_ref:
+                return bound_path
+        return None
 
     builder = PacketBuilder(root, commit)
     spans: list[tuple[str, int, int]] = []
