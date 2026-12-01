@@ -24,7 +24,9 @@ Before dispatch, supply `execution_budget` in the existing call/context; both wa
 ```
 
 `feedback` is the execution feedback: `initial` before the First guide's first verification; a
-target-IV replan guide's first pass is fed by its replan source verification; an EFF replan
+target-IV replan guide's first pass is fed by its replan source verification, and its `prepare`
+also names that report as `--verification` and lists its cards with an explicit nonempty
+`--cards` (an EFF first pass adds `--attempt-context <repair-preflight JSON>`); an EFF replan
 guide's first pass, which has no verification yet, by its sole `**Source:**`, the committed
 `**Mode:** closing` outcome report whose `EFF-nn` findings are every card's source (neither
 `scoped` nor `not-read-recovery` qualifies); any later pass by
