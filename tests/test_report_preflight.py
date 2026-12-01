@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
@@ -23,12 +24,13 @@ from tools import tier_honouring
 
 class SourceIdentityTests(unittest.TestCase):
     def test_aliases_preserve_order_and_reject_other_sources(self):
+        guide = identity("docs/impl-guides/g.md")
         text = (
             "**Source:** `docs/plumbrule/impl-guides/g.md`, `none`\n\n"
             "## Summary\n"
-            "- **Source guide:** docs/impl-guides/g.md\n"
+            f"- **Source guide:** {guide}\n"
             "- **Previous verification-chain head:** none\n\n"
-            "## Handoff\n- Source: `docs/impl-guides/g.md`\n"
+            f"## Handoff\n- Source: `{guide}`\n"
         )
         self.assertEqual([], subject.source_errors(text, "implementation"))
         self.assertIn(
@@ -36,8 +38,8 @@ class SourceIdentityTests(unittest.TestCase):
             "; ".join(
                 subject.source_errors(
                     text.replace(
-                        "- Source: `docs/impl-guides/g.md`",
-                        "- Source: `docs/impl-guides/other.md`",
+                        f"- Source: `{guide}`",
+                        f"- Source: `{identity('docs/impl-guides/other.md')}`",
                     ),
                     "implementation",
                 )
@@ -565,7 +567,7 @@ PACKAGE = (
 
 
 class VerifierReadinessTests(unittest.TestCase):
-    CARD = "docs/impl-guides/guide.md#IMPL-88"
+    CARD = identity("docs/impl-guides/guide.md#IMPL-88")
     COMMAND = "python3 acceptance/run.py --op OP-01 --no-cache"
     RESULT = '{"value":"gitindex=unchanged","at_target":true}'
 
@@ -1112,6 +1114,7 @@ class DraftRequiredReadingsTests(unittest.TestCase):
     ):
         from tests.test_implementation_authorship import CARD, REPORT
 
+        card = identity(CARD)
         command = "python3 -m unittest tests.test_fixture.FixtureTests"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repo"
@@ -1135,7 +1138,7 @@ class DraftRequiredReadingsTests(unittest.TestCase):
             )
             readings.write_text(
                 json.dumps(
-                    [{"card": CARD, "command": command, "result": "OK (1 test)"}]
+                    [{"card": card, "command": command, "result": "OK (1 test)"}]
                 )
             )
 
@@ -1169,7 +1172,7 @@ class DraftRequiredReadingsTests(unittest.TestCase):
                 "`none`\n\n## Summary", f"`none`\n\n{PACKAGE}\n## Summary", 1
             )
             self.assertEqual(
-                (1, [f"missing required recording for {CARD}: {command}"]),
+                (1, [f"missing required recording for {card}: {command}"]),
                 preflight(report),
             )
             self.assertEqual(
@@ -1427,7 +1430,7 @@ class AttemptedCardSubsetDraftTests(unittest.TestCase):
 class PreAdmissionPublicationTests(unittest.TestCase):
     """The public refusal route validates the form without creating a verdict."""
 
-    PATH = "docs/impl-guides/fixture-verify-report-20260927-2200.md"
+    PATH = identity("docs/impl-guides/fixture-verify-report-20260927-2200.md")
 
     def setUp(self):
         from tests.test_report_content_contract_2 import (
@@ -1441,19 +1444,20 @@ class PreAdmissionPublicationTests(unittest.TestCase):
         return subject.draft_errors(text, artifact_path=self.PATH, role="verification")
 
     def root_variants(self):
+        text = self.text.replace("docs/plumbrule/", "docs/")
         return (
-            ("legacy", self.text, self.PATH),
+            ("legacy", text, self.PATH),
             (
                 "plumbrule",
-                self.text.replace("docs/", "docs/plumbrule/"),
+                text.replace("docs/", "docs/plumbrule/"),
                 self.PATH.replace("docs/", "docs/plumbrule/"),
             ),
             (
                 "mixed historical provenance",
-                self.text.replace(
-                    "`docs/impl-guides/fixture-impl-report.md`, `none`",
+                text.replace(
+                    f"`{identity('docs/impl-guides/fixture-impl-report.md')}`, `none`",
                     "`docs/plumbrule/impl-guides/fixture-impl-report.md`, "
-                    "`docs/impl-guides/prior-verify-report-20260926-2200.md`",
+                    f"`{identity('docs/impl-guides/prior-verify-report-20260926-2200.md')}`",
                 ),
                 self.PATH.replace("docs/", "docs/plumbrule/"),
             ),
@@ -1719,12 +1723,17 @@ class PreAdmissionPublicationTests(unittest.TestCase):
             ("plumbrule", {"docs/": "docs/plumbrule/"}),
             (
                 "mixed historical provenance",
-                {"docs/impl-guides/impl.md": "docs/plumbrule/impl-guides/impl.md"},
+                {
+                    identity(
+                        "docs/impl-guides/impl.md"
+                    ): "docs/plumbrule/impl-guides/impl.md"
+                },
             ),
         ):
             with self.subTest(layout=name), tempfile.TemporaryDirectory() as directory:
 
                 def as_layout(value, replacements=replacements):
+                    value = value.replace("docs/plumbrule/", "docs/")
                     for original, replacement in replacements.items():
                         value = value.replace(original, replacement)
                     return value
@@ -1732,9 +1741,9 @@ class PreAdmissionPublicationTests(unittest.TestCase):
                 self.assertEqual([], self.errors(as_layout(text)))
                 root = Path(directory)
                 for relative, content in {
-                    "docs/audits/review.md": SOURCE,
-                    "docs/impl-guides/guide.md": GUIDE,
-                    "docs/impl-guides/impl.md": IMPLEMENTATION,
+                    identity("docs/audits/review.md"): SOURCE,
+                    identity("docs/impl-guides/guide.md"): GUIDE,
+                    identity("docs/impl-guides/impl.md"): IMPLEMENTATION,
                     self.PATH: text,
                 }.items():
                     path = root / as_layout(relative)
@@ -1744,12 +1753,15 @@ class PreAdmissionPublicationTests(unittest.TestCase):
                 analysis = guard.analyze(root)
                 self.assertEqual([], analysis.errors)
                 self.assertEqual(
-                    {"docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"},
+                    {
+                        identity("docs/audits/review.md#CR-01"),
+                        identity("docs/audits/review.md#CR-02"),
+                    },
                     {ref for _state, ref, _why in guard.open_findings(analysis)},
                 )
                 # Existing verified work stays closed after the refusal is published.
                 prior = as_layout(
-                    "docs/impl-guides/prior-verify-report-20260926-2200.md"
+                    identity("docs/impl-guides/prior-verify-report-20260926-2200.md")
                 )
                 (root / prior).write_text(as_layout(VERIFIED), encoding="utf-8")
                 analysis = guard.analyze(root)
@@ -1815,7 +1827,7 @@ class VerificationIVSeverityPreflightTests(unittest.TestCase):
         with self.assertRaises(subject.DraftError) as raised:
             self.draft("⚠️ high")
         self.assertEqual(
-            "resume: docs/impl-guides/fixture-verify-report.md#IV-01 Severity cell "
+            f"resume: {identity('docs/impl-guides/fixture-verify-report.md')}#IV-01 Severity cell "
             "'⚠️ high' is not critical, medium or low",
             str(raised.exception),
         )

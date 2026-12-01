@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 from unittest.mock import patch
 
+from tests.artifact_layout import identity
 from references import finding_guard
 from tools import round_evidence as evidence
 from tools import report_preflight
@@ -2854,7 +2855,7 @@ class RoundEvidenceTests(unittest.TestCase):
         from tools import round_close
 
         contract = round_close._phase_contract()
-        plan = "docs/impl-guides/guide.md"
+        plan = identity("docs/impl-guides/guide.md")
         (self.root / plan).parent.mkdir(parents=True)
         (self.root / plan).write_text("# Guide\n\n### IMPL-1: one\n\n### IMPL-2: two\n")
         register = "docs/cycle-state/cycle-decisions-20261009-1138.md"
@@ -3695,6 +3696,10 @@ class RoundEvidenceTests(unittest.TestCase):
             result["receipts"][1]["actual_changed_paths"],
             ["code/a.py", "docs/audits/report.md"],
         )
+        self.assertEqual(
+            identity("docs/audits/identity.md"),
+            finding_guard._canonical_artifact_path("docs/audits/identity.md"),
+        )
         # The boundary is the wave's plan, the lifecycle directories, and the
         # context re-record's own outputs, derived from that tool's declaration
         # rather than listed here — `start-impl` mandates the re-record before
@@ -3705,9 +3710,9 @@ class RoundEvidenceTests(unittest.TestCase):
             sorted(
                 {
                     "code/",
-                    "docs/audits/",
-                    "docs/cycle-state/",
-                    "docs/impl-guides/",
+                    identity("docs/audits/"),
+                    identity("docs/cycle-state/"),
+                    identity("docs/impl-guides/"),
                     "docs/plumbrule/audits/",
                     "docs/plumbrule/cycle-state/",
                     "docs/plumbrule/impl-guides/",
@@ -3770,7 +3775,7 @@ class RoundEvidenceTests(unittest.TestCase):
 
         self.assertEqual(
             result["receipts"][1]["actual_changed_paths"],
-            ["code/a.py", "docs/audits/report.md", *paths],
+            sorted(["code/a.py", "docs/audits/report.md", *paths]),
         )
         self.assertNotIn("integration_declaration", result)
 

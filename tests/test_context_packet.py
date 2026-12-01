@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 from typing import Any
 
+from tests.artifact_layout import identity
 from tools import context_packet
 
 
@@ -461,7 +462,10 @@ class LosslessContextPacketTests(unittest.TestCase):
         self.assertEqual(decision["decision"], "blocked")
         self.assertEqual(
             decision["full_read_paths"],
-            ["docs/impl-guides/guide.md", "docs/audits/missing.md"],
+            [
+                "docs/impl-guides/guide.md",
+                identity("docs/audits/missing.md"),
+            ],
         )
 
     def test_unresolved_markdown_link_blocks_instead_of_becoming_instructions(
@@ -1004,9 +1008,14 @@ class LosslessContextPacketTests(unittest.TestCase):
     def test_protected_payload_reads_a_canonical_tuple_under_docs_plumbrule(
         self,
     ) -> None:
-        (self.root / "docs/plumbrule").mkdir()
-        self.git("mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
-        self.git("mv", "docs/audits", "docs/plumbrule/audits")
+        self.root = Path(self.directory.name) / "physical-root"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.email", "packet@example.com")
+        self.git("config", "user.name", "Packet Test")
+        self.write("docs/plumbrule/impl-guides/guide.md", GUIDE)
+        self.write("docs/plumbrule/audits/source.md", SOURCE)
+        self.git("add", "--all")
         self.git("commit", "-qm", "physical artifact root")
         self.commit = self.git("rev-parse", "HEAD").stdout.strip()
         request = self.protected_request()

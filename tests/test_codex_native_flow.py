@@ -105,7 +105,7 @@ class NativeFlowTests(unittest.TestCase):
         self, tiers: list[str], profile: str = "default", *, grouped: bool = False
     ) -> None:
         if grouped:
-            self.guide = self.root / "docs" / "impl-guides" / "guide.md"
+            self.guide = self.root / "docs/impl-guides/guide.md"
             self.guide.parent.mkdir(parents=True, exist_ok=True)
             cards = "".join(
                 f"### IMPL-{i}: Change {i}\n\n#### Scope\n- Files: `f{i}.py`\n\n"

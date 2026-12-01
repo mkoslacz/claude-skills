@@ -11,12 +11,13 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from tests.artifact_layout import identity
 from tools import context_packet, lifecycle_paths, report_preflight, round_close
 from tools import outcome_measurement_recovery as recovery
 from tools import reader_adjudications
 
 ROOT = Path(__file__).resolve().parents[1]
-BARE = "docs/audits/x.md"
+BARE = identity("docs/audits/x.md")
 TOOLKIT = "docs/plumbrule/audits/x.md"
 # Each layout hands a caller the identity spelled under its own artifact root.
 LAYOUTS = {"old": (BARE, TOOLKIT), "new": (TOOLKIT, BARE)}
@@ -181,7 +182,7 @@ class ThinCallerCharacterizationTests(_StateTrees):
     def test_outcome_recovery_physical_refuses_a_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            (root / "docs/audits").mkdir(parents=True)
+            (root / identity("docs/audits")).mkdir(parents=True)
             (root / BARE).symlink_to("../../README.md")
             commit = _repository(root, {})
             with self.assertRaises(ValueError) as refusal:
@@ -241,7 +242,7 @@ class OwnerConversionTests(_StateTrees):
                 BARE: BARE,
                 TOOLKIT: BARE,
                 f"{TOOLKIT}#OP-01": f"{BARE}#OP-01",
-                "docs/plumbrule/impl-guides/g.md": "docs/impl-guides/g.md",
+                "docs/plumbrule/impl-guides/g.md": identity("docs/impl-guides/g.md"),
                 "docs/plumbrule/README.md": "docs/plumbrule/README.md",
                 "docs/cycle-state/ledger.md": "docs/cycle-state/ledger.md",
             },
@@ -250,6 +251,7 @@ class OwnerConversionTests(_StateTrees):
     def test_one_loader_serves_every_caller(self) -> None:
         self.assertIs(report_preflight._guard, lifecycle_paths._guard)
         self.assertIs(round_close.canonical_ref, lifecycle_paths.canonical_ref)
+        self.assertEqual(BARE, lifecycle_paths.canonical_ref("docs/audits/x.md"))
 
     def test_toolkit_root_spelling_is_the_legacy_digest_spelling(self) -> None:
         self.assertEqual(
