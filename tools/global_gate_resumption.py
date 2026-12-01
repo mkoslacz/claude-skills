@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, NoReturn
 
-from tools import report_preflight
+from tools import lifecycle_paths, report_preflight
 from tools.pre_admission_report import selects_pre_admission_blocked_form
 
 LABEL = "Global-gate resumption"
@@ -72,7 +72,10 @@ def read(root: Path, ref: str) -> dict[str, Any]:
     first_write = close._adding_commit(root, head, physical_act)
     if (
         close._committed_blob(
-            root, first_write, physical_act, label="resumption/first-write"
+            root,
+            first_write,
+            lifecycle_paths.committed_physical_path(root, first_write, physical_act),
+            label="resumption/first-write",
         )
         != text.encode()
     ):
@@ -149,7 +152,10 @@ def read(root: Path, ref: str) -> dict[str, Any]:
             first_write,
         )
         blob = close._committed_blob(
-            root, commit, physical, label="resumption/artifact"
+            root,
+            commit,
+            lifecycle_paths.committed_physical_path(root, commit, physical),
+            label="resumption/artifact",
         )
         if hashlib.sha256(blob).hexdigest() != digest or blob != current.encode():
             refuse(label + " committed bytes differ")

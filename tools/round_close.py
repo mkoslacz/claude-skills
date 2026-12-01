@@ -51,7 +51,11 @@ from tools import (
     report_preflight,
 )
 from tools.durable_projection import SEVERITY_ABBREVIATIONS, SEVERITY_CELL_RE
-from tools.lifecycle_paths import LifecycleRef, canonical_ref as canonical_ref
+from tools.lifecycle_paths import (
+    LifecycleRef,
+    PhysicalPath,
+    canonical_ref as canonical_ref,
+)
 from tools.pre_admission_report import (
     pre_admission_blocked_report_errors,
     selects_pre_admission_blocked_form,
@@ -1135,15 +1139,17 @@ def report_author(
     )
     if errors:
         raise RoundCloseError("report/preflight: " + "; ".join(errors))
-    if (
-        subprocess.run(
-            ["git", "cat-file", "-e", f"HEAD:{artifact_path}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    ):
+    try:
+        lifecycle_paths.committed_physical_path(root, "HEAD", artifact_path)
+    except lifecycle_paths.AbsentArtifact:
+        pass
+    except lifecycle_paths.AmbiguousArtifact as error:
+        raise RoundCloseError(
+            "report/sign: cannot sign or edit an immutable report"
+        ) from error
+    except lifecycle_paths.GitReadFailed:
+        pass
+    else:
         raise RoundCloseError("report/sign: cannot sign or edit an immutable report")
     created = not target.exists()
     if not created and target.read_text(encoding="utf-8") != text:
@@ -1958,21 +1964,24 @@ def _ledger_spent_rounds(ledger: Path, row: Sequence[str]) -> int:
     return int(matched.group(1))
 
 
-def _committed_blob(root: Path, head: str, path: str, *, label: str) -> bytes:
+def _committed_blob(root: Path, head: str, path: PhysicalPath, *, label: str) -> bytes:
     candidate = Path(path)
     if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != ".md":
         raise RoundCloseError(f"{label}: {path!r} is not a safe Markdown path")
-    argv = ["git", "-C", str(root), "show", f"{head}:{path}"]
 
-    def read() -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(argv, capture_output=True, check=False)
+    def read() -> bytes:
+        try:
+            return lifecycle_paths.blob_at(root, head, path)
+        except lifecycle_paths.GitReadFailed as error:
+            raise RoundCloseError(
+                f"{label}: {path} is unavailable at {head}"
+            ) from error
 
-    result = (
-        scoped_read(("bytes", *argv), read, _succeeded) if _full_shas(head) else read()
+    return (
+        scoped_read(("bytes", "git", "-C", str(root), "show", head, path), read)
+        if _full_shas(head)
+        else read()
     )
-    if result.returncode:
-        raise RoundCloseError(f"{label}: {path} is unavailable at {head}")
-    return result.stdout
 
 
 def committed_ledger_cost(
@@ -2013,7 +2022,12 @@ def committed_ledger_cost(
         )
     head = git(root, "replay/ledger-head", "rev-parse", "HEAD")
     _require_sha(head, label="replay ledger HEAD")
-    committed = _committed_blob(root, head, relative, label="replay/committed-ledger")
+    committed = _committed_blob(
+        root,
+        head,
+        lifecycle_paths.physical_path(root, relative),
+        label="replay/committed-ledger",
+    )
     current = ledger.read_bytes()
     if committed != current:
         raise RoundCloseError(
@@ -2028,20 +2042,25 @@ def committed_ledger_cost(
         _committed_blob(
             root,
             head,
-            str(package[field]),
+            lifecycle_paths.committed_physical_path(root, head, str(package[field])),
             label=f"replay/current-package-{field}",
         )
     goal = _committed_blob(
         root,
         head,
-        str(package["goal_doc"]),
+        lifecycle_paths.committed_physical_path(root, head, str(package["goal_doc"])),
         label="replay/current-package-goal",
     )
     if hashlib.sha256(goal).hexdigest() != package.get("goal_sha256"):
         raise RoundCloseError(
             "replay/current-package: Goal digest differs from the committed blob"
         )
-    _committed_blob(root, head, current_guide, label="replay/current-package-guide")
+    _committed_blob(
+        root,
+        head,
+        lifecycle_paths.committed_physical_path(root, head, current_guide),
+        label="replay/current-package-guide",
+    )
     return {
         "ledger_path": relative,
         "ledger_commit": head,
@@ -2184,7 +2203,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
     if guide.errors:
         raise RoundCloseError("package: " + "; ".join(guide.errors))
     canonical = canonical_ref
-    guide_cards = {card.key for card in guide.cards}
+    guide_cards = {canonical(card.key) for card in guide.cards}
     target_cards = {canonical(ref) for ref in facts["target_cards"]}
     if guide_cards != target_cards:
         raise RoundCloseError(
@@ -2192,7 +2211,9 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             f"{sorted(target_cards - guide_cards)}, only in guide "
             f"{sorted(guide_cards - target_cards)}"
         )
-    card_sources = {source for card in guide.cards for source in card.sources}
+    card_sources = {
+        canonical(source) for card in guide.cards for source in card.sources
+    }
     target_findings = {canonical(ref) for ref in facts["target_findings"]}
     if card_sources != target_findings:
         raise RoundCloseError(
@@ -2200,15 +2221,16 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             f"facts {sorted(target_findings - card_sources)}, only in cards "
             f"{sorted(card_sources - target_findings)}"
         )
-    available: set[str] = set()
+    available: set[LifecycleRef] = set()
     source_paths = {canonical(path) for path in roots} | {
-        ref.rpartition("#")[0] for ref in target_findings
+        canonical(ref.rpartition("#")[0]) for ref in target_findings
     }
     for path in source_paths:
         _package_text(root, path)
         source = guard.parse_artifact(root, artifact_file(root, path))
         available.update(
-            f"{source.ref_path}#{identifier}" for identifier in source.findings
+            canonical(f"{source.ref_path}#{identifier}")
+            for identifier in source.findings
         )
     if card_sources - available:
         raise RoundCloseError(
@@ -2265,7 +2287,12 @@ def cost_predecessor(
     head = git(root, "package/head", "rev-parse", "HEAD")
     if not _is_ancestor(root, commit, head):
         raise RoundCloseError("package: predecessor commit is not reachable from HEAD")
-    blob = _committed_blob(root, commit, path, label="package/cost-predecessor")
+    blob = _committed_blob(
+        root,
+        commit,
+        lifecycle_paths.committed_physical_path(root, commit, path),
+        label="package/cost-predecessor",
+    )
     digest = hashlib.sha256(blob).hexdigest()
     if (_package_field(ledger_text, "Predecessor SHA-256") or "").strip("`") != digest:
         raise RoundCloseError("package: predecessor ledger digest differs")
@@ -2321,14 +2348,23 @@ def correction_predecessor(
     old_tuple = _package_tuple(
         plan_path,
         _committed_blob(
-            root, commit, plan_path, label="package/predecessor-plan"
+            root,
+            commit,
+            lifecycle_paths.committed_physical_path(root, commit, plan_path),
+            label="package/predecessor-plan",
         ).decode("utf-8"),
     )
     old_goal = _committed_blob(
-        root, commit, old_tuple["Goal doc"], label="package/predecessor-goal"
+        root,
+        commit,
+        lifecycle_paths.committed_physical_path(root, commit, old_tuple["Goal doc"]),
+        label="package/predecessor-goal",
     ).decode("utf-8")
     _committed_blob(
-        root, commit, old_tuple["First guide"], label="package/predecessor-guide"
+        root,
+        commit,
+        lifecycle_paths.committed_physical_path(root, commit, old_tuple["First guide"]),
+        label="package/predecessor-guide",
     )
     new_goal = _package_text(root, facts["terminal_context"]["goal_doc"])
     exact_predecessors = {
@@ -2365,9 +2401,13 @@ def correction_predecessor(
             "package: metadata correction cannot change floor or profile"
         )
     for source in facts["pointers"]["root_sources"]:
-        if (
-            _committed_blob(root, commit, source, label="package/predecessor-source")
-            != (root / source).read_bytes()
+        if _committed_blob(
+            root,
+            commit,
+            lifecycle_paths.committed_physical_path(root, commit, source),
+            label="package/predecessor-source",
+        ) != lifecycle_paths.read_artifact_bytes(
+            root, lifecycle_paths.physical_path(root, source)
         ):
             raise RoundCloseError(
                 "package: metadata correction cannot rewrite source requirements"
@@ -2656,7 +2696,12 @@ def ledger_init(
     if cost_predecessor is not None:
         path, _, commit = cost_predecessor.rpartition("@")
         _require_sha(commit, label="ledger-init --cost-predecessor commit")
-        blob = _committed_blob(root, commit, path, label="ledger-init/cost-predecessor")
+        blob = _committed_blob(
+            root,
+            commit,
+            lifecycle_paths.committed_physical_path(root, commit, path),
+            label="ledger-init/cost-predecessor",
+        )
         predecessor = {
             "ledger_path": path,
             "ledger_commit": commit,
@@ -2797,19 +2842,24 @@ def ledger_init(
 def _committed_text(root: Path, value: str) -> tuple[str, str]:
     path = artifact_file(root, value)
     physical = path.relative_to(root.resolve()).as_posix()
+    typed_path = lifecycle_paths.physical_path(root, physical)
     staged = _PROSPECTIVE_GUIDE.get()
     if staged is not None and staged[0] == physical:
         return staged
     read = _head_and_status(root, physical)
     if read is None:
         head = _read_git(root, "resume/head", "rev-parse", "HEAD")
-        blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
+        blob = _committed_blob(
+            root, head, typed_path, label="resume/committed-artifact"
+        )
         status = _read_git(
             root, "resume/status", "status", "--porcelain", "--", physical
         )
     else:
         head, status = read
-        blob = _committed_blob(root, head, physical, label="resume/committed-artifact")
+        blob = _committed_blob(
+            root, head, typed_path, label="resume/committed-artifact"
+        )
     if blob != path.read_bytes() or status:
         raise RoundCloseError(f"resume: {physical} has uncommitted changes")
     return physical, blob.decode("utf-8")
@@ -3304,7 +3354,11 @@ def _outcome_accounting(
                         )
                     ).hexdigest()
                     == proof["sha256"]
-                    for commit, name in _history(root, head, ledger)
+                    for commit, name in _history(
+                        root,
+                        head,
+                        lifecycle_paths.committed_physical_path(root, head, ledger),
+                    )
                 )
             if not digest_matches:
                 raise RoundCloseError(
@@ -4745,21 +4799,21 @@ def _blob_at(root: Path, commit: str, identity: str) -> bytes | None:
     The exact spelling wins when both roots hold it; a spelling that is not a bare
     artifact identity is read only as written.
     """
-    path: str = identity
-    if identity.startswith(lifecycle_paths.ARTIFACT_ROOTS):
-        try:
-            path = lifecycle_paths.committed_physical_path(root, commit, identity)
-        except lifecycle_paths.AmbiguousArtifact as refusal:
-            path = refusal.present[0]
-        except (lifecycle_paths.AbsentArtifact, lifecycle_paths.GitReadFailed):
-            return None
+    try:
+        path = lifecycle_paths.committed_physical_path(root, commit, identity)
+    except lifecycle_paths.AmbiguousArtifact as refusal:
+        path = refusal.present[0]
+    except (lifecycle_paths.AbsentArtifact, lifecycle_paths.GitReadFailed):
+        return None
     try:
         return _committed_blob(root, commit, path, label="resume/decision-order")
     except RoundCloseError:
         return None
 
 
-def _history(root: Path, head: str, path: str) -> list[tuple[str, str]]:
+def _history(
+    root: Path, head: str, path: PhysicalPath
+) -> list[tuple[str, PhysicalPath]]:
     """``(commit, path at that commit)`` for every commit touching ``path``, oldest first.
 
     `--follow` walks forward only; with `--reverse` Git drops the history beyond
@@ -4767,27 +4821,20 @@ def _history(root: Path, head: str, path: str) -> list[tuple[str, str]]:
     never a near-copy such as a successor ledger, a merge lists what it brings
     in against its first parent, and paths stay unquoted.
     """
-    entries = []
-    for chunk in _read_git(
-        root,
-        "resume/decision-order",
-        "-c",
-        "core.quotePath=false",
-        "log",
-        "--follow",
-        "-M100%",
-        "--diff-merges=first-parent",
-        "--format=%x00%H",
-        "--name-only",
-        head,
-        "--",
-        path,
-        objects=_full_shas(head),
-    ).split("\0"):
-        lines = [line for line in chunk.splitlines() if line]
-        if len(lines) >= 2:
-            entries.append((lines[0], lines[-1]))
-    return entries[::-1]
+
+    def read() -> list[tuple[str, PhysicalPath]]:
+        return lifecycle_paths.history(root, head, path)
+
+    try:
+        return (
+            scoped_read(("history", str(root), head, path), read)
+            if _full_shas(head)
+            else read()
+        )
+    except lifecycle_paths.GitReadFailed as error:
+        raise RoundCloseError(
+            f"resume/decision-order: exit {error.returncode}: {error.detail}"
+        ) from error
 
 
 def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
@@ -4797,7 +4844,11 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
     and its source's earlier history would be lost, so it refuses rather than
     anchoring later than the artifact's real first write.
     """
-    history = _history(root, head, path)
+    try:
+        typed_path = lifecycle_paths.committed_physical_path(root, head, path)
+    except lifecycle_paths.AbsentArtifact:
+        raise RoundCloseError(f"resume: {path} has no committed history") from None
+    history = _history(root, head, typed_path)
     if not history:
         raise RoundCloseError(f"resume: {path} has no committed history")
     commit, name = history[0]
@@ -4823,7 +4874,7 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
             f"resume: {name} was moved from {moved[0]} with an edit in {commit}; "
             "its first write cannot be read, so no decision closure is admitted"
         )
-    return history
+    return [(commit, str(name)) for commit, name in history]
 
 
 def _adding_commit(root: Path, head: str, path: str) -> str:
@@ -4861,8 +4912,11 @@ def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
     row = re.compile(rf"^\|\s*{iteration}\s*\|", re.MULTILINE)
     for commit, path in _first_write(root, head, ledger):
         try:
-            blob = _committed_blob(root, commit, path, label="resume/decision-order")
-        except RoundCloseError:
+            physical = lifecycle_paths.committed_physical_path(root, commit, path)
+            blob = _committed_blob(
+                root, commit, physical, label="resume/decision-order"
+            )
+        except (RoundCloseError, lifecycle_paths.AbsentArtifact):
             continue  # the commit removed the ledger
         if row.search(blob.decode("utf-8", "replace")):
             return commit
@@ -6080,7 +6134,9 @@ def _guide_links(
 def _refuse_verification_successor(root: Path, head: str) -> None:
     requested_head = canonical_ref(head)
     for candidate in _tracked(root, *VERIFICATION_REPORT_PATTERNS):
-        candidate_text = (root / candidate).read_text()
+        candidate_text = lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, candidate)
+        )
         if (
             canonical_ref(
                 _unquoted(_field(candidate_text, "Previous verification-chain head"))
@@ -6154,10 +6210,15 @@ def prospective_replan_errors(
     root = root.resolve()
     token: contextvars.Token[tuple[str, str] | None] | None = None
     try:
-        text = _committed_blob(root, "", guide, label="staged replan").decode("utf-8")
+        physical = artifact_file(root, guide).relative_to(root).as_posix()
+        text = _committed_blob(
+            root,
+            "",
+            lifecycle_paths.physical_path(root, physical),
+            label="staged replan",
+        ).decode("utf-8")
         if _package_field(text, "Goal doc") is None:
             return []
-        physical = artifact_file(root, guide).relative_to(root).as_posix()
         token = _PROSPECTIVE_GUIDE.set((physical, text))
         package = _resume_package_tuple(text)
         predecessor = _replan_predecessor(root, canonical_ref(physical), text, package)
@@ -6200,7 +6261,9 @@ def _refuse_replan_forks(
         "docs/impl-guides/*.md",
         "docs/plumbrule/impl-guides/*.md",
     ):
-        text = (root / candidate).read_text()
+        text = lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, candidate)
+        )
         source = canonical_ref(source_outcome or head)
         if (
             source.rpartition("/")[2] not in text
@@ -6231,7 +6294,9 @@ def _refuse_successor_guide(
     for candidate in _tracked(
         root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md"
     ):
-        text = (root / candidate).read_text()
+        text = lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, candidate)
+        )
         visible = "\n".join(report_preflight._visible(text))
         if not CARD_HEADING.search(visible):
             continue
@@ -6286,7 +6351,11 @@ def _guide_segments(
                     "docs/impl-guides/*-impl-report-*.md",
                     "docs/plumbrule/impl-guides/*-impl-report-*.md",
                 ):
-                    sources = source_field((root / candidate).read_text())
+                    sources = source_field(
+                        lifecycle_paths.read_artifact(
+                            root, lifecycle_paths.physical_path(root, candidate)
+                        )
+                    )
                     if sources and canonical_ref(sources[0]) == guide_id:
                         raise RoundCloseError(
                             f"resume: the replanned guide's first attempt {candidate} is "
@@ -6532,9 +6601,12 @@ def _prospective_ledger_text(
     if cells is None:
         return _committed_text(root, path)[1]
     head = git(root, "observe/ledger", "rev-parse", "HEAD")
-    committed = _committed_blob(root, head, path, label="observe/ledger").decode(
-        "utf-8"
-    )
+    committed = _committed_blob(
+        root,
+        head,
+        lifecycle_paths.physical_path(root, path),
+        label="observe/ledger",
+    ).decode("utf-8")
     current = ledger.read_text(encoding="utf-8")
     if current != committed:
         lines = committed.splitlines()
@@ -7530,7 +7602,11 @@ def resume_machine(
             "docs/impl-guides/*-impl-report-*.md",
             "docs/plumbrule/impl-guides/*-impl-report-*.md",
         ):
-            text = (root / candidate).read_text(encoding="utf-8")
+            text = lifecycle_paths.read_artifact(
+                root,
+                lifecycle_paths.physical_path(root, candidate),
+                encoding="utf-8",
+            )
             named = [
                 [canonical_ref(ref) for ref in source_entries(value)]
                 for value in report_preflight.standalone_sources(text)
@@ -8017,7 +8093,12 @@ def cycle_membership(
 
 
 def _report_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
-    return {path: (root / path).read_text(encoding="utf-8") for path in paths}
+    return {
+        path: lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, path), encoding="utf-8"
+        )
+        for path in paths
+    }
 
 
 def _continued_initial_attempt(
@@ -8054,7 +8135,12 @@ def _continued_initial_attempt(
                 )
             cutoff = _adding_commit(root, head, path)
             if (
-                _committed_blob(root, cutoff, path, label="supersession/first-write")
+                _committed_blob(
+                    root,
+                    cutoff,
+                    lifecycle_paths.committed_physical_path(root, cutoff, path),
+                    label="supersession/first-write",
+                )
                 != texts[path].encode()
             ):
                 raise RoundCloseError(
@@ -8087,7 +8173,12 @@ def _continued_initial_attempt(
             grants[0][7].rpartition("@")[2], label="continuation original report commit"
         )
         if (
-            _committed_blob(root, original_head, old, label="supersession/original")
+            _committed_blob(
+                root,
+                original_head,
+                lifecycle_paths.committed_physical_path(root, original_head, old),
+                label="supersession/original",
+            )
             != texts[old].encode()
         ):
             raise RoundCloseError("continuation original report changed")
@@ -8899,7 +8990,9 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
 
     root = root.resolve()
     guide = artifact_file(root, guide).relative_to(root).as_posix()
-    text = (root / guide).read_text(encoding="utf-8")
+    text = lifecycle_paths.read_artifact(
+        root, lifecycle_paths.physical_path(root, guide), encoding="utf-8"
+    )
     first_guide = _unquoted(_field(text, "First guide"))
     chain_root = first_guide or guide
     chain_root_stem = Path(chain_root).stem
@@ -9007,10 +9100,17 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             goal_file: Path | None = artifact_file(root, goal_doc)
         except RoundCloseError:
             goal_file = None
-        bound_value = (
-            _package_field(goal_file.read_text(encoding="utf-8"), "Round bound")
+        goal_text = (
+            lifecycle_paths.read_artifact(
+                root,
+                lifecycle_paths.physical_path(root, goal_doc),
+                encoding="utf-8",
+            )
             if goal_file is not None
             else None
+        )
+        bound_value = (
+            _package_field(goal_text, "Round bound") if goal_text is not None else None
         )
         if bound_value is not None and bound_value.isdecimal() and int(bound_value):
             goal_bound = int(bound_value)
@@ -9059,7 +9159,11 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
             )
         )
     else:
-        goal_text = artifact_file(root, goal_doc).read_text(encoding="utf-8")
+        goal_text = lifecycle_paths.read_artifact(
+            root,
+            lifecycle_paths.physical_path(root, goal_doc),
+            encoding="utf-8",
+        )
         roots = source_field(goal_text, "Source reports")
         outcomes = _tracked(
             root,
@@ -9069,7 +9173,11 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
         measured = 0
         for source in roots:
             for outcome in outcomes:
-                outcome_text = (root / outcome).read_text(encoding="utf-8")
+                outcome_text = lifecycle_paths.read_artifact(
+                    root,
+                    lifecycle_paths.physical_path(root, outcome),
+                    encoding="utf-8",
+                )
                 if canonical_ref(
                     _unquoted(_field(outcome_text, "Source report")) or ""
                 ) == canonical_ref(source) and (

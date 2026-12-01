@@ -16,7 +16,7 @@ from typing import Any, NoReturn
 
 from markdown_it import MarkdownIt
 
-from tools import round_close as close
+from tools import lifecycle_paths, round_close as close
 
 HEADING = "Observation metadata correction"
 SCHEMA = "round-close-observation-correction-v1"
@@ -422,7 +422,9 @@ def project(
     if recorded is not None:
         path = ledger.resolve().relative_to(root.resolve()).as_posix()
         head = close.git(root, "observation-correction/head", "rev-parse", "HEAD")
-        for commit, historical_path in close._history(root, head, path):
+        for commit, historical_path in close._history(
+            root, head, lifecycle_paths.physical_path(root, path)
+        ):
             original_record = read(_blob(root, commit, historical_path).decode())
             if original_record is not None:
                 if original_record != recorded:
