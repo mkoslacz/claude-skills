@@ -26,13 +26,20 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from tests.artifact_layout import identity
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
+from tools.lifecycle_paths import physical_path
 from tools import report_preflight
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
+FIRST_REPORT_REF = identity("docs/audits/first-report.md#OP-01")
+SECOND_REPORT_REF = identity("docs/audits/second-report.md#OP-01")
+REPORT_GUIDE_REF = identity("docs/impl-guides/guide.md")
+REPORT_GOAL_REF = identity("docs/impl-guides/goal.md")
+REPORT_FIRST_GUIDE_REF = identity("docs/impl-guides/first.md")
 
 REPORT = """*fixture*
 
@@ -68,11 +75,15 @@ Gate | Terminator |
 ## A prose section the appended row must never reach
 """
 
-STAGES = """# Stage table — fixture
+STAGE_OLDER_REF = identity("docs/impl-guides/older.md")
+STAGE_CURRENT_REF = identity("docs/impl-guides/current.md")
+STAGE_EXAMPLE_IMPL_REF = identity("docs/impl-guides/example-impl-report.md")
+STAGE_REORDERED_REF = identity("docs/impl-guides/reordered.md")
+STAGES = f"""# Stage table — fixture
 
 | Lifecycle (guide) | impl | impl-verify | outcome-review |
 |---|---|---|---|
-| `docs/impl-guides/older.md` | done | done | done |
+| `{STAGE_OLDER_REF}` | done | done | done |
 
 ## A prose section the appended row must never reach
 """
@@ -937,11 +948,14 @@ class RoundCloseObserveTests(GitFixture):
         first = self.observe(0)
         foreign = self.directory / "another-cycle-open-refs-0.json"
         foreign.write_text(
-            json.dumps({"refs": ["docs/audits/elsewhere.md#OP-09"]}), encoding="utf-8"
+            json.dumps({"refs": [identity("docs/audits/elsewhere.md#OP-09")]}),
+            encoding="utf-8",
         )
         self.write_report("second-report.md")
         self.commit("one finding enters")
-        held = subject.open_set_digest(frozenset({"docs/audits/elsewhere.md#OP-09"}))
+        held = subject.open_set_digest(
+            frozenset({identity("docs/audits/elsewhere.md#OP-09")})
+        )
         self.assertEqual(
             "round close blocked: observe/previous: "
             f"`{foreign}` holds `{held}` · 1, but this ledger's O(0) is "
@@ -949,7 +963,7 @@ class RoundCloseObserveTests(GitFixture):
             refuses(self, *self.observe_argv(1, "--previous", str(foreign))),
         )
         second = self.observe(1, "--previous", first["snapshot"])
-        self.assertEqual(["docs/audits/second-report.md#OP-01"], second["entered"])
+        self.assertEqual([SECOND_REPORT_REF], second["entered"])
 
     def test_a_ledger_that_cannot_answer_for_its_predecessor_is_refused(self) -> None:
         first = self.observe(0)
@@ -1014,7 +1028,7 @@ class RoundCloseObserveTests(GitFixture):
 
     def test_two_open_sets_give_the_digest_and_the_left_and_entered_lists(self) -> None:
         first = self.observe(0)
-        self.assertEqual(["docs/audits/first-report.md#OP-01"], first["refs"])
+        self.assertEqual([FIRST_REPORT_REF], first["refs"])
         self.assertEqual(1, first["cardinality"])
         self.assertEqual([], first["left"])
         self.assertEqual([], first["entered"])
@@ -1031,8 +1045,8 @@ class RoundCloseObserveTests(GitFixture):
         self.commit("one finding leaves, another enters")
 
         second = self.observe(1, "--previous", str(previous))
-        self.assertEqual(["docs/audits/first-report.md#OP-01"], second["left"])
-        self.assertEqual(["docs/audits/second-report.md#OP-01"], second["entered"])
+        self.assertEqual([FIRST_REPORT_REF], second["left"])
+        self.assertEqual([SECOND_REPORT_REF], second["entered"])
         self.assertEqual(1, second["previous_cardinality"])
         self.assertNotEqual(first["digest"], second["digest"])
 
@@ -1056,7 +1070,7 @@ class RoundCloseObserveTests(GitFixture):
             ],
             "only iteration 0's row may carry the first-observation cells",
         )
-        self.assertIn("`docs/audits/first-report.md#OP-01`", rows[1])
+        self.assertIn(f"`{FIRST_REPORT_REF}`", rows[1])
         self.assertTrue(
             self.ledger.read_text(encoding="utf-8").index("| 1 |")
             < self.ledger.read_text(encoding="utf-8").index("## A prose section"),
@@ -1140,7 +1154,7 @@ class RoundCloseObserveTests(GitFixture):
                 "delivery_round": 0,
                 "digest": first["digest"],
                 "cardinality": 1,
-                "refs": ["docs/audits/first-report.md#OP-01"],
+                "refs": [FIRST_REPORT_REF],
             },
             json.loads(retained.read_text(encoding="utf-8")),
         )
@@ -1153,7 +1167,7 @@ class RoundCloseObserveTests(GitFixture):
         self.write_report("second-report.md")
         self.commit("one finding enters")
         second = self.observe(1, "--previous", str(retained))
-        self.assertEqual(["docs/audits/second-report.md#OP-01"], second["entered"])
+        self.assertEqual([SECOND_REPORT_REF], second["entered"])
         self.assertEqual(1, second["previous_cardinality"])
 
     def test_a_guard_that_prints_no_open_row_refuses_rather_than_writing_an_empty_set(
@@ -1193,7 +1207,7 @@ class OpenSetDigestAgreementTests(unittest.TestCase):
 
     def test_phase_observation_collapses_aliases_before_delta_and_digest(self) -> None:
         contract = subject._phase_contract()
-        bare = "docs/audits/source.md#OP-01"
+        bare = identity("docs/audits/source.md#OP-01")
         physical = bare.replace("docs/", "docs/plumbrule/", 1)
         snapshot = contract.IterationSnapshot.derive(
             iteration=1,
@@ -1219,9 +1233,9 @@ class OpenSetDigestAgreementTests(unittest.TestCase):
         spec.loader.exec_module(contract)
         refs = frozenset(
             {
-                "docs/audits/b.md#OP-02",
-                "docs/audits/a.md#OP-01",
-                "docs/impl-guides/g-verify-report-1.md#IV-01",
+                identity("docs/audits/b.md#OP-02"),
+                identity("docs/audits/a.md#OP-01"),
+                identity("docs/impl-guides/g-verify-report-1.md#IV-01"),
             }
         )
         self.assertEqual(
@@ -1250,7 +1264,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "--guide",
             guide,
             "--impl",
-            "done — `docs/impl-guides/example-impl-report.md`",
+            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
             "--impl-verify",
             "**owed**",
             "--outcome-review",
@@ -1258,25 +1272,25 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
 
     def test_the_row_lands_in_the_table_and_a_second_pass_reports_it_done(self) -> None:
-        first = self.append("docs/impl-guides/current.md")
+        first = self.append(STAGE_CURRENT_REF)
         self.assertEqual("appended", first["stages"]["state"])
         text = self.stages.read_text(encoding="utf-8")
         self.assertLess(
-            text.index("docs/impl-guides/current.md"),
+            text.index(STAGE_CURRENT_REF),
             text.index("## A prose section"),
         )
         self.assertGreater(
-            text.index("docs/impl-guides/current.md"),
-            text.index("docs/impl-guides/older.md"),
+            text.index(STAGE_CURRENT_REF),
+            text.index(STAGE_OLDER_REF),
             "the row appends after the table's existing rows",
         )
         row = next(
             line
             for line in text.splitlines()
-            if line.startswith("| `docs/impl-guides/current.md`")
+            if line.startswith(f"| `{STAGE_CURRENT_REF}`")
         )
         self.assertEqual(4, len(row.strip().strip("|").split("|")))
-        second = self.append("docs/impl-guides/current.md")
+        second = self.append(STAGE_CURRENT_REF)
         self.assertEqual("done", second["stages"]["state"])
         self.assertNotIn("this round", self.stages.read_text(encoding="utf-8"))
 
@@ -1288,18 +1302,18 @@ class RoundCloseStageRowTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.append("docs/impl-guides/reordered.md")
+        self.append(STAGE_REORDERED_REF)
         row = next(
             line
             for line in self.stages.read_text(encoding="utf-8").splitlines()
-            if line.startswith("| `docs/impl-guides/reordered.md`")
+            if line.startswith(f"| `{STAGE_REORDERED_REF}`")
         )
         self.assertEqual(
             [
-                "`docs/impl-guides/reordered.md`",
+                f"`{STAGE_REORDERED_REF}`",
                 "**owed**",
                 "**owed**",
-                "done — `docs/impl-guides/example-impl-report.md`",
+                f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
             ],
             [cell.strip() for cell in row.strip().strip("|").split("|")],
         )
@@ -1319,9 +1333,9 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "--stages",
             str(self.stages),
             "--guide",
-            "docs/impl-guides/current.md",
+            STAGE_CURRENT_REF,
             "--impl",
-            "done — `docs/impl-guides/example-impl-report.md`",
+            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
             "--impl-verify",
             "**owed**",
             "--outcome-review",
@@ -1340,7 +1354,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "--guide",
             "docs/impl-guides/current|broken.md",
             "--impl",
-            "done — `docs/impl-guides/example-impl-report.md`",
+            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
             "--impl-verify",
             "**owed**",
             "--outcome-review",
@@ -1358,9 +1372,9 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 "--stages",
                 str(self.stages),
                 "--guide",
-                "docs/impl-guides/current.md",
+                STAGE_CURRENT_REF,
                 "--impl",
-                "done — `docs/impl-guides/example-impl-report.md`",
+                f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
                 "--impl-verify",
                 "**owed**",
                 "--outcome-review",
@@ -1376,7 +1390,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "--stages",
             str(self.stages),
             "--guide",
-            "docs/impl-guides/current.md",
+            STAGE_CURRENT_REF,
             "--impl",
             "the agent headed its rows differently but all three are fine",
             "--impl-verify",
@@ -1393,9 +1407,9 @@ class RoundCloseStageRowTests(unittest.TestCase):
         )
 
     def test_a_bounded_done_cell_names_its_exact_report_path(self) -> None:
-        result = self.append("docs/impl-guides/current.md")
+        result = self.append(STAGE_CURRENT_REF)
         self.assertIn(
-            "done — `docs/impl-guides/example-impl-report.md`",
+            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
             self.stages.read_text(encoding="utf-8"),
         )
         self.assertEqual("appended", result["stages"]["state"])
@@ -1419,9 +1433,9 @@ class RoundCloseStageRowTests(unittest.TestCase):
     def test_a_later_status_moves_the_same_guides_row_from_owed_to_done(self) -> None:
         # OP-33: the first row is owed in every column, so a stage-row matching
         # the guide alone could never record a stage finishing.
-        guide = "docs/impl-guides/current.md"
-        report = "done — `docs/impl-guides/current-impl-report.md`"
-        check = "done — `docs/impl-guides/current-verify-report.md`"
+        guide = STAGE_CURRENT_REF
+        report = f"done — `{identity('docs/impl-guides/current-impl-report.md')}`"
+        check = f"done — `{identity('docs/impl-guides/current-verify-report.md')}`"
         moves = (
             (("**owed**", "**owed**", "**owed**"), "appended"),
             (("**owed**", "**owed**", "**owed**"), "done"),
@@ -1447,14 +1461,14 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.assertLess(text.rindex(guide), text.index("## A prose section"))
 
     def test_a_done_stage_never_moves_back_to_owed(self) -> None:
-        guide = "docs/impl-guides/current.md"
-        done = "done — `docs/impl-guides/current-impl-report.md`"
+        guide = STAGE_CURRENT_REF
+        done = f"done — `{identity('docs/impl-guides/current-impl-report.md')}`"
         succeeds(self, *self.stage(guide, done, "**owed**", "**owed**"))
         before = self.stages.read_text(encoding="utf-8")
         for back in (
             "**owed**",
             "**in flight**",
-            "done — `docs/impl-guides/another-impl-report.md`",
+            f"done — `{identity('docs/impl-guides/another-impl-report.md')}`",
         ):
             with self.subTest(back=back):
                 self.assertEqual(
@@ -1472,10 +1486,16 @@ class RoundCloseStageRowTests(unittest.TestCase):
     def test_a_new_implementation_report_opens_the_guides_next_delivery_round(
         self,
     ) -> None:
-        guide = "docs/impl-guides/current.md"
+        guide = STAGE_CURRENT_REF
         # Another guide naming the same reports constrains nothing here.
         succeeds(
-            self, *self.stage("docs/impl-guides/other.md", self.I2, self.V2, "**owed**")
+            self,
+            *self.stage(
+                identity("docs/impl-guides/other.md"),
+                self.I2,
+                self.V2,
+                "**owed**",
+            ),
         )
         succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
         for cells, state in (
@@ -1499,7 +1519,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.assertEqual(4, len(rows), "round 1's row stays; round 2 appends three")
 
     def test_a_new_round_never_reuses_the_verification_it_follows(self) -> None:
-        guide = "docs/impl-guides/current.md"
+        guide = STAGE_CURRENT_REF
         succeeds(self, *self.stage(guide, self.I1, self.V1, "**owed**"))
         before = self.stages.read_bytes()
         self.assertEqual(
@@ -1512,7 +1532,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
     def test_a_later_round_never_moves_back_or_reuses_an_earlier_rounds_report(
         self,
     ) -> None:
-        guide = "docs/impl-guides/current.md"
+        guide = STAGE_CURRENT_REF
         for cells in (
             (self.I1, self.V1, "**owed**"),
             (self.I2, "**owed**", "**owed**"),
@@ -1544,7 +1564,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 self.assertEqual(before, self.stages.read_bytes())
 
     def test_an_outcome_review_never_moves_back_into_a_later_round(self) -> None:
-        guide = "docs/impl-guides/current.md"
+        guide = STAGE_CURRENT_REF
         reviewed = "done — `o1.md`"
         succeeds(self, *self.stage(guide, self.I1, self.V1, reviewed))
         before = self.stages.read_bytes()
@@ -1581,11 +1601,11 @@ class RoundCloseReportTests(unittest.TestCase):
         return {
             "title": "fixture",
             "delivery_round": "1 of 50",
-            "source": "`docs/impl-guides/guide.md`, `none`",
+            "source": f"`{REPORT_GUIDE_REF}`, `none`",
             "summary": dict.fromkeys(self.labels, "recorded"),
             "cards": [
                 {
-                    "card": f"docs/impl-guides/guide.md#{card}",
+                    "card": f"{REPORT_GUIDE_REF}#{card}",
                     "outcome": "implemented",
                     "evidence": "a commit",
                 }
@@ -1602,7 +1622,7 @@ class RoundCloseReportTests(unittest.TestCase):
             self.assertIn(f"- **{label}:** recorded", rendered)
         for heading in self.sections:
             self.assertIn(f"## {heading}", rendered)
-        self.assertIn("| `docs/impl-guides/guide.md#IMPL-1` | implemented |", rendered)
+        self.assertIn(f"| `{REPORT_GUIDE_REF}#IMPL-1` | implemented |", rendered)
         self.assertTrue(self.labels and self.sections, "the template must publish both")
 
     def test_report_author_unwraps_report_kit_route_resolution(self) -> None:
@@ -1742,7 +1762,7 @@ class RoundCloseReportTests(unittest.TestCase):
         facts = self.facts(["IMPL-1"])
         facts["cards"] = [
             {
-                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
                 "outcome": "implemented",
                 "evidence": "reading re-run: {'ownership_guard_line': 424242}",
             }
@@ -1763,7 +1783,7 @@ class RoundCloseReportTests(unittest.TestCase):
         facts = self.facts(["IMPL-1"])
         facts["cards"] = [
             {
-                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
                 "outcome": "implemented",
                 "evidence": "reading re-run: {'ownership_guard_line': 424242",
             }
@@ -1783,7 +1803,7 @@ class RoundCloseReportTests(unittest.TestCase):
         facts = self.facts(["IMPL-1"])
         facts["cards"] = [
             {
-                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
                 "outcome": "implemented",
                 "evidence": "reading re-run: {'x': 1} ",
             }
@@ -1801,7 +1821,7 @@ class RoundCloseReportTests(unittest.TestCase):
         facts["summary"]["Result commit"] = "`abc1234`"
         facts["cards"] = [
             {
-                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
                 "outcome": "implemented",
                 "evidence": "reading re-run: {'x': 1} at `deadbee`",
             }
@@ -1819,7 +1839,7 @@ class RoundCloseReportTests(unittest.TestCase):
         facts["summary"]["Result commit"] = "`abc1234567`"
         facts["cards"] = [
             {
-                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "card": f"{REPORT_GUIDE_REF}#IMPL-1",
                 "outcome": "implemented",
                 "evidence": "reading re-run: {'x': 1} at `abc1234`",
             }
@@ -1850,7 +1870,7 @@ class RoundCloseFactsShapeTests(unittest.TestCase):
             "# Implementation Report — fixture",
             "",
             "**Delivery round:** 1 of 50",
-            "**Source:** `docs/impl-guides/guide.md`, `none`",
+            f"**Source:** `{REPORT_GUIDE_REF}`, `none`",
             "",
             "## Summary",
             "- **Total cards:** N | ok N | bad N | pending N",
@@ -1859,7 +1879,7 @@ class RoundCloseFactsShapeTests(unittest.TestCase):
             "",
             "| Card | Outcome | Evidence |",
             "|------|---------|----------|",
-            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | a commit |",
+            f"| `{REPORT_GUIDE_REF}#IMPL-1` | implemented | a commit |",
             "",
             "## Card walk",
             "",
@@ -1874,7 +1894,7 @@ class RoundCloseFactsShapeTests(unittest.TestCase):
     def test_a_matching_card_walk_header_and_handoff_source_pass(self) -> None:
         rendered = self.rendered(
             card_walk_body=self.good_card_walk,
-            handoff_body="- Source: `docs/impl-guides/guide.md`",
+            handoff_body=f"- Source: `{REPORT_GUIDE_REF}`",
         )
         subject.validate_facts_shapes(self.template, rendered)  # must not raise
 
@@ -1882,7 +1902,7 @@ class RoundCloseFactsShapeTests(unittest.TestCase):
         bad_card_walk = self.good_card_walk.replace("old → new", "old to new")
         rendered = self.rendered(
             card_walk_body=bad_card_walk,
-            handoff_body="- Source: `docs/impl-guides/guide.md`",
+            handoff_body=f"- Source: `{REPORT_GUIDE_REF}`",
         )
         with self.assertRaises(subject.RoundCloseError) as raised:
             subject.validate_facts_shapes(self.template, rendered)
@@ -1893,7 +1913,7 @@ class RoundCloseFactsShapeTests(unittest.TestCase):
     ) -> None:
         rendered = self.rendered(
             card_walk_body=self.good_card_walk,
-            handoff_body="- Source: `docs/impl-guides/guide.md`, `none`",
+            handoff_body=f"- Source: `{REPORT_GUIDE_REF}`, `none`",
         )
         with self.assertRaises(subject.RoundCloseError) as raised:
             subject.validate_facts_shapes(self.template, rendered)
@@ -1919,8 +1939,8 @@ class RoundCloseReportCommandTests(GitFixture):
         (self.root / "docs/impl-guides").mkdir(parents=True)
         self.guide = self.root / "docs/impl-guides" / "guide.md"
         self.guide.write_text(
-            "**Goal doc:** `docs/impl-guides/goal.md`\n"
-            "**First guide:** `docs/impl-guides/first.md`\n"
+            f"**Goal doc:** `{REPORT_GOAL_REF}`\n"
+            f"**First guide:** `{REPORT_FIRST_GUIDE_REF}`\n"
             "**Parent cycle:** `none — standalone goal`\n"
             "**Severity floor:** medium\n"
             "**Start profile:** default\n\n"
@@ -1940,11 +1960,11 @@ class RoundCloseReportCommandTests(GitFixture):
         base: dict[str, Any] = {
             "title": "fixture",
             "delivery_round": "1 of 50",
-            "source": "`docs/impl-guides/guide.md`, `none`",
+            "source": f"`{REPORT_GUIDE_REF}`, `none`",
             "summary": dict.fromkeys(self.labels, "recorded"),
             "cards": [
                 {
-                    "card": "docs/impl-guides/guide.md#IMPL-1",
+                    "card": f"{REPORT_GUIDE_REF}#IMPL-1",
                     "outcome": "implemented",
                     "evidence": "a commit",
                 }
@@ -1953,19 +1973,19 @@ class RoundCloseReportCommandTests(GitFixture):
         }
         base["summary"].update(
             {
-                "Source guide": "`docs/impl-guides/guide.md`",
-                "Goal doc": "`docs/impl-guides/goal.md`",
-                "First guide": "`docs/impl-guides/first.md`",
+                "Source guide": f"`{REPORT_GUIDE_REF}`",
+                "Goal doc": f"`{REPORT_GOAL_REF}`",
+                "First guide": f"`{REPORT_FIRST_GUIDE_REF}`",
                 "Parent cycle": "`none — standalone goal`",
                 "Severity floor": "medium",
                 "Start profile": "default",
                 "Previous verification-chain head": "`none`",
-                "Attempted card subset": "`docs/impl-guides/guide.md#IMPL-1`",
+                "Attempted card subset": f"`{REPORT_GUIDE_REF}#IMPL-1`",
             }
         )
         base["sections"]["Handoff"] = (
-            "- Source: `docs/impl-guides/guide.md`\n"
-            "- Scope: `docs/impl-guides/guide.md#IMPL-1`\n"
+            f"- Source: `{REPORT_GUIDE_REF}`\n"
+            f"- Scope: `{REPORT_GUIDE_REF}#IMPL-1`\n"
             "- State: implemented\n- Evidence: a commit\n- Next: verify"
         )
         base.update(overrides)
@@ -2063,14 +2083,15 @@ class RoundCloseReportCommandTests(GitFixture):
     ) -> None:
         # F-01: publication read only that the cells agree. Now it also reads the
         # guide's own chain: this guide has no verification, so its head is none.
-        other = "docs/impl-guides/other-verify-report-20260101-1000.md"
-        (self.root / other).write_text(
-            "**Source:** `docs/impl-guides/other.md`, "
-            "`docs/impl-guides/other-impl-report-20260101-0900.md`, `none`\n",
+        other_path = "docs/impl-guides/other-verify-report-20260101-1000.md"
+        other = identity(other_path)
+        (self.root / other_path).write_text(
+            f"**Source:** `{identity('docs/impl-guides/other.md')}`, "
+            f"`{identity('docs/impl-guides/other-impl-report-20260101-0900.md')}`, `none`\n",
             encoding="utf-8",
         )
         self.base = self.commit("replan source")
-        facts = self.facts(source=f"`docs/impl-guides/guide.md`, `{other}`")
+        facts = self.facts(source=f"`{REPORT_GUIDE_REF}`, `{other}`")
         facts["summary"]["Previous verification-chain head"] = f"`{other}`"
         with (
             _patched_gate(refuse=True),
@@ -2189,6 +2210,8 @@ class RoundCloseReplayTests(unittest.TestCase):
 
     GUIDE = "docs/impl-guides/first-guide.md"
     SOURCE = "docs/audits/source.md"
+    GUIDE_REF = identity("docs/impl-guides/first-guide.md")
+    SOURCE_REF = identity("docs/audits/source.md")
 
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
@@ -2202,14 +2225,14 @@ class RoundCloseReplayTests(unittest.TestCase):
                 "| 0 | 0 | intake | `"
                 + "a" * 64
                 + "` · 1 | — | — | — | `"
-                + self.GUIDE
+                + self.GUIDE_REF
                 + "` | 0 | baseline | none fired | none |",
             ),
             encoding="utf-8",
         )
         self.stages = self.directory / "stages.md"
         self.stages.write_text(
-            STAGES.replace("`docs/impl-guides/older.md`", f"`{self.GUIDE}`"),
+            STAGES.replace(f"`{STAGE_OLDER_REF}`", f"`{self.GUIDE_REF}`"),
             encoding="utf-8",
         )
         self.facts = self.directory / "replay-facts.json"
@@ -2225,17 +2248,19 @@ class RoundCloseReplayTests(unittest.TestCase):
         self, *, bound: int = 50, parent: str = "none — standalone goal"
     ) -> None:
         goal = str(Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md"))
+        goal_ref = identity(goal)
+        parent_ref = identity(parent)
         package = (
-            f"**Goal doc:** `{goal}`\n**First guide:** `{self.GUIDE}`\n"
-            f"**Parent cycle:** `{parent}`\n**Severity floor:** medium\n"
+            f"**Goal doc:** `{goal_ref}`\n**First guide:** `{self.GUIDE_REF}`\n"
+            f"**Parent cycle:** `{parent_ref}`\n**Severity floor:** medium\n"
             "**Start profile:** default\n"
         )
         docs = {
-            goal: f"# Goal\n\n{package}**Source reports:** `{self.SOURCE}`\n"
+            goal: f"# Goal\n\n{package}**Source reports:** `{self.SOURCE_REF}`\n"
             f"**Round bound:** {bound}\n\n## Business acceptance criteria\n\n"
             "| ID | Criterion | How to verify |\n|---|---|---|\n| BC-1 | preserved | read product |\n",
             self.GUIDE: f"# Implementation guide\n\n{package}\n## Cards\n\n"
-            f"### IMPL-1: Product path\n\n**Source:** `{self.SOURCE}#OP-01`\n"
+            f"### IMPL-1: Product path\n\n**Source:** `{self.SOURCE_REF}#OP-01`\n"
             "\n#### Scope\n- Files: `src/path.py`\n\n## Execution plan\n\n"
             "### Guide execution wave 1\n\n"
             "- **Agent 1 — Workstream A: Product** — IMPL-1 — files: `src/path.py` — complexity: M — reasoning: high\n",
@@ -2252,18 +2277,18 @@ class RoundCloseReplayTests(unittest.TestCase):
     def package(self) -> dict[str, Any]:
         return {
             "pointers": {
-                "root_sources": [self.SOURCE],
-                "work_source": self.SOURCE,
-                "closure_guide": self.GUIDE,
+                "root_sources": [self.SOURCE_REF],
+                "work_source": self.SOURCE_REF,
+                "closure_guide": self.GUIDE_REF,
                 "current_guide": self.GUIDE,
                 "severity_floor": "medium",
                 "round_bound": 50,
-                "target_open_refs": [f"{self.SOURCE}#OP-01"],
-                "global_open_set": [f"{self.SOURCE}#OP-01"],
+                "target_open_refs": [f"{self.SOURCE_REF}#OP-01"],
+                "global_open_set": [f"{self.SOURCE_REF}#OP-01"],
             },
             "terminal_context": {
-                "goal_doc": str(
-                    Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md")
+                "goal_doc": identity(
+                    str(Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md"))
                 ),
                 "goal_sha256": hashlib.sha256(
                     (
@@ -2271,16 +2296,16 @@ class RoundCloseReplayTests(unittest.TestCase):
                         / Path(self.GUIDE).with_name(Path(self.GUIDE).stem + "-goal.md")
                     ).read_bytes()
                 ).hexdigest(),
-                "first_guide": self.GUIDE,
-                "parent_cycle": "none — standalone goal",
+                "first_guide": self.GUIDE_REF,
+                "parent_cycle": identity("none — standalone goal"),
                 "entry_guide": self.GUIDE,
                 "severity_floor": "medium",
                 "start_profile": "default",
                 "business_criterion_ids": ["BC-1"],
             },
-            "target_cards": [f"{self.GUIDE}#IMPL-1"],
-            "target_findings": [f"{self.SOURCE}#OP-01"],
-            "attempted_cards": [f"{self.GUIDE}#IMPL-1"],
+            "target_cards": [f"{self.GUIDE_REF}#IMPL-1"],
+            "target_findings": [f"{self.SOURCE_REF}#OP-01"],
+            "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],
         }
 
     def replay(self) -> dict[str, Any]:
@@ -2304,7 +2329,7 @@ class RoundCloseReplayTests(unittest.TestCase):
                 "guide": self.GUIDE,
                 "delivery_round": 1,
                 "round_bound": 50,
-                "attempted_cards": [f"{self.GUIDE}#IMPL-1"],
+                "attempted_cards": [f"{self.GUIDE_REF}#IMPL-1"],
             },
             result["admission"],
         )
@@ -2323,14 +2348,14 @@ class RoundCloseReplayTests(unittest.TestCase):
             str(self.stages),
         )
         self.assertIn("replay/stages", error)
-        self.assertIn("docs/impl-guides/older.md", error)
+        self.assertIn(STAGE_OLDER_REF, error)
 
     def test_an_older_guides_forward_move_keeps_the_newest_guide_in_flight(
         self,
     ) -> None:
         # OP-33: moving an older guide forward appends its row after the newest
         # guide's; the guide in flight is still the newest the table introduces.
-        older = "docs/impl-guides/older.md"
+        older = STAGE_OLDER_REF
         self.stages.write_text(
             STAGES.replace(
                 f"| `{older}` | done | done | done |",
@@ -2364,7 +2389,7 @@ class RoundCloseReplayTests(unittest.TestCase):
         self,
     ) -> None:
         facts = self.package()
-        facts["attempted_cards"] = [f"{self.GUIDE}#IMPL-2"]
+        facts["attempted_cards"] = [f"{self.GUIDE_REF}#IMPL-2"]
         self.facts.write_text(json.dumps(facts), encoding="utf-8")
         self.assertIn("repair selection", self.refusal())
 
@@ -2386,13 +2411,13 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.write_package_artifacts(bound=bound, parent=parent)
         row = (
             f"| 27 | {spent} | outcome review | `{'a' * 64}` · 1 | **empty** | "
-            f"**empty** | `{self.SOURCE}#OP-01` | `{self.GUIDE}` | measured | "
+            f"**empty** | `{self.SOURCE_REF}#OP-01` | `{self.GUIDE_REF}` | measured | "
             "**ELI5:** retained | gate | none |"
         )
         self.ledger.write_text(
             LEDGER.replace(
                 "# Iteration ledger — fixture\n",
-                f"# Iteration ledger — fixture\n\n**Cycle plan:** `{parent}`\n",
+                f"# Iteration ledger — fixture\n\n**Cycle plan:** `{identity(parent)}`\n",
             ).replace(
                 "|---|---|---|---|---|---|---|---|---|---|---|---|\n",
                 "|---|---|---|---|---|---|---|---|---|---|---|---|\n" + row + "\n",
@@ -2402,11 +2427,11 @@ class RoundCloseReplayTests(unittest.TestCase):
         facts = self.package()
         facts["pointers"]["round_bound"] = bound
         facts["terminal_context"].update(
-            goal_doc=goal,
+            goal_doc=identity(goal),
             goal_sha256=hashlib.sha256(
                 (self.directory / goal).read_bytes()
             ).hexdigest(),
-            parent_cycle=parent,
+            parent_cycle=identity(parent),
         )
         self.facts.write_text(json.dumps(facts), encoding="utf-8")
         git(self.directory, "init", "--quiet")
@@ -2581,7 +2606,9 @@ class RoundCloseReplayTests(unittest.TestCase):
         )
         for field, before, after, message in cases:
             with self.subTest(field=field, after=after):
-                path = self.directory / self.package()["terminal_context"][field]
+                path = self.directory / physical_path(
+                    self.directory, self.package()["terminal_context"][field]
+                )
                 original = path.read_text()
                 path.write_text(original.replace(before, after))
                 try:
@@ -2589,7 +2616,9 @@ class RoundCloseReplayTests(unittest.TestCase):
                 finally:
                     path.write_text(original)
         facts = self.package()
-        goal = self.directory / facts["terminal_context"]["goal_doc"]
+        goal = self.directory / physical_path(
+            self.directory, facts["terminal_context"]["goal_doc"]
+        )
         goal.write_text(
             goal.read_text().replace(
                 "**Round bound:** 50", "**Budget state:** pending\n**Round bound:** 50"
@@ -2602,7 +2631,9 @@ class RoundCloseReplayTests(unittest.TestCase):
         self,
     ) -> None:
         facts = self.package()
-        goal = self.directory / facts["terminal_context"]["goal_doc"]
+        goal = self.directory / physical_path(
+            self.directory, facts["terminal_context"]["goal_doc"]
+        )
         original = goal.read_text()
         for metadata, expected in (
             (
@@ -2635,9 +2666,13 @@ class RoundCloseReplayTests(unittest.TestCase):
         old_parent = old_facts["terminal_context"]["parent_cycle"]
         old_guide = self.GUIDE
         for name in (old_goal, old_parent, old_guide):
-            path = self.directory / name
-            path.write_text(path.read_text().replace(old_goal, malformed_goal))
-        (self.directory / old_goal).rename(self.directory / malformed_goal)
+            path = self.directory / physical_path(self.directory, name)
+            path.write_text(
+                path.read_text().replace(old_goal, identity(malformed_goal))
+            )
+        (self.directory / physical_path(self.directory, old_goal)).rename(
+            self.directory / malformed_goal
+        )
         git(self.directory, "add", "--all", "--")
         git(
             self.directory,
@@ -2650,6 +2685,7 @@ class RoundCloseReplayTests(unittest.TestCase):
         predecessor_hash = hashlib.sha256(self.ledger.read_bytes()).hexdigest()
         old_ledger = self.ledger
         self.GUIDE = "docs/impl-guides/recovery-guide.md"
+        self.GUIDE_REF = identity(self.GUIDE)
         parent = "docs/impl-guides/recovery-cycle.md"
         self.write_package_artifacts(bound=14, parent=parent)
         goal = self.directory / "docs/impl-guides/recovery-guide-goal.md"
@@ -2657,7 +2693,7 @@ class RoundCloseReplayTests(unittest.TestCase):
             goal.read_text().replace(
                 "## Business acceptance criteria",
                 (
-                    f"**Migration predecessor:** `{malformed_goal}`, `{old_guide}`, `{old_parent}`\n\n"
+                    f"**Migration predecessor:** `{identity(malformed_goal)}`, `{identity(old_guide)}`, `{old_parent}`\n\n"
                     "## Business acceptance criteria"
                 ),
             )
@@ -2665,17 +2701,17 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.ledger = self.directory / "successor-ledger.md"
         self.ledger.write_text(
             old_ledger.read_text()
-            .replace(old_parent, parent)
-            .replace(old_guide, self.GUIDE)
+            .replace(old_parent, identity(parent))
+            .replace(identity(old_guide), identity(self.GUIDE))
             + f"\n**Cost predecessor:** `ledger.md` at `{predecessor_commit}`\n"
             + f"**Predecessor SHA-256:** `{predecessor_hash}`\n"
         )
         self.stages.write_text(
-            STAGES.replace("`docs/impl-guides/older.md`", f"`{self.GUIDE}`")
+            STAGES.replace(f"`{STAGE_OLDER_REF}`", f"`{identity(self.GUIDE)}`")
         )
         facts = self.package()
         facts["pointers"]["round_bound"] = 14
-        facts["terminal_context"]["parent_cycle"] = parent
+        facts["terminal_context"]["parent_cycle"] = identity(parent)
         self.save_facts(facts)
         return predecessor_commit, predecessor_hash
 
@@ -2714,7 +2750,7 @@ class RoundCloseReplayTests(unittest.TestCase):
             hashlib.sha256((self.directory / "ledger.md").read_bytes()).hexdigest(),
         )
         self.assertEqual(
-            [f"{self.SOURCE}#OP-01"],
+            [identity(f"{self.SOURCE}#OP-01")],
             json.loads(self.facts.read_text())["target_findings"],
         )
         # The permanent predecessor proves baseline 11, not a lifetime ceiling.
@@ -2767,7 +2803,9 @@ class RoundCloseReplayTests(unittest.TestCase):
         source.write_text(
             source.read_text().replace("weakened requirement", "preserved requirement")
         )
-        goal = self.directory / self.package()["terminal_context"]["goal_doc"]
+        goal = self.directory / physical_path(
+            self.directory, self.package()["terminal_context"]["goal_doc"]
+        )
         goal.write_text(goal.read_text().replace("BC-1 | preserved", "BC-1 | weakened"))
         facts = json.loads(self.facts.read_text())
         facts["terminal_context"]["goal_sha256"] = hashlib.sha256(
@@ -2785,14 +2823,15 @@ class RoundCloseReplayTests(unittest.TestCase):
         guide = self.directory / self.GUIDE
         guide.write_text(
             guide.read_text().replace(
-                f"`{self.SOURCE}#OP-01`", f"`{self.SOURCE}#OP-01`, `{verify}#IV-01`"
+                f"`{identity(self.SOURCE)}#OP-01`",
+                f"`{identity(self.SOURCE)}#OP-01`, `{identity(verify)}#IV-01`",
             )
         )
         facts = self.package()
-        facts["pointers"]["work_source"] = verify
-        facts["target_findings"].append(f"{verify}#IV-01")
-        facts["pointers"]["target_open_refs"] = [f"{verify}#IV-01"]
-        facts["pointers"]["global_open_set"] = [f"{verify}#IV-01"]
+        facts["pointers"]["work_source"] = identity(verify)
+        facts["target_findings"].append(f"{identity(verify)}#IV-01")
+        facts["pointers"]["target_open_refs"] = [f"{identity(verify)}#IV-01"]
+        facts["pointers"]["global_open_set"] = [f"{identity(verify)}#IV-01"]
         self.save_facts(facts)
         self.assertEqual(1, self.preflight()["admission"]["delivery_round"])
 
@@ -2953,14 +2992,17 @@ def _unadmitted_resume_history(
     case.addCleanup(fixture.doCleanups)
     root, guide, ledger = fixture.directory, fixture.GUIDE, fixture.ledger
     source = fixture.SOURCE
-    original = f"{source}#OP-01"
+    guide_ref, source_ref = identity(guide), identity(source)
+    original = f"{source_ref}#OP-01"
     implementation = "docs/impl-guides/first-guide-impl-report-20260101-1000.md"
     verification = "docs/impl-guides/first-guide-verify-report-20260101-1100.md"
+    implementation_ref = identity(implementation)
+    verification_ref = identity(verification)
 
     (root / guide).write_text(
         (root / guide).read_text(encoding="utf-8")
-        + "\n## Handoff\n- Source: `docs/audits/source.md`\n"
-        "- Scope: `docs/audits/source.md#OP-01`\n- State: `planned`\n"
+        + f"\n## Handoff\n- Source: `{source_ref}`\n"
+        f"- Scope: `{source_ref}#OP-01`\n- State: `planned`\n"
         "- Evidence: `fixture`\n- Next: `/start-impl`\n",
         encoding="utf-8",
     )
@@ -2979,9 +3021,10 @@ def _unadmitted_resume_history(
     git(root, "add", "--", "src/path.py")
     git(root, "commit", "--quiet", "--message", "card bytes [IMPL-1]")
     product_commit = git(root, "rev-parse", "HEAD")
-    decision = "docs/audits/operator-decisions-fixture.md#UW-01"
+    decision_path = "docs/audits/operator-decisions-fixture.md"
+    decision = identity(f"{decision_path}#UW-01")
     if recovered:
-        register = root / decision.partition("#")[0]
+        register = root / decision_path
         register.parent.mkdir(parents=True, exist_ok=True)
         register.write_text(
             "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
@@ -3007,21 +3050,22 @@ def _unadmitted_resume_history(
     )
     impl_text = f"""# Implementation report
 **Delivery round:** 1 of 50
-**Source:** `{guide}`, `none`
+**Source:** `{guide_ref}`, `none`
 {package}
+- **Wave gate exit status:** wave 1: 0 (marker present, log 12B)
 - **Result commit:** `{product_commit}`
 
 ## Card results
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{guide}#IMPL-1` | implemented | recovered bytes |
+| `{guide_ref}#IMPL-1` | implemented | recovered bytes |
 
 ## Deviations from plan
 {"- " + deviation if recovered else "none"}
 
 ## Handoff
-- Source: `{guide}`
-- Scope: `{guide}#IMPL-1`
+- Source: `{guide_ref}`
+- Scope: `{guide_ref}#IMPL-1`
 - State: `implemented`
 - Evidence: `recovered card bytes`
 - Next: `/impl-verify`
@@ -3030,7 +3074,7 @@ def _unadmitted_resume_history(
     verification_open: list[str] = []
     finding_rows = ""
     if outcome == "partial":
-        iv = f"{verification}#IV-01"
+        iv = f"{verification_ref}#IV-01"
         verification_open = [iv]
         finding_rows = (
             "\n## Findings\n| ID | Card | Severity | Problem |\n"
@@ -3039,7 +3083,7 @@ def _unadmitted_resume_history(
     verify_outcome = outcome
     verification_text = f"""# Verification
 **Delivery round:** 1 of 50
-**Source:** `{guide}`, `{implementation}`, `none`
+**Source:** `{guide_ref}`, `{implementation_ref}`, `none`
 {package}
 **Previous verification-chain head:** `none`
 ## Global checks
@@ -3061,11 +3105,11 @@ Independent walk found the remaining product gap recorded below.
 ## Card verification
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{guide}#IMPL-1` | {verify_outcome} | independent observed behavior |
+| `{guide_ref}#IMPL-1` | {verify_outcome} | independent observed behavior |
 {finding_rows}
 ## Handoff
-- Source: `{guide}`
-- Scope: `{guide}#IMPL-1`{", IV-01" if outcome == "partial" else ""}
+- Source: `{guide_ref}`
+- Scope: `{guide_ref}#IMPL-1`{", IV-01" if outcome == "partial" else ""}
 - State: `{verify_outcome}`
 - Evidence: `independent fixture verification`
 - Next: `none`
@@ -3084,11 +3128,11 @@ Independent walk found the remaining product gap recorded below.
     progress = "verified" if outcome == "verified" else "partial"
     first = (
         f"| 0 | 0 | intake | `{subject.open_set_digest([original])}` · 1 | "
-        f"none | none | `{original}` | `{guide}` | 0 | baseline | none fired | none |"
+        f"none | none | `{original}` | `{guide_ref}` | 0 | baseline | none fired | none |"
     )
     last = (
         f"| 1 | 1 | verify-complete | `{digest}` · {len(opened)} | `{left}` | "
-        f"{entered} | {target_subset} | `{guide}` | 1 | {progress} | none | none |"
+        f"{entered} | {target_subset} | `{guide_ref}` | 1 | {progress} | none | none |"
     )
     (root / ledger.relative_to(root)).write_text(
         "**Cycle plan:** `none — standalone goal`\n\n"
@@ -3126,10 +3170,16 @@ class RoundCloseResumeTests(unittest.TestCase):
         self.verification = (
             "docs/impl-guides/first-guide-verify-report-20260101-1100.md"
         )
+        guide_ref = identity(self.guide)
+        self.guide_ref = guide_ref
+        source_ref = identity(fixture.SOURCE)
+        impl_ref = identity(self.impl)
+        verification_ref = identity(self.verification)
+        self.verification_ref = verification_ref
         guide = self.root / self.guide
         guide.write_text(
             guide.read_text()
-            + f"\n### IMPL-2: Still dirty\n\n**Source:** `{fixture.SOURCE}#OP-02`\n"
+            + f"\n### IMPL-2: Still dirty\n\n**Source:** `{source_ref}#OP-02`\n"
         )
         source_file = self.root / fixture.SOURCE
         source_file.write_text(
@@ -3145,14 +3195,14 @@ class RoundCloseResumeTests(unittest.TestCase):
         )
         implemented = f"""# Implementation report
 **Delivery round:** 4 of 50
-**Source:** `{self.guide}`, `none`
+**Source:** `{guide_ref}`, `none`
 {package}
 
 ## Card results
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{self.guide}#IMPL-1` | implemented | changed behavior |
-| `{self.guide}#IMPL-2` | implemented | remaining product gap |
+| `{guide_ref}#IMPL-1` | implemented | changed behavior |
+| `{guide_ref}#IMPL-2` | implemented | remaining product gap |
 """
         (self.root / self.impl).write_text(implemented)
         old = self.impl.replace("1000", "0950")
@@ -3163,7 +3213,7 @@ class RoundCloseResumeTests(unittest.TestCase):
         )
         verify = f"""# Verification
 **Delivery round:** 4 of 50
-**Source:** `{self.guide}`, `{self.impl}`, `none`
+**Source:** `{guide_ref}`, `{impl_ref}`, `none`
 {package}
 **Previous verification-chain head:** `none`
 ## Global checks
@@ -3185,8 +3235,8 @@ Independent walk found the remaining product gap recorded below.
 ## Card verification
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{self.guide}#IMPL-1` | verified | independent observed behavior |
-| `{self.guide}#IMPL-2` | partial | independent remaining product gap |
+| `{guide_ref}#IMPL-1` | verified | independent observed behavior |
+| `{guide_ref}#IMPL-2` | partial | independent remaining product gap |
 
 ## Findings
 | ID | Card | Severity | Problem |
@@ -3194,29 +3244,29 @@ Independent walk found the remaining product gap recorded below.
 | IV-01 | IMPL-2 | medium | rejected measurement |
 """
         (self.root / self.verification).write_text(verify)
-        card_refs = f"`{self.guide}#IMPL-1`, `{self.guide}#IMPL-2`"
+        card_refs = f"`{guide_ref}#IMPL-1`, `{guide_ref}#IMPL-2`"
         for path, source, scope, state in (
             (fixture.SOURCE, "operator", "OP-01, OP-02", "open"),
             (
                 self.guide,
-                fixture.SOURCE,
-                f"`{fixture.SOURCE}#OP-01`, `{fixture.SOURCE}#OP-02`",
+                source_ref,
+                f"`{source_ref}#OP-01`, `{source_ref}#OP-02`",
                 "planned",
             ),
-            (self.impl, self.guide, card_refs, "implemented"),
-            (old, self.guide, card_refs, "implemented"),
-            (self.verification, self.guide, card_refs + ", IV-01", "partial"),
+            (self.impl, guide_ref, card_refs, "implemented"),
+            (old, guide_ref, card_refs, "implemented"),
+            (self.verification, guide_ref, card_refs + ", IV-01", "partial"),
         ):
             artifact = self.root / path
             artifact.write_text(
                 artifact.read_text()
                 + f"\n## Handoff\n- Source: `{source}`\n- Scope: {scope}\n- State: `{state}`\n- Evidence: `fixture`\n- Next: `none`\n"
             )
-        original = f"{fixture.SOURCE}#OP-01"
-        remaining = f"{fixture.SOURCE}#OP-02"
-        entered = f"{self.verification}#IV-01"
-        first = f"| 0 | 3 | intake | `{subject.open_set_digest([original, remaining])}` · 2 | none | none | `{original}`, `{remaining}` | `{self.guide}` | 3 | baseline | none | none |"
-        last = f"| 1 | 4 | verify-complete | `{subject.open_set_digest([remaining, entered])}` · 2 | `{original}` | `{entered}` | `{remaining}`, `{entered}` | `{self.guide}` | 1 | verified | none | none |"
+        original = f"{source_ref}#OP-01"
+        remaining = f"{source_ref}#OP-02"
+        entered = f"{verification_ref}#IV-01"
+        first = f"| 0 | 3 | intake | `{subject.open_set_digest([original, remaining])}` · 2 | none | none | `{original}`, `{remaining}` | `{guide_ref}` | 3 | baseline | none | none |"
+        last = f"| 1 | 4 | verify-complete | `{subject.open_set_digest([remaining, entered])}` · 2 | `{original}` | `{entered}` | `{remaining}`, `{entered}` | `{guide_ref}` | 1 | verified | none | none |"
         text = "**Cycle plan:** `none — standalone goal`\n\n" + LEDGER.replace(
             "\n## A prose section",
             "\n" + first + "\n" + last + "\n\n## A prose section",
@@ -3248,7 +3298,7 @@ Independent walk found the remaining product gap recorded below.
                 verification=recovered["verification"],
                 ledger=recovered["ledger"],
             )
-        card_ref = f"{recovered['guide']}#IMPL-1"
+        card_ref = identity(f"{recovered['guide']}#IMPL-1")
         self.assertEqual(
             (1, 1, 2),
             (
@@ -3302,7 +3352,7 @@ Independent walk found the remaining product gap recorded below.
                 verification=partial["verification"],
                 ledger=partial["ledger"],
             )
-        partial_ref = f"{partial['guide']}#IMPL-1"
+        partial_ref = identity(f"{partial['guide']}#IMPL-1")
         self.assertEqual(1, partial_result["spent_rounds"])
         self.assertEqual([partial_ref], partial_result["dirty"])
         self.assertEqual([partial_ref], partial_result["repair_selection"])
@@ -3323,11 +3373,11 @@ Independent walk found the remaining product gap recorded below.
         )
         self.commit()
         machine, result = self.resume()
-        ref = f"{self.verification}#IV-01"
+        ref = identity(f"{self.verification}#IV-01")
         self.assertEqual(machine.open_target_ivs, {ref: frozenset()})
         self.assertEqual(result["open_target_ivs"], [ref])
-        self.assertEqual(result["dirty"], [f"{self.guide}#IMPL-2"])
-        self.assertEqual(result["verified"], [f"{self.guide}#IMPL-1"])
+        self.assertEqual(result["dirty"], [identity(f"{self.guide}#IMPL-2")])
+        self.assertEqual(result["verified"], [identity(f"{self.guide}#IMPL-1")])
         self.assertEqual((result["spent_rounds"], result["next_attempt"]), (4, 5))
         self.assertEqual(result["phase"], "verify dirty")
         from tools import round_evidence
@@ -3377,7 +3427,7 @@ Independent walk found the remaining product gap recorded below.
                     cards,
                 )
                 self.assertEqual(
-                    (True, [f"{self.guide}#IMPL-02"]),
+                    (True, [f"{self.guide_ref}#IMPL-02"]),
                     (repaired["launch_admitted"], repaired["attempted_cards"]),
                 )
 
@@ -3395,9 +3445,9 @@ Independent walk found the remaining product gap recorded below.
     ) -> None:
         machine, result = self.resume()
         self.assertEqual(self.verification, result["verification_head"])
-        self.assertEqual([f"{self.guide}#IMPL-1"], result["verified"])
-        self.assertEqual([f"{self.guide}#IMPL-2"], result["dirty"])
-        self.assertEqual([f"{self.verification}#IV-01"], result["open_target_ivs"])
+        self.assertEqual([f"{self.guide_ref}#IMPL-1"], result["verified"])
+        self.assertEqual([f"{self.guide_ref}#IMPL-2"], result["dirty"])
+        self.assertEqual([f"{self.verification_ref}#IV-01"], result["open_target_ivs"])
         self.assertEqual(
             (3, 1, 4, 50, 5),
             tuple(
@@ -3415,7 +3465,12 @@ Independent walk found the remaining product gap recorded below.
         contract = subject._phase_contract()
         self.assertEqual(1, result["ledger_iteration"])
         self.assertEqual(
-            frozenset({f"{self.verification}#IV-01", f"{self.fixture.SOURCE}#OP-02"}),
+            frozenset(
+                {
+                    f"{self.verification_ref}#IV-01",
+                    f"{identity(self.fixture.SOURCE)}#OP-02",
+                }
+            ),
             machine.pointers.global_open_set,
         )
         next_observation = contract.IterationSnapshot.derive(
@@ -3433,14 +3488,15 @@ Independent walk found the remaining product gap recorded below.
         self.assertIsNone(machine.record_iteration(next_observation))
         self.assertIsNone(
             machine.begin_implementation_attempt(
-                guide=self.guide, attempted_cards=frozenset(result["repair_selection"])
+                guide=self.guide_ref,
+                attempted_cards=frozenset(result["repair_selection"]),
             )
         )
         self.assertEqual(
             5, machine.pointers.pending_implementation_attempt.delivery_round
         )
         self.assertEqual(
-            self.verification,
+            self.verification_ref,
             machine.pointers.pending_implementation_attempt.verification_feedback,
         )
 
@@ -3455,7 +3511,7 @@ Independent walk found the remaining product gap recorded below.
                 verification=paths["v5"],
                 ledger=self.ledger,
             )
-        first, second = f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"
+        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
         self.assertEqual("verify dirty", result["phase"])
         self.assertIsNone(result["stop_reason"])
         # Routing is the cumulative union, in which IMPL-1 stays verified ...
@@ -3519,12 +3575,15 @@ Independent walk found the remaining product gap recorded below.
         )
         # IV carry is untouched: the regression row and the carried IV stay open.
         self.assertEqual(
-            [f"{paths['v4']}#IV-01", f"{paths['v5']}#IV-02"],
+            [
+                f"{identity(paths['v4'])}#IV-01",
+                f"{identity(paths['v5'])}#IV-02",
+            ],
             result["open_target_ivs"],
         )
         with self.assertRaises(Exception) as refused:
             machine.begin_implementation_attempt(
-                guide=self.guide, attempted_cards=frozenset(result["dirty"])
+                guide=self.guide_ref, attempted_cards=frozenset(result["dirty"])
             )
         self.assertEqual(
             (
@@ -3536,7 +3595,8 @@ Independent walk found the remaining product gap recorded below.
         )
         self.assertIsNone(
             machine.begin_implementation_attempt(
-                guide=self.guide, attempted_cards=frozenset(result["repair_selection"])
+                guide=self.guide_ref,
+                attempted_cards=frozenset(result["repair_selection"]),
             )
         )
 
@@ -3645,7 +3705,7 @@ Independent walk found the remaining product gap recorded below.
     def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
         text = self.ledger.read_text()
         lines = [
-            line.replace(f"`{self.guide}`", "`docs/impl-guides/successor.md`")
+            line.replace(f"`{self.guide_ref}`", "`docs/impl-guides/successor.md`")
             if line.startswith("| 1 |")
             else line
             for line in text.splitlines()
@@ -3715,7 +3775,7 @@ Independent walk found the remaining product gap recorded below.
     ) -> None:
         valid = f"## Repair measurement verification\n\n| Adjudication | Outcome | Evidence |\n|---|---|---|\n| `{self.verification}#IV-01` | checked | independent conjunction retained |\n"
         self.assertEqual(
-            frozenset({f"{self.verification}#IV-01"}),
+            frozenset({f"{identity(self.verification)}#IV-01"}),
             subject._measurement_corrections_checked(valid),
         )
         for text in (
@@ -3736,7 +3796,7 @@ Independent walk found the remaining product gap recorded below.
 
     def two_dirty_cards(self) -> dict[str, str]:
         """Round 4 leaves IMPL-1 and IMPL-2 dirty, and its IV names IMPL-2."""
-        guide, report = self.guide, self.root / self.verification
+        guide, report = self.guide_ref, self.root / self.verification
         self.replace_once(
             report,
             f"| `{guide}#IMPL-1` | verified | independent observed behavior |",
@@ -3752,9 +3812,9 @@ Independent walk found the remaining product gap recorded below.
             "| repair it |",
         )
         refs = {
-            "original": f"{self.fixture.SOURCE}#OP-01",
-            "remaining": f"{self.fixture.SOURCE}#OP-02",
-            "entered": f"{self.verification}#IV-01",
+            "original": f"{identity(self.fixture.SOURCE)}#OP-01",
+            "remaining": f"{identity(self.fixture.SOURCE)}#OP-02",
+            "entered": f"{self.verification_ref}#IV-01",
         }
         opened = [refs["original"], refs["remaining"], refs["entered"]]
         self.replace_once(
@@ -3776,18 +3836,22 @@ Independent walk found the remaining product gap recorded below.
             "| # | Gate / card ref | The exact question | Conservative default held "
             "while unanswered | Re-test command | Status |\n"
             "|---|---|---|---|---|---|\n"
-            f"| D-02 | decision-needed card `{self.guide}#IMPL-2` | Admit its scope? "
+            f"| D-02 | decision-needed card `{self.guide_ref}#IMPL-2` | Admit its scope? "
             "| parked | `python3 -c 'print(1)'` | open |\n"
         )
 
     def round_five(self, refs: dict[str, str], attempted: list[str]) -> str:
         """Commit round 5's reports and observation for the *attempted* cards."""
-        guide, verification4 = self.guide, self.verification
+        guide, guide_path, verification4 = (
+            self.guide_ref,
+            self.guide,
+            self.verification_ref,
+        )
         impl5 = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
         verify5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
         package = "\n".join(
             line
-            for line in (self.root / guide).read_text().splitlines()
+            for line in (self.root / guide_path).read_text().splitlines()
             if line.startswith("**") and not line.startswith("**Source:")
         )
         rows = "".join(
@@ -3847,7 +3911,7 @@ Independent walk found the remaining product gap recorded below.
         refs = self.two_dirty_cards()
         self.park_impl2()
         self.commit()
-        first, second = f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"
+        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
         with patch.object(subject, "validate_record_bytes", return_value=[]):
             admitted = round_evidence.repair_preflight(
                 self.root.resolve(),
@@ -3924,7 +3988,7 @@ Independent walk found the remaining product gap recorded below.
         verify5 = self.round_five(refs, ["IMPL-1"])
         self.park_impl2()
         self.commit()
-        first, second = f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"
+        first, second = f"{self.guide_ref}#IMPL-1", f"{self.guide_ref}#IMPL-2"
         with (
             patch.object(subject, "validate_record_bytes", return_value=[]),
             self.assertRaises(Exception) as refused,
@@ -4094,6 +4158,7 @@ def build_replan_history(
     decision = decision and not historical_card
     root, g0, source = helper.root, helper.guide, helper.fixture.SOURCE
     v4 = helper.verification
+    g0_ref, source_ref, v4_ref = identity(g0), identity(source), identity(v4)
     package = "\n".join(
         line
         for line in (root / g0).read_text().splitlines()
@@ -4121,6 +4186,8 @@ def build_replan_history(
     )
     original = "docs/impl-guides/source-impl-guide-20251201-1000.md"
     closure = "docs/impl-guides/source-impl-guide-20251201-1000-verify-report-20251201-1100.md"
+    original_ref, closure_ref = identity(original), identity(closure)
+    goal_ref = identity("docs/impl-guides/first-guide-goal.md")
     source_file = root / source
     source_file.write_text(
         source_file.read_text()
@@ -4137,14 +4204,14 @@ def build_replan_history(
 
 ### IMPL-0: Earlier requirement
 
-**Source:** `{source}#OP-03`
+**Source:** `{source_ref}#OP-03`
 
 #### Scope
 - Files: `src/earlier.py`
 
 ## Handoff
-- Source: `{source}`
-- Scope: `{source}#OP-03`
+- Source: `{source_ref}`
+- Scope: `{source_ref}#OP-03`
 - State: `planned`
 - Evidence: `fixture`
 - Next: `none`
@@ -4156,11 +4223,11 @@ def build_replan_history(
 ## Card verification
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{original}#IMPL-0` | verified | earlier independent reading |
+| `{original_ref}#IMPL-0` | verified | earlier independent reading |
 
 ## Handoff
-- Source: `{original}`
-- Scope: `{original}#IMPL-0`
+- Source: `{original_ref}`
+- Scope: `{original_ref}#IMPL-0`
 - State: `verified`
 - Evidence: `fixture`
 - Next: `none`
@@ -4169,17 +4236,18 @@ def build_replan_history(
     helper.commit()
     closure_sha = hashlib.sha256((root / closure).read_bytes()).hexdigest()
     adjudication = "docs/audits/historical-reader-adjudication-fixture-20260101-1130.md"
+    adjudication_ref = identity(adjudication)
     (root / adjudication).write_text(
         f"""# Historical Reader Adjudication — fixture
 
-**Source:** `{g0}`, `{source}#OP-03`, `{original}#IMPL-0`, `{closure}`
+**Source:** `{g0_ref}`, `{source_ref}#OP-03`, `{original_ref}#IMPL-0`, `{closure_ref}`
 
 ## Verification moment
-- **Impl guide:** `{original}`
-- **Original card:** `{original}#IMPL-0`
-- **Historical closure:** `{closure}`
-- **Goal doc:** `docs/impl-guides/first-guide-goal.md`
-- **Source reports:** `{source}`
+- **Impl guide:** `{original_ref}`
+- **Original card:** `{original_ref}#IMPL-0`
+- **Historical closure:** `{closure_ref}`
+- **Goal doc:** `{goal_ref}`
+- **Source reports:** `{source_ref}`
 
 ## Findings (sorted by severity)
 
@@ -4191,34 +4259,40 @@ def build_replan_history(
 
 | Finding | Source | Card | Reader scope | Preserved acceptance |
 |---|---|---|---|---|
-| `{adjudication}#IV-01` | `{source}#OP-03` | `{original}#IMPL-0` | `acceptance/probe.py::read` | source requirement; at_target; all other acceptance conjuncts |
+| `{adjudication_ref}#IV-01` | `{source_ref}#OP-03` | `{original_ref}#IMPL-0` | `acceptance/probe.py::read` | source requirement; at_target; all other acceptance conjuncts |
 
 ## Historical closure attestation
 
 | Source | Original card | Closure | Closure SHA256 | Reader scope | Preserved acceptance | Evidence |
 |---|---|---|---|---|---|---|
-| `{source}#OP-03` | `{original}#IMPL-0` | `{closure}` | `{closure_sha}` | `acceptance/probe.py::read` | source requirement; at_target; all other acceptance conjuncts | fixture readings |
+| `{source_ref}#OP-03` | `{original_ref}#IMPL-0` | `{closure_ref}` | `{closure_sha}` | `acceptance/probe.py::read` | source requirement; at_target; all other acceptance conjuncts | fixture readings |
 
 ## Expected effects
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `{adjudication}#IV-01` | probe verdict | `python3 -c "print(1)"` | off target |
+| `{adjudication_ref}#IV-01` | probe verdict | `python3 -c "print(1)"` | off target |
 
 ## Handoff
-- Source: `{g0}`, `{source}`, `{original}`, `{closure}`
+- Source: `{g0_ref}`, `{source_ref}`, `{original_ref}`, `{closure_ref}`
 - Scope: IV-01
 - State: `reviewed`
 - Evidence: `fixture`
 - Next: `none`
 """
     )
-    op2, iv1 = f"{source}#OP-02", f"{v4}#IV-01"
-    adj = f"{adjudication}#IV-01"
+    op2, iv1 = f"{source_ref}#OP-02", f"{v4_ref}#IV-01"
+    adj = f"{adjudication_ref}#IV-01"
     ledger_text = helper.ledger.read_text()
     rows = [
         _ledger_row(
-            2, 4, "historical-reader-adjudication", {op2, iv1, adj}, set(), {adj}, g0
+            2,
+            4,
+            "historical-reader-adjudication",
+            {op2, iv1, adj},
+            set(),
+            {adj},
+            g0_ref,
         )
     ]
     helper.ledger.write_text(
@@ -4228,29 +4302,33 @@ def build_replan_history(
     )
     helper.commit()
     i5 = "docs/impl-guides/first-guide-impl-report-20260101-1200.md"
+    i5_ref = identity(i5)
     # The legacy shape abstains on a regressed card and carries it by an IV only;
     # the re-measured shape records the regression's real outcome beside its IV.
     impl_one_row = (
-        f"| `{g0}#IMPL-1` | partial | re-measured: its declared scope changed and the observable regressed |"
+        f"| `{g0_ref}#IMPL-1` | partial | re-measured: its declared scope changed and the observable regressed |"
         if remeasured
-        else f"| `{g0}#IMPL-1` | not checked | outside the repair attempt |"
+        else f"| `{g0_ref}#IMPL-1` | not checked | outside the repair attempt |"
     )
-    remeasured_set = f"`{g0}#IMPL-2`, `{g0}#IMPL-1`" if remeasured else f"`{g0}#IMPL-2`"
+    remeasured_set = (
+        f"`{g0_ref}#IMPL-2`, `{g0_ref}#IMPL-1`" if remeasured else f"`{g0_ref}#IMPL-2`"
+    )
     v5 = "docs/impl-guides/first-guide-verify-report-20260101-1300.md"
+    v5_ref = identity(v5)
     (root / i5).write_text(
         f"""# Implementation report
 **Delivery round:** 5 of {bound}
-**Source:** `{g0}`, `{v4}`
+**Source:** `{g0_ref}`, `{v4_ref}`
 {package}
 
 ## Card results
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{g0}#IMPL-2` | implemented | remaining gap repaired |
+| `{g0_ref}#IMPL-2` | implemented | remaining gap repaired |
 
 ## Handoff
-- Source: `{g0}`
-- Scope: `{g0}#IMPL-2`
+- Source: `{g0_ref}`
+- Scope: `{g0_ref}#IMPL-2`
 - State: `implemented`
 - Evidence: `fixture`
 - Next: `none`
@@ -4259,9 +4337,9 @@ def build_replan_history(
     (root / v5).write_text(
         f"""# Verification
 **Delivery round:** 5 of {bound}
-**Source:** `{g0}`, `{i5}`, `{v4}`
+**Source:** `{g0_ref}`, `{i5_ref}`, `{v4_ref}`
 {package}
-- **Previous verification-chain head:** `{v4}`
+- **Previous verification-chain head:** `{v4_ref}`
 
 ## Global checks
 | Check | Outcome | Evidence |
@@ -4278,31 +4356,31 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
 | Card | Outcome | Evidence |
 |---|---|---|
 {impl_one_row}
-| `{g0}#IMPL-2` | verified | independent observed repair |
+| `{g0_ref}#IMPL-2` | verified | independent observed repair |
 
 ## Verification chain
 
-- Attempted set: `{g0}#IMPL-2`
+- Attempted set: `{g0_ref}#IMPL-2`
 - Re-measured set: {remeasured_set}
 
 ## Carried target IVs
 
 | Finding | Card |
 |---|---|
-| `{iv1}` | {"holistic" if holistic else f"`{g0}#IMPL-2`"} |
+| `{iv1}` | {"holistic" if holistic else f"`{g0_ref}#IMPL-2`"} |
 
 ## Findings
 {typed}| IV-02 | Regression | medium | IMPL-1 | `src/path.py` | regressed observable | restore it |
 
 ## Handoff
-- Source: `{g0}`
-- Scope: `{g0}#IMPL-1`, `{g0}#IMPL-2`, IV-02, `{iv1}`
+- Source: `{g0_ref}`
+- Scope: `{g0_ref}#IMPL-1`, `{g0_ref}#IMPL-2`, IV-02, `{iv1}`
 - State: `partial`
 - Evidence: `fixture`
 - Next: `none`
 """
     )
-    iv2 = f"{v5}#IV-02"
+    iv2 = f"{v5_ref}#IV-02"
     rows.append(
         _ledger_row(
             3,
@@ -4311,7 +4389,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
             {iv1, adj, iv2},
             {op2},
             {iv2},
-            g0,
+            g0_ref,
         )
     )
     helper.ledger.write_text(
@@ -4322,7 +4400,8 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
     helper.commit()
     if decision:
         commit = git(root, "rev-parse", "HEAD")
-        (root / "docs/audits/operator-decisions-20260101-1330.md").write_text(
+        decision_path = "docs/audits/operator-decisions-20260101-1330.md"
+        (root / decision_path).write_text(
             f"""# Operator decision — landed
 
 ## Finding decisions
@@ -4332,7 +4411,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
 | `{adj}` | landed | operator, fixture session | the reader correction landed as a direct commit | the reader reads off target | `{commit}` | `python3 -c "print(1)"` | at target |
 
 ## Handoff
-- Source: `{adjudication}`
+- Source: `{adjudication_ref}`
 - Scope: `{adj}`
 - State: `decided`
 - Evidence: `{commit}`
@@ -4341,7 +4420,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
         )
         rows.append(
             _ledger_row(
-                4, 5, "operator decision — landed", {iv1, iv2}, {adj}, set(), g0
+                4, 5, "operator decision — landed", {iv1, iv2}, {adj}, set(), g0_ref
             )
         )
         helper.ledger.write_text(
@@ -4353,6 +4432,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
     if not with_replan_guide:
         return {"g0": g0, "v4": v4, "i5": i5, "v5": v5, "adjudication": adjudication}
     g1 = replan_guide
+    g1_ref = identity(g1)
     historical_section = (
         f"\n### IMPL-5: Record the checked historical reader correction\n\n"
         f"**Source:** `{adj}`\n\n#### Scope\n- Files: `acceptance/probe.py`\n"
@@ -4364,7 +4444,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
     (root / g1).write_text(
         f"""# Implementation guide — target-IV replan
 
-**Source:** `{v5}`
+**Source:** `{v5_ref}`
 {package}
 
 ## Cards
@@ -4390,7 +4470,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
 - **Agent 1 — Workstream A: Product** — IMPL-3, IMPL-4{historical_agent} — files: `src/path.py`, `src/other.py` — complexity: M — reasoning: high
 
 ## Handoff
-- Source: `{v5}`
+- Source: `{v5_ref}`
 - Scope: `{iv2}`, `{iv1}`{historical_scope}
 - State: `planned`
 - Evidence: `fixture`
@@ -4412,22 +4492,24 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
         return paths
     i6 = g1.removesuffix(".md") + "-impl-report-20260101-1500.md"
     historical_result = (
-        f"\n| `{g1}#IMPL-5` | implemented | record-only: correction already checked |"
+        f"\n| `{g1_ref}#IMPL-5` | implemented | record-only: correction already checked |"
         if historical_card
         else ""
     )
     historical_verified = (
-        f"\n| `{g1}#IMPL-5` | verified | fresh positive reading at target; negative control off target |"
+        f"\n| `{g1_ref}#IMPL-5` | verified | fresh positive reading at target; negative control off target |"
         if historical_card
         else ""
     )
-    historical_card_scope = f", `{g1}#IMPL-5`" if historical_card else ""
+    historical_card_scope = f", `{g1_ref}#IMPL-5`" if historical_card else ""
     v6 = g1.removesuffix(".md") + "-verify-report-20260101-1600.md"
+    i6_ref = identity(i6)
     head6 = paths.get(first_pass_head or "", "none")
+    head6_ref = identity(head6)
     (root / i6).write_text(
         f"""# Implementation report
 **Delivery round:** 6 of {bound}
-**Source:** `{g1}`, `{head6}`
+**Source:** `{g1_ref}`, `{head6_ref}`
 {package}
 
 ## Summary
@@ -4436,12 +4518,12 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
 ## Card results
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{g1}#IMPL-3` | implemented | observable restored |
-| `{g1}#IMPL-4` | implemented | gap narrowed |{historical_result}
+| `{g1_ref}#IMPL-3` | implemented | observable restored |
+| `{g1_ref}#IMPL-4` | implemented | gap narrowed |{historical_result}
 
 ## Handoff
-- Source: `{g1}`
-- Scope: `{g1}#IMPL-3`, `{g1}#IMPL-4`{historical_card_scope}
+- Source: `{g1_ref}`
+- Scope: `{g1_ref}#IMPL-3`, `{g1_ref}#IMPL-4`{historical_card_scope}
 - State: `implemented`
 - Evidence: `fixture`
 - Next: `none`
@@ -4450,7 +4532,7 @@ Independent walk found a regression of IMPL-1's observable, recorded below.
     (root / v6).write_text(
         f"""# Verification
 **Delivery round:** 6 of {bound}
-**Source:** `{g1}`, `{i6}`, `none`
+**Source:** `{g1_ref}`, `{i6_ref}`, `none`
 {package}
 **Previous verification-chain head:** none
 ## Global checks
@@ -4467,12 +4549,12 @@ Independent walk: IMPL-4's gap remains.
 ## Card verification
 | Card | Outcome | Evidence |
 |---|---|---|
-| `{g1}#IMPL-3` | verified | independent restored observable |
-| `{g1}#IMPL-4` | partial | gap remains |{historical_verified}
+| `{g1_ref}#IMPL-3` | verified | independent restored observable |
+| `{g1_ref}#IMPL-4` | partial | gap remains |{historical_verified}
 
 ## Handoff
-- Source: `{g1}`
-- Scope: `{g1}#IMPL-3`, `{g1}#IMPL-4`{historical_card_scope}
+- Source: `{g1_ref}`
+- Scope: `{g1_ref}#IMPL-3`, `{g1_ref}#IMPL-4`{historical_card_scope}
 - State: `partial`
 - Evidence: `fixture`
 - Next: `none`
@@ -4486,7 +4568,7 @@ Independent walk: IMPL-4's gap remains.
             {iv1} if decision or historical_card else {iv1, adj},
             {iv2, adj} if historical_card else {iv2},
             set(),
-            g1,
+            g1_ref,
         )
     )
     helper.ledger.write_text(
@@ -4691,6 +4773,7 @@ class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
             "- **Attempted card subset:** `IMPL-1`, `IMPL-2`",
         )
         guide = helper.guide
+        guide_ref = identity(guide)
         _machine, result, calls = self.selections(
             lambda: subject.resume_machine(
                 root=helper.root,
@@ -4700,10 +4783,11 @@ class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
             )
         )
         self.assertEqual(
-            [(frozenset({f"{guide}#IMPL-1", f"{guide}#IMPL-2"}), frozenset())], calls
+            [(frozenset({f"{guide_ref}#IMPL-1", f"{guide_ref}#IMPL-2"}), frozenset())],
+            calls,
         )
-        self.assertEqual([f"{guide}#IMPL-1"], result["verified"])
-        self.assertEqual([f"{guide}#IMPL-2"], result["dirty"])
+        self.assertEqual([f"{guide_ref}#IMPL-1"], result["verified"])
+        self.assertEqual([f"{guide_ref}#IMPL-2"], result["dirty"])
         with patch.object(subject, "validate_record_bytes", return_value=[]):
             code, out, err = drive(
                 "resume",
@@ -4728,20 +4812,21 @@ class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
         """
         helper = self.helper()
         guide, source = helper.guide, helper.fixture.SOURCE
+        guide_ref = identity(guide)
         old = helper.impl.replace("1000", "0950")
-        second = f"| `{guide}#IMPL-2` | implemented | remaining product gap |"
+        second = f"| `{guide_ref}#IMPL-2` | implemented | remaining product gap |"
         implementation_edits = (
-            (second, f"{second}\n| `{guide}#IMPL-3` | implemented | second card |"),
+            (second, f"{second}\n| `{guide_ref}#IMPL-3` | implemented | second card |"),
             (
-                f"`{guide}#IMPL-2`\n- State",
-                f"`{guide}#IMPL-2`, `{guide}#IMPL-3`\n- State",
+                f"`{guide_ref}#IMPL-2`\n- State",
+                f"`{guide_ref}#IMPL-2`, `{guide_ref}#IMPL-3`\n- State",
             ),
         )
         edits: dict[str, tuple[tuple[str, str], ...]] = {
             guide: (
                 (
                     "\n## Handoff",
-                    f"\n### IMPL-3: Also preserved\n\n**Source:** `{source}#OP-01`\n"
+                    f"\n### IMPL-3: Also preserved\n\n**Source:** `{identity(source)}#OP-01`\n"
                     "\n## Handoff",
                 ),
             ),
@@ -4749,13 +4834,13 @@ class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
             old: implementation_edits,
             helper.verification: (
                 (
-                    f"| `{guide}#IMPL-2` | partial | independent remaining product gap |",
-                    f"| `{guide}#IMPL-2` | partial | independent remaining product gap |\n"
-                    f"| `{guide}#IMPL-3` | verified | independent second reading |",
+                    f"| `{guide_ref}#IMPL-2` | partial | independent remaining product gap |",
+                    f"| `{guide_ref}#IMPL-2` | partial | independent remaining product gap |\n"
+                    f"| `{guide_ref}#IMPL-3` | verified | independent second reading |",
                 ),
                 (
-                    f"`{guide}#IMPL-2`, IV-01",
-                    f"`{guide}#IMPL-2`, `{guide}#IMPL-3`, IV-01",
+                    f"`{guide_ref}#IMPL-2`, IV-01",
+                    f"`{guide_ref}#IMPL-2`, `{guide_ref}#IMPL-3`, IV-01",
                 ),
             ),
         }
@@ -4793,37 +4878,42 @@ class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
         """
         helper = self.helper()
         guide = helper.guide
+        guide_ref = identity(guide)
         result, calls = self.resume_selection(
             helper,
             "- **Invocation mode:** initial/full\n"
-            f"- **Attempted card subset:** `{guide}#IMPL-1`",
+            f"- **Attempted card subset:** `{guide_ref}#IMPL-1`",
         )
         self.assertEqual(
-            [(frozenset({f"{guide}#IMPL-1", f"{guide}#IMPL-2"}), frozenset())], calls
+            [(frozenset({f"{guide_ref}#IMPL-1", f"{guide_ref}#IMPL-2"}), frozenset())],
+            calls,
         )
-        self.assertEqual([f"{guide}#IMPL-1"], result["verified"])
-        self.assertEqual([f"{guide}#IMPL-2"], result["dirty"])
+        self.assertEqual([f"{guide_ref}#IMPL-1"], result["verified"])
+        self.assertEqual([f"{guide_ref}#IMPL-2"], result["dirty"])
 
     def test_a_committed_full_ref_ellipsis_resumes_with_card_results(self) -> None:
         """Two full refs around U+2026 declare their endpoints, never the range."""
         helper = self.three_card_helper()
         guide = helper.guide
+        guide_ref = identity(guide)
         result, calls = self.resume_selection(
             helper,
             "- **Invocation mode:** initial/full\n"
-            f"- **Attempted card subset:** `{guide}#IMPL-1` … `{guide}#IMPL-3`",
+            f"- **Attempted card subset:** `{guide_ref}#IMPL-1` … `{guide_ref}#IMPL-3`",
         )
         self.assertEqual(
             [
                 (
-                    frozenset(f"{guide}#IMPL-{n}" for n in (1, 2, 3)),
+                    frozenset(f"{guide_ref}#IMPL-{n}" for n in (1, 2, 3)),
                     frozenset(),
                 )
             ],
             calls,
         )
-        self.assertEqual([f"{guide}#IMPL-1", f"{guide}#IMPL-3"], result["verified"])
-        self.assertEqual([f"{guide}#IMPL-2"], result["dirty"])
+        self.assertEqual(
+            [f"{guide_ref}#IMPL-1", f"{guide_ref}#IMPL-3"], result["verified"]
+        )
+        self.assertEqual([f"{guide_ref}#IMPL-2"], result["dirty"])
 
     def test_a_committed_repair_keeps_re_measured_cards_apart_from_attempted(
         self,
@@ -4854,15 +4944,21 @@ class LegacyAttemptedSubsetResumeTests(unittest.TestCase):
                     )
                 )
                 self.assertEqual(
-                    (frozenset({f"{g0}#IMPL-2"}), frozenset({f"{g0}#IMPL-1"})),
+                    (
+                        frozenset({f"{identity(g0)}#IMPL-2"}),
+                        frozenset({f"{identity(g0)}#IMPL-1"}),
+                    ),
                     calls[-1],
                 )
                 self.assertIs(
                     contract.CardOutcome.PARTIAL,
-                    machine.latest_measured_outcomes[f"{g0}#IMPL-1"],
+                    machine.latest_measured_outcomes[f"{identity(g0)}#IMPL-1"],
                 )
                 self.assertEqual(
-                    [f"{paths['v4']}#IV-01", f"{paths['v5']}#IV-02"],
+                    [
+                        f"{identity(paths['v4'])}#IV-01",
+                        f"{identity(paths['v5'])}#IV-02",
+                    ],
                     result["open_target_ivs"],
                 )
 
@@ -5000,7 +5096,17 @@ class RoundCloseContractTests(unittest.TestCase):
         self.assertIn("never a state store the guard derives from", flat)
 
 
-PROGRESS_GUIDE = """# Guide
+PROGRESS_SOURCE_REF = identity("docs/audits/review.md")
+PROGRESS_SOURCE_FINDING_REF = identity("docs/audits/review.md#OP-01")
+PROGRESS_GUIDE_REF = identity("docs/impl-guides/fixture-impl-guide-20260101-0900.md")
+PROGRESS_IMPLEMENTATION_REF = identity(
+    "docs/impl-guides/fixture-impl-guide-20260101-0900-impl-report-20260101-1000.md"
+)
+PROGRESS_VERIFICATION_REF = identity(
+    "docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1100.md"
+)
+
+PROGRESS_GUIDE = f"""# Guide
 
 **Goal doc:** none
 **Parent cycle:** none
@@ -5009,26 +5115,26 @@ PROGRESS_GUIDE = """# Guide
 
 **Wave:** 1
 
-**Source:** `docs/audits/review.md#OP-01`
+**Source:** `{PROGRESS_SOURCE_FINDING_REF}`
 
 ### IMPL-02: Second
 
 **Wave:** 2
 
-**Source:** `docs/audits/review.md#OP-01`
+**Source:** `{PROGRESS_SOURCE_FINDING_REF}`
 
 ## Handoff
-- Source: `docs/audits/review.md`
-- Scope: `docs/audits/review.md#OP-01`
+- Source: `{PROGRESS_SOURCE_REF}`
+- Scope: `{PROGRESS_SOURCE_FINDING_REF}`
 - State: `planned`
 - Evidence: `uncommitted`
-- Next: `/start-impl docs/impl-guides/fixture-impl-guide-20260101-0900.md`
+- Next: `/start-impl {PROGRESS_GUIDE_REF}`
 """
 
-PROGRESS_IMPLEMENTATION = """# Implementation Report — fixture
+PROGRESS_IMPLEMENTATION = f"""# Implementation Report — fixture
 
 **Delivery round:** 1 of 5
-**Source:** `docs/impl-guides/fixture-impl-guide-20260101-0900.md`, `none`
+**Source:** `{PROGRESS_GUIDE_REF}`, `none`
 
 ## Summary
 - **Runtime and workspace mode:** Claude harness; isolated worktree
@@ -5037,20 +5143,20 @@ PROGRESS_IMPLEMENTATION = """# Implementation Report — fixture
 ## Card results
 | Card | Outcome | Evidence |
 |---|---|---|
-| `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-01` | implemented | abc123 |
+| `{PROGRESS_GUIDE_REF}#IMPL-01` | implemented | abc123 |
 
 ## Handoff
-- Source: `docs/impl-guides/fixture-impl-guide-20260101-0900.md`
-- Scope: `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-01`
+- Source: `{PROGRESS_GUIDE_REF}`
+- Scope: `{PROGRESS_GUIDE_REF}#IMPL-01`
 - State: `implemented`
 - Evidence: `abc123`
-- Next: `/impl-verify docs/impl-guides/fixture-impl-guide-20260101-0900.md docs/impl-guides/fixture-impl-guide-20260101-0900-impl-report-20260101-1000.md`
+- Next: `/impl-verify {PROGRESS_GUIDE_REF} {PROGRESS_IMPLEMENTATION_REF}`
 """
 
-PROGRESS_VERIFICATION = """# Verification — fixture
+PROGRESS_VERIFICATION = f"""# Verification — fixture
 
 **Delivery round:** 1 of 5
-**Source:** `docs/impl-guides/fixture-impl-guide-20260101-0900.md`, `docs/impl-guides/fixture-impl-guide-20260101-0900-impl-report-20260101-1000.md`, `none`
+**Source:** `{PROGRESS_GUIDE_REF}`, `{PROGRESS_IMPLEMENTATION_REF}`, `none`
 **Previous verification-chain head:** `none`
 
 ## Summary
@@ -5059,12 +5165,12 @@ PROGRESS_VERIFICATION = """# Verification — fixture
 ## Card verification
 | Card | Outcome | Evidence |
 |---|---|---|
-| `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-01` | verified | independent re-run |
-| `docs/impl-guides/fixture-impl-guide-20260101-0900.md#IMPL-02` | not checked | not re-measured this pass |
+| `{PROGRESS_GUIDE_REF}#IMPL-01` | verified | independent re-run |
+| `{PROGRESS_GUIDE_REF}#IMPL-02` | not checked | not re-measured this pass |
 
 ## Handoff
-- Source: `docs/impl-guides/fixture-impl-guide-20260101-0900.md`
-- Scope: `docs/impl-guides/fixture-impl-guide-20260101-0900.md#{IMPL-01,IMPL-02}`
+- Source: `{PROGRESS_GUIDE_REF}`
+- Scope: `{PROGRESS_GUIDE_REF}#{{IMPL-01,IMPL-02}}`
 - State: `verified`
 - Evidence: `independent re-run`
 - Next: `none`
@@ -5088,7 +5194,7 @@ class RoundCloseProgressTests(GitFixture):
         self.commit("guide")
 
     def with_reports(self) -> None:
-        stem = "docs/impl-guides/fixture-impl-guide-20260101-0900"
+        stem = self.GUIDE.removesuffix(".md")
         (self.root / f"{stem}-impl-report-20260101-1000.md").write_text(
             PROGRESS_IMPLEMENTATION, encoding="utf-8"
         )
@@ -5234,14 +5340,14 @@ class RoundCloseProgressTests(GitFixture):
     def join_goal_package(self, bound: int) -> None:
         """OP-32: the guide joins a Goal package recording its own Round bound."""
         (self.root / self.GOAL).write_text(
-            "# Goal\n\n**Source reports:** `docs/audits/review.md`\n"
+            f"# Goal\n\n**Source reports:** `{PROGRESS_SOURCE_REF}`\n"
             f"**Round bound:** {bound}\n",
             encoding="utf-8",
         )
         guide = self.root / self.GUIDE
         guide.write_text(
             guide.read_text(encoding="utf-8").replace(
-                "**Goal doc:** none", f"**Goal doc:** `{self.GOAL}`"
+                "**Goal doc:** none", f"**Goal doc:** `{identity(self.GOAL)}`"
             ),
             encoding="utf-8",
         )
@@ -5316,7 +5422,7 @@ class RoundCloseProgressTests(GitFixture):
             display,
         )
         self.assertIn(
-            "**Chain head:** `docs/impl-guides/fixture-impl-guide-20260101-0900-verify-report-20260101-1100.md`",
+            f"**Chain head:** `{physical_path(self.root, PROGRESS_VERIFICATION_REF)}`",
             display,
         )
         self.assertIn(
@@ -5327,6 +5433,17 @@ class RoundCloseProgressTests(GitFixture):
         self.assertIn("Open IV: 0. Open EFF: 0.", display)
 
     def test_toolkit_root_aliases_and_same_attempt_report_successor(self) -> None:
+        legacy_guide = identity("docs/impl-guides/fixture-impl-guide-20260101-0900.md")
+        guide_file = self.root / physical_path(self.root, self.GUIDE)
+        audit_file = self.root / physical_path(self.root, "docs/audits/review.md")
+        for source, target in (
+            (guide_file.parent, self.root / identity("docs/impl-guides")),
+            (audit_file.parent, self.root / identity("docs/audits")),
+        ):
+            if source != target:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(source, target)
+        self.GUIDE = legacy_guide
         self.with_reports()
         stem = self.GUIDE.removesuffix(".md")
         old = f"{stem}-impl-report-20260101-1000.md"
@@ -5339,7 +5456,7 @@ class RoundCloseProgressTests(GitFixture):
         )
         verify = self.root / f"{stem}-verify-report-20260101-1100.md"
         verify.write_text(verify.read_text().replace(old, successor))
-        (self.root / "docs/plumbrule").mkdir()
+        (self.root / "docs/plumbrule").mkdir(exist_ok=True)
         for kind in ("impl-guides", "audits"):
             shutil.move(self.root / "docs" / kind, self.root / "docs/plumbrule" / kind)
         for path in (self.root / "docs/plumbrule").rglob("*.md"):
@@ -5349,9 +5466,10 @@ class RoundCloseProgressTests(GitFixture):
                 .replace("docs/audits/", "docs/plumbrule/audits/")
             )
         self.commit("physical lifecycle root and report correction")
-        rendered = subject.render_progress(
-            self.root, self.GUIDE.replace("docs/", "docs/plumbrule/", 1)
+        physical_guide = (
+            "docs/plumbrule/impl-guides/fixture-impl-guide-20260101-0900.md"
         )
+        rendered = subject.render_progress(self.root, physical_guide)
         rows = self.rows(rendered)
         self.assertEqual("1", rows["plan"]["done"])
         self.assertEqual("1", rows["cards"]["done"])
@@ -5453,7 +5571,7 @@ class RoundCloseProgressTests(GitFixture):
         paths: dict[str, str] = {}
         previous = "none"
         declared = (
-            f"- **First guide:** `{self.GUIDE.replace('docs/', 'docs/plumbrule/', 1)}`\n"
+            f"- **First guide:** `{identity(self.GUIDE).replace('docs/', 'docs/plumbrule/', 1)}`\n"
             + (f"- **Goal doc:** `{goal}`\n" if goal else "")
         )
         for number, (impl_stamp, verify_stamp) in enumerate(
@@ -5675,7 +5793,7 @@ class RoundCloseProgressTests(GitFixture):
         self.commit("a replan whose source verification is not tracked")
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
-            f"**Chain head:** unavailable — replan source `{missing}` of "
+            f"**Chain head:** unavailable — replan source `{identity(missing)}` of "
             f"`{self.REPLAN}` is not a tracked verification report",
             self.line(rendered, "**Chain head:**"),
         )
@@ -5716,7 +5834,7 @@ class RoundCloseProgressTests(GitFixture):
     def test_a_fresh_replan_heads_at_its_source_from_every_guide(self) -> None:
         paths = self.replan_chain()
         fresh = "docs/impl-guides/fixture-iv2-impl-guide-20260101-1700.md"
-        alias = paths["verify3"].replace("docs/", "docs/plumbrule/", 1)
+        alias = physical_path(self.root, paths["verify3"])
         self.replan_guide(fresh, f"`{alias}#IV-01`")
         self.commit("a replan of the replan, admitted with no attempt yet")
         for guide in (self.GUIDE, self.REPLAN, fresh):
@@ -6202,7 +6320,7 @@ class RoundCloseProgressTests(GitFixture):
         )
 
     def test_aliases_and_duplicates_do_not_change_open_set_digest(self) -> None:
-        bare = "docs/audits/source.md#OP-01"
+        bare = identity("docs/audits/source.md#OP-01")
         physical = bare.replace("docs/", "docs/plumbrule/", 1)
         self.assertEqual(
             subject.open_set_digest([bare]), subject.open_set_digest([bare, physical])
@@ -6384,7 +6502,7 @@ class MechanicalReportDraftTests(GitFixture):
             self.render(facts)
         rendered = self.render()
         self.assertIn(f"- **Source reports:** `{self.SOURCE}`", rendered)
-        self.assertIn(f"- Scope: `{self.GUIDE}#IMPL-1`", rendered)
+        self.assertIn(f"- Scope: `{identity(self.GUIDE)}#IMPL-1`", rendered)
         malformed = rendered.replace(
             "- Source: `" + self.GUIDE, "- Source: `docs/impl-guides/wrong.md"
         )
@@ -6481,7 +6599,7 @@ class MechanicalReportDraftTests(GitFixture):
         self.assertNotEqual(rendered, self.render(facts))
 
     def test_decision_scope_cannot_claim_unrelated_findings(self) -> None:
-        reference = "docs/audits/source.md#OP-01"
+        reference = identity("docs/audits/source.md#OP-01")
         facts = {
             "schema": "mechanical-report-v1",
             "role": "decision",
@@ -6766,6 +6884,11 @@ class LedgerInitTests(GitFixture):
     SOURCE = "docs/audits/operator-findings-20260928-1700-fresh.md"
     GUIDE = "docs/impl-guides/operator-findings-20260928-1700-fresh-impl-guide-20260928-1710.md"
     PLAN = "docs/impl-guides/review-cycle-direct-change-20260928-1710.md"
+    SOURCE_REF = identity("docs/audits/operator-findings-20260928-1700-fresh.md")
+    GUIDE_REF = identity(
+        "docs/impl-guides/operator-findings-20260928-1700-fresh-impl-guide-20260928-1710.md"
+    )
+    PLAN_REF = identity("docs/impl-guides/review-cycle-direct-change-20260928-1710.md")
     STAMP = "20260928-1710"
     LEDGER = "docs/cycle-state/review-cycle-direct-change-20260928-1710-ledger-20260928-1710.md"
     STAGES = "docs/cycle-state/review-cycle-direct-change-20260928-1710-stages-20260928-1710.md"
@@ -6786,9 +6909,13 @@ class LedgerInitTests(GitFixture):
         self, guide: str, plan: str, goal_extra: str = "", bound: int = 2
     ) -> None:
         goal = guide[:-3] + "-goal.md"
-        identity = (
-            f"**Goal doc:** `{goal}`\n**First guide:** `{guide}`\n"
-            f"**Parent cycle:** `{plan}`\n**Severity floor:** medium\n"
+        source_ref = identity(self.SOURCE)
+        guide_ref = identity(guide)
+        plan_ref = identity(plan)
+        goal_ref = identity(goal)
+        package_identity = (
+            f"**Goal doc:** `{goal_ref}`\n**First guide:** `{guide_ref}`\n"
+            f"**Parent cycle:** `{plan_ref}`\n**Severity floor:** medium\n"
             "**Start profile:** default\n"
         )
         documents = {
@@ -6796,21 +6923,21 @@ class LedgerInitTests(GitFixture):
             "| ID | Severity | Description |\n|---|---|---|\n"
             "| OP-01 | medium | preserved requirement |\n\n## Handoff\n"
             "- Source: `operator request`\n- Scope: `OP-01`\n- State: `reviewed`\n"
-            f"- Evidence: `fixture`\n- Next: `/impl-guide {self.SOURCE}`\n",
-            goal: f"# Goal\n\n{identity}**Source reports:** `{self.SOURCE}`\n"
+            f"- Evidence: `fixture`\n- Next: `/impl-guide {source_ref}`\n",
+            goal: f"# Goal\n\n{package_identity}**Source reports:** `{source_ref}`\n"
             f"**Round bound:** {bound}\n{goal_extra}\n## Business acceptance criteria\n\n"
             "| ID | Criterion | How to verify |\n|---|---|---|\n"
             "| BC-1 | preserved | read product |\n",
-            guide: f"# Implementation guide\n\n{identity}\n## Cards\n\n"
-            f"### IMPL-1: Product path\n\n**Source:** `{self.SOURCE}#OP-01`\n\n"
+            guide: f"# Implementation guide\n\n{package_identity}\n## Cards\n\n"
+            f"### IMPL-1: Product path\n\n**Source:** `{source_ref}#OP-01`\n\n"
             "#### Scope\n- Files: `src/path.py`\n\n## Execution plan\n\n"
             "### Guide execution wave 1 (parallel)\n\n"
             "- **Agent 1 — Workstream A: Product** — IMPL-1 — files: "
             "`src/path.py` — complexity: M — reasoning: high\n\n"
             "### Guide execution wave 2 (sequential) — Integration\n\n## Handoff\n"
-            f"- Source: `{self.SOURCE}`\n- Scope: `{self.SOURCE}#OP-01`\n"
-            f"- State: `planned`\n- Evidence: `fixture`\n- Next: `/start-impl {guide}`\n",
-            plan: f"# Cycle plan — direct-change\n\n{identity}**Round bound:** {bound}\n"
+            f"- Source: `{source_ref}`\n- Scope: `{source_ref}#OP-01`\n"
+            f"- State: `planned`\n- Evidence: `fixture`\n- Next: `/start-impl {guide_ref}`\n",
+            plan: f"# Cycle plan — direct-change\n\n{package_identity}**Round bound:** {bound}\n"
             "**Execution mode:** run\n",
             "src/path.py": "x = 1\n",
         }
@@ -6821,32 +6948,36 @@ class LedgerInitTests(GitFixture):
 
     def package_facts(self, guide: str, plan: str, bound: int = 2) -> dict[str, Any]:
         goal = guide[:-3] + "-goal.md"
+        source_ref = identity(self.SOURCE)
+        guide_ref = identity(guide)
+        plan_ref = identity(plan)
+        goal_ref = identity(goal)
         return {
             "pointers": {
-                "root_sources": [self.SOURCE],
-                "work_source": self.SOURCE,
-                "closure_guide": guide,
+                "root_sources": [source_ref],
+                "work_source": source_ref,
+                "closure_guide": guide_ref,
                 "current_guide": guide,
                 "severity_floor": "medium",
                 "round_bound": bound,
-                "target_open_refs": [f"{self.SOURCE}#OP-01"],
-                "global_open_set": [f"{self.SOURCE}#OP-01"],
+                "target_open_refs": [f"{source_ref}#OP-01"],
+                "global_open_set": [f"{source_ref}#OP-01"],
             },
             "terminal_context": {
-                "goal_doc": goal,
+                "goal_doc": goal_ref,
                 "goal_sha256": hashlib.sha256(
                     (self.root / goal).read_bytes()
                 ).hexdigest(),
-                "first_guide": guide,
-                "parent_cycle": plan,
+                "first_guide": guide_ref,
+                "parent_cycle": plan_ref,
                 "entry_guide": guide,
                 "severity_floor": "medium",
                 "start_profile": "default",
                 "business_criterion_ids": ["BC-1"],
             },
-            "target_cards": [f"{guide}#IMPL-1"],
-            "target_findings": [f"{self.SOURCE}#OP-01"],
-            "attempted_cards": [f"{guide}#IMPL-1"],
+            "target_cards": [f"{guide_ref}#IMPL-1"],
+            "target_findings": [f"{source_ref}#OP-01"],
+            "attempted_cards": [f"{guide_ref}#IMPL-1"],
         }
 
     def save_facts(self, facts: dict[str, Any]) -> None:
@@ -6938,8 +7069,8 @@ class LedgerInitTests(GitFixture):
 
     def second_ledger_refusal(self, trees: str) -> str:
         return (
-            f"round close blocked: ledger-init: Cycle plan {self.PLAN} already has an "
-            f"execution ledger: {self.LEDGER} ({trees}); retain its original record "
+            f"round close blocked: ledger-init: Cycle plan {self.PLAN_REF} already has an "
+            f"execution ledger: {identity(self.LEDGER)} ({trees}); retain its original record "
             "identity, never initialize a second one\n"
         )
 
@@ -6971,7 +7102,7 @@ class LedgerInitTests(GitFixture):
         self.assertEqual(0, code, err)
         opened = json.loads(out)
         self.assertEqual("round-close-ledger-init-v1", opened["schema"])
-        self.assertEqual(self.PLAN, opened["cycle_plan"])
+        self.assertEqual(self.PLAN_REF, opened["cycle_plan"])
         self.assertEqual([self.LEDGER, self.STAGES, self.SNAPSHOT], opened["staged"])
         self.assertEqual(
             {"iteration": 0, "delivery_round": 0, "cardinality": 1},
@@ -6981,7 +7112,7 @@ class LedgerInitTests(GitFixture):
             },
         )
         self.assertEqual(
-            subject.open_set_digest([f"{self.SOURCE}#OP-01"]),
+            subject.open_set_digest([f"{self.SOURCE_REF}#OP-01"]),
             opened["observation"]["digest"],
         )
         self.assertEqual(1, opened["admission"]["delivery_round"])
@@ -6995,7 +7126,7 @@ class LedgerInitTests(GitFixture):
         ledger = (self.root / self.LEDGER).read_text(encoding="utf-8")
         lines = ledger.splitlines()
         self.assertEqual(
-            [f"**Cycle plan:** `{self.PLAN}`"],
+            [f"**Cycle plan:** `{self.PLAN_REF}`"],
             [line for line in lines if line.startswith("**")],
         )
         template = (ROOT / "review-cycle" / "SKILL.md").read_text(encoding="utf-8")
@@ -7059,7 +7190,7 @@ class LedgerInitTests(GitFixture):
             (self.root / self.LEDGER).read_text(encoding="utf-8")
         )
         self.assertEqual(
-            [(self.GUIDE, "initial", "planned", "1", "Agent 1", self.DISPATCH)],
+            [(self.GUIDE_REF, "initial", "planned", "1", "Agent 1", self.DISPATCH)],
             [(row[0], row[1], row[4], row[5], row[6], row[7]) for row in reserved],
         )
         # The reservation is a commit, and the run starts from it.
@@ -7132,12 +7263,13 @@ class LedgerInitTests(GitFixture):
         self.commit("package: live ledger")
         ledger = (self.root / self.LEDGER).read_bytes()
         report = self.GUIDE[:-3] + "-impl-report-20260928-1800.md"
+        report_ref = identity(report)
         (self.root / report).write_text("# Implementation report\n", encoding="utf-8")
         refusal = (
             1,
             "",
             f"round close blocked: ledger-init: delivery reports already exist for "
-            f"{self.GUIDE}: {report}; use resume --root --guide --verification "
+            f"{self.GUIDE}: {report_ref}; use resume --root --guide --verification "
             "--ledger with the committed ledger\n",
         )
         for state in ("untracked", "committed"):
@@ -7154,7 +7286,7 @@ class LedgerInitTests(GitFixture):
     def test_a_standalone_goal_or_a_replan_guide_is_refused_and_writes_nothing(
         self,
     ) -> None:
-        replan = self.GUIDE.replace("20260928-1710.md", "20260928-1800.md")
+        replan = identity(self.GUIDE.replace("20260928-1710.md", "20260928-1800.md"))
         cases = (
             (
                 "standalone",
@@ -7168,7 +7300,7 @@ class LedgerInitTests(GitFixture):
                 "replan",
                 ("pointers", "current_guide", replan),
                 f"round close blocked: ledger-init: current guide {replan} is not the "
-                f"First guide {self.GUIDE}; a replan continues the cycle's existing "
+                f"First guide {self.GUIDE_REF}; a replan continues the cycle's existing "
                 "ledger\n",
             ),
         )
@@ -7195,18 +7327,18 @@ class LedgerInitTests(GitFixture):
                 "",
                 "round close blocked: package: target cards differ from current "
                 "guide: only in facts ['IMPL-1'], only in guide "
-                f"['{self.GUIDE}#IMPL-1']\n",
+                f"['{self.GUIDE_REF}#IMPL-1']\n",
             ),
             self.init(),
         )
         self.assertFalse((self.root / "docs" / "cycle-state").exists())
 
     def test_a_refused_package_check_removes_every_file_the_init_created(self) -> None:
-        extra = f"{self.SOURCE}#OP-02"
+        extra = f"{self.SOURCE_REF}#OP-02"
         cases = (
             (
                 "open set",
-                ("pointers", "global_open_set", [f"{self.SOURCE}#OP-01", extra]),
+                ("pointers", "global_open_set", [f"{self.SOURCE_REF}#OP-01", extra]),
                 "round close blocked: ledger-init: observed O(0) differs from the "
                 f"facts' global open set: only observed [], only in facts ['{extra}']\n",
             ),
@@ -7243,7 +7375,7 @@ class LedgerInitTests(GitFixture):
             encoding="utf-8",
         )
         self.commit("an uncarded source finding")
-        uncarded = f"{self.SOURCE}#OP-02"
+        uncarded = f"{self.SOURCE_REF}#OP-02"
         facts = self.package_facts(self.GUIDE, self.PLAN)
         facts["pointers"]["global_open_set"].append(uncarded)
         facts["target_findings"].append(uncarded)
@@ -7272,8 +7404,8 @@ class LedgerInitTests(GitFixture):
         goal = self.root / (self.GUIDE[:-3] + "-goal.md")
         goal.write_text(
             goal.read_text(encoding="utf-8").replace(
-                f"**Source reports:** `{self.SOURCE}`",
-                f"**Source reports:** {self.SOURCE}",
+                f"**Source reports:** `{self.SOURCE_REF}`",
+                f"**Source reports:** {self.SOURCE_REF}",
             ),
             encoding="utf-8",
         )
@@ -7285,14 +7417,14 @@ class LedgerInitTests(GitFixture):
             (code, json.loads(out)["staged"] if code == 0 else err),
         )
         self.assertEqual(
-            [(self.SOURCE,), (self.SOURCE, "docs/audits/b.md")] * 2,
+            [(self.SOURCE_REF,), (self.SOURCE_REF, identity("docs/audits/b.md"))] * 2,
             [
                 subject.goal_source_roots(value)
                 for value in (
-                    self.SOURCE,
-                    f"{self.SOURCE}, docs/audits/b.md",
-                    f"`{self.SOURCE}`",
-                    f"`{self.SOURCE}`, `docs/audits/b.md`",
+                    self.SOURCE_REF,
+                    f"{self.SOURCE_REF}, {identity('docs/audits/b.md')}",
+                    f"`{self.SOURCE_REF}`",
+                    f"`{self.SOURCE_REF}`, `{identity('docs/audits/b.md')}`",
                 )
             ],
         )
@@ -7360,7 +7492,10 @@ class LedgerInitTests(GitFixture):
         self.write_package(
             guide,
             plan,
-            goal_extra=f"**Migration predecessor:** `{goal}`, `{self.GUIDE}`, `{self.PLAN}`\n",
+            goal_extra=(
+                f"**Migration predecessor:** `{identity(goal)}`, "
+                f"`{identity(self.GUIDE)}`, `{identity(self.PLAN)}`\n"
+            ),
             bound=5,
         )
         self.commit("metadata successor package")
@@ -7593,7 +7728,7 @@ class NewLayoutPackageRefFormTests(GitFixture):
         "impl-guide-20261116-1010.md"
     )
     PLAN = "docs/plumbrule/impl-guides/review-cycle-direct-change-20261116-1010.md"
-    CANONICAL = "docs/audits/operator-findings-20261116-1000-fresh.md#OP-01"
+    CANONICAL = identity("docs/audits/operator-findings-20261116-1000-fresh.md#OP-01")
     PHYSICAL = f"{SOURCE}#OP-01"
     write_package = LedgerInitTests.write_package
     package_facts = LedgerInitTests.package_facts
