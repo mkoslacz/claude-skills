@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests.test_codex_runtime import codex_runtime_fixture
 from tests.test_launch_preconditions import verifier_launch_fixture
 from tools import (
+    lifecycle_paths,
     codex_thread,
     protected_codex,
     report_preflight,
@@ -116,17 +117,24 @@ class ProtectedDispatchFlowTests(unittest.TestCase):
         request = self.metadata["protected_dispatch"]
         expected_base = request["expected_base"]
         guide_path = "docs/impl-guides/guide.md"
-        original_git = round_evidence.git
+        original_blob_at = lifecycle_paths.blob_at
         guide_reads = []
 
-        def read_git(root, *args, **kwargs):
-            if args == ("show", f"{expected_base}:{guide_path}"):
-                guide_reads.append(args)
+        def read_blob(root, commit, path):
+            # Only the admission broker's guide read sees the fixture guide; every
+            # other reader (the dispatch binding among them) keeps the real bytes.
+            caller = sys._getframe(1).f_globals.get("__name__")
+            if (
+                caller == protected_codex.__name__
+                and commit == expected_base
+                and path == guide_path
+            ):
+                guide_reads.append(("show", f"{commit}:{path}"))
                 return guide_text.encode("utf-8")
-            return original_git(root, *args, **kwargs)
+            return original_blob_at(root, commit, path)
 
         with (
-            patch.object(round_evidence, "git", side_effect=read_git),
+            patch.object(lifecycle_paths, "blob_at", new=read_blob),
             patch.object(
                 wave_driver,
                 "judgment_tier_fields",
