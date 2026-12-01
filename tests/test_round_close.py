@@ -1070,7 +1070,7 @@ class RoundCloseObserveTests(GitFixture):
             ],
             "only iteration 0's row may carry the first-observation cells",
         )
-        self.assertIn(f"`{FIRST_REPORT_REF}`", rows[1])
+        self.assertEqual(2, rows[1].count(f"`{FIRST_REPORT_REF}`"), rows[1])
         self.assertTrue(
             self.ledger.read_text(encoding="utf-8").index("| 1 |")
             < self.ledger.read_text(encoding="utf-8").index("## A prose section"),
@@ -1408,9 +1408,11 @@ class RoundCloseStageRowTests(unittest.TestCase):
 
     def test_a_bounded_done_cell_names_its_exact_report_path(self) -> None:
         result = self.append(STAGE_CURRENT_REF)
-        self.assertIn(
-            f"done — `{STAGE_EXAMPLE_IMPL_REF}`",
-            self.stages.read_text(encoding="utf-8"),
+        self.assertEqual(
+            1,
+            self.stages.read_text(encoding="utf-8").count(
+                f"done — `{STAGE_EXAMPLE_IMPL_REF}`"
+            ),
         )
         self.assertEqual("appended", result["stages"]["state"])
 
