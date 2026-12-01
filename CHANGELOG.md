@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.60] - 2026-12-01
+
+Evidence:
+- [`pragmatic-review-report-v158.md`](docs/audits/pragmatic-review-report-v158.md) CR-01 and verification `…-0837-verify-report-20261201-1815.md` IV-01, both landed (G-427, Mateusz's D2-A).
+
+### Fixed
+- **Seven readers compare folded lifecycle identities instead of a folded and a physical spelling** (v158 CR-01, `First found by: differential`). In a `docs/plumbrule/` repository, `round_close` replay and `package-preflight` with spent rounds, a continuation after an operator grant, `correct-supplement`, a scoped outcome's declared-scope table and emitted EFF refs, the unadmitted-writer deviation line and `amend` refused work every other reader accepted, and `context_packet` bound one source twice (once under a path naming no file). The layout-differential lane's 26 held tests are SAME: `KNOWN_DIFFERENTIAL` is empty and the lane reads `differential=0 held=0`.
+- **A `correct-source` restatement of a verification written before 16.12.59 passes its staged reader** (G-424-Q4). The class reader reads a proven restatement as its committed original, so IV rows without `First found by:` are not refused; a successor that changes or adds an IV row is still read as new.
+- `CLAUDE.md` names `report_preflight.finding_classes` in the staged gates as the `First found by:` enforcer; `tools/first_found_by.py` only counts (verification 1815 IV-01).
+
 ## [16.12.59] - 2026-12-01
 
 Evidence:
