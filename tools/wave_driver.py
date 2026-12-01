@@ -41,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from io import BytesIO, TextIOWrapper
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -61,7 +62,17 @@ from tools.launch_preconditions import (
     model_at_or_above,
     parse_skip_declarations,
 )
-from tools.lifecycle_paths import canonical_ref
+from tools.lifecycle_paths import (
+    GitReadFailed,
+    LifecyclePathError,
+    LifecycleRef,
+    PhysicalPath,
+    blob_at,
+    canonical_ref,
+    committed_physical_path,
+    physical_path,
+    read_artifact,
+)
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -196,6 +207,25 @@ def _git_show_optional(root: Path, revision_path: str) -> str | None:
         check=False,
     )
     return result.stdout if result.returncode == 0 else None
+
+
+def _committed_artifact_path(
+    root: Path, commit: str, identity: LifecycleRef
+) -> PhysicalPath:
+    from tools.outcome_measurement_recovery import _physical
+
+    _physical(root, commit, identity)
+    return committed_physical_path(root, commit, identity)
+
+
+def _committed_artifact_text(root: Path, commit: str, path: PhysicalPath) -> str:
+    try:
+        with TextIOWrapper(BytesIO(blob_at(root, commit, path))) as stream:
+            return stream.read().strip()
+    except GitReadFailed as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_GIT: git show refused: {error.detail}"
+        ) from error
 
 
 def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
@@ -1437,9 +1467,14 @@ def _initial_target_iv_feedback(
             .relative_to(root.resolve())
             .as_posix()
         )
-    except round_close.RoundCloseError:
+        physical_feedback = committed_physical_path(root, "HEAD", feedback)
+    except (round_close.RoundCloseError, GitReadFailed, LifecyclePathError):
         return None
-    feedback_text = _git_show_optional(root, f"HEAD:{feedback}")
+    try:
+        with TextIOWrapper(BytesIO(blob_at(root, "HEAD", physical_feedback))) as stream:
+            feedback_text = stream.read()
+    except GitReadFailed:
+        feedback_text = None
     if not feedback_text or report_preflight.source_errors(
         feedback_text, "verification"
     ):
@@ -3533,7 +3568,8 @@ def close(
     )
     guide = str(declared["guide"])
     records = inputs.records or run_dir / RECORDS_DIRNAME
-    guide_text = _git(root, "show", f"{base}:{guide}")
+    physical_guide = committed_physical_path(root, base, guide)
+    guide_text = _committed_artifact_text(root, base, physical_guide)
     cards = _combined_round_cards(inputs.cards, runs)
     verification = declared.get("verification")
     measurement_repairs = declared.get("measurement_repairs")
@@ -4790,7 +4826,7 @@ def final_readings(
     """
     from tools.round_evidence import card_sections
 
-    guide_text = (clone / guide).read_text(encoding="utf-8")
+    guide_text = read_artifact(clone, physical_path(clone, guide), encoding="utf-8")
     readings = guide_readings(guide_text)
     selected = {tier.normalise_card(card) for card in cards} or {
         tier.normalise_card(card) for card in card_sections(guide_text)
@@ -5572,7 +5608,7 @@ def close_round(
             run_id,
             wave,
             declared,
-            (root / guide).read_text(encoding="utf-8"),
+            read_artifact(root, physical_path(root, guide), encoding="utf-8"),
             inputs.collections,
         )
         if inputs.final
@@ -6201,7 +6237,7 @@ def close_round(
                 run_id,
                 wave,
                 declared,
-                (root / guide).read_text(encoding="utf-8"),
+                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
             )
         )
         collection_paths = [*inputs.collections, *found.values()]
@@ -6257,7 +6293,9 @@ def close_round(
             )
         )
     else:
-        plan = plan_section((root / guide).read_text(encoding="utf-8"))
+        plan = plan_section(
+            read_artifact(root, physical_path(root, guide), encoding="utf-8")
+        )
         # `prepare` launches only a wave with an agent line: the template's cardless
         # `— Integration` wave has none, and the final close is its integration.
         following = min(
@@ -6845,8 +6883,8 @@ def launch_verify(
     guard = report_preflight._guard()
     canonical_guide = canonical_ref(inputs.guide)
     canonical_report = canonical_ref(inputs.report)
-    physical_guide = _physical(root, inputs.head, canonical_guide)
-    physical_report = _physical(root, inputs.head, canonical_report)
+    physical_guide = _committed_artifact_path(root, inputs.head, canonical_guide)
+    physical_report = _committed_artifact_path(root, inputs.head, canonical_report)
     physical_verification: str | None = None
     gate_environment: bytes | None = None
     if inputs.gate_environment is not None:
@@ -6874,7 +6912,7 @@ def launch_verify(
                 "object of exactly schema, measured and environment"
             )
         runs, _ = full_gate_records(
-            _git(root, "show", f"{inputs.head}:{physical_report}")
+            _committed_artifact_text(root, inputs.head, physical_report)
         )
         named = sorted({run["measured"] for run in runs})
         if recorded["measured"] not in named:
@@ -6915,8 +6953,8 @@ def launch_verify(
     out = inputs.out
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
-    guide_text = _git(root, "show", f"{inputs.head}:{physical_guide}")
-    report_text = _git(root, "show", f"{inputs.head}:{physical_report}")
+    guide_text = _committed_artifact_text(root, inputs.head, physical_guide)
+    report_text = _committed_artifact_text(root, inputs.head, physical_report)
 
     report_artifact, _ = guard._artifact_from_text(physical_report, report_text)
     attempted_refs = report_preflight._guard().effective_attempted_cards(
@@ -7616,7 +7654,9 @@ def _declared_gate_commits(
         if not artifact.active or not artifact.verifications:
             continue
         try:
-            text = (root / artifact.path).read_text(encoding="utf-8")
+            text = read_artifact(
+                root, physical_path(root, artifact.path), encoding="utf-8"
+            )
             ref = resumption.reference(text) if resumption.LABEL in text else None
             commit = (
                 resumption.read(root, ref).get("declared_gate_commit") if ref else None
@@ -7881,16 +7921,16 @@ def launch_outcome(
     identities = [canonical_ref(path) for path in input_sources]
     if len(set(identities)) != 3:
         raise refuse("source, verification and guide must be unique canonical paths")
-    from tools.outcome_measurement_recovery import _physical
-
     physical_source, physical_verification, physical_guide = (
-        _physical(root, inputs.head, path) for path in identities
+        _committed_artifact_path(root, inputs.head, path) for path in identities
     )
     sources = [physical_source, physical_verification, physical_guide]
     try:
-        _git(root, "show", f"{inputs.head}:{physical_source}")
-        verification_text = _git(root, "show", f"{inputs.head}:{physical_verification}")
-        guide_text = _git(root, "show", f"{inputs.head}:{physical_guide}")
+        _committed_artifact_text(root, inputs.head, physical_source)
+        verification_text = _committed_artifact_text(
+            root, inputs.head, physical_verification
+        )
+        guide_text = _committed_artifact_text(root, inputs.head, physical_guide)
     except WaveDriverError as error:
         raise refuse(f"source tuple is not committed at --head: {error}") from error
     source_errors = report_preflight.source_errors(verification_text, "verification")
