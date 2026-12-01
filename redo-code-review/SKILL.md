@@ -256,7 +256,7 @@ Only current actionable rows: Improved but still open, Persists, Worsened, Regre
 
 | ID | Area | Severity | Status | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| CR-01 | ... | Critical | {status from taxonomy} | file:line | ... Class: payment paths contain no TODO comments; sweep: `grep -rn "TODO" src/payments`; instances: 4 | ... |
+| CR-01 | ... | Critical | {status from taxonomy} | file:line | First found by: review. Class: payment TODOs gone; sweep: `grep -rn "TODO" src/payments`; instances: 4 | ... |
 
 Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
 
@@ -273,7 +273,7 @@ A finding with no admissible expected effect is a defect of the finding, per
 
 | ID | Area | Verification report | Evidence |
 |----|------|---------------------|----------|
-| CR-01 | ... | exact path | commit + test. Class: payment paths contain no TODO comments; sweep: `grep -rn "TODO" src/payments`; instances: 4 |
+| CR-01 | ... | exact path | commit/test First found by: review. Class: payment TODO-free; sweep: `grep -rn "TODO" src/payments`; instances: 4 |
 
 ## Details per area
 [full details as in extended-code-review — all 24 areas]

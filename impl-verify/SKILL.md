@@ -644,9 +644,9 @@ guard's canonical identities for historical explicit copies; preserve their occu
 
 | ID | Type | Severity | Source | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
-| IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation. Class: every request body handler validates before use; sweep: `grep -rL "validateBody" src/api`; instances: 3. Reach: reachable; trigger: malformed JSON; evidence: access log | Add schema validation |
-| IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test. Class: singular — this manual response inspection is the unique card outcome. Reach: none; trigger: a 4xx regression; evidence: test-only | Add test for 4xx |
-| IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails. Class: singular — this fresh-root test is the only auth-bypass reproducer in scope. Reach: production; trigger: each CI run; evidence: CI log | Fix auth middleware |
+| IV-01 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation. First found by: review. Class: handlers validate data; sweep: `grep -rL "validateBody" src/api`; instances: 3. Reach: reachable; trigger: malformed JSON; evidence: access log | Add schema validation. |
+| IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test. First found by: review. Class: singular — manual response inspection is unique. Reach: none; trigger: a 4xx regression; evidence: test-only | Add a 4xx test |
+| IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails. First found by: review. Class: singular — fresh-root test is the auth-bypass reproducer. Reach: production; trigger: each CI run; evidence: CI log | Fix auth layer |
 
 A Recommendation proposing a mechanism names the inherited requirement it must meet, cardinality
 included. End each Problem cell with `Reach: {class}; trigger: {input}; evidence: {source}`:

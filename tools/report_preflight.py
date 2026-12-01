@@ -441,6 +441,7 @@ class FindingClass:
 
 
 CLASS_ROW_PREFIXES = ("CR-", "LCR-", "IV-")
+FIRST_FOUND_BY_WORDS = frozenset({"consumer", "matrix", "review", "differential"})
 CLASS_DECLARATION = re.compile(
     r"Class:\s*(?P<invariant>[^;]+?)\s*;\s*sweep:\s*"
     r"`(?P<sweep>[^`\r\n]+)`\s*;\s*instances:\s*(?P<count>\d+)"
@@ -533,13 +534,44 @@ def _expected_effect_records(text: str) -> dict[str, dict[str, str]]:
 
 
 def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], list[str]]:
-    """Read visible class clauses before checking their expected-effect rows."""
+    """Read visible origin and class clauses before checking expected-effect rows."""
     declarations: dict[str, FindingClass] = {}
     errors: list[str] = []
     for identifier, row in _finding_rows(text):
         if not identifier.startswith(CLASS_ROW_PREFIXES):
             continue
         values = list(row.values())
+        columns = list(row)
+        problem_index = columns.index("problem") if "problem" in columns else None
+        origins = [
+            (index, match.start(), match.end())
+            for index, value in enumerate(values)
+            for match in re.finditer(r"First found by:", value)
+        ]
+        if not origins:
+            errors.append(f"{identifier}: declares no First found by clause")
+        elif len(origins) != 1:
+            errors.append(
+                f"{identifier}: declares {len(origins)} First found by clauses; expected exactly one"
+            )
+        else:
+            origin_index, origin_start, origin_end = origins[0]
+            origin_word = re.match(
+                r"\s*([^\s.;,|`*]+)", values[origin_index][origin_end:]
+            )
+            if origin_word is None or origin_word.group(1) not in FIRST_FOUND_BY_WORDS:
+                errors.append(
+                    f"{identifier}: First found by clause names an unknown word"
+                )
+            elif identifier.startswith("IV-"):
+                reach = row.get("problem", "").find("Reach:")
+                if problem_index != origin_index or (
+                    reach >= 0 and origin_start > reach
+                ):
+                    errors.append(
+                        f"{identifier}: First found by clause must precede Reach: in the Problem cell"
+                    )
+
         clauses = [
             (index, match.start(), match.group())
             for index, value in enumerate(values)
@@ -554,10 +586,8 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
             )
             continue
 
-        columns = list(row)
         clause_cell_index, clause_start, _clause = clauses[0]
         cell = values[clause_cell_index]
-        problem_index = columns.index("problem") if "problem" in columns else None
         if identifier.startswith("IV-"):
             reach = row.get("problem", "").find("Reach:")
             if problem_index != clause_cell_index or (

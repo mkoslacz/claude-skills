@@ -153,9 +153,9 @@ subtraction would be.
 
 | ID | Area | Severity | Location | Price | Breaks if removed | Recorded justification | Proposed subtraction |
 |----|------|----------|----------|-------|-------------------|------------------------|----------------------|
-| CR-01 | 1 | ❌ crit. | `src/legacy/exporter.ts` | 812 LOC, `wc -l` | nothing — no importer. Class: retired exporter modules have no consumer; sweep: `git ls-files 'src/legacy/*exporter*'`; instances: 3 | none found; `git log -S exporter` returns the 2023 import only | delete the module and its two exclusive tests |
-| CR-02 | 5 | ⚠️ med. | `src/api/retry.ts:44` | one branch, 11 LOC | the `null` region path — but `Region` is non-optional at every callsite. Class: retry code has no redundant null-region branch; sweep: `grep -rn "region === null" src/api`; instances: 3 | none found; searched `CLAUDE.md` and the declared audit roots | delete the branch |
-| CR-03 | 8 | 💡 low | `src/index.ts` | 340 KB bundled on every start, `du -b dist/index.js` | nothing — the parser is used by one CLI flag. Class: parser modules are not eagerly imported; sweep: `grep -Hn "import .*parser" src/index.ts`; instances: 3 | none found | load it lazily behind the flag |
+| CR-01 | 1 | ❌ crit. | `src/legacy/exporter.ts` | 812 LOC, `wc -l` | nothing — no importer. First found by: review. Class: retired exports go unused; sweep: `git ls-files 'src/legacy/*exporter*'`; instances: 3 | none found; `git log -S exporter` returns the 2023 import only | delete module and its exclusive tests |
+| CR-02 | 5 | ⚠️ med. | `src/api/retry.ts:44` | a branch, 11 LOC | the `null` region path — but `Region` is non-optional at every callsite. First found by: review. Class: null-region branch redundant; sweep: `grep -rn "region === null" src/api`; instances: 3 | none found; searched `CLAUDE.md` and the declared audit roots | remove branch |
+| CR-03 | 8 | 💡 low | `src/index.ts` | 340 KB bundled on every start, `du -b dist/index.js` | nothing — the parser is used by one CLI flag. First found by: review. Class: parsers load lazily; sweep: `grep -Hn "import .*parser" src/index.ts`; instances: 3 | none found | load it lazily behind flag |
 
 ## Expected effects
 

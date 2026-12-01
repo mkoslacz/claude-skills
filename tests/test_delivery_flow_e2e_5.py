@@ -54,7 +54,8 @@ class RecordOnlyFinalWaveTests(base.DeliveryFlowFixture):
                         "⚠️ med.",
                         "IMPL-1",
                         "`src/a.py`",
-                        "The fixture product file is stale. Class: singular — one "
+                        "The fixture product file is stale. First found by: review — verifier. "
+                        "Class: singular — one "
                         "named fixture file; Reach: pipeline; trigger: fixture "
                         "reading; evidence: fixture",
                         "Refresh the fixture product file.",

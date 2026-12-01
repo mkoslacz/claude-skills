@@ -7,8 +7,12 @@ Read this file only when a step that cites it applies.
 Every `CR-`, `LCR-` or `IV-` row in `## Findings` carries exactly one reader-visible clause in
 any cell: `Class: {the assumption or invariant it breaks}; sweep: `{command}`; instances: {N}`.
 An `IV-` clause sits in the Problem cell before `Reach:`, which remains the cell's final clause.
-HTML comments and strikethrough text are invisible and declare nothing. Other finding prefixes
-declare no class.
+Each row also carries exactly one reader-visible `First found by: {word}` clause. `{word}` is
+`consumer`, `matrix`, `review` or `differential`, with an optional ` — {evidence}` suffix. `review`
+covers a reviewer, verifier, the toolkit's own cycle and a release gate. If a row names two origins,
+use the first its report states. In an `IV-` row this clause sits in the Problem cell before `Reach:`.
+HTML comments and strikethrough text are invisible and declare neither clause. Other finding
+prefixes declare neither class nor origin.
 
 The clause names the broken invariant. Its bounded sweep runs against the target repository and
 prints one instance per line as `path` or `path:line`. `Read how` contains that command verbatim,
@@ -19,7 +23,7 @@ declaration and value; it never runs a sweep.
 
 Use `Class: singular — {reason}` only for a named unique subject. The reader checks that a reason
 is present; a verifier who finds a sibling disproves the exemption and records a class-form `IV-nn`.
-This rule is prospective: only new source and verification reports owe the clause.
+These rules are prospective: only new source and verification reports owe either clause.
 
 ## Readers
 

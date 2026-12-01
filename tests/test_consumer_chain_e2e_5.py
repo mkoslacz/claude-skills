@@ -38,7 +38,8 @@ class DecisionSupplementChainCell(base.DeliveryFlowFixture):
                         "⚠️ med.",
                         "IMPL-1",
                         "`src/a.py`",
-                        "The probe reads the wrong fixture property. Class: singular "
+                        "The probe reads the wrong fixture property. First found by: "
+                        "review — verifier. Class: singular "
                         "— one named fixture probe; Reach: pipeline; trigger: fixture "
                         "reading; evidence: fixture",
                         adopted_reading,

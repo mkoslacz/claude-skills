@@ -196,9 +196,9 @@ If there are no findings, display the clean result inline and save nothing. Othe
 
 | ID | Severity | File:Line | Problem | Fix |
 |----|----------|-----------|---------|-----|
-| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query. Class: API handlers use parameterized queries; sweep: `grep -rn "query(sql)" src/api`; instances: 3 | Use parameterized query |
-| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error. Class: authentication code never has an empty catch; sweep: `grep -rn "catch {}" src`; instances: 3 | Log error with context |
-| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400. Class: utilities use no raw day-length literal; sweep: `grep -rn "86400" src`; instances: 3 | Extract to SECONDS_PER_DAY constant |
+| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query. First found by: review. Class: use bound parameters; sweep: `grep -rn "query(sql)" src/api`; instances: 3 | Bind query values |
+| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch swallows an error. First found by: review. Class: auth code avoids empty catches; sweep: `grep -rn "catch {}" src`; instances: 3 | Log with detail |
+| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400. First found by: review. Class: no day-length literals; sweep: `grep -rn "86400" src`; instances: 3 | Replace with SECONDS_PER_DAY |
 
 ## Expected effects
 

@@ -62,7 +62,8 @@ def head_ivs(head: str, rows: tuple[tuple[str, str], ...]) -> dict[str, Any]:
                     "⚠️ med.",
                     card,
                     "`src/e.py`",
-                    f"The fixture reading {identifier} is stale. Class: singular — "
+                    f"The fixture reading {identifier} is stale. "
+                    "First found by: review — verifier. Class: singular — "
                     "one named fixture reading; Reach: reachable; trigger: fixture "
                     "reading; evidence: fixture",
                     "Refresh the fixture reading.",

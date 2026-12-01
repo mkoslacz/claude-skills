@@ -159,9 +159,9 @@ recorded as `unavailable`.
 
 | ID | Area | Severity | Location | Problem | Recommendation |
 |----|------|----------|----------|---------|----------------|
-| CR-01 | ... | ❌ crit. | file:line | ... Class: checkout paths contain no `console.log`; sweep: `grep -rn "console.log(" src`; instances: 3 | ... |
-| CR-02 | ... | ⚠️ med. | file:line | ... Class: no source imports the retired database layer; sweep: `grep -rl "legacy/db" src`; instances: 3 | ... |
-| CR-03 | ... | 💡 low | file:line | ... Class: time utilities contain no raw day-length literal; sweep: `grep -rn "86400" src`; instances: 3 | ... |
+| CR-01 | ... | ❌ crit. | file:line | First found by: review. Class: checkout lacks logs; sweep: `grep -rn "console.log(" src`; instances: 3 | ... |
+| CR-02 | ... | ⚠️ med. | file:line | First found by: review. Class: legacy DB has no imports; sweep: `grep -rl "legacy/db" src`; instances: 3 | ... |
+| CR-03 | ... | 💡 low | file:line | First found by: review. Class: raw day-length values absent; sweep: `grep -rn "86400" src`; instances: 3 | ... |
 
 ## Expected effects
 

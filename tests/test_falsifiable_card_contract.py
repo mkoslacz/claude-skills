@@ -6971,12 +6971,13 @@ def class_finding_report(
     *,
     identifier: str = "CR-01",
     path: str = "docs/audits/r.md",
+    first_found_by: str = "First found by: review. ",
 ) -> str:
     return (
         "## Findings\n"
         "| ID | Severity | Location | Problem |\n"
         "|---|---|---|---|\n"
-        f"| {identifier} | med. | `src/a.py` | f-string SQL. {clause} |\n"
+        f"| {identifier} | med. | `src/a.py` | f-string SQL. {first_found_by}{clause} |\n"
         "\n## Expected effects\n"
         "| Finding | Observable | Read how | Value at emission |\n"
         "|---|---|---|---|\n"
@@ -7061,12 +7062,14 @@ class FindingClassReaderTests(unittest.TestCase):
         *,
         path: str = "docs/audits/r.md",
         read_how: str | None = None,
+        first_found_by: str = "First found by: review. ",
     ) -> str:
         return class_finding_report(
             clause,
             read_how or f"`{CLASS_SWEEP}`",
             value,
             path=path,
+            first_found_by=first_found_by,
         )
 
     def test_op01_fixtures_pin_each_reader_value(self) -> None:
@@ -7205,8 +7208,8 @@ class FindingClassReaderTests(unittest.TestCase):
                     good_value,
                     identifier="IV-01",
                 ).replace(
-                    f"f-string SQL. {clause}",
-                    f"f-string SQL. Reach: reachable; trigger: sample; evidence: test. {clause}",
+                    f"{clause}",
+                    f"Reach: reachable; trigger: sample; evidence: test. {clause}",
                 ),
                 "IV-01: Class clause must precede Reach: in the Problem cell",
             ),
@@ -7216,6 +7219,102 @@ class FindingClassReaderTests(unittest.TestCase):
                 self.assertEqual(
                     report_preflight.finding_class_errors(report), [expected]
                 )
+
+    def test_first_found_by_clause_is_known_unique_visible_and_precedes_iv_reach(
+        self,
+    ) -> None:
+        clause = "Class: singular — one named issue"
+        cases = {
+            "missing": (
+                self.source(clause, "1", first_found_by=""),
+                ["CR-01: declares no First found by clause"],
+            ),
+            "doubled": (
+                self.source(
+                    clause,
+                    "1",
+                    first_found_by="First found by: review. First found by: matrix. ",
+                ),
+                ["CR-01: declares 2 First found by clauses; expected exactly one"],
+            ),
+            "unknown": (
+                self.source(clause, "1", first_found_by="First found by: consumers. "),
+                ["CR-01: First found by clause names an unknown word"],
+            ),
+            "evidence suffix": (
+                self.source(
+                    clause, "1", first_found_by="First found by: review — reviewer. "
+                ),
+                [],
+            ),
+            "iv outside problem": (
+                class_finding_report(
+                    clause,
+                    f"`{CLASS_SWEEP}`",
+                    "1",
+                    identifier="IV-01",
+                    first_found_by="",
+                ).replace(
+                    "`src/a.py` | f-string SQL.",
+                    "First found by: review. `src/a.py` | f-string SQL.",
+                ),
+                [
+                    "IV-01: First found by clause must precede Reach: in the Problem cell"
+                ],
+            ),
+            "iv after reach": (
+                class_finding_report(
+                    clause,
+                    f"`{CLASS_SWEEP}`",
+                    "1",
+                    identifier="IV-01",
+                    first_found_by="",
+                ).replace(
+                    f"{clause} |",
+                    f"{clause}; Reach: reachable; trigger: sample; evidence: test; "
+                    "First found by: review. |",
+                ),
+                [
+                    "IV-01: First found by clause must precede Reach: in the Problem cell"
+                ],
+            ),
+            "html comment": (
+                self.source(
+                    clause,
+                    "1",
+                    first_found_by="<!-- First found by: review --> ",
+                ),
+                ["CR-01: declares no First found by clause"],
+            ),
+            "operator row": (
+                class_finding_report(
+                    clause,
+                    f"`{CLASS_SWEEP}`",
+                    "1",
+                    identifier="OP-01",
+                    first_found_by="",
+                ),
+                [],
+            ),
+        }
+        for name, (report, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(
+                    report_preflight.finding_class_errors(report), expected
+                )
+
+        report = (
+            "## Findings\n"
+            "| ID | Severity | Location | Problem |\n"
+            "|---|---|---|---|\n"
+            "| CR-01 | med. | `src/a.py` | First found by: matrix. "
+            "Class: singular — first row |\n"
+            "| CR-02 | med. | `src/b.py` | Class: singular — second row |\n"
+        )
+        self.assertEqual(
+            report_preflight.finding_class_errors(report),
+            ["CR-02: declares no First found by clause"],
+        )
 
     def test_op02_fixtures_pin_card_and_writer_results(self) -> None:
         scope_all = ", ".join(f"`{path.split(':', 1)[0]}`" for path in CLASS_INSTANCES)
@@ -7672,13 +7771,13 @@ class TemplateTableShapeTests(unittest.TestCase):
         "## Findings\n\n"
         "| ID | Area | Severity | Location | Problem |\n"
         "|----|------|----------|----------|---------|\n"
-        "| CR-01 | 1 | ⚠️ med. | `src/a.ts` | missing. Class: handlers validate; "
+        "| CR-01 | 1 | ⚠️ med. | `src/a.ts` | missing. First found by: review. Class: handlers validate; "
         'sweep: `grep -rL "validate" src`; instances: 2 |\n'
-        "| CR-02 | 1 | ⚠️ med. | `src/a.ts` | eager. Class: parsers load lazily; "
+        "| CR-02 | 1 | ⚠️ med. | `src/a.ts` | eager. First found by: review. Class: parsers load lazily; "
         'sweep: `grep -n "parser" src/a.ts`; instances: 2 |\n'
-        "| CR-03 | 1 | ⚠️ med. | `src/a.ts` | literal. Class: no day literal; "
+        "| CR-03 | 1 | ⚠️ med. | `src/a.ts` | literal. First found by: review. Class: no day literal; "
         'sweep: `grep -rn "86400" src`; instances: 2 |\n'
-        "| CR-04 | 1 | ⚠️ med. | `src/a.ts` | legacy. Class: no legacy module; "
+        "| CR-04 | 1 | ⚠️ med. | `src/a.ts` | legacy. First found by: review. Class: no legacy module; "
         "sweep: `git ls-files 'src/legacy/*'`; instances: 2 |\n\n"
         "## Expected effects\n\n"
         "| Finding | Observable | Read how | Value at emission |\n"
@@ -7758,6 +7857,12 @@ class FindingClassDocumentationTests(unittest.TestCase):
         lifecycle = (ROOT / "references/review-lifecycle.md").read_text(
             encoding="utf-8"
         )
+        finding_class = (ROOT / "references/finding-class.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("First found by: {word}", finding_class)
+        self.assertIn("`consumer`, `matrix`, `review` or `differential`", finding_class)
+        self.assertIn("before `Reach:`", finding_class)
         section = section_outside_fences(lifecycle, "## Expected effects")
         self.assertIn(
             "A `CR-`, `LCR-` or `IV-` finding declares its class and reads its population, "

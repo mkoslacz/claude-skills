@@ -706,7 +706,8 @@ class LayoutNewChainTests(base.DeliveryFlowFixture):
                         "⚠️ med.",
                         card,
                         "`src/a.py`",
-                        "The first fixture product file is stale. Class: singular — "
+                        "The first fixture product file is stale. First found by: review — verifier. "
+                        "Class: singular — "
                         "one named fixture file; Reach: pipeline; trigger: fixture "
                         "reading; evidence: fixture",
                         "Refresh the first fixture product file.",

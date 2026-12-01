@@ -182,9 +182,9 @@ worth, and what it costs to obtain one.
 
 | ID | Subject | Severity | Location | Reading | Repair |
 |----|---------|----------|----------|---------|--------|
-| CR-01 | 4 | critical | `tests/conftest.py` | no clock pin. Class: tests never read the live clock; sweep: `grep -rln "now()" tests/`; instances: 3 | inject a frozen clock fixture and pin the timezone in the runner config |
-| CR-02 | 1 | medium | `tests/e2e/` | e2e holds 18.6% of assertions and 71% of wall clock. Class: pure-logic cases do not live at the e2e tier; sweep: `grep -rn "pure_logic" tests/e2e`; instances: 3 | move the 14 pure-logic e2e cases to unit, keeping every assertion |
-| CR-03 | 5 | low | `README.md` | 3 lanes exist in `noxfile.py`, none documented. Class: every test lane has a README heading; sweep: `python3 -c "import ast,pathlib; n=ast.parse(pathlib.Path('noxfile.py').read_text()); d=pathlib.Path('README.md').read_text(); print('\\n'.join('noxfile.py:'+str(x.lineno) for x in ast.walk(n) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name.startswith('lane') and x.name not in d))"`; instances: 3 | document each lane and when it runs |
+| CR-01 | 4 | critical | `tests/conftest.py` | no clock pin. First found by: review. Class: tests use no live clock; sweep: `grep -rln "now()" tests/`; instances: 3 | inject a frozen clock and pin timezone in runner config |
+| CR-02 | 1 | medium | `tests/e2e/` | e2e: 18.6% assertions and 71% of wall clock. First found by: review. Class: pure-logic belongs below e2e; sweep: `grep -rn "pure_logic" tests/e2e`; instances: 3 | move the 14 pure-logic e2e cases to unit, keeping every assertion |
+| CR-03 | 5 | low | `README.md` | `noxfile.py` has 3 undocumented lanes. First found by: review. Class: test lanes need README docs; sweep: `python3 -c "import ast,pathlib; n=ast.parse(pathlib.Path('noxfile.py').read_text()); d=pathlib.Path('README.md').read_text(); print('\\n'.join('noxfile.py:'+str(x.lineno) for x in ast.walk(n) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)) and x.name.startswith('lane') and x.name not in d))"`; instances: 3 | document each lane's runtime. |
 
 ## Expected effects
 

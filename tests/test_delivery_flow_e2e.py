@@ -307,7 +307,8 @@ def _fixture_package(
         )
         findings_table += "|---|---|---|---|---|---|\n" + "".join(
             f"| {finding} | 1 | medium | `src/` | The {ORDINALS[index]} fixture "
-            "product change is missing. Class: singular — one synthetic fixture "
+            "product change is missing. First found by: review — reviewer. "
+            "Class: singular — one synthetic fixture "
             f"subject | Deliver the {ORDINALS[index]} fixture product change. |\n"
             for index, finding in enumerate(findings)
         )
@@ -2788,7 +2789,7 @@ class DeliveryFlowFixture(unittest.TestCase):
                             "⚠️ med.",
                             "IMPL-1",
                             "`fixture.txt`",
-                            "The fixture output is stale. Class: singular — one named fixture file; Reach: pipeline; trigger: fixture reading; evidence: fixture",
+                            "The fixture output is stale. First found by: review — verifier. Class: singular — one named fixture file; Reach: pipeline; trigger: fixture reading; evidence: fixture",
                             "Refresh the fixture output.",
                         ]
                     ],
