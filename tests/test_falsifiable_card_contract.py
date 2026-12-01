@@ -6792,8 +6792,8 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
     def test_mutating_the_live_template_reddens_and_restoring_clears_it(self) -> None:
         template = self.live_template()
         declared = (
-            "Missing input validation. Class: every request body handler validates "
-            'before use; sweep: `grep -rL "validateBody" src/api`; instances: 3. '
+            "Missing input validation. First found by: review. Class: handlers "
+            'validate data; sweep: `grep -rL "validateBody" src/api`; instances: 3. '
             "Reach: reachable; trigger: malformed JSON; evidence: access log"
         )
         self.assertEqual(template.count(declared), 1)
