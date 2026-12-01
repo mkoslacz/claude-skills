@@ -106,17 +106,19 @@ def _blob(root: Path, commit: str, path: str) -> str:
         not Path(path).is_absolute() and ".." not in Path(path).parts,
         "repository-relative source required",
     )
-    path = _physical(root, commit, path)
-    result = subprocess.run(
-        ["git", "-C", str(root), "show", f"{commit}:{path}"],
-        capture_output=True,
-        check=True,
-    )
-    return result.stdout.decode()
+    path = _physical_path(root, commit, path)
+    try:
+        return lifecycle_paths.blob_at(root, commit, path).decode()
+    except lifecycle_paths.GitReadFailed as failure:
+        raise subprocess.CalledProcessError(
+            failure.returncode,
+            list(failure.argv),
+            stderr=failure.detail.encode(),
+        ) from None
 
 
 @lru_cache(maxsize=256)
-def _physical(root: Path, commit: str, path: str) -> str:
+def _physical_path(root: Path, commit: str, path: str) -> lifecycle_paths.PhysicalPath:
     try:
         modes = lifecycle_paths.committed_modes(root, commit, path)
     except lifecycle_paths.GitReadFailed as failure:
@@ -131,6 +133,11 @@ def _physical(root: Path, commit: str, path: str) -> str:
         len(modes) == 1, "source has missing or ambiguous physical identity: " + path
     )
     return next(iter(modes))
+
+
+@lru_cache(maxsize=256)
+def _physical(root: Path, commit: str, path: str) -> str:
+    return _physical_path(root, commit, path)
 
 
 @lru_cache(maxsize=256)
@@ -1626,10 +1633,13 @@ def _validate_report(
         "recovery report identity differs",
     )
     head = round_close.git(root, "outcome recovery/publication", "rev-parse", "HEAD")
-    entry = round_close.git(
-        root, "outcome recovery/publication", "ls-tree", head, "--", path
-    )
-    if entry:
+    try:
+        lifecycle_paths.committed_physical_path(root, head, path)
+    except lifecycle_paths.AbsentArtifact:
+        published = False
+    else:
+        published = True
+    if published:
         added = round_close._adding_commit(root, head, path)
         _require(
             _blob(root, added, path) == text == _blob(root, head, path),

@@ -544,9 +544,13 @@ def validate_historical_attestation(
         path = canonical_ref(row["path"])
         if path not in required:
             continue
-        committed = git(root, "show", f"HEAD:{row['path']}")
-        measured = git(root, "show", f"{head}:{row['path']}")
-        if (root / row["path"]).read_bytes() != committed or (
+        committed_path = lifecycle_paths.committed_physical_path(
+            root, "HEAD", row["path"]
+        )
+        measured_path = lifecycle_paths.committed_physical_path(root, head, row["path"])
+        committed = lifecycle_paths.blob_at(root, "HEAD", committed_path)
+        measured = lifecycle_paths.blob_at(root, head, measured_path)
+        if lifecycle_paths.read_artifact_bytes(root, committed_path) != committed or (
             measured != committed
             and not (
                 path == subject["goal_doc"]
@@ -610,7 +614,6 @@ def historical_adjudication_subject(
     A source packet grants no implementation round, card verdict or reader edit.
     The fresh independent owner uses normal protected dispatch and authors the IV.
     """
-    from tools.round_close import _committed_text
     from tools.round_evidence import git
 
     root = root.resolve()
@@ -624,16 +627,16 @@ def historical_adjudication_subject(
     loaded: dict[str, tuple[Any, str]] = {}
 
     def artifact(path: str) -> tuple[Any, str]:
-        physical, content = _committed_text(root, path)
+        physical = lifecycle_paths.committed_physical_path(root, "HEAD", path)
+        content = lifecycle_paths.blob_at(root, "HEAD", physical).decode()
         actual = root / physical
         additions = (
             git(root, "log", "--diff-filter=A", "--format=%H", "--", physical)
             .decode()
             .splitlines()
         )
-        if (
-            not additions
-            or git(root, "show", f"{additions[-1]}:{physical}").decode() != content
+        if not additions or (
+            lifecycle_paths.blob_at(root, additions[-1], physical).decode() != content
         ):
             raise ReaderAdjudicationError(
                 "historical adjudication artifact was rewritten"
@@ -658,7 +661,8 @@ def historical_adjudication_subject(
         )
         or ""
     ).strip("` ")
-    _, goal_text = _committed_text(root, goal)
+    goal_path = lifecycle_paths.committed_physical_path(root, "HEAD", goal)
+    goal_text = lifecycle_paths.blob_at(root, "HEAD", goal_path).decode()
     goal_sources = {
         canonical(path)
         for path in re.findall(
@@ -741,7 +745,8 @@ def historical_adjudication_subject(
         "expected_base": git(root, "rev-parse", "HEAD").decode().strip(),
         "subject": subject,
         "source_paths": sorted(
-            str(_committed_text(root, path)[0]) for path in {*loaded, canonical(goal)}
+            str(lifecycle_paths.committed_physical_path(root, "HEAD", path))
+            for path in {*loaded, canonical(goal)}
         ),
         "instruction": historical_instruction(subject),
         "checked": draft is not None,

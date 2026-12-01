@@ -285,20 +285,24 @@ def _blob_at(root: Path, commit: str, path: str) -> bytes:
     exact = _exact_blob(root, commit, path)
     if exact is not None:
         return exact
-    object_name = f"{commit}:{committed_artifact_path(root, commit, path)}"
+    from tools import lifecycle_paths
+
     try:
-        kind = _git(root, "cat-file", "-t", object_name).decode().strip()
-    except PacketRefused as error:
+        modes = lifecycle_paths.committed_modes(root, commit, path)
+    except lifecycle_paths.GitReadFailed as error:
         _refuse(
             f"committed artifact is unavailable: {path}: {error}",
             (path,),
             blocking=True,
         )
-    if kind != "blob":
+    if not modes:
+        _refuse(f"committed artifact is unavailable: {path}", (path,), blocking=True)
+    physical, mode = next(iter(modes.items()))
+    if mode in {"040000", "160000"}:
         _refuse(f"artifact is not a committed blob: {path}", (path,), blocking=True)
     try:
-        return _git(root, "cat-file", "-p", object_name)
-    except PacketRefused as error:
+        return lifecycle_paths.blob_at(root, commit, physical)
+    except lifecycle_paths.GitReadFailed as error:
         _refuse(
             f"committed artifact could not be read: {path}: {error}",
             (path,),
@@ -1448,6 +1452,7 @@ def read_source(
         _refuse("PROTECTED_SOURCE_NOT_BOUND", (path,), blocking=True)
     root = Path(exact["root"])
     commit = str(exact["expected_base"])
+    from tools import lifecycle_paths
 
     def bound(name: str) -> str | None:
         """The bound original ``name`` reads, by either artifact-root spelling.
@@ -1455,10 +1460,14 @@ def read_source(
         v156 CR-02: a dependency reached through a card's canonical `docs/` ref is
         the same committed blob as a bound `docs/plumbrule/` original.
         """
-        if name in source_paths:
-            return name
-        physical = committed_artifact_path(root, commit, name)
-        return physical if physical in source_paths else None
+        identity = lifecycle_paths.canonical_ref(name)
+        for source in source_paths:
+            if identity == lifecycle_paths.canonical_ref(source):
+                if name in source_paths:
+                    return name
+                physical = committed_artifact_path(root, commit, name)
+                return physical if physical in source_paths else source
+        return None
 
     builder = PacketBuilder(root, commit)
     spans: list[tuple[str, int, int]] = []

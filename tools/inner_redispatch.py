@@ -118,6 +118,25 @@ def _git(root: Path, *args: str, optional: bool = False) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def _committed_lifecycle_text(
+    root: Path, commit: str, path: str, *, optional: bool = False
+) -> str:
+    from tools import lifecycle_paths
+
+    try:
+        try:
+            physical = lifecycle_paths.committed_physical_path(root, commit, path)
+        except lifecycle_paths.AmbiguousArtifact as refusal:
+            physical = refusal.present[0]
+        return lifecycle_paths.blob_at(root, commit, physical).decode()
+    except (lifecycle_paths.AbsentArtifact, lifecycle_paths.GitReadFailed) as error:
+        if optional:
+            return ""
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: cannot read committed execution evidence"
+        ) from error
+
+
 def _field_values(text: str, label: str) -> list[str]:
     return [
         value.strip()
@@ -724,7 +743,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     root = root.resolve()
     guide_path = guide.resolve().relative_to(root).as_posix()
     guide_text = read_guide_identity(guide)
-    if guide_text != _git(root, "show", f"HEAD:{guide_path}"):
+    if guide_text != _committed_lifecycle_text(root, "HEAD", guide_path):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment guide must be committed"
         )
@@ -956,7 +975,7 @@ def eff_replan_feedback(root: Path, guide: str, guide_text: str, feedback: str) 
         feedback,
     ):
         return False
-    text = _git(root, "show", f"HEAD:{feedback}", optional=True)
+    text = _committed_lifecycle_text(root, "HEAD", feedback, optional=True)
     try:
         if round_close._unquoted(round_close._package_field(text, "Mode")) != "closing":
             return False
@@ -1036,18 +1055,31 @@ def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, 
         "*.md",
         optional=True,
     ).splitlines()
-    from tools.round_close import canonical_ref
+    from tools.lifecycle_paths import canonical_ref
+    from tools import lifecycle_paths
 
     found = []
     for entry in listed:
         if tree in {"HEAD"} or commit_tree is not None:
             path = entry.partition(":")[2]
-            text = _git(root, "show", f"{commit_tree or 'HEAD'}:{path}", optional=True)
+            text = _committed_lifecycle_text(
+                root, commit_tree or "HEAD", path, optional=True
+            )
         elif tree == "index":
-            path, text = entry, _git(root, "show", f":{entry}", optional=True)
+            path = entry
+            try:
+                physical = lifecycle_paths.physical_path(root, path)
+            except lifecycle_paths.AmbiguousArtifact as refusal:
+                physical = refusal.present[0]
+            except lifecycle_paths.AbsentArtifact:
+                physical = lifecycle_paths.committed_physical_path(root, "HEAD", path)
+            text = lifecycle_paths.blob_at(root, "", physical).decode()
         else:
             path = entry
-            text = (root / entry).read_text(encoding="utf-8", errors="replace")
+            physical = lifecycle_paths.physical_path(root, path)
+            text = lifecycle_paths.read_artifact(
+                root, physical, encoding="utf-8", errors="replace"
+            )
         ledger = ledger_parent(text)
         # An identity comparison: callers pass the written or the folded plan path.
         if ledger is not None and canonical_ref(ledger) == canonical_ref(parent):
@@ -1122,7 +1154,7 @@ def admit(
     feedback = request["feedback"]
     if feedback != "initial":
         feedback = _relative(root, feedback)
-        if not _git(root, "show", f"HEAD:{feedback}", optional=True):
+        if not _committed_lifecycle_text(root, "HEAD", feedback, optional=True):
             raise InnerRedispatchError("INNER_REDISPATCH: feedback is not committed")
     from tools import round_close
 
@@ -1133,7 +1165,7 @@ def admit(
     if feedback != "initial" and not eff_replan_feedback(
         root, guide_path, guide_text, feedback
     ):
-        feedback_text = _git(root, "show", f"HEAD:{feedback}")
+        feedback_text = _committed_lifecycle_text(root, "HEAD", feedback)
         source = round_close.source_field(feedback_text)
         replan_source = round_close.source_field(guide_text)
         if len(source) != 3 or (
@@ -1212,8 +1244,8 @@ def admit(
         )
     parent = _parent_cycle(guide_text)
     if parent is not None:
-        parent_text = _git(
-            root, "show", f"HEAD:{_relative(root, parent)}", optional=True
+        parent_text = _committed_lifecycle_text(
+            root, "HEAD", _relative(root, parent), optional=True
         )
         first = _field(parent_text, "First guide")
         if first is not None and round_close.canonical_ref(
@@ -1281,7 +1313,7 @@ def admit(
             "INNER_REDISPATCH: integration must name its planned checkpoint"
         )
     bound = limit_from_plan(guide_text)
-    committed_guide = _git(root, "show", f"HEAD:{guide_path}", optional=True)
+    committed_guide = _committed_lifecycle_text(root, "HEAD", guide_path, optional=True)
     if not committed_guide or guide_text != committed_guide:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: guide differs from the committed plan"
@@ -1878,12 +1910,9 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     implementations = []
     verifications = []
     source_findings: dict[str, set[str]] = {}
-    from tools.context_packet import committed_artifact_path
-
     for source in dispatch.get("source_paths", []):
         # A tuple names canonical identities; a docs/plumbrule/ root commits there.
-        physical = committed_artifact_path(root, "HEAD", str(source))
-        text = _git(root, "show", f"HEAD:{physical}", optional=True)
+        text = _committed_lifecycle_text(root, "HEAD", str(source), optional=True)
         artifact, _ = _guard()._artifact_from_text(str(source), text)
         if artifact.findings:
             from tools import round_close
