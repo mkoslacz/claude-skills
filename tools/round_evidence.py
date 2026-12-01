@@ -50,7 +50,17 @@ from tools.launch_preconditions import (
     resolve_codex_pair,
     unbind_launch_calibration,
 )
-from tools.lifecycle_paths import canonical_ref
+from tools.lifecycle_paths import (
+    GitReadFailed,
+    LifecyclePathError,
+    PhysicalPath,
+    blob_at,
+    canonical_ref,
+    committed_physical_path,
+    physical_path,
+    read_artifact,
+    read_artifact_bytes,
+)
 from tools.protected_runtime_record import (
     ADAPTERS,
     NativeAdapter,
@@ -1428,13 +1438,16 @@ def full_gate_reuse(
         reasons.append(path_error)
         return result
     try:
-        text = git(
-            root,
-            "show",
-            "--end-of-options",
-            f"{result['head']}:{implementation_report}",
-        ).decode("utf-8")
-    except (RoundEvidenceError, UnicodeDecodeError):
+        report_path = committed_physical_path(
+            root, result["head"], implementation_report
+        )
+        text = blob_at(root, result["head"], report_path).decode("utf-8")
+    except (
+        GitReadFailed,
+        LifecyclePathError,
+        RoundEvidenceError,
+        UnicodeDecodeError,
+    ):
         reasons.append(
             f"implementation report {implementation_report} is not committed at "
             f"{result['head']}"
@@ -1732,13 +1745,18 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
             "UNADMITTED_WRITER_ACT: expected docs/audits/operator-decisions-*.md#Decision"
         )
     try:
-        register_source = root / path_text
+        head = git(root, "rev-parse", "HEAD").decode().strip()
+        committed_path = committed_physical_path(root, head, path_text)
+        register_path = physical_path(root, path_text)
+        register_source = root / register_path
         register = register_source.resolve()
         if not register.is_relative_to(root.resolve()) or register_source.is_symlink():
             raise ValueError("decision register escapes the capture root")
-        head = git(root, "rev-parse", "HEAD").decode().strip()
-        committed = git(root, "show", f"{head}:{path_text}")
-        if not register.is_file() or register.read_bytes() != committed:
+        committed = blob_at(root, head, committed_path)
+        if (
+            not register.is_file()
+            or read_artifact_bytes(root, register_path) != committed
+        ):
             raise ValueError("decision register working bytes differ from HEAD")
         row = delegated_routing._decision_row(
             root, reference, {"Guide", "Cards", "Commits"}
@@ -1746,7 +1764,7 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
         if row["Decision"] != identifier:
             raise ValueError("decision row identity differs")
         guide_path, guide_text = _committed_guide(root, row["Guide"])
-    except (OSError, KeyError, ValueError) as error:
+    except (GitReadFailed, OSError, KeyError, ValueError) as error:
         raise RoundEvidenceError(f"UNADMITTED_WRITER_ACT: {error}") from error
 
     card_values = [value.strip().strip("`") for value in row["Cards"].split(",")]
@@ -1827,7 +1845,14 @@ def _committed_guide(root: Path, value: str) -> tuple[str, str]:
 
 @lru_cache(maxsize=256)
 def _unadmitted_register_blob(root_path: str, head: str, path: str) -> bytes:
-    return git(Path(root_path), "show", f"{head}:{path}")
+    root = Path(root_path)
+    try:
+        physical = committed_physical_path(root, head, path)
+        return blob_at(root, head, physical)
+    except GitReadFailed as error:
+        raise RoundEvidenceError(f"Git show refused: {error.detail}") from error
+    except LifecyclePathError as error:
+        raise RoundEvidenceError(str(error)) from error
 
 
 @lru_cache(maxsize=256)
@@ -2295,7 +2320,7 @@ def repair_measurement_corrections(
     guard = _guard()
     canonical = canonical_ref
     loaded: dict[str, tuple[Any, str]] = {}
-    physical_paths: dict[str, str] = {}
+    physical_paths: dict[str, PhysicalPath] = {}
 
     def artifact(path: str) -> tuple[Any, str]:
         if (
@@ -2317,16 +2342,36 @@ def repair_measurement_corrections(
                 raise RoundEvidenceError(
                     f"measurement repair evidence is not committed unchanged: {path}: {error}"
                 ) from error
-            target = root / actual
+            physical = physical_path(root, actual)
+            target = root / physical
             additions = (
-                git(root, "log", "--diff-filter=A", "--format=%H", "--", actual)
+                git(
+                    root,
+                    "log",
+                    "--diff-filter=A",
+                    "--format=%H",
+                    "--",
+                    physical,
+                )
                 .decode()
                 .splitlines()
             )
-            if (
-                not additions
-                or git(root, "show", f"{additions[-1]}:{actual}").decode() != content
-            ):
+            try:
+                original_path = (
+                    committed_physical_path(root, additions[-1], physical)
+                    if additions
+                    else None
+                )
+                original = (
+                    blob_at(root, additions[-1], original_path).decode("utf-8")
+                    if original_path is not None
+                    else None
+                )
+            except (GitReadFailed, LifecyclePathError) as error:
+                raise RoundEvidenceError(
+                    f"measurement repair immutable artifact was rewritten: {path}"
+                ) from error
+            if not additions or original != content:
                 raise RoundEvidenceError(
                     f"measurement repair immutable artifact was rewritten: {path}"
                 )
@@ -2335,7 +2380,7 @@ def repair_measurement_corrections(
             if defects or parsed.errors:
                 raise RoundEvidenceError("; ".join(defects + parsed.errors))
             loaded[path] = parsed, content
-            physical_paths[content] = actual
+            physical_paths[content] = physical
         return loaded[path]
 
     def committed(text: str) -> CommittedReport | None:
@@ -2682,7 +2727,8 @@ def repair_feasibility(
         if supplement is not None
         else ()
     )
-    guide = guard.parse_artifact(root, root / guide_path)
+    guide_physical = physical_path(root, guide_path)
+    guide = guard.parse_artifact(root, root / guide_physical)
     _, report_text = _committed_text(root, verification)
     # A target-IV replan's first attempt is fed by its predecessor guide's head;
     # that head's reader-dependency rows bind the predecessor's cards, never the
@@ -2739,7 +2785,7 @@ def repair_feasibility(
             owner = next(
                 (
                     agent
-                    for agent in tier.read_plan((root / guide_path).read_text())
+                    for agent in tier.read_plan(read_artifact(root, guide_physical))
                     if agent.name == correction["execution_owner"]
                 ),
                 None,
@@ -2828,10 +2874,11 @@ def parked_decision_entries(
         rows: list[dict[str, Any]] = []
         if DECISION_ENTRY.fullmatch(entry) and _DECISION_LOCATION.fullmatch(path):
             try:
+                physical = committed_physical_path(root, revision, path)
                 rows = _register_entries(
-                    git(root, "show", f"{revision}:{path}").decode(), entry
+                    blob_at(root, revision, physical).decode(), entry
                 )
-            except RoundEvidenceError:
+            except (GitReadFailed, LifecyclePathError, RoundEvidenceError):
                 rows = []
         if len(rows) != 1:
             reasons.append(
@@ -2910,7 +2957,8 @@ def committed_parked_cards(
     for name in sorted(found.stdout.decode().split("\0")):
         path = name.removeprefix(f"{revision}:")
         if path.endswith(".md") and _DECISION_LOCATION.fullmatch(path):
-            text = git(root, "show", f"{revision}:{path}").decode()
+            physical = committed_physical_path(root, revision, path)
+            text = blob_at(root, revision, physical).decode()
             references.extend(
                 f"{path}#{row.group(1)}"
                 for row in DECISION_ROW.finditer(text)
@@ -3138,7 +3186,8 @@ def oracle_attempt_errors(
     admission before any gate, report or verifier; an attempt context was read
     at dispatch already, and a standalone guide has no ledger to replay.
     """
-    ledger = _oracle_ledger(root, (root / guide).read_text(encoding="utf-8"))
+    guide_path = physical_path(root, guide)
+    ledger = _oracle_ledger(root, read_artifact(root, guide_path, encoding="utf-8"))
     if ledger is None or not cards:
         return []
     try:
@@ -3336,7 +3385,10 @@ def repair_dispatch_context(
         # No context: the dispatch may be one wave of its attempt, so the oracle
         # bounds its cards here and judges the whole attempt at its final close
         # (`oracle_attempt_errors`; `pragmatic-review-report-v154.md#CR-01`).
-        cycle_ledger = _oracle_ledger(root, (root / guide).read_text(encoding="utf-8"))
+        guide_path = physical_path(root, guide)
+        cycle_ledger = _oracle_ledger(
+            root, read_artifact(root, guide_path, encoding="utf-8")
+        )
         if cycle_ledger is not None:
             _oracle_dispatch_reading(root, guide, verification, cycle_ledger, cards)
     return repair_feasibility(
@@ -5781,7 +5833,16 @@ def gap_collection(
         snapshot = capture(checkout, base, integration_owner=owner)
         capture_path.write_text(canonical_json(snapshot) + "\n", encoding="utf-8")
         # An integration-only collection reads no plan; the terminal names no guide.
-        guide_text = git(root, "show", f"{head}:{guide_ref}").decode() if guide else ""
+        if guide:
+            try:
+                committed_guide = committed_physical_path(root, head, guide_ref)
+                guide_text = blob_at(root, head, committed_guide).decode()
+            except GitReadFailed as error:
+                raise RoundEvidenceError(f"Git show refused: {error.detail}") from error
+            except LifecyclePathError as error:
+                raise RoundEvidenceError(str(error)) from error
+        else:
+            guide_text = ""
         result = generate_round(
             root,
             guide_text,
