@@ -41,6 +41,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from tests import artifact_layout
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import (
     PROSE_CONTRACT_SUBJECT,
@@ -51,6 +52,7 @@ from tests.gate_scope import (
 
 from tools import round_close, tier_honouring
 from tools import evidence_retention
+from tools.lifecycle_paths import physical_path, toolkit_root_spelling
 from tools import wave_driver as subject
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -287,6 +289,39 @@ def git(root: Path, *arguments: str) -> str:
         check=True,
     )
     return result.stdout.strip()
+
+
+def move_fixture_roots_to_legacy(root: Path, *refs: str) -> None:
+    roots: dict[Path, Path] = {}
+    for ref in refs:
+        source_root = (root / physical_path(root, ref)).parent
+        roots[source_root] = (root / artifact_layout.identity(ref)).parent
+    staging_parent = root / "docs" / "plumbrule"
+    staging_parent.mkdir(parents=True, exist_ok=True)
+    staged: list[tuple[str, str]] = []
+    for index, (source, target) in enumerate(roots.items()):
+        staged_path = f"docs/plumbrule/.fixture-root-{index}"
+        git(root, "mv", source.relative_to(root).as_posix(), staged_path)
+        staged.append((staged_path, target.relative_to(root).as_posix()))
+    for source, target in staged:
+        git(root, "mv", source, target)
+    staging_parent.rmdir()
+
+
+def move_fixture_roots_to_toolkit(root: Path, *refs: str) -> None:
+    roots: dict[Path, Path] = {}
+    for ref in refs:
+        canonical = artifact_layout.identity(ref)
+        source_root = (root / canonical).parent
+        roots[source_root] = (root / toolkit_root_spelling(canonical)).parent
+    (root / "docs" / "plumbrule").mkdir(parents=True, exist_ok=True)
+    for source, target in roots.items():
+        git(
+            root,
+            "mv",
+            source.relative_to(root).as_posix(),
+            target.relative_to(root).as_posix(),
+        )
 
 
 def launch_entries(script: str) -> list[dict[str, Any]]:
@@ -6039,7 +6074,9 @@ class DecisionsSlotTests(GitFixture):
         feedback.parent.mkdir(parents=True, exist_ok=True)
         feedback.write_text("# Independent feedback\n", encoding="utf-8")
         supplement = "docs/plumbrule/impl-guides/measurement-repair.md"
-        supplement_physical = "docs/impl-guides/measurement-repair.md"
+        supplement_physical = artifact_layout.identity(
+            "docs/impl-guides/measurement-repair.md"
+        )
         supplement_path = self.root / supplement_physical
         supplement_path.parent.mkdir(parents=True, exist_ok=True)
         supplement_path.write_text("# Measurement repair\n", encoding="utf-8")

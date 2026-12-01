@@ -881,12 +881,19 @@ class WaveDriverRouteTests(unittest.TestCase):
             wave_driver_tests.LaunchVerifyTests,
             "test_launch_verify_reads_canonical_and_physical_paths_under_docs_plumbrule",
         )
-        canonical_verification = "docs/impl-guides/previous-verification.md"
-        physical_verification = canonical_verification.replace(
-            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        canonical_verification = wave_driver_tests.artifact_layout.identity(
+            "docs/impl-guides/previous-verification.md"
         )
-        (fixture.root / "docs" / "plumbrule").mkdir(parents=True)
-        git(fixture.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        physical_verification = canonical_verification.replace(
+            wave_driver_tests.artifact_layout.identity("docs/impl-guides/"),
+            "docs/plumbrule/impl-guides/",
+        )
+        wave_driver_tests.move_fixture_roots_to_legacy(
+            fixture.root, GUIDE_PATH, fixture.REPORT
+        )
+        wave_driver_tests.move_fixture_roots_to_toolkit(
+            fixture.root, GUIDE_PATH, fixture.REPORT
+        )
         (fixture.root / physical_verification).write_text(
             "# Previous verification\n", encoding="utf-8"
         )

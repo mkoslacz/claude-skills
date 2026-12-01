@@ -2829,18 +2829,26 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     def test_launch_verify_reads_canonical_and_physical_paths_under_docs_plumbrule(
         self,
     ) -> None:
-        canonical_guide = GUIDE_PATH
-        canonical_report = self.REPORT
+        canonical_guide = base.artifact_layout.identity(GUIDE_PATH)
+        canonical_report = base.artifact_layout.identity(self.REPORT)
+        legacy_root = base.artifact_layout.identity("docs/impl-guides/")
         physical_guide = canonical_guide.replace(
-            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+            legacy_root, "docs/plumbrule/impl-guides/"
         )
         physical_report = canonical_report.replace(
-            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+            legacy_root, "docs/plumbrule/impl-guides/"
         )
-        (self.root / "docs" / "plumbrule").mkdir(parents=True)
-        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        base.move_fixture_roots_to_legacy(self.root, GUIDE_PATH, self.REPORT)
+        base.move_fixture_roots_to_toolkit(self.root, GUIDE_PATH, self.REPORT)
         git(self.root, "add", "--all", "--")
-        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "physical artifact root",
+        )
         self.head = git(self.root, "rev-parse", "HEAD")
 
         for index, (guide, report) in enumerate(
@@ -2864,13 +2872,24 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     def test_launch_verify_names_committed_paths_under_docs_plumbrule(self) -> None:
         # The verifier opens every source_tuple path exactly at expected_base, so a
         # docs/plumbrule/ launch names the committed path, never its absent twin.
+        legacy_root = base.artifact_layout.identity("docs/impl-guides/")
         guide, report = (
-            path.replace("docs/impl-guides/", "docs/plumbrule/impl-guides/")
-            for path in (GUIDE_PATH, self.REPORT)
+            path.replace(legacy_root, "docs/plumbrule/impl-guides/")
+            for path in (
+                base.artifact_layout.identity(GUIDE_PATH),
+                base.artifact_layout.identity(self.REPORT),
+            )
         )
-        (self.root / "docs" / "plumbrule").mkdir(parents=True)
-        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
-        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        base.move_fixture_roots_to_legacy(self.root, GUIDE_PATH, self.REPORT)
+        base.move_fixture_roots_to_toolkit(self.root, GUIDE_PATH, self.REPORT)
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "physical artifact root",
+        )
         self.head = git(self.root, "rev-parse", "HEAD")
         code, result, err = self.launch_verify(guide=GUIDE_PATH, report=self.REPORT)
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
@@ -3278,7 +3297,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
     def test_launch_verify_refuses_an_uncommitted_verification_before_any_step(
         self,
     ) -> None:
-        verification = "docs/impl-guides/missing-verification.md"
+        verification = base.artifact_layout.identity(
+            "docs/impl-guides/missing-verification.md"
+        )
         code, result, err = self.launch_verify("--verification", verification)
         self.assertEqual(2, code, (result, err))
         self.assertIn(
@@ -3622,7 +3643,10 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "measured": measured,
             "environment": {"PATH": "/usr/bin"},
         }
-        runs = f"not a commit the ## Full-gate runs records of {self.REPORT} name"
+        runs = (
+            "not a commit the ## Full-gate runs records of "
+            f"{base.artifact_layout.identity(self.REPORT)} name"
+        )
         shape = (
             " holds no full-gate-environment-v1 object of exactly schema, measured "
             "and environment"
@@ -4073,16 +4097,27 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
     def test_launch_outcome_reads_canonical_and_physical_paths_under_docs_plumbrule(
         self,
     ) -> None:
-        physical_verification = self.VERIFICATION.replace(
-            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        legacy_root = base.artifact_layout.identity("docs/impl-guides/")
+        physical_verification = base.artifact_layout.identity(
+            self.VERIFICATION
+        ).replace(legacy_root, "docs/plumbrule/impl-guides/")
+        physical_guide = base.artifact_layout.identity(GUIDE_PATH).replace(
+            legacy_root, "docs/plumbrule/impl-guides/"
         )
-        physical_guide = GUIDE_PATH.replace(
-            "docs/impl-guides/", "docs/plumbrule/impl-guides/"
+        base.move_fixture_roots_to_legacy(
+            self.root, self.SOURCE, self.IMPLEMENTATION, self.VERIFICATION, GUIDE_PATH
         )
-        (self.root / "docs" / "plumbrule").mkdir(parents=True)
-        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
+        base.move_fixture_roots_to_toolkit(
+            self.root, self.IMPLEMENTATION, self.VERIFICATION, GUIDE_PATH
+        )
         git(self.root, "add", "--all", "--")
-        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "physical artifact root",
+        )
         self.head = git(self.root, "rev-parse", "HEAD")
 
         for index, (guide, verification) in enumerate(
@@ -4108,14 +4143,27 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
     def test_launch_outcome_names_committed_paths_under_docs_plumbrule(self) -> None:
         # The outcome owner opens every source_tuple path exactly at expected_base,
         # so a docs/plumbrule/ launch names the committed path, never its absent twin.
+        canonical_source = base.artifact_layout.identity(self.SOURCE)
+        canonical_verification = base.artifact_layout.identity(self.VERIFICATION)
+        canonical_guide = base.artifact_layout.identity(GUIDE_PATH)
+        base.move_fixture_roots_to_legacy(
+            self.root, self.SOURCE, self.IMPLEMENTATION, self.VERIFICATION, GUIDE_PATH
+        )
         source, verification, guide = (
             path.replace("docs/", "docs/plumbrule/", 1)
-            for path in (self.SOURCE, self.VERIFICATION, GUIDE_PATH)
+            for path in (canonical_source, canonical_verification, canonical_guide)
         )
-        (self.root / "docs" / "plumbrule").mkdir(parents=True)
-        git(self.root, "mv", "docs/audits", "docs/plumbrule/audits")
-        git(self.root, "mv", "docs/impl-guides", "docs/plumbrule/impl-guides")
-        git(self.root, "commit", "--quiet", "--message", "physical artifact root")
+        base.move_fixture_roots_to_toolkit(
+            self.root, self.SOURCE, self.IMPLEMENTATION, self.VERIFICATION, GUIDE_PATH
+        )
+        git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "physical artifact root",
+        )
         self.head = git(self.root, "rev-parse", "HEAD")
         code, result, err = self.launch_outcome()
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
