@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import importlib
+import importlib.util
 import json
 import math
 import os
@@ -65,6 +66,9 @@ from tools.lifecycle_gate_dispatch import GATE_SCOPE_ENVIRONMENT
 #: already resolves other suite modules dynamically for the same reason this
 #: one does.
 _GATE_SCOPE_MODULE_NAME = "tests.gate_scope"
+
+_ARTIFACT_LAYOUT_SELECTOR = "PLUMBRULE_TEST_ARTIFACT_LAYOUT"
+_ARTIFACT_LAYOUT_MODULE = "tests.artifact_layout"
 
 #: `unittest discover`'s own default pattern. Discovery here must collect the
 #: same set the serial command did, so the pattern is the loader's, not a
@@ -125,6 +129,8 @@ class ModuleResult:
     cpu_seconds: float | None = None
     cpu_count: int | None = None
     inflight_at_start: int | None = None
+    layout: str | None = None
+    finished_at: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -195,6 +201,7 @@ def child_environment(root: Path, module: str) -> dict[str, str]:
 
     environment = dict(os.environ)
     environment.pop(GATE_SCOPE_ENVIRONMENT, None)
+    environment.pop(_ARTIFACT_LAYOUT_SELECTOR, None)
     environment["COVERAGE_FILE"] = str(shard_file(root, module))
     environment["TMPDIR"] = tempfile.mkdtemp(prefix="pm-", dir=tempfile.gettempdir())
     return environment
@@ -304,8 +311,15 @@ def _collect_child(
     return returncode, "".join(chunks), cpu_seconds, timed_out
 
 
-def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
-    """Run one module in its own interpreter and return what it did."""
+def run_module(
+    root: Path,
+    module: str,
+    *,
+    timeout: float,
+    layout: str | None = None,
+    test_id: str | None = None,
+) -> ModuleResult:
+    """Run one module or one plain-unittest layout child and return what it did."""
 
     global _INFLIGHT_COUNT
     with _INFLIGHT_LOCK:
@@ -317,8 +331,15 @@ def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
     environment: dict[str, str] | None = None
     try:
         environment = child_environment(root, module)
+        if layout is None:
+            command = child_command(module)
+        else:
+            environment.pop("COVERAGE_FILE", None)
+            if layout == "new":
+                environment[_ARTIFACT_LAYOUT_SELECTOR] = "new"
+            command = [sys.executable, "-m", "unittest", test_id or module]
         returncode, output, cpu_seconds, timed_out = _run_child(
-            child_command(module),
+            command,
             cwd=root,
             env=environment,
             timeout=timeout,
@@ -336,6 +357,8 @@ def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
             cpu_seconds=cpu_seconds,
             cpu_count=os.cpu_count(),
             inflight_at_start=inflight_at_start,
+            layout=layout,
+            finished_at=time.monotonic(),
         )
     finally:
         if environment is not None:
@@ -410,17 +433,35 @@ def write_timing_log(
 
 
 def run_modules(
-    root: Path, modules: list[str], *, jobs: int, timeout: float
+    root: Path,
+    modules: list[str],
+    *,
+    jobs: int,
+    timeout: float,
+    layout_jobs: list[tuple[str, str, str | None]] | None = None,
 ) -> list[ModuleResult]:
-    """Run every module, at most `jobs` at a time, and return results in order."""
+    """Run coverage modules and optional plain-unittest layout children in one pool."""
 
     _STOPPING.clear()
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         futures = [
             pool.submit(run_module, root, module, timeout=timeout) for module in modules
         ]
+        layout_futures = [
+            pool.submit(
+                run_module,
+                root,
+                module,
+                timeout=timeout,
+                layout=layout,
+                test_id=test_id,
+            )
+            for module, layout, test_id in layout_jobs or []
+        ]
         try:
-            return [future.result() for future in futures]
+            results = [future.result() for future in futures]
+            results.extend(future.result() for future in layout_futures)
+            return results
         except BaseException:
             # A stop starts no further module and ends the running ones, so the
             # host gate lock is released only after every module child is gone.
@@ -529,6 +570,168 @@ def failing_records(output: str) -> list[str]:
     """
 
     return sorted(_RECORD_LINE.findall(output))
+
+
+def _failure_outcomes(output: str) -> dict[str, str]:
+    """Map unittest failure records to their test or failed-module identifiers."""
+
+    outcomes: dict[str, str] = {}
+    for record in failing_records(output):
+        match = re.search(r"\(([^()]*)\)", record)
+        if match is None:
+            continue
+        test_id = match.group(1)
+        if "._FailedTest." in test_id:
+            test_id = test_id.split("._FailedTest.", 1)[1]
+        outcome = record.split(":", 1)[0]
+        if outcomes.get(test_id) != "ERROR":
+            outcomes[test_id] = "ERROR" if outcome == "ERROR" else "FAIL"
+    return outcomes
+
+
+def _module_failure_outcomes(result: ModuleResult) -> dict[str, str]:
+    """Keep a failed import or child launch visible when unittest prints no record."""
+
+    outcomes = _failure_outcomes(result.output)
+    if not outcomes and not result.ok:
+        outcomes[result.module] = "ERROR"
+    return outcomes
+
+
+def _artifact_layout_module(root: Path) -> Any | None:
+    """Load the root's layout census dynamically, without importing `tests`."""
+
+    path = root / "tests" / "artifact_layout.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(_ARTIFACT_LAYOUT_MODULE, path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _layout_configuration(root: Path) -> tuple[list[str], dict[str, str]]:
+    """Return the root's lane and held product differentials, if its seam exists."""
+
+    module = _artifact_layout_module(root)
+    if module is None:
+        return [], {}
+    lane = sorted(f"tests.{stem}" for stem in getattr(module, "LANE", ()))
+    known = dict(getattr(module, "KNOWN_DIFFERENTIAL", {}))
+    return lane, known
+
+
+def _test_module(test_id: str) -> str:
+    """The lane module that owns a unittest method or failed-import identifier."""
+
+    parts = test_id.split(".")
+    return ".".join(parts[:2]) if len(parts) > 1 else test_id
+
+
+def _layout_lane_report(
+    root: Path,
+    modules: list[str],
+    known: dict[str, str],
+    initial_results: list[ModuleResult],
+    *,
+    jobs: int,
+    timeout: float,
+) -> tuple[list[str], str, int]:
+    """Adjudicate different outcomes with one isolated re-run in each layout."""
+
+    by_layout: dict[str, dict[str, ModuleResult]] = {"legacy": {}, "new": {}}
+    for result in initial_results:
+        layout = result.layout or "legacy"
+        if layout in by_layout and result.module in modules:
+            by_layout[layout][result.module] = result
+
+    legacy_outcomes: dict[str, str] = {}
+    new_outcomes: dict[str, str] = {}
+    for module in modules:
+        legacy = by_layout["legacy"].get(module)
+        new = by_layout["new"].get(module)
+        if legacy is not None:
+            legacy_outcomes.update(_module_failure_outcomes(legacy))
+        if new is not None:
+            new_outcomes.update(_module_failure_outcomes(new))
+
+    known_for_lane = {
+        test_id: ref
+        for test_id, ref in known.items()
+        if _test_module(test_id) in modules
+    }
+    differing = {
+        test_id
+        for test_id in legacy_outcomes.keys() | new_outcomes.keys()
+        if legacy_outcomes.get(test_id, "ok") != new_outcomes.get(test_id, "ok")
+    }
+    records = [
+        f"STALE {test_id} {known_for_lane[test_id]}"
+        for test_id in sorted(known_for_lane.keys() - differing)
+    ]
+
+    for test_id in sorted(differing):
+        module = _test_module(test_id)
+        reruns = run_modules(
+            root,
+            [],
+            jobs=max(1, min(2, jobs)),
+            timeout=timeout,
+            layout_jobs=[
+                (module, "legacy", test_id),
+                (module, "new", test_id),
+            ],
+        )
+        outcomes = {
+            result.layout: _module_failure_outcomes(result).get(test_id, "ok")
+            for result in reruns
+        }
+        legacy_outcome = outcomes.get("legacy", "ok")
+        new_outcome = outcomes.get("new", "ok")
+        ref = known_for_lane.get(test_id)
+        if legacy_outcome == new_outcome:
+            if ref is not None:
+                records.append(f"STALE {test_id} {ref}")
+            else:
+                records.append(
+                    f"FLAKE {test_id} legacy={legacy_outcome} new={new_outcome}"
+                )
+        elif ref is not None:
+            records.append(f"HELD {test_id} {ref}")
+        else:
+            records.append(
+                f"DIFFERENTIAL {test_id} legacy={legacy_outcome} new={new_outcome}"
+            )
+
+    differential = sum(record.startswith("DIFFERENTIAL ") for record in records)
+    held = sum(record.startswith("HELD ") for record in records)
+    stale = sum(record.startswith("STALE ") for record in records)
+    flaky = sum(record.startswith("FLAKE ") for record in records)
+    summary = (
+        f"LANE modules={len(modules)} differential={differential} held={held} "
+        f"stale={stale} flaky={flaky}"
+    )
+    return records, summary, int(differential > 0 or stale > 0)
+
+
+def _print_layout_lane(
+    root: Path,
+    modules: list[str],
+    known: dict[str, str],
+    results: list[ModuleResult],
+    *,
+    jobs: int,
+    timeout: float,
+) -> int:
+    records, summary, returncode = _layout_lane_report(
+        root, modules, known, results, jobs=jobs, timeout=timeout
+    )
+    for record in records:
+        print(record)
+    print(summary)
+    return returncode
 
 
 def failing_record_block(results: list[ModuleResult]) -> str:
@@ -642,6 +845,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=MODULE_TIMEOUT_SECONDS)
     parser.add_argument("--depth", default="full")
     parser.add_argument(
+        "--layout-differential",
+        action="store_true",
+        help="Run only the lifecycle lane in legacy and new artifact layouts.",
+    )
+    parser.add_argument(
         "--module",
         action="append",
         dest="selected_modules",
@@ -671,6 +879,25 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    if args.layout_differential:
+        lane, known = _layout_configuration(root)
+        if not lane:
+            print("LANE modules=0 differential=0 held=0 stale=0 flaky=0")
+            return 0
+        layout_jobs: list[tuple[str, str, str | None]] = [
+            (module, layout, None) for layout in ("legacy", "new") for module in lane
+        ]
+        results = run_modules(
+            root,
+            [],
+            jobs=args.jobs,
+            timeout=args.timeout,
+            layout_jobs=layout_jobs,
+        )
+        return _print_layout_lane(
+            root, lane, known, results, jobs=args.jobs, timeout=args.timeout
+        )
 
     try:
         modules = modules_for_depth(args.depth, root)
@@ -719,9 +946,26 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
     recorded = recorded_seconds(Path(args.timing_log)) if args.timing_log else {}
     modules = sorted(modules, key=lambda module: -recorded.get(module, math.inf))
 
+    lane, known = _layout_configuration(root) if args.depth == "full" else ([], {})
+    lane_modules = [module for module in lane if module in modules]
+    layout_jobs: list[tuple[str, str, str | None]] = [
+        (module, "new", None) for module in lane_modules
+    ]
+
     started = time.monotonic()
-    results = run_modules(root, modules, jobs=args.jobs, timeout=args.timeout)
-    elapsed = time.monotonic() - started
+    all_results = run_modules(
+        root,
+        modules,
+        jobs=args.jobs,
+        timeout=args.timeout,
+        layout_jobs=layout_jobs,
+    )
+    results = [result for result in all_results if result.layout is None]
+    elapsed = (
+        max((result.finished_at for result in results), default=time.monotonic())
+        - started
+    )
+    layout_results = [result for result in all_results if result.layout == "new"]
 
     if args.timing_log:
         write_timing_log(
@@ -734,6 +978,19 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
 
     lost = missing_shards(root, modules)
     report(results, elapsed)
+    lane_exit = 0
+    if args.depth == "full" and lane_modules:
+        lane_exit = _print_layout_lane(
+            root,
+            lane_modules,
+            known,
+            [
+                *results,
+                *layout_results,
+            ],
+            jobs=args.jobs,
+            timeout=args.timeout,
+        )
 
     if lost:
         print(
@@ -749,7 +1006,7 @@ def run_gate(root: Path, modules: list[str], args: argparse.Namespace) -> int:
         print("ERROR: coverage combine failed", file=sys.stderr)
         return 1
 
-    return 1 if any(not result.ok for result in results) else 0
+    return 1 if any(not result.ok for result in results) or lane_exit else 0
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised as a subprocess

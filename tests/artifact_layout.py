@@ -185,6 +185,9 @@ LANE = frozenset(
     }
 )
 
+#: Product differentials held to their filed review findings by the runner.
+KNOWN_DIFFERENTIAL: dict[str, str] = {}
+
 _SEAM_BUILDS_BOTH = (
     "builds both layouts through DeliveryFlowFixture.artifact_root, the end-to-end seam"
 )

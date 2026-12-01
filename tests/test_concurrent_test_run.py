@@ -62,6 +62,7 @@ class FakeSubprocess:
         output: str = "Ran 3 tests in 0.1s\n\nOK\n",
         outputs: dict[str, str] | None = None,
         cpu_seconds: dict[str, float] | None = None,
+        layout_responses: dict[tuple[str, str], list[tuple[int, str]]] | None = None,
     ) -> None:
         self.failures = failures or {}
         self.silent = silent or set()
@@ -70,8 +71,12 @@ class FakeSubprocess:
         self.output = output
         self.outputs = outputs or {}
         self.cpu_seconds = cpu_seconds or {}
+        self.layout_responses = {
+            key: list(responses) for key, responses in (layout_responses or {}).items()
+        }
         self.commands: list[list[str]] = []
         self.child_calls: list[list[str]] = []
+        self.child_environments: list[dict[str, str]] = []
 
     def run(
         self,
@@ -95,11 +100,20 @@ class FakeSubprocess:
         """Stands in for `_run_child` — one call per module launch."""
 
         self.child_calls.append(list(command))
-        module = command[-1]
+        self.child_environments.append(dict(env))
+        target = command[-1]
+        module = (
+            ".".join(target.split(".")[:2]) if target.startswith("tests.") else target
+        )
         if module in self.timeouts:
             return (-1, "partial output\n", 0.0, True)
-        if module not in self.silent:
+        if "COVERAGE_FILE" in env and module not in self.silent:
             Path(env["COVERAGE_FILE"]).write_text("shard", encoding="utf-8")
+        layout = env.get("PLUMBRULE_TEST_ARTIFACT_LAYOUT", "legacy")
+        responses = self.layout_responses.get((module, layout), [])
+        if responses:
+            returncode, output = responses.pop(0)
+            return returncode, output, self.cpu_seconds.get(module, 0.01), False
         return (
             self.failures.get(module, 0),
             self.outputs.get(module, self.output),
@@ -111,13 +125,24 @@ class FakeSubprocess:
 class ConcurrentRunnerHarness(unittest.TestCase):
     """A temporary repository root plus an in-process drive of `main()`."""
 
-    def make_root(self, modules: tuple[str, ...] = ("test_a", "test_b")) -> Path:
+    def make_root(
+        self,
+        modules: tuple[str, ...] = ("test_a", "test_b"),
+        *,
+        lane: tuple[str, ...] | None = None,
+        known: dict[str, str] | None = None,
+    ) -> Path:
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "tests").mkdir()
         for name in modules:
             (root / "tests" / f"{name}.py").write_text("# module\n", encoding="utf-8")
+        if lane is not None:
+            (root / "tests" / "artifact_layout.py").write_text(
+                f"LANE = frozenset({lane!r})\nKNOWN_DIFFERENTIAL = {known or {}}\n",
+                encoding="utf-8",
+            )
         return root
 
     def drive(
@@ -765,6 +790,192 @@ class RunTests(ConcurrentRunnerHarness):
             ):
                 result = runner.run_module(root, "tests.test_a", timeout=5.0)
         self.assertEqual(result.cpu_seconds, 12.5)
+
+
+class LayoutDifferentialTests(ConcurrentRunnerHarness):
+    REF = "docs/audits/pragmatic-review-report-v158.md#CR-01"
+    TEST_ID = "tests.test_a.Sample.test_x"
+    FAILURE = (
+        "F\nFAIL: test_x (tests.test_a.Sample.test_x) (case=1)\n"
+        "Ran 1 test in 0.1s\n\nFAILED (failures=1)\n"
+    )
+    ERROR = (
+        "E\nERROR: test_x (tests.test_a.Sample.test_x)\n"
+        "Ran 1 test in 0.1s\n\nFAILED (errors=1)\n"
+    )
+
+    def test_a_repeated_difference_fails_with_a_differential_record(self) -> None:
+        root = self.make_root(("test_a",), lane=("test_a",))
+        fake = FakeSubprocess(
+            layout_responses={
+                ("tests.test_a", "new"): [
+                    (1, self.FAILURE),
+                    (1, self.FAILURE),
+                ]
+            }
+        )
+
+        code, out, _ = self.drive(root, fake, "--layout-differential")
+
+        self.assertEqual(code, 1)
+        self.assertIn(f"DIFFERENTIAL {self.TEST_ID} legacy=ok new=FAIL", out)
+        self.assertIn("LANE modules=1 differential=1 held=0 stale=0 flaky=0", out)
+        self.assertEqual(len(fake.child_calls), 4)
+        self.assertTrue(
+            all(call[1:3] == ["-m", "unittest"] for call in fake.child_calls)
+        )
+        self.assertEqual(
+            [call[-1] for call in fake.child_calls[-2:]],
+            [self.TEST_ID, self.TEST_ID],
+        )
+        self.assertEqual(fake.commands, [])
+        selected = [
+            env
+            for env in fake.child_environments
+            if "PLUMBRULE_TEST_ARTIFACT_LAYOUT" in env
+        ]
+        self.assertEqual(len(selected), 2)
+        self.assertTrue(
+            all(env["PLUMBRULE_TEST_ARTIFACT_LAYOUT"] == "new" for env in selected)
+        )
+        self.assertTrue(
+            all("COVERAGE_FILE" not in env for env in fake.child_environments)
+        )
+
+    def test_a_nonrepeating_difference_is_a_flake_and_does_not_fail(self) -> None:
+        root = self.make_root(("test_a",), lane=("test_a",))
+        fake = FakeSubprocess(
+            layout_responses={("tests.test_a", "new"): [(1, self.FAILURE)]}
+        )
+
+        code, out, _ = self.drive(root, fake, "--layout-differential")
+
+        self.assertEqual(code, 0)
+        self.assertIn(f"FLAKE {self.TEST_ID} legacy=ok new=ok", out)
+        self.assertIn("LANE modules=1 differential=0 held=0 stale=0 flaky=1", out)
+
+    def test_a_held_difference_survives_a_changed_failure_shape(self) -> None:
+        root = self.make_root(
+            ("test_a",), lane=("test_a",), known={self.TEST_ID: self.REF}
+        )
+        fake = FakeSubprocess(
+            layout_responses={
+                ("tests.test_a", "new"): [
+                    (1, self.FAILURE),
+                    (1, self.ERROR),
+                ]
+            }
+        )
+
+        code, out, _ = self.drive(root, fake, "--layout-differential")
+
+        self.assertEqual(code, 0)
+        self.assertIn(f"HELD {self.TEST_ID} {self.REF}", out)
+        self.assertIn("LANE modules=1 differential=0 held=1 stale=0 flaky=0", out)
+
+    def test_a_held_test_that_no_longer_differs_is_stale_and_fails(self) -> None:
+        root = self.make_root(
+            ("test_a",), lane=("test_a",), known={self.TEST_ID: self.REF}
+        )
+        fake = FakeSubprocess()
+
+        code, out, _ = self.drive(root, fake, "--layout-differential")
+
+        self.assertEqual(code, 1)
+        self.assertIn(f"STALE {self.TEST_ID} {self.REF}", out)
+        self.assertIn("LANE modules=1 differential=0 held=0 stale=1 flaky=0", out)
+        self.assertEqual(len(fake.child_calls), 2)
+
+    def test_a_layout_new_import_error_is_one_differential(self) -> None:
+        root = self.make_root(("test_a",), lane=("test_a",))
+        import_error = (
+            "E\nERROR: tests.test_a "
+            "(unittest.loader._FailedTest.tests.test_a)\n"
+            "Ran 1 test in 0.1s\n\nFAILED (errors=1)\n"
+        )
+        fake = FakeSubprocess(
+            layout_responses={
+                ("tests.test_a", "new"): [
+                    (1, import_error),
+                    (1, import_error),
+                ]
+            }
+        )
+
+        code, out, _ = self.drive(root, fake, "--layout-differential")
+
+        self.assertEqual(code, 1)
+        self.assertIn("DIFFERENTIAL tests.test_a legacy=ok new=ERROR", out)
+        self.assertEqual(
+            [call[-1] for call in fake.child_calls[-2:]],
+            ["tests.test_a", "tests.test_a"],
+        )
+
+    def test_full_runs_the_new_child_without_changing_legacy_counts_or_shards(
+        self,
+    ) -> None:
+        root = self.make_root(lane=("test_a",))
+        fake = FakeSubprocess()
+
+        code, out, _ = self.drive(root, fake)
+
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"Ran 6 tests in .* across 2 modules \(0 failed\)")
+        self.assertIn("LANE modules=1 differential=0 held=0 stale=0 flaky=0", out)
+        self.assertEqual(
+            {path.name for path in root.glob(".coverage.*")},
+            {".coverage.tests_test_a", ".coverage.tests_test_b"},
+        )
+        self.assertEqual(
+            [command[-1] for command in fake.commands if "-m" in command],
+            ["erase", "combine"],
+        )
+        selected = [
+            env
+            for env in fake.child_environments
+            if "PLUMBRULE_TEST_ARTIFACT_LAYOUT" in env
+        ]
+        self.assertEqual(len(selected), 1)
+        self.assertNotIn("COVERAGE_FILE", selected[0])
+
+    def test_module_and_wave_runs_start_no_layout_new_child(self) -> None:
+        root = self.make_root(lane=("test_a",))
+        module_fake = FakeSubprocess()
+        module_code, module_out, _ = self.drive(
+            root, module_fake, "--module", "tests.test_a"
+        )
+        self.assertEqual(module_code, 0)
+        self.assertNotIn("LANE ", module_out)
+        self.assertFalse(
+            any(
+                "PLUMBRULE_TEST_ARTIFACT_LAYOUT" in env
+                for env in module_fake.child_environments
+            )
+        )
+
+        wave_fake = FakeSubprocess()
+        with mock.patch.object(
+            runner, "modules_for_depth", return_value=["tests.test_a"]
+        ):
+            wave_code, wave_out, _ = self.drive(root, wave_fake, "--depth", "wave")
+        self.assertEqual(wave_code, 0)
+        self.assertNotIn("LANE ", wave_out)
+        self.assertFalse(
+            any(
+                "PLUMBRULE_TEST_ARTIFACT_LAYOUT" in env
+                for env in wave_fake.child_environments
+            )
+        )
+
+    def test_a_root_without_the_seam_reports_an_empty_lane(self) -> None:
+        root = self.make_root(("test_a",))
+        fake = FakeSubprocess()
+
+        code, out, _ = self.drive(root, fake, "--layout-differential")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "LANE modules=0 differential=0 held=0 stale=0 flaky=0\n")
+        self.assertEqual(fake.child_calls, [])
 
 
 class LevelCensusReportingTests(ConcurrentRunnerHarness):

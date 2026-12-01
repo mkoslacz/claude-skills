@@ -282,6 +282,9 @@ scratch inventory and execution, and require complete TAP summaries with every u
   falling back to half the logical count); `--jobs` still overrides and the module bound stays
   1,800 s. Slow modules are split by `TestCase` into `_2` shards that reach the original module by
   attribute — importing a `TestCase` by name collects it twice (`SplitShardCollectionTests`).
+- Lifecycle layout checks use `tests/artifact_layout.py`'s selector and `identity()`; `--layout-differential`
+  runs the lane in `full` and reports `DIFFERENTIAL` or `HELD`. Finding records use the
+  `First found by:` clause in `references/finding-class.md`, enforced by `tools/first_found_by.py`.
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
   implementation and verification reports copy that identity; a parent plan need not pre-name
@@ -458,6 +461,8 @@ python3 -m ruff check .
 python3 -m mypy
 git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
 ```
+
+The full `python3 tools/concurrent_test_run.py` run includes the layout-differential lane.
 
 Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration
 commit's block before trusting an unchanged count — a count is not a reading.

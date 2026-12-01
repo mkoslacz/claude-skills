@@ -30,6 +30,8 @@ whole-repository selection until a Node membership is admitted.
 
 `full` selects the complete discovered universe. It does not carry a previous
 result, and the reader stores no gate outcome.
+At `full`, the concurrent runner also runs each lane module in a second child under
+`PLUMBRULE_TEST_ARTIFACT_LAYOUT=new` without a coverage shard; a differing outcome fails the run.
 
 ## Admission and demotion
 
