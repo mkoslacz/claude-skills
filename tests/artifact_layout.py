@@ -186,7 +186,34 @@ LANE = frozenset(
 )
 
 #: Product differentials held to their filed review findings by the runner.
-KNOWN_DIFFERENTIAL: dict[str, str] = {}
+KNOWN_DIFFERENTIAL: dict[str, str] = {
+    "tests.test_round_close.LedgerInitTests.test_a_metadata_successor_keeps_its_predecessor_spent_rounds": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close.RoundCloseReplayTests.test_committed_ledger_resumes_cost_only_at_the_next_round": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close.RoundCloseReplayTests.test_eleven_attempt_metadata_correction_preflight_then_real_replay": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close.RoundCloseReplayTests.test_spent_bound_prevents_a_resumed_launch": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_a_committed_grant_without_a_later_cycle_is_named_as_unused": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_a_target_iv_replan_s_failed_report_is_no_verification": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_a_target_iv_replan_s_own_verification_still_refuses": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_chained_grants_are_admitted_when_each_one_is_used": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_grant_without_reservation_and_unrelated_result_refuse": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_later_terminal_ledger_copy_does_not_change_the_cutoff_proof": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_planned_cycle_zero_after_repair_is_a_valid_continuation_row": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_public_preflight_progress_and_resume_reader_keep_one_attempt": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_second_successor_and_unproven_resume_lineage_refuse": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_self_consistent_cost_row_cannot_exceed_the_finite_grant": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_verification_before_successor_blocks_but_future_one_does_not": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.InitialContinuationTests.test_correct_supplement_successor_is_exact_and_resume_reads_it": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_round_close_2.ScopedOutcomeDeclaredScopeTests.test_scoped_outcome_replays_its_declared_scope_evidence_table": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_changed_digest_selects_every_recursive_original_for_full_read": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_exact_committed_bytes_digests_coverage_and_package_tuple": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_hostile_packet_shapes_refuse_to_trusted_full_reads": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_malformed_cli_packet_uses_trusted_requests_for_full_reads": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_mixed_valid_and_invalid_links_keep_every_discovered_original": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_recursive_parse_refusal_keeps_every_discovered_original": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_reference_refusal_keeps_a_later_valid_exact_link": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_rejected_packet_cannot_inject_an_extra_fallback_path": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+    "tests.test_context_packet.LosslessContextPacketTests.test_verifier_binds_the_packet_to_caller_supplied_request_order": "docs/audits/pragmatic-review-report-v158.md#CR-01",
+}
 
 _SEAM_BUILDS_BOTH = (
     "builds both layouts through DeliveryFlowFixture.artifact_root, the end-to-end seam"

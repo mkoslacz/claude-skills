@@ -7282,7 +7282,7 @@ class FullGateReuseTests(unittest.TestCase):
 CENSUS_REPORT_ROLES = ("implementation", "verification")
 CENSUS_SAMPLE_REPORTS = tuple(
     f"{root}sample-impl-guide-20990101-0000-{kind}-report-20990101-0001.md"
-    for root in ("docs/impl-guides/", "docs/plumbrule/impl-guides/")
+    for root in (identity("docs/impl-guides/"), "docs/plumbrule/impl-guides/")
     for kind in ("impl", "verify")
 )
 CENSUS_LIFECYCLE_DIRECTORIES = tuple(

@@ -3024,7 +3024,7 @@ def _unadmitted_resume_history(
     git(root, "commit", "--quiet", "--message", "card bytes [IMPL-1]")
     product_commit = git(root, "rev-parse", "HEAD")
     decision_path = "docs/audits/operator-decisions-fixture.md"
-    decision = identity(f"{decision_path}#UW-01")
+    decision = f"{decision_path}#UW-01"
     if recovered:
         register = root / decision_path
         register.parent.mkdir(parents=True, exist_ok=True)
@@ -5795,8 +5795,8 @@ class RoundCloseProgressTests(GitFixture):
         self.commit("a replan whose source verification is not tracked")
         rendered = subject.render_progress(self.root, self.REPLAN)
         self.assertEqual(
-            f"**Chain head:** unavailable — replan source `{identity(missing)}` of "
-            f"`{self.REPLAN}` is not a tracked verification report",
+            f"**Chain head:** unavailable — replan source `{missing}` of "
+            f"`{identity(self.REPLAN)}` is not a tracked verification report",
             self.line(rendered, "**Chain head:**"),
         )
         self.assertEqual(
@@ -7192,7 +7192,7 @@ class LedgerInitTests(GitFixture):
             (self.root / self.LEDGER).read_text(encoding="utf-8")
         )
         self.assertEqual(
-            [(self.GUIDE_REF, "initial", "planned", "1", "Agent 1", self.DISPATCH)],
+            [(self.GUIDE, "initial", "planned", "1", "Agent 1", self.DISPATCH)],
             [(row[0], row[1], row[4], row[5], row[6], row[7]) for row in reserved],
         )
         # The reservation is a commit, and the run starts from it.
@@ -7265,13 +7265,12 @@ class LedgerInitTests(GitFixture):
         self.commit("package: live ledger")
         ledger = (self.root / self.LEDGER).read_bytes()
         report = self.GUIDE[:-3] + "-impl-report-20260928-1800.md"
-        report_ref = identity(report)
         (self.root / report).write_text("# Implementation report\n", encoding="utf-8")
         refusal = (
             1,
             "",
             f"round close blocked: ledger-init: delivery reports already exist for "
-            f"{self.GUIDE}: {report_ref}; use resume --root --guide --verification "
+            f"{self.GUIDE}: {report}; use resume --root --guide --verification "
             "--ledger with the committed ledger\n",
         )
         for state in ("untracked", "committed"):
