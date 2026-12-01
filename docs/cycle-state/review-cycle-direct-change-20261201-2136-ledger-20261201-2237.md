@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane-impl-guide-20261201-2136.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-g423-w1 | launch:2116baad6aa2a116f3ee15f0c474b802bee96025ed68cbc850b88cd065f67e98 |
+| docs/impl-guides/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane-impl-guide-20261201-2136.md | initial | 1 | 0 | planned | 2 | Agent 2 | c30-g423-w2 | launch:a25791531ffe686b978b1b3bd37c7f4f75e6924c83d9b8fb49cb3ef179ad139e |
