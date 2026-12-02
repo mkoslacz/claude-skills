@@ -24,6 +24,12 @@ if __package__ in {None, ""}:
 RECORD_PATH = "docs/plumbrule/critical-paths.md"
 REFERENCE = Path(__file__).resolve().parents[1] / "references" / "critical-paths.md"
 RECORD_SECTION = "## Repository record"
+ROLE_SECTIONS: dict[str, tuple[str, ...]] = {
+    "planner": ("## Card field", "## Running-app lane in CI"),
+    "writer": ("## Writer duties",),
+    "verifier": ("## Verification",),
+    "outcome": ("## Outcome",),
+}
 PATHS_HEADING = "## Critical business paths"
 KNOWN_ISSUES_HEADING = "## Known Issues & Tech Debt"
 
@@ -278,6 +284,42 @@ def _card_field(identifier: str, block: list[str]) -> CardField:
 def card_fields(guide: str) -> list[CardField]:
     """The parsed critical-business-path field and running-app proof for each card."""
     return [_card_field(identifier, block) for identifier, block in card_blocks(guide)]
+
+
+def context_block(role: str, guide: str, record: str | None = None) -> str:
+    """Return the role's reference sections when its critical-path trigger holds."""
+    if role not in ROLE_SECTIONS:
+        raise ValueError(f"unknown role: {role}")
+    if role == "planner":
+        if _record_has_no_application(record):
+            return ""
+    elif not any(
+        field.raw is not None and field.none_reason is None
+        for field in card_fields(guide)
+    ):
+        return ""
+
+    lines = REFERENCE.read_text(encoding="utf-8").splitlines(keepends=True)
+    blocks: list[str] = []
+    for heading in ROLE_SECTIONS[role]:
+        start = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if line.rstrip("\r\n") == heading
+            ),
+            None,
+        )
+        if start is None:
+            continue
+        end = len(lines)
+        for index in range(start + 1, len(lines)):
+            level = _heading_level(lines[index].rstrip("\r\n"))
+            if level is not None and level <= 2:
+                end = index
+                break
+        blocks.append("".join(lines[start:end]))
+    return "".join(blocks)
 
 
 # --- the repository record -------------------------------------------------------------

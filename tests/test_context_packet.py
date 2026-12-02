@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import builtins
+import ast
 import copy
 import hashlib
 import io
@@ -16,6 +18,8 @@ from typing import Any
 
 from tests.artifact_layout import identity
 from tools import context_packet
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 SOURCE = """# Operator findings
@@ -83,6 +87,19 @@ Read exact rows.
 
 def source_for(path: str, identity: str) -> str:
     return SOURCE.replace("docs/audits/source.md", path).replace("OP-01", identity)
+
+
+def script_environment() -> dict[str, str]:
+    environment = dict(os.environ)
+    environment.pop("PYTHONPATH", None)
+    kept = [
+        value
+        for value in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+        if value and Path(value).resolve() != ROOT.resolve()
+    ]
+    if kept:
+        environment["PYTHONPATH"] = os.pathsep.join(kept)
+    return environment
 
 
 class LosslessContextPacketTests(unittest.TestCase):
@@ -1135,13 +1152,18 @@ class LosslessContextPacketTests(unittest.TestCase):
             "**Severity floor:** medium\n"
             "**Start profile:** default\n"
         )
-        self.write(
-            guide,
+        guide_text = (
             f"# Guide\n{package}\n## Execution plan\n\n"
             "### Guide execution wave 1 (parallel)\n"
             "- **Agent 1 — Workstream A: check** — IMPL-1 — files: `src/a.py` — complexity: S — reasoning: standard\n\n"
-            "### IMPL-1: Check\n\n#### Scope\n- Files: `src/a.py`\n",
+            "### IMPL-1: Check\n\n"
+            "**Critical business path:** invoice; class: A — preserves the calculation; "
+            "risk: low; callers: app/export.py:1 (form); narrowing: no\n\n"
+            "#### Definition of Done\n"
+            "- [ ] **Not E2E-verified:** no running app is provided\n\n"
+            "#### Scope\n- Files: `src/a.py`\n"
         )
+        self.write(guide, guide_text)
         (self.root / "start-impl").mkdir()
         (self.root / "start-impl/SKILL.md").write_bytes(
             (toolkit / "start-impl/SKILL.md").read_bytes()
@@ -1218,6 +1240,23 @@ class LosslessContextPacketTests(unittest.TestCase):
 
         admitted = run(first)
         self.assertEqual(admitted.returncode, 0, admitted.stderr + admitted.stdout)
+        from tools import critical_paths
+
+        verifier_block = critical_paths.context_block("verifier", guide_text)
+        prompt_bytes = prompt.read_bytes()
+        self.assertEqual(prompt_bytes.count(verifier_block.rstrip().encode()), 1)
+        self.assertEqual(
+            prompt_bytes.count(
+                "**Critical business path:** invoice; class: A — preserves the calculation; "
+                "risk: low; callers: app/export.py:1 (form); narrowing: no".encode()
+            ),
+            1,
+        )
+        self.assertEqual(
+            prompt_bytes.index(verifier_block.rstrip().encode())
+            > prompt_bytes.index(b"Protected admission precedes semantic reading."),
+            True,
+        )
         self.assertEqual(
             prompt.read_bytes().splitlines()[-1],
             f"/impl-verify {guide} {first}".encode(),
@@ -1493,6 +1532,254 @@ class LosslessContextPacketTests(unittest.TestCase):
                     self.assertNotIn(
                         "No such file or directory", result.stdout + result.stderr
                     )
+
+
+class PlannerContextPacketTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        self.root = self.directory / "repository"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.email", "packet@example.com")
+        self.git("config", "user.name", "Packet Test")
+        self.write("docs/audits/source.md", SOURCE)
+        self.write("docs/impl-guides/guide.md", GUIDE)
+        self.git("add", "--all")
+        self.git("commit", "-qm", "fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.request = "docs/impl-guides/guide.md#IMPL-01"
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def write(self, relative: str, content: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def run_cli(
+        self, *arguments: str, input_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(Path(context_packet.__file__).resolve()),
+                *arguments,
+            ],
+            cwd=self.directory,
+            env=script_environment(),
+            input=input_text,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_build_and_verify_cli_transport_planner_context_and_refusals(self) -> None:
+        from tools import critical_paths
+
+        built = self.run_cli(
+            "build",
+            "--root",
+            str(self.root),
+            "--commit",
+            self.commit,
+            "--request",
+            self.request,
+        )
+        self.assertEqual(built.returncode, 0, built.stderr)
+        packet = json.loads(built.stdout)
+        expected_context = {
+            "block": critical_paths.context_block("planner", "", None),
+            "record": None,
+        }
+        self.assertEqual(packet["critical_path_context"], expected_context)
+        verified = self.run_cli(
+            "verify",
+            "--root",
+            str(self.root),
+            "--commit",
+            self.commit,
+            "--request",
+            self.request,
+            input_text=json.dumps(packet),
+        )
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertEqual(json.loads(verified.stdout), packet)
+
+        refusal = self.run_cli(
+            "build",
+            "--root",
+            str(self.root),
+            "--commit",
+            self.commit,
+            "--request",
+            "docs/impl-guides/guide.md#IMPL-99",
+        )
+        self.assertEqual(refusal.returncode, 0, refusal.stderr)
+        refused_packet = json.loads(refusal.stdout)
+        self.assertEqual(refused_packet["decision"], "full-read")
+        self.assertEqual(refused_packet["critical_path_context"], expected_context)
+
+        none_record = (
+            "**Running application:** none — a library with no runnable application\n"
+            "**Running-app lane:** not applicable\n"
+            "**CI:** none — no CI configuration found\n"
+        )
+        self.write("docs/plumbrule/critical-paths.md", none_record)
+        self.git("add", "--", "docs/plumbrule/critical-paths.md")
+        self.git("commit", "-qm", "none application record")
+        self.commit = self.git("rev-parse", "HEAD")
+        none_packet_result = self.run_cli(
+            "build",
+            "--root",
+            str(self.root),
+            "--commit",
+            self.commit,
+            "--request",
+            self.request,
+        )
+        self.assertEqual(none_packet_result.returncode, 0, none_packet_result.stderr)
+        none_packet = json.loads(none_packet_result.stdout)
+        self.assertEqual("critical_path_context" in none_packet, False)
+        builder = context_packet.PacketBuilder(self.root, self.commit)
+        builder.add(self.request, requested=True)
+        self.assertEqual(none_packet, builder.finish([self.request]))
+
+    def test_terminal_owner_read_source_does_not_import_critical_paths(self) -> None:
+        request = {
+            "schema": context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
+            "root": str(self.root.resolve()),
+            "toolkit_root": str(ROOT),
+            "expected_base": self.commit,
+            "source_paths": ["docs/impl-guides/guide.md", "docs/audits/source.md"],
+            "envelope": {
+                "task_class": "verification",
+                "execution_owner": "terminal-owner:fixture",
+            },
+            "instruction": "terminal-owner final receipt",
+        }
+        _, binding = context_packet.protected_payload(request)
+        original_import = builtins.__import__
+
+        def guarded_import(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == "tools.critical_paths":
+                raise ImportError("critical_paths is unavailable in this sandbox")
+            return original_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=guarded_import):
+            plaintext, reading = context_packet.read_source(
+                request, binding, "docs/impl-guides/guide.md"
+            )
+        self.assertEqual(reading["decision"], "full-read")
+        self.assertEqual(GUIDE.encode("utf-8") in plaintext, True)
+
+    def test_context_packet_has_no_module_level_tools_import(self) -> None:
+        tree = ast.parse(Path(context_packet.__file__).read_text(encoding="utf-8"))
+        imports: list[str] = []
+        for node in tree.body:
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module is not None
+                and node.module.startswith("tools.")
+            ):
+                imports.append(node.module)
+            elif isinstance(node, ast.Import):
+                imports.extend(
+                    alias.name
+                    for alias in node.names
+                    if alias.name.startswith("tools.")
+                )
+        self.assertEqual(imports, [])
+
+
+class ProtectedOutcomeContextTests(unittest.TestCase):
+    def repository(self, field: str) -> tuple[dict[str, Any], str]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+
+        def git(*arguments: str) -> str:
+            return subprocess.run(
+                ["git", *arguments],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        guide = (
+            "# Guide\n\n### IMPL-1: Check invoice export\n"
+            f"{field}\n\n#### Scope\n- Files: `src/export.py`\n"
+        )
+        verification = (
+            "# Verification\n\n**Source:** `docs/impl-guides/guide.md`, "
+            "`docs/audits/source.md`\n"
+        )
+        for path, content in (
+            ("docs/impl-guides/guide.md", guide),
+            ("docs/impl-guides/verification.md", verification),
+            ("docs/audits/source.md", SOURCE),
+        ):
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        git("init", "-q")
+        git("config", "user.email", "packet@example.com")
+        git("config", "user.name", "Packet Test")
+        git("add", "--all")
+        git("commit", "-qm", "outcome context fixture")
+        commit = git("rev-parse", "HEAD")
+        request = {
+            "schema": context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA,
+            "root": str(root.resolve()),
+            "toolkit_root": str(ROOT),
+            "expected_base": commit,
+            "source_paths": [
+                "docs/impl-guides/guide.md",
+                "docs/impl-guides/verification.md",
+                "docs/audits/source.md",
+            ],
+            "envelope": {"task_class": "outcome", "execution_owner": "outcome:fixture"},
+            "instruction": "/outcome-review docs/audits/source.md docs/impl-guides/verification.md",
+        }
+        return request, guide
+
+    def test_outcome_context_uses_the_verification_sources_first_guide(self) -> None:
+        from tools import critical_paths
+
+        field = (
+            "**Critical business path:** invoice; class: C — changes the total; risk: high; "
+            "callers: app/export.py:1 (cron); narrowing: no"
+        )
+        request, guide = self.repository(field)
+        payload, _binding = context_packet.protected_payload(request)
+        block = critical_paths.context_block("outcome", guide).rstrip().encode("utf-8")
+        self.assertEqual(payload.count(block), 1)
+        self.assertEqual(payload.count(field.encode("utf-8")), 1)
+
+    def test_outcome_without_a_path_keeps_the_pre_context_payload_bytes(self) -> None:
+        request, _guide = self.repository(
+            "**Critical business path:** none — log text only"
+        )
+        payload, _binding = context_packet.protected_payload(request)
+        baseline_instruction = "Read the admitted verification report."
+        baseline, _baseline_binding = context_packet.protected_payload(
+            {**request, "instruction": baseline_instruction}
+        )
+        expected = (
+            baseline[: -(len(baseline_instruction.encode("utf-8")) + 1)]
+            + request["instruction"].encode("utf-8")
+            + b"\n"
+        )
+        self.assertEqual(payload, expected)
 
 
 class OnDemandArtifactRootTests(unittest.TestCase):

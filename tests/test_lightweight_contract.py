@@ -167,7 +167,7 @@ REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {
     "critical-paths.md": (
         "Included by tooling rather than prose: tools/critical_paths.py prints its "
         "`## Repository record` section beside the skeleton and includes its role "
-        "sections, and G-428-Q15 rules that no SKILL.md cites it."
+        "sections through context_block, and G-428-Q15 rules that no SKILL.md cites it."
     ),
     "change-summary.md": (
         "Printed by tools/pr_export.py summary beside the operator-filled skeleton."

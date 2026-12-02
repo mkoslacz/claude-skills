@@ -749,6 +749,7 @@ class PacketBuilder:
         self.selections: dict[str, dict[str, Any]] = {}
         self.handoffs: dict[str, dict[str, str]] = {}
         self.packages: dict[str, dict[str, str]] = {}
+        self.critical_path_context: dict[str, str | None] | None = None
 
     def document(self, path: str) -> Document:
         if path not in self.attempted_paths:
@@ -1024,16 +1025,30 @@ def build_packet(
     requests: Sequence[str],
     *,
     content_tree: str | None = None,
+    builder: PacketBuilder | None = None,
 ) -> dict[str, Any]:
+    packet_builder = builder or PacketBuilder(root, commit, content_tree=content_tree)
+    record_blob = _exact_blob(
+        packet_builder.root, commit, "docs/plumbrule/critical-paths.md"
+    )
+    record = record_blob.decode("utf-8", errors="replace") if record_blob else None
+    from tools import critical_paths
+
+    block = critical_paths.context_block("planner", "", record)
+    packet_builder.critical_path_context = (
+        {"block": block, "record": record} if block else None
+    )
     if not requests:
         _refuse("at least one exact request is required")
     canonical = ["#".join(parse_ref(item)) for item in requests]
     if len(canonical) != len(set(canonical)):
         _refuse("duplicate requested identity")
-    builder = PacketBuilder(root, commit, content_tree=content_tree)
     for request in canonical:
-        builder.add(request, requested=True)
-    return builder.finish(canonical)
+        packet_builder.add(request, requested=True)
+    packet = packet_builder.finish(canonical)
+    if packet_builder.critical_path_context is not None:
+        packet["critical_path_context"] = packet_builder.critical_path_context
+    return packet
 
 
 def _fallback_paths(requests: Sequence[Any]) -> list[str]:
@@ -1087,14 +1102,13 @@ def build_or_refuse(
     builder: PacketBuilder | None = None
     try:
         builder = PacketBuilder(root, commit, content_tree=content_tree)
-        if not requests:
-            _refuse("at least one exact request is required")
-        canonical = ["#".join(parse_ref(item)) for item in requests]
-        if len(canonical) != len(set(canonical)):
-            _refuse("duplicate requested identity")
-        for request in canonical:
-            builder.add(request, requested=True)
-        return builder.finish(canonical)
+        return build_packet(
+            root,
+            commit,
+            requests,
+            content_tree=content_tree,
+            builder=builder,
+        )
     except PacketRefused as error:
         discovered = tuple(builder.attempted_paths) if builder is not None else ()
         discovered += error.paths
@@ -1109,7 +1123,10 @@ def build_or_refuse(
                     blocking = blocking or read_error.blocking
                     discovered += read_error.paths
             discovered = (*builder.attempted_paths, *discovered)
-        return refusal(commit, requests, str(error), discovered, blocking=blocking)
+        result = refusal(commit, requests, str(error), discovered, blocking=blocking)
+        if builder is not None and builder.critical_path_context is not None:
+            result["critical_path_context"] = builder.critical_path_context
+        return result
 
 
 def _validate_cross_file_anchors(packet: dict[str, Any]) -> None:
@@ -1296,10 +1313,11 @@ def protected_payload(
     _require_clean(root)
     tokens = str(exact["instruction"]).split()
     source_reports = b""
+    critical_path_context = b""
     if tokens[:1] == ["/impl-verify"] and len(tokens) == 3:
         # Every route to a verifier builds this payload. Apply the same consumer
         # readers as resume before any thread or model turn can begin.
-        from tools import report_preflight
+        from tools import critical_paths, report_preflight
 
         report = tokens[2]
         report_text = _blob_at(root, str(exact["expected_base"]), report).decode(
@@ -1340,6 +1358,38 @@ def protected_payload(
                 + ", ".join(f"`{path}`" for path in accepted[0])
                 + "; it is the value resume reads for this guide.\n"
             ).encode("utf-8")
+        guide = _blob_at(root, str(exact["expected_base"]), tokens[1]).decode("utf-8")
+        block = critical_paths.context_block("verifier", guide)
+        if block:
+            path_lines = [
+                field.raw
+                for field in critical_paths.card_fields(guide)
+                if field.raw is not None and field.none_reason is None
+            ]
+            critical_path_context = (
+                block.rstrip() + "\n\n" + "\n".join(path_lines) + "\n"
+            ).encode("utf-8")
+    elif tokens[:1] == ["/outcome-review"] and len(tokens) == 3:
+        from tools import critical_paths, round_close
+
+        verification = _blob_at(root, str(exact["expected_base"]), tokens[2]).decode(
+            "utf-8"
+        )
+        sources = round_close.source_field(verification)
+        if sources:
+            guide = _blob_at(root, str(exact["expected_base"]), sources[0]).decode(
+                "utf-8"
+            )
+            block = critical_paths.context_block("outcome", guide)
+            if block:
+                path_lines = [
+                    field.raw
+                    for field in critical_paths.card_fields(guide)
+                    if field.raw is not None and field.none_reason is None
+                ]
+                critical_path_context = (
+                    block.rstrip() + "\n\n" + "\n".join(path_lines) + "\n"
+                ).encode("utf-8")
     toolkit = Path(str(exact["toolkit_root"]))
     prefix = full_worker_prefix(toolkit)
     source_rows: list[dict[str, Any]] = []
@@ -1401,6 +1451,7 @@ def protected_payload(
             b"\n\n--- protected task ---\n",
             post_admission_read,
             source_reports,
+            critical_path_context,
             instruction,
             b"\n",
             hunt,

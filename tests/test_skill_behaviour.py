@@ -4145,6 +4145,111 @@ def live_skill_texts() -> dict[str, str]:
     return {skill: read(path) for skill, path in skill_files().items()}
 
 
+def critical_path_skill_citations(texts: dict[str, str]) -> set[str]:
+    names = {"critical-paths.md", "change-summary.md"}
+    return {
+        f"references/{name}"
+        for name in names
+        if any(f"references/{name}" in text for text in texts.values())
+    }
+
+
+def builder_calls_context_block(source: str, function_name: str) -> bool:
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == function_name
+    )
+    return any(
+        isinstance(node, ast.Call)
+        and (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "context_block"
+            or isinstance(node.func, ast.Attribute)
+            and node.func.attr == "context_block"
+        )
+        for node in ast.walk(function)
+    )
+
+
+class CriticalPathToolInclusionPinTests(unittest.TestCase):
+    def test_role_references_stay_tool_owned_and_off_skill_paths(self) -> None:
+        names = {"critical-paths.md", "change-summary.md"}
+        self.assertEqual(
+            {name for name in names if (REFERENCES / name).is_file()},
+            names,
+        )
+        texts = {name: read(path) for name, path in skill_files().items()}
+        self.assertEqual(critical_path_skill_citations(texts), set())
+        reached_by_invocation = {
+            f"references/{name}"
+            for name in names
+            if any(
+                (REFERENCES / name).resolve() in invocation_files(skill)
+                for skill in texts
+            )
+        }
+        self.assertEqual(reached_by_invocation, set())
+
+        self.assertEqual(
+            builder_calls_context_block(
+                read(ROOT / "tools/wave_driver.py"), "render_brief"
+            ),
+            True,
+        )
+        self.assertEqual(
+            builder_calls_context_block(
+                read(ROOT / "tools/context_packet.py"), "build_packet"
+            ),
+            True,
+        )
+        self.assertEqual(
+            builder_calls_context_block(
+                read(ROOT / "tools/context_packet.py"), "protected_payload"
+            ),
+            True,
+        )
+
+        source_paths = {
+            "critical-paths.md": ROOT / "tools/critical_paths.py",
+            "change-summary.md": ROOT / "tools/pr_export.py",
+        }
+        for name, path in source_paths.items():
+            with self.subTest(reference=name):
+                self.assertEqual(f"references/{name}" in read(path), True)
+        from tests.test_lightweight_contract import REFERENCE_CITATION_EXEMPTIONS
+
+        self.assertEqual(set(REFERENCE_CITATION_EXEMPTIONS) >= names, True)
+        self.assertEqual(
+            "tools/pr_export.py summary"
+            in REFERENCE_CITATION_EXEMPTIONS["change-summary.md"],
+            True,
+        )
+
+    def test_a_skill_citation_reddens_the_off_skill_path_pin(self) -> None:
+        texts = live_skill_texts()
+        skill = sorted(texts)[0]
+        texts[skill] += "\nRead `references/critical-paths.md`.\n"
+        self.assertEqual(
+            critical_path_skill_citations(texts),
+            {"references/critical-paths.md"},
+        )
+
+    def test_an_import_without_a_builder_call_reddens_the_ast_pin(self) -> None:
+        standin = (
+            "def render_brief():\n"
+            "    from tools.critical_paths import context_block\n"
+            "    return 'brief'\n"
+        )
+        missing = [
+            name
+            for name in ("render_brief",)
+            if not builder_calls_context_block(standin, name)
+        ]
+        self.assertEqual(missing, ["render_brief"])
+
+
 class ReferenceClassificationPinTests(unittest.TestCase):
     """OP-01's structural half: the classification cannot quietly become conditional."""
 

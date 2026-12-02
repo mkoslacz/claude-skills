@@ -1263,13 +1263,19 @@ def render_brief(
             -1,
             repair_feedback,
         )
-    own = decision_lines(agent, decisions)
-    if own:
+    own_decisions = decision_lines(agent, decisions)
+    if own_decisions:
         parts.insert(
             -1,
             f"{DECISIONS_HEADING}\n{DECISIONS_PRECEDENCE}\n"
-            + "".join(f"- {card}: {line}\n" for card, line in own),
+            + "".join(f"- {card}: {line}\n" for card, line in own_decisions),
         )
+    own = "\n\n".join(blocks[card] for card in agent.plan.cards)
+    from tools import critical_paths
+
+    writer_context = critical_paths.context_block("writer", own)
+    if writer_context:
+        parts.insert(-1, writer_context)
     parts.extend(blocks[card] for card in agent.plan.cards)
     hazards = hazards_section(guide)
     if hazards:

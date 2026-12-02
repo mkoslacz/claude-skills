@@ -6393,6 +6393,84 @@ class DecisionsSlotTests(GitFixture):
         self.assertFalse(self.records_root.exists())
 
 
+class CriticalPathWriterContextTests(GitFixture):
+    def test_prepare_scopes_writer_context_to_owned_cards_and_validates_both_calls(
+        self,
+    ) -> None:
+        from tools import critical_paths
+
+        path_field = (
+            "**Critical business path:** invoice; class: A — preserves the flow; "
+            "risk: low; callers: app/export.py:1 (form); narrowing: no"
+        )
+        guide = LAUNCHABLE_GUIDE.replace(
+            "**Reasoning tier:** standard",
+            "**Reasoning tier:** standard\n\n" + path_field,
+            1,
+        )
+        (self.root / GUIDE_PATH).write_text(guide, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "-m", "path-bearing writer card")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+        prepared = self.prepare()
+        calls = json.loads(Path(prepared["calls"]).read_text(encoding="utf-8"))
+        briefs = [
+            Path(agent["brief"]).read_text(encoding="utf-8")
+            for agent in prepared["agents"]
+        ]
+        self.assertEqual(len(briefs), 2)
+        self.assertEqual(briefs[0].count("## Writer duties"), 1)
+        self.assertEqual(briefs[1].count("## Writer duties"), 0)
+        self.assertEqual(briefs[0].count(path_field), 1)
+        self.assertEqual(briefs[1].count(path_field), 0)
+        own_lines = next(
+            lines
+            for card, lines in critical_paths.card_blocks(guide)
+            if card == "IMPL-1"
+        )
+        expected_context = critical_paths.context_block("writer", "\n".join(own_lines))
+        self.assertEqual(briefs[0].count(expected_context.rstrip()), 1)
+        for call in calls:
+            with self.subTest(agent=call["agent"]):
+                subject.validate_writer_call(
+                    self.root / GUIDE_PATH,
+                    guide,
+                    1,
+                    call,
+                )
+
+    def test_a_multi_card_writer_gets_the_context_once(self) -> None:
+        path_field = (
+            "**Critical business path:** invoice; class: A — preserves the flow; "
+            "risk: low; callers: app/export.py:1 (form); narrowing: no"
+        )
+        guide = LAUNCHABLE_GUIDE.replace(
+            "**Reasoning tier:** standard",
+            "**Reasoning tier:** standard\n\n" + path_field,
+            1,
+        )
+        guide = guide.replace(
+            "— IMPL-1 — files: `src/a.py` — complexity: S",
+            "— IMPL-1, IMPL-2 — files: `src/a.py`, `src/b.py` — complexity: S",
+        ).replace(
+            "- **Agent 2 — Workstream B: beta** — IMPL-2 — files: `src/b.py` — "
+            "complexity: S — reasoning: standard\n",
+            "",
+        )
+        (self.root / GUIDE_PATH).write_text(guide, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "--quiet", "-m", "multi-card writer plan")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+        prepared = self.prepare()
+        self.assertEqual(len(prepared["agents"]), 1)
+        brief = Path(prepared["agents"][0]["brief"]).read_text(encoding="utf-8")
+        self.assertEqual(prepared["agents"][0]["cards"], ["IMPL-1", "IMPL-2"])
+        self.assertEqual(brief.count("## Writer duties"), 1)
+        self.assertEqual(brief.count(path_field), 1)
+
+
 class WriterWaitBoundaryTests(GitFixture):
     """v51 CR-01: a launched writer has no conversation to wait in.
 

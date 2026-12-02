@@ -478,6 +478,56 @@ class CardFieldTests(unittest.TestCase):
         )
 
 
+class ContextBlockTests(unittest.TestCase):
+    def test_role_blocks_follow_their_triggers(self) -> None:
+        path_guide = guide(guide_card(field=VALID_CARD_FIELD))
+        none_guide = guide(
+            guide_card(field="**Critical business path:** none — log text only")
+        )
+        for role, headings in critical_paths.ROLE_SECTIONS.items():
+            with self.subTest(role=role):
+                block = critical_paths.context_block(
+                    role,
+                    path_guide,
+                    RUNNING if role == "planner" else None,
+                )
+                self.assertEqual(
+                    [line for line in block.splitlines() if line.startswith("## ")],
+                    list(headings),
+                )
+                self.assertEqual(
+                    critical_paths.context_block(role, none_guide, NONE), ""
+                )
+        self.assertEqual(
+            critical_paths.context_block("planner", "", None).startswith(
+                "## Card field"
+            ),
+            True,
+        )
+        self.assertEqual(
+            critical_paths.context_block("planner", "", RUNNING).startswith(
+                "## Card field"
+            ),
+            True,
+        )
+
+    def test_every_reference_section_is_role_owned_or_the_record_section(self) -> None:
+        reference = critical_paths.REFERENCE.read_text(encoding="utf-8")
+        sections = {
+            line.rstrip() for line in reference.splitlines() if line.startswith("## ")
+        }
+        role_sections = {
+            heading
+            for headings in critical_paths.ROLE_SECTIONS.values()
+            for heading in headings
+        }
+        self.assertEqual(sections - role_sections, {critical_paths.RECORD_SECTION})
+
+    def test_unknown_role_names_the_role(self) -> None:
+        with self.assertRaisesRegex(ValueError, "auditor"):
+            critical_paths.context_block("auditor", guide(), None)
+
+
 class CardErrorsTests(unittest.TestCase):
     def errors(self, *cards: str, record: str | None = None) -> list[str]:
         return critical_paths.card_errors(guide(*cards), record)
