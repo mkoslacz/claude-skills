@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.64] - 2026-12-02
+
+Antigravity (`agy`) support, shipped from `main` (16.12.63) on the operator's request.
+
+Evidence:
+- [`operator-findings-20261202-1549-antigravity-runtime.md`](docs/audits/operator-findings-20261202-1549-antigravity-runtime.md) (OP-01, OP-02 landed, G-436).
+
+### Added
+- **The skills run under Antigravity at the operator's Google model mapping.** `tools/agy_models.py` owns the mapping, which uses Google models only:
+  - Opus → Neon.
+  - Sonnet → Neon, one effort level lower.
+  - Fable → Carbon.
+  - Haiku → Hydrogen.
+
+  An effort the agy line lacks takes the strongest level below it, and IDs resolve against the live `agy models` listing. `references/antigravity-runtime.md` covers detection, the `swarm` launch call and the boundary.
+- **`install.sh` links every skill into `~/.gemini/config/skills/`** when `agy` is present. `uninstall.sh` removes the links, and `SKIP_ANTIGRAVITY=1` skips the target.
+
+### Not yet supported
+- **Protected delivery steps under `agy`.** Writer waves, report signing, `launch-verify`, the protected verifier and the outcome and terminal owners refuse `antigravity` before any dispatch, with `ANTIGRAVITY_PROTECTED_STEP` naming the Claude Code or Codex route. Full support through an agy launch and record adapter is the next cycle.
+
 ## [16.12.63] - 2026-12-02
 
 Hotfix from `main` (16.12.62) for a consumer repair attempt whose implementation report could not be built.
