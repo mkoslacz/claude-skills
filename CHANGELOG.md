@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.63] - 2026-12-02
+
+Hotfix from `main` (16.12.62) for a consumer repair attempt whose implementation report could not be built.
+
+Evidence:
+- [`pragmatic-review-report-v163.md`](docs/audits/pragmatic-review-report-v163.md) (CR-01 landed, G-434), reported by the consumer session abdiag.
+
+### Fixed
+- **An attempt context is identified by its content, not its path** (v163 CR-01, 3 instances). Two waves of one repair attempt prepared with byte-identical `repair-preflight` outputs saved at two paths were refused by `report-kit` ("run directories name different attempt contexts") and silently split by the final close, which read only the later wave. `round_evidence.attempt_context_digest` (SHA-256 of the canonical JSON, equal to the file's `shasum` for `repair-preflight` output) is now the one predicate in `report-kit` and in the final close's earlier-wave resolution. Contexts with different content still refuse, naming each path, its digest and the fix. Both layouts run the consumer's shape end to end.
+
 ## [16.12.62] - 2026-12-02
 
 Hotfix from `main` (16.12.61) for a consumer repair round stopped at its spent cap.
