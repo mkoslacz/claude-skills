@@ -1254,10 +1254,18 @@ def render_brief(
                     root, correction["supplement"]
                 )
                 digest = hashlib.sha256(supplement_text.encode("utf-8")).hexdigest()
+                immutable = round_evidence.immutable_reader(correction)
                 repair_feedback += (
                     f"- Supplement `{supplement_physical}` SHA-256 `{digest}` "
-                    "admits editing its reader only within this scope: "
-                    f"{correction['reader_scope']}\n"
+                    + (
+                        "admits editing its reader only within this scope: "
+                        if immutable is None
+                        else f"admits no edit of its reader: `{immutable}` is an "
+                        "immutable lifecycle artifact, so edit no byte of it; the "
+                        "IV's full Recommendation is the correction the independent "
+                        "verifier applies. Reader scope: "
+                    )
+                    + f"{correction['reader_scope']}\n"
                 )
         parts.insert(
             -1,

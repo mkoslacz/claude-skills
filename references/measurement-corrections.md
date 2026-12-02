@@ -89,7 +89,9 @@ For `plan-admission`, `declare` and `collect`, pass the same
 `--measurement-repairs <supplement> --verification <feedback>`. These commands derive a transient
 ownership projection from the immutable guide: only the exact probe file at the start of the IV's
 Location is added to the single agent already owning that card. No directory, product path, sibling
-card or architecture change is admitted. The committed guide remains unchanged. Include the full
+card or architecture change is admitted. The committed guide remains unchanged: a reader in a
+lifecycle artifact (a guide's Read how) joins no writer, preflight lists it as `immutable_readers`,
+and the verifier applies its IV Recommendation. Include the full
 IV recommendation and preserved acceptance in that owner's task. Other missing product paths need
 an `--integration-repair` adoption; this narrow supplement grants none of them.
 
@@ -112,8 +114,7 @@ closed. Neither permission nor a corrected probe imports a verified card or clos
 For the round-12 Asystent case, 0506 `#IV-01` permits IMPL-112's OP-50 reader correction,
 `#IV-02` permits only IMPL-109's OP-54 `work` reader correction, and `#IV-03` permits IMPL-108's
 OP-10 resolved-title reader correction. OP-54's `recalc=exit4` remains a real product failure against
-`recalc=same_source_id`; changing its work census cannot verify the card. IMPL-113 stays verified,
-and the next attempt still repairs all five dirty cards. The original seven-column inherited route still requires its own IV-sourced, independently verified
+`recalc=same_source_id`; changing its work census cannot verify the card. The original seven-column inherited route still requires its own IV-sourced, independently verified
 correction card; a same-guide repair does not manufacture that separate lineage.
 
 ## A verified owner's reader is a prerequisite for a dirty card
@@ -166,8 +167,7 @@ An omitted, foreign or duplicate check refuses verification. The owner card rema
 in this attempt's full-card table: its cumulative verified outcome survives, while the narrow
 reader and dependent behavior receive new independent measurements. No IV closes from this table.
 For preserved 2258, IV-15/OP-05/IMPL-109 is such a dependency of OP-17/IMPL-108; IV-16/OP-28/IMPL-110
-is the sibling dirty-card reader correction. The real cycle remains bounded at 14 until a separate
-operator budget decision.
+is the sibling dirty-card reader correction.
 
 ## Reuse an independently repaired reader without closing its IV
 

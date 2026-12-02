@@ -216,6 +216,7 @@ NOT_IN_LANE: dict[str, str] = {
     "test_goal_loop_contract": _OUTSIDE_THE_LANE,
     "test_historical_reader_corrections": _OUTSIDE_THE_LANE,
     "test_implementation_authorship": _OUTSIDE_THE_LANE,
+    "test_in_artifact_reader_e2e": _SEAM_BUILDS_BOTH,
     "test_inner_redispatch": _OUTSIDE_THE_LANE,
     "test_launch_outcome_routes": _OUTSIDE_THE_LANE,
     "test_launch_preconditions": _OUTSIDE_THE_LANE,

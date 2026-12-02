@@ -440,6 +440,81 @@ class DirtyRepairMeasurementTests(unittest.TestCase):
             self.repairs()
 
 
+class InArtifactReaderRepairTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v161.md#CR-01`: the reader is the guide's.
+
+    The IV's Location is a guide's own Read how. The committed guide is immutable,
+    so the projection adds no file and every point names the reader instead.
+    """
+
+    SOURCE = MeasurementCorrectionTests.SOURCE
+    ORIGINAL = MeasurementCorrectionTests.ORIGINAL
+    ADJUDICATION = MeasurementCorrectionTests.ADJUDICATION
+    CORRECTION = MeasurementCorrectionTests.CORRECTION
+    VERIFIED = MeasurementCorrectionTests.VERIFIED
+    SUCCESSOR = MeasurementCorrectionTests.SUCCESSOR
+    CASES = MeasurementCorrectionTests.CASES
+    SUPPLEMENT = DirtyRepairMeasurementTests.SUPPLEMENT
+    READER = f"`{MeasurementCorrectionTests.ORIGINAL}` IMPL-78 Read how"
+    PRESERVED = DirtyRepairMeasurementTests.PRESERVED
+    write = DirtyRepairMeasurementTests.write
+    commit = MeasurementCorrectionTests.commit
+    setUp = DirtyRepairMeasurementTests.setUp
+    repairs = DirtyRepairMeasurementTests.repairs
+
+    def test_the_guide_s_own_reader_is_named_and_projected_to_no_writer(
+        self,
+    ) -> None:
+        rows = self.repairs()
+        effective = evidence.repair_guide_text(
+            self.root, self.root / self.ORIGINAL, self.SUPPLEMENT, self.ADJUDICATION
+        )
+        self.assertEqual(
+            (
+                evidence.immutable_readers(rows),
+                evidence.plan_ownership(effective, 1),
+                "recalc=same_source_id" in rows[0]["adopted_reading"],
+            ),
+            (
+                [
+                    {
+                        "adjudication": f"{self.ADJUDICATION}#IV-04",
+                        "card": f"{self.ORIGINAL}#IMPL-78",
+                        "reader": self.ORIGINAL,
+                        "rule": evidence.IMMUTABLE_READER_RULE,
+                    }
+                ],
+                {"Agent 1": ["src/"], "Agent 2": ["src/"]},
+                True,
+            ),
+        )
+
+    def test_only_a_file_under_a_lifecycle_root_is_an_in_artifact_reader(
+        self,
+    ) -> None:
+        self.assertEqual(
+            [
+                evidence.immutable_reader({"reader_scope": scope})
+                for scope in (
+                    "`docs/plumbrule/impl-guides/g.md` IMPL-1 Read how",
+                    "`./docs/audits/r.md` Expected effects",
+                    "`docs/cycle-state/ledger.md`",
+                    "`acceptance/probes/op_54.py::_census`",
+                    "`docs/readings/gu_op02g.py`",
+                    "docs/impl-guides/g.md IMPL-1 Read how",
+                )
+            ],
+            [
+                "docs/plumbrule/impl-guides/g.md",
+                "docs/audits/r.md",
+                "docs/cycle-state/ledger.md",
+                None,
+                None,
+                None,
+            ],
+        )
+
+
 class AttemptMeasurementCorrectionReaderTests(unittest.TestCase):
     def test_resume_reader_admits_named_supplement_and_empty_forms(self) -> None:
         fixture = DirtyRepairMeasurementTests(

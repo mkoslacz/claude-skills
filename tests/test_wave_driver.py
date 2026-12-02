@@ -6254,6 +6254,31 @@ class DecisionsSlotTests(GitFixture):
         )
         self.assertTrue((self.root / supplement_physical).is_file())
 
+        # `docs/audits/pragmatic-review-report-v161.md#CR-01`: a reader inside
+        # the guide is never offered for editing.
+        in_guide = {**correction, "reader_scope": f"`{GUIDE_PATH}` IMPL-1 Read how"}
+        with patch.object(
+            round_evidence,
+            "repair_measurement_corrections",
+            return_value=(in_guide,),
+        ):
+            rendered = render(agents[0])
+        self.assertEqual(
+            [
+                f"- Supplement `{supplement_physical}` SHA-256 `"
+                f"{hashlib.sha256(supplement_path.read_bytes()).hexdigest()}` "
+                f"admits no edit of its reader: `{GUIDE_PATH}` is an immutable "
+                "lifecycle artifact, so edit no byte of it; the IV's full "
+                "Recommendation is the correction the independent verifier "
+                f"applies. Reader scope: `{GUIDE_PATH}` IMPL-1 Read how"
+            ],
+            [
+                line
+                for line in rendered.splitlines()
+                if line.startswith("- Supplement ")
+            ],
+        )
+
     def test_a_decision_bearing_call_without_or_beside_its_input_is_refused(
         self,
     ) -> None:

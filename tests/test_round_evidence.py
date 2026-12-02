@@ -6116,24 +6116,43 @@ class RoundEvidenceTests(unittest.TestCase):
                 {
                     "card": "IMPL-1",
                     "execution_owner": "Agent 1",
-                    "reader_scope": "`docs/audits/source.md::Read how`",
+                    "reader_scope": "`probes/source_reader.py::read_how`",
                 }
             ],
         )
-        self.assertEqual(_agent_files_cell(with_reader), "`docs/audits/source.md`")
+        self.assertEqual(_agent_files_cell(with_reader), "`probes/source_reader.py`")
         with_appended_reader = evidence.effective_repair_guide(
             synthetic,
             [
                 {
                     "card": "IMPL-1",
                     "execution_owner": "Agent 1",
-                    "reader_scope": "`docs/audits/source.md::Read how`",
+                    "reader_scope": "`probes/source_reader.py::read_how`",
                 }
             ],
         )
         self.assertEqual(
             _agent_files_cell(with_appended_reader),
-            "`src/a.py`, `docs/audits/source.md`",
+            "`src/a.py`, `probes/source_reader.py`",
+        )
+        # `docs/audits/pragmatic-review-report-v161.md#CR-01`: a reader inside a
+        # lifecycle artifact is immutable and joins no writer's files cell.
+        in_artifact = [
+            {
+                "card": "IMPL-1",
+                "execution_owner": "Agent 1",
+                "reader_scope": "`docs/audits/source.md::Read how`",
+            }
+        ]
+        self.assertEqual(
+            [
+                _agent_files_cell(evidence.effective_repair_guide(text, in_artifact))
+                for text in (
+                    synthetic.replace("files: `src/a.py`", "files: none"),
+                    synthetic,
+                )
+            ],
+            ["none", "`src/a.py`"],
         )
 
     def test_record_only_writer_is_noop_and_cannot_change_bytes(self) -> None:

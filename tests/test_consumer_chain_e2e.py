@@ -93,6 +93,12 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " committed one is corrected, then observed and resumed"
         " (tests/test_source_reports_correction_e2e.py), both layouts each"
     ),
+    "docs/audits/pragmatic-review-report-v161.md": (
+        "a measurement-repair scope defect, not a chain shape: a reader inside the"
+        " guide is named and projected to no writer, and the repair round closes"
+        " through resume in both layouts in tests/test_in_artifact_reader_e2e.py;"
+        " the decision-supplement cell carries a file reader to terminal"
+    ),
 }
 
 
