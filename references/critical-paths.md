@@ -91,3 +91,22 @@ A card that names a path is exercised in the running application. Its Definition
 lane case or manual check with `exercised in the running app: {case}`, or the writer reports
 `**Not E2E-verified:** {why}`. A narrowing is never settled by editing the earlier test that
 encoded the old behaviour as legitimate. Trace callers before changing a shared helper.
+
+## Verification
+
+When a guide has a path-bearing card, the verification report carries one row for that card in the
+`## Critical path exercise` table, with columns `Card`, `Critical business path`, `Risk`,
+`Exercised by` and `State`. `running app` names the lane cases, or a named manual check with its
+command and exit. `unit level only — critical path not exercised` says what ran in `Exercised by`.
+
+Whenever a row is unit-level only, `## Recommendation` uses
+`⚠️ **Verified at unit level only — critical path not exercised**: {cards}` in place of
+`✅ **Implementation complete**`. Card outcomes keep their Definition of Done meaning; this adds
+no outcome word.
+
+The verifier emits an `IV-nn` naming the card for a real caller the card does not list; a class or
+risk below this rule (including class A claimed for a cast on a non-integer column); a test-local
+stand-in for a production function the real route loads, such as a test's own `error()` stub; or a
+narrowing settled by editing the earlier test without the product decision. A lane card is
+`verified` only on an observed CI run of its job on a PR branch, read through the CI system's CLI
+or API, or on a named manual observation.

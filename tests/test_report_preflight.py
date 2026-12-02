@@ -2449,3 +2449,111 @@ class ProbeBatchReferenceTests(unittest.TestCase):
             [s.strip() for s in prose.split(".") if "re-run" in s],
             ["Never re-run to shorten a row"],
         )
+
+
+class CriticalPathReportPreflightTests(unittest.TestCase):
+    GUIDE = "docs/impl-guides/guide.md"
+    VERIFICATION = "docs/impl-guides/verify.md"
+
+    def repository(self) -> Path:
+        return StagedGateDryRunTests.repository(self)
+
+    def git(self, root: Path, *args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    def write(self, root: Path, relative: str, text: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def guide(self, source: str = "docs/audits/source.md#OP-01") -> str:
+        return (
+            "# Guide\n\n## Cards\n\n### IMPL-1: fixture\n\n"
+            f"**Source:** `{source}`\n\n**Wave:** 1\n\n"
+            "**Critical business path:** invoice; class: A — preserves the export; "
+            "risk: low; callers: app/export.py:88 (form); narrowing: no\n\n"
+            "#### Definition of Done\n- [ ] exercised in the running app: case S15\n"
+        )
+
+    def verification(self, recommendation: str) -> str:
+        return (
+            "# Verification report\n\n"
+            f"**Source:** `{self.GUIDE}`, `docs/impl-guides/implementation.md`, `none`\n\n"
+            "## Critical path exercise\n"
+            "| Card | Critical business path | Risk | Exercised by | State |\n"
+            "|---|---|---|---|---|\n"
+            f"| `{self.GUIDE}#IMPL-1` | invoice | low | tests/test_export.py | "
+            "unit level only — critical path not exercised |\n\n"
+            "## Recommendation\n\n"
+            f"{recommendation}\n\n"
+            "## Handoff\n- Source: none\n- Scope: none\n- State: verified\n"
+            "- Evidence: independent reading\n- Next: none\n"
+        )
+
+    @staticmethod
+    def critical_path_errors(errors: list[str]) -> list[str]:
+        return [
+            error
+            for error in errors
+            if "critical path exercise" in error
+            or "unit-level-only row" in error
+            or "critical business path" in error
+            or "running-app coverage" in error
+        ]
+
+    def test_verification_draft_reads_guide_and_history_stays_immutable(self) -> None:
+        root = self.repository()
+        self.write(root, self.GUIDE, self.guide())
+        self.git(root, "add", "--", self.GUIDE)
+        self.git(root, "commit", "-qm", "guide")
+        report = self.verification("✅ **Implementation complete**: unit tests pass")
+        errors = subject.draft_errors(
+            report,
+            artifact_path=self.VERIFICATION,
+            role="verification",
+            root=root,
+        )
+        self.assertEqual(
+            self.critical_path_errors(errors),
+            [
+                "IMPL-1: unit-level-only row lacks the distinct recommendation verdict",
+                "IMPL-1: unit-level-only row cannot claim Implementation complete",
+            ],
+        )
+        admitted = self.verification(
+            "⚠️ **Verified at unit level only — critical path not exercised**: IMPL-1"
+        )
+        self.assertEqual(
+            self.critical_path_errors(
+                subject.draft_errors(
+                    admitted,
+                    artifact_path=self.VERIFICATION,
+                    role="verification",
+                    root=root,
+                )
+            ),
+            [],
+        )
+        self.write(root, self.VERIFICATION, report)
+        self.git(root, "add", "--", self.VERIFICATION)
+        self.git(root, "commit", "-qm", "historical verification")
+        self.assertEqual(
+            subject._guard()._committed_history(root, self.VERIFICATION), True
+        )
+        self.assertEqual(
+            self.critical_path_errors(
+                subject.draft_errors(
+                    report,
+                    artifact_path=self.VERIFICATION,
+                    role="verification",
+                    root=root,
+                )
+            ),
+            [],
+        )

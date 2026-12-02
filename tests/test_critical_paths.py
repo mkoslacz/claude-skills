@@ -55,6 +55,8 @@ NARROWING_CARD_FIELD = (
     "risk: high; callers: app/export.py:88 (form), unknown: partner scripts; "
     "narrowing: yes — rejects exports without the parameter"
 )
+UNIT_ONLY = "unit level only — critical path not exercised"
+DISTINCT_VERDICT = "Verified at unit level only — critical path not exercised"
 
 
 def guide_card(
@@ -640,6 +642,132 @@ class CardErrorsTests(unittest.TestCase):
             "risk: low", "risk: high"
         )
         self.assertEqual(self.errors(guide_card(field=field), record=NONE), [])
+
+
+def verification_report(
+    *,
+    path: str = "invoice",
+    risk: str = "low",
+    exercised_by: str = "lane case S15",
+    state: str = "running app",
+    recommendation: str = "✅ **Implementation complete**: all card checks passed",
+    rows: tuple[str, ...] | None = None,
+) -> str:
+    content = rows or (
+        f"| `docs/plumbrule/impl-guides/g.md#IMPL-1` | {path} | {risk} | {exercised_by} | {state} |",
+    )
+    return (
+        "## Critical path exercise\n"
+        "| Card | Critical business path | Risk | Exercised by | State |\n"
+        "|---|---|---|---|---|\n"
+        + "\n".join(content)
+        + "\n\n## Recommendation\n\n"
+        + recommendation
+        + "\n"
+    )
+
+
+class VerificationErrorsTests(unittest.TestCase):
+    GUIDE = guide(guide_card())
+
+    def errors(self, report: str, guide_text: str | None = None) -> list[str]:
+        return critical_paths.verification_errors(report, guide_text or self.GUIDE)
+
+    def test_running_app_row_passes_and_all_none_guides_need_no_table(self) -> None:
+        self.assertEqual(self.errors(verification_report()), [])
+        no_path = guide(
+            guide_card(field="**Critical business path:** none — logging only")
+        )
+        self.assertEqual(
+            self.errors("## Recommendation\n\nNo path was measured.\n", no_path), []
+        )
+
+    def test_missing_table_and_missing_card_row_are_refused(self) -> None:
+        self.assertEqual(
+            self.errors("## Recommendation\n\nNo exercise table.\n"),
+            ["IMPL-1: ## Critical path exercise table is missing"],
+        )
+        no_rows = (
+            "## Critical path exercise\n"
+            "| Card | Critical business path | Risk | Exercised by | State |\n"
+            "|---|---|---|---|---|\n"
+        )
+        self.assertEqual(
+            self.errors(no_rows),
+            ["IMPL-1: critical path exercise row is missing"],
+        )
+        bad_columns = verification_report().replace(
+            "| Card | Critical business path | Risk | Exercised by | State |",
+            "| Card | Path | Risk | Evidence | State |",
+        )
+        self.assertEqual(
+            self.errors(bad_columns),
+            ["IMPL-1: ## Critical path exercise table columns are invalid"],
+        )
+
+    def test_path_and_risk_must_match_the_guide(self) -> None:
+        self.assertEqual(
+            self.errors(verification_report(path="voucher")),
+            ["IMPL-1: Critical business path differs from its guide card"],
+        )
+        self.assertEqual(
+            self.errors(verification_report(risk="high")),
+            ["IMPL-1: Risk differs from its guide card"],
+        )
+
+    def test_unknown_state_and_empty_exercised_by_are_refused(self) -> None:
+        self.assertEqual(
+            self.errors(verification_report(state="local test")),
+            ["IMPL-1: State 'local test' is not an allowed critical-path exercise"],
+        )
+        self.assertEqual(
+            self.errors(verification_report(exercised_by="  ")),
+            ["IMPL-1: Exercised by is empty"],
+        )
+
+    def test_unit_only_requires_its_distinct_verdict(self) -> None:
+        self.assertEqual(
+            self.errors(
+                verification_report(
+                    state=UNIT_ONLY,
+                    exercised_by="tests/test_export.py",
+                    recommendation="Unit test only.",
+                )
+            ),
+            ["IMPL-1: unit-level-only row lacks the distinct recommendation verdict"],
+        )
+        self.assertEqual(
+            self.errors(
+                verification_report(
+                    state=UNIT_ONLY,
+                    exercised_by="tests/test_export.py",
+                    recommendation=f"**{DISTINCT_VERDICT}**: IMPL-1",
+                )
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.errors(
+                verification_report(
+                    state=UNIT_ONLY,
+                    exercised_by="tests/test_export.py",
+                    recommendation=f"⚠️ **{DISTINCT_VERDICT}**: IMPL-2",
+                )
+            ),
+            ["IMPL-1: unit-level-only row lacks the distinct recommendation verdict"],
+        )
+
+    def test_unit_only_cannot_claim_implementation_complete(self) -> None:
+        self.assertEqual(
+            self.errors(
+                verification_report(
+                    state=UNIT_ONLY,
+                    exercised_by="tests/test_export.py",
+                    recommendation=f"⚠️ **{DISTINCT_VERDICT}**: IMPL-1\n✅ **Implementation complete**",
+                )
+            ),
+            ["IMPL-1: unit-level-only row cannot claim Implementation complete"],
+        )
 
 
 class SkeletonTests(unittest.TestCase):

@@ -72,9 +72,17 @@ CARD_LINE = re.compile(
     r"callers: (?P<callers>.*?); narrowing: (?P<narrowing>.*)"
 )
 NONE_CARD_LINE = re.compile(r"none " + DASH + r" (?P<reason>\S.*)")
+CARD_ID = re.compile(r"IMPL-\d+")
 RUNNING_APP_PROOF = re.compile(r"(?i)exercised in the running app:\s*(?P<value>\S.*)")
 NOT_E2E_FIELD = "**Not E2E-verified:**"
 DECISION_FIELD = "**Decision needed:**"
+VERIFICATION_COLUMNS = (
+    "Card",
+    "Critical business path",
+    "Risk",
+    "Exercised by",
+    "State",
+)
 
 
 @dataclass(frozen=True)
@@ -413,6 +421,89 @@ def card_errors(guide: str, record: str | None = None) -> list[str]:
                             if path not in listed_paths
                         )
 
+    return errors
+
+
+def _table_present(text: str, heading: str) -> bool:
+    lines = visible_lines(text)
+    return any(line.strip().startswith("|") for line in _section_lines(lines, heading))
+
+
+def _table_columns(text: str, heading: str) -> tuple[str, ...]:
+    lines = _section_lines(visible_lines(text), heading)
+    first = next((line.strip() for line in lines if line.strip().startswith("|")), "")
+    return tuple(_cells(first)) if first else ()
+
+
+def _row_card_id(value: str) -> str:
+    match = CARD_ID.search(value)
+    return match[0] if match else ""
+
+
+def verification_errors(report: str, guide: str) -> list[str]:
+    """Check the exercise table and distinct verdict for path-bearing guide cards."""
+    due = [field for field in card_fields(guide) if field.paths]
+    if not due:
+        return []
+    heading = "## Critical path exercise"
+    if heading not in visible_lines(report) or not _table_present(report, heading):
+        return [f"{field.identifier}: {heading} table is missing" for field in due]
+    if _table_columns(report, heading) != VERIFICATION_COLUMNS:
+        return [
+            f"{field.identifier}: {heading} table columns are invalid" for field in due
+        ]
+    rows = table_rows(report, heading)
+    by_card: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        identifier = _row_card_id(row.get("Card", ""))
+        if identifier:
+            by_card.setdefault(identifier, []).append(row)
+    recommendation = "\n".join(section(report, "## Recommendation"))
+    unit_only = "unit level only " + DASH + " critical path not exercised"
+    unit_verdict = re.compile(
+        r"(?:⚠️\s+)?\*\*Verified at unit level only "
+        + DASH
+        + r" critical path not exercised\*\*:\s*([^\n]+)"
+    )
+    errors: list[str] = []
+    for field in due:
+        card_rows = by_card.get(field.identifier, [])
+        if not card_rows:
+            errors.append(f"{field.identifier}: critical path exercise row is missing")
+            continue
+        if len(card_rows) > 1:
+            errors.append(
+                f"{field.identifier}: critical path exercise has {len(card_rows)} rows"
+            )
+            continue
+        row = card_rows[0]
+        expected_path = ", ".join(field.paths)
+        if row.get("Critical business path", "").strip() != expected_path:
+            errors.append(
+                f"{field.identifier}: Critical business path differs from its guide card"
+            )
+        if row.get("Risk", "").strip() != (field.risk or ""):
+            errors.append(f"{field.identifier}: Risk differs from its guide card")
+        state = row.get("State", "").strip()
+        if state not in {"running app", unit_only}:
+            errors.append(
+                f"{field.identifier}: State {state!r} is not an allowed critical-path exercise"
+            )
+        if not row.get("Exercised by", "").strip():
+            errors.append(f"{field.identifier}: Exercised by is empty")
+        if state == unit_only:
+            verdict_cards = [
+                CARD_ID.findall(match[1])
+                for match in unit_verdict.finditer(recommendation)
+            ]
+            if not any(field.identifier in cards for cards in verdict_cards):
+                errors.append(
+                    f"{field.identifier}: unit-level-only row lacks the distinct recommendation verdict"
+                )
+            if "Implementation complete" in recommendation:
+                errors.append(
+                    f"{field.identifier}: unit-level-only row cannot claim Implementation complete"
+                )
     return errors
 
 

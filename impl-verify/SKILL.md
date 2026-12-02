@@ -299,6 +299,7 @@ A bullet naming the whole-set acceptance sweep is read from the 3b run.
   naming the uncovered case. Green suites, at-target probes and ticked DoD bullets never replace
   reading the expected effect yourself.
 - A record-only historical adjudication card needs fresh at-target and off-target readings.
+- A guide card whose `**Critical business path:**` is not `none` is checked by `tools.critical_paths.verification_errors`.
 - Do required scenario/edge unit/integration/e2e tests exist?
 - Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
   files likewise.

@@ -8194,6 +8194,82 @@ class StagedFindingClassTests(unittest.TestCase):
                 path.write_text(narrowing_guide, encoding="utf-8")
                 self.test_staged_guides_check_critical_path_fields()
 
+    def test_staged_verification_reports_check_critical_path_exercises(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["verification"]:
+            self.skipTest("the staged subject names no verification report")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects: list[str] = []
+        for relative in selected["verification"]:
+            text = (target / relative).read_text(encoding="utf-8")
+            if restated_verification(relative, text, root=target) is not None:
+                continue
+            guide_text, _sources, binding_errors = self.report_guide(
+                target, text, "verification"
+            )
+            defects.extend(f"{relative}: {error}" for error in binding_errors)
+            if guide_text is not None:
+                defects.extend(
+                    f"{relative}: {error}"
+                    for error in critical_paths.verification_errors(text, guide_text)
+                )
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_critical_path_verification_self_test(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        report_path = "docs/impl-guides/verify.md"
+        guide_text = (
+            "# Guide\n\n## Cards\n\n### IMPL-1: fixture\n\n"
+            "**Source:** `docs/audits/source.md#OP-01`\n\n**Wave:** 1\n\n"
+            "**Critical business path:** invoice; class: A — preserves the export; "
+            "risk: low; callers: app/export.py:88 (form); narrowing: no\n\n"
+            "#### Definition of Done\n- [ ] exercised in the running app: case S15\n"
+        )
+        report_text = (
+            f"**Source:** `{guide_path}`, `docs/impl-guides/implementation.md`, `none`\n\n"
+            "## Card verification\n\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide_path}#IMPL-1` | verified | independent reading |\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for relative, content in (
+                (guide_path, guide_text),
+                (report_path, report_text),
+            ):
+                path = target / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({report_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    AssertionError, "exercise table is missing"
+                ):
+                    self.test_staged_verification_reports_check_critical_path_exercises()
+                report_path_on_disk = target / report_path
+                report_path_on_disk.write_text(
+                    report_text
+                    + "\n## Critical path exercise\n"
+                    + "| Card | Critical business path | Risk | Exercised by | State |\n"
+                    + "|---|---|---|---|---|\n"
+                    + f"| `{guide_path}#IMPL-1` | invoice | low | case S15 | running app |\n"
+                    + "\n## Recommendation\n\n✅ **Implementation complete**: all checks passed\n",
+                    encoding="utf-8",
+                )
+                self.test_staged_verification_reports_check_critical_path_exercises()
+
     def test_staged_implementation_reports_check_writer_sweeps(self) -> None:
         selected = self.staged_artifacts()
         if selected is None:
