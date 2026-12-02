@@ -52,6 +52,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import agy_models
 from tools import context_packet, inner_redispatch, tier_honouring as tier
 from tools import evidence_retention
 from tools import worker_terminal_record
@@ -122,6 +123,14 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 #: parses, and the tool that is handed the canonical model ID.
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
+
+#: The protected step each launching command is, refused under Antigravity
+#: before any dispatch (`tools/agy_models.py`, `references/antigravity-runtime.md`).
+PROTECTED_STEP_BY_COMMAND = {
+    "prepare": "writer-wave",
+    "launch-verify": "launch-verify",
+    "launch-outcome": "outcome-owner",
+}
 
 #: G-399 (v147 CR-01): each protected report owner dry-runs its publication gate
 #: (`round_close.py preflight --staged-gate`) before it returns a draft. The
@@ -9032,6 +9041,10 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--model", required=True)
     verifying.add_argument("--effort", required=True)
     verifying.add_argument("--run-nonce", required=True)
+    verifying.add_argument(
+        "--orchestrator-runtime",
+        help="runtime hosting this invocation; antigravity refuses before any dispatch",
+    )
     verifying.add_argument("--target", type=Path)
     verifying.add_argument("--out", type=Path, required=True)
     verifying.add_argument("--claude-catalogue", type=Path)
@@ -9079,7 +9092,10 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--guide", required=True)
     outcome.add_argument("--head", required=True)
     outcome.add_argument(
-        "--runtime", choices=("claude-code", "codex"), default="claude-code"
+        "--runtime",
+        choices=("claude-code", "codex", "antigravity"),
+        default="claude-code",
+        help="the orchestrator's runtime; antigravity refuses before any dispatch",
     )
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--observation")
@@ -9253,6 +9269,19 @@ def main(
     """
 
     args = _parser().parse_args(argv)
+    step = PROTECTED_STEP_BY_COMMAND.get(args.command)
+    refusal = (
+        agy_models.protected_step_refusal(
+            step,
+            getattr(args, "orchestrator_runtime", None),
+            getattr(args, "runtime", None),
+        )
+        if step is not None
+        else None
+    )
+    if refusal is not None:
+        print(f"wave driver: {refusal}", file=sys.stderr)
+        return 2
     try:
         if hasattr(args, "records_root"):
             args.records_root = _records_root(args)

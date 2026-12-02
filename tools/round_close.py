@@ -9691,6 +9691,11 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     }
 
 
+#: A report-kit/report-route runtime. `antigravity` is accepted only to be refused
+#: by name before any launch input is written (`tools/agy_models.py`).
+PROTECTED_RUNTIME_CHOICES = ("claude-code", "codex", "antigravity")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -9729,7 +9734,7 @@ def _parser() -> argparse.ArgumentParser:
         "--collection", type=Path, action="append", dest="collections", required=True
     )
     kit.add_argument("--output-dir", type=Path, required=True)
-    kit.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    kit.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
     kit.add_argument("--catalogue", type=Path)
     kit.add_argument("--claude-probes", type=Path)
     kit.add_argument(
@@ -9742,7 +9747,7 @@ def _parser() -> argparse.ArgumentParser:
         "report-route", help="resolve the drafter or final signer before launch"
     )
     route.add_argument("--role", choices=implementation_authorship.ROLES, required=True)
-    route.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    route.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
     route.add_argument("--catalogue", type=Path)
     route.add_argument("--claude-probes", type=Path)
     route.add_argument(
@@ -10080,6 +10085,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command in {"report-kit", "report-route"}:
+        from tools import agy_models
+
+        refusal = agy_models.protected_step_refusal("report-signing", args.runtime)
+        if refusal is not None:
+            print(f"round close blocked: {refusal}", file=sys.stderr)
+            return 1
     try:
         if args.command == "integrate":
             result: dict[str, Any] = integrate(

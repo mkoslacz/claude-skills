@@ -1831,6 +1831,15 @@ def _launch(
     from tools.terminal_recovery import validate_replacement
 
     metadata = json.loads(context.read_text())
+    from tools import agy_models
+
+    refusal = agy_models.protected_step_refusal(
+        "terminal-owner",
+        metadata.get("orchestrator_runtime"),
+        metadata.get("execution_runtime"),
+    )
+    if refusal is not None:
+        raise ValueError(refusal)
     recovery = validate_replacement(context, metadata)
     spec = metadata["terminal_owner"]
     root = Path(spec["root"]).resolve()

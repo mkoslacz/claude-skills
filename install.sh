@@ -2,9 +2,11 @@
 # Install claude skills by symlinking into the skills dir of every supported agent.
 # Run from the repo root: ./install.sh
 #
-# Targets: Claude Code (~/.claude/skills) and Codex (~/.codex/skills).
-# Both read the same SKILL.md format, so one repo serves both.
-# Skip a target with: SKIP_CLAUDE=1 ./install.sh  /  SKIP_CODEX=1 ./install.sh
+# Targets: Claude Code (~/.claude/skills), Codex (~/.codex/skills) and, when
+# Antigravity is installed (`agy` on PATH or ~/.gemini/config present), agy
+# (~/.gemini/config/skills, read by both the agy App and CLI).
+# All read the same SKILL.md format, so one repo serves them all.
+# Skip a target with: SKIP_CLAUDE=1 / SKIP_CODEX=1 / SKIP_ANTIGRAVITY=1 ./install.sh
 #
 # This creates symlinks so edits in the repo take effect immediately.
 # To uninstall, run ./uninstall.sh
@@ -16,6 +18,9 @@ REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGETS=()
 [ -n "$SKIP_CLAUDE" ] || TARGETS+=("$HOME/.claude/skills")
 [ -n "$SKIP_CODEX" ]  || TARGETS+=("$HOME/.codex/skills")
+if [ -z "$SKIP_ANTIGRAVITY" ] && { command -v agy >/dev/null 2>&1 || [ -d "$HOME/.gemini/config" ]; }; then
+  TARGETS+=("$HOME/.gemini/config/skills")
+fi
 
 # Every skill's shared rules resolve through its own inner `references`
 # symlink (`references/foo.md` inside SKILL.md, made real by `{skill}/references
@@ -106,6 +111,9 @@ for SKILLS_DIR in "${TARGETS[@]}"; do
       fi
     elif [ -d "$target" ]; then
       echo "  skip: $skill_name (non-symlink directory exists — remove manually if you want to replace it)"
+      continue
+    elif [ -e "$target" ]; then
+      echo "  skip: $skill_name (non-symlink file exists — remove manually if you want to replace it)"
       continue
     else
       echo "  install: $skill_name"

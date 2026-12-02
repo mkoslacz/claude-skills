@@ -1123,6 +1123,20 @@ def preflight_launch(
         return blocked_handoff(
             "accepted_model", "preflight: selected call must expose its launch command"
         )
+    from tools import agy_models
+
+    declared = (
+        inventory.get("execution_context") if isinstance(inventory, Mapping) else None
+    )
+    declared = declared if isinstance(declared, Mapping) else {}
+    agy_refusal = agy_models.protected_step_refusal(
+        "launch-verify",
+        chosen.get("runtime"),
+        declared.get("execution_runtime"),
+        declared.get("orchestrator_runtime"),
+    )
+    if agy_refusal is not None:
+        return {**blocked_handoff("accepted_model", call_text), "reason": agy_refusal}
     for coordinate in REQUIRED_COORDINATES:
         if not _explicit_selector(chosen, coordinate) or not _proves(
             chosen, coordinate
@@ -2581,7 +2595,11 @@ def _cli(argv: list[str] | None = None) -> int:
         type=Path,
         help="target root used to recompute a bound dispatch during --validate",
     )
-    parser.add_argument("--runtime", choices=sorted(ADAPTERS), help="native runtime")
+    parser.add_argument(
+        "--runtime",
+        choices=sorted((*ADAPTERS, "antigravity")),
+        help="native runtime; antigravity refuses by name",
+    )
     parser.add_argument(
         "--native", type=Path, help="the verifier's own native JSONL launch receipt"
     )
@@ -2631,6 +2649,11 @@ def _cli(argv: list[str] | None = None) -> int:
             return 0
         if args.runtime is None or args.native is None or args.state is None:
             parser.error("provide --validate or --runtime, --native, and --state")
+        from tools import agy_models
+
+        refusal = agy_models.protected_step_refusal("launch-verify", args.runtime)
+        if refusal is not None:
+            raise ProtectedAdmissionError(refusal)
         state = json.loads(args.state.read_text(encoding="utf-8"))
         if not isinstance(state, Mapping):
             raise ProtectedAdmissionError("admitted state is not an object")
