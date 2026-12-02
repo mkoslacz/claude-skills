@@ -216,6 +216,34 @@ class ExecutorReportTests(unittest.TestCase):
             ):
                 workflow_codex._executor_report_lines(report, ["IMPL-1"])
 
+    def test_all_measure_only_reads_each_card_status_position_once(self):
+        for final, expected in (
+            # A summary repeating the status, or a reading the card leads, adds nothing.
+            (
+                "IMPL-8: OK — measure-only\nTerminal state: complete\n"
+                "### Summary\n- IMPL-8: OK — measure-only",
+                True,
+            ),
+            (
+                "IMPL-8: OK — measure-only\n- IMPL-8: `reading ran`\n"
+                "Terminal state: complete",
+                True,
+            ),
+            # Nor does a later line declare measure-only for a plain status.
+            (
+                "IMPL-8: OK\n### Summary\n- IMPL-8: OK — measure-only\n"
+                "Terminal state: complete",
+                False,
+            ),
+        ):
+            with self.subTest(final=final):
+                self.assertEqual(
+                    workflow_codex._all_measure_only(
+                        f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n", ["IMPL-8"]
+                    ),
+                    expected,
+                )
+
     def test_final_block_lines_reads_a_relayed_out_header(self):
         final = (
             "**Agent 1 — Workstream A: complete.** The change is ready for integration\n"
@@ -639,6 +667,22 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     )
                 else:
                     self.assertEqual(len(output["value"][0]), 2)
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_generated_workflow_counts_a_repeated_measure_only_status_once(self):
+        final = (
+            "IMPL-8: OK — measure-only\nIMPL-9: OK — measure-only\n"
+            "Terminal state: complete\n### Summary\n"
+            "- IMPL-8: OK — measure-only\n- IMPL-9: OK — measure-only"
+        )
+        output = _node_workflow_result(
+            _workflow_script(("IMPL-8", "IMPL-9")),
+            [_launcher_return(final), "integrated\nREMEASUREMENT=PASS"],
+        )
+        self.assertEqual(
+            [stage["label"] for stage in output["seen"]],
+            ["launcher:test", "integrator:test"],
+        )
 
     @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
     def test_a_relay_that_drops_the_final_end_marker_reaches_the_integrator(self):

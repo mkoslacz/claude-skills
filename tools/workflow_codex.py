@@ -49,7 +49,10 @@ CORPUS_CHECK = "python3 -m unittest tests.test_lightweight_contract"
 _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 # A card status may follow the card with a colon, an em or en dash, or a spaced
 # hyphen: the 16.3.0 extended wave's executor wrote `IMPL-1 \u2014 OK. Root cause/fix: \u2026`.
-_CARD_STATUS_LEAD = re.compile("^IMPL-\\d+\\s*(?::|\u2014|\u2013|\\s-\\s)")
+# The first line a card leads is its status position, where the brief's return
+# block prints it; a later line it leads is a status only with a status word (run
+# c30-g423-w2 listed each card's reading after its status, as `IMPL-n: <reading>`).
+_CARD_STATUS_LEAD = re.compile("^(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-\\s)")
 _CARD_STATUS = re.compile("(IMPL-\\d+)\\s*(?::|\u2014|\u2013|\\s-)\\s*(OK|FAILED)\\b")
 # The brief's own report header, `Agent N \u2014 Workstream X: \u2026 \u2014 complete | blocked`,
 # names the terminal state when the `Terminal state:` line is absent.
@@ -488,6 +491,16 @@ def _executor_report(
     return _executor_report_lines(final, cards, require_complete=require_complete)
 
 
+def _report_line(raw: str) -> str:
+    """One report line without the decoration executors add to the brief's lines.
+
+    In practice: a heading or list marker, bold markers and trailing padding; a
+    card line may carry a one-line summary.
+    """
+    line = re.sub(r"^#{1,6}[ \t]+", "", raw.strip(" \t"))
+    return re.sub(r"^[-*+][ \t]+", "", line).replace("**", "")
+
+
 def _executor_report_lines(
     text: str,
     cards: Sequence[str],
@@ -505,14 +518,16 @@ def _executor_report_lines(
     terminal_states: list[str] = []
     header_states: list[str] = []
     for raw in _JS_LINE_TERMINATOR.split(text):
-        # Executors decorate the brief's lines in practice: a heading or list
-        # marker, bold markers and trailing padding, and a card line may carry a
-        # one-line summary.
-        line = re.sub(r"^#{1,6}[ \t]+", "", raw.strip(" \t"))
-        line = re.sub(r"^[-*+][ \t]+", "", line).replace("**", "")
-        if _CARD_STATUS_LEAD.match(line):
+        line = _report_line(raw)
+        if lead := _CARD_STATUS_LEAD.match(line):
             match = _CARD_STATUS.match(line)
             if match is None:
+                # Only a declared card's status position refuses: a later line it
+                # leads, or one an undeclared card leads, is commentary.
+                if lead.group(1) in statuses or (
+                    expected and lead.group(1) not in expected
+                ):
+                    continue
                 raise ValueError(
                     f"DELEGATED_EXECUTOR_STATUS: malformed card status {line!r}"
                 )
@@ -614,16 +629,20 @@ def _all_measure_only(text: str, cards: Sequence[str]) -> bool:
         return False
 
     final = text.split("CODEX-FINAL-BEGIN\n", 1)[1].split("\nCODEX-FINAL-END\n", 1)[0]
-    declared: list[str] = []
+    positions: dict[str, str] = {}
     for raw in _JS_LINE_TERMINATOR.split(final):
-        line = re.sub(r"^#{1,6}[ \t]+", "", raw.strip(" \t"))
-        line = re.sub(r"^[-*+][ \t]+", "", line).replace("**", "")
-        match = re.fullmatch(
+        line = _report_line(raw)
+        if lead := _CARD_STATUS_LEAD.match(line):
+            # A card's status position only: a repeated summary line adds nothing.
+            positions.setdefault(lead.group(1), line)
+    declared = [
+        card
+        for card, line in positions.items()
+        if re.fullmatch(
             r"(IMPL-\d+)\s*(?::|\u2014|\u2013|\s-\s)\s*OK\s+\u2014 measure-only",
             line,
         )
-        if match:
-            declared.append(match.group(1))
+    ]
     return len(declared) == len(cards) and set(declared) == set(cards)
 
 
@@ -1150,7 +1169,8 @@ def render_workflow(
         "        const completeTerminal = explicitStates.length === 1 ? explicitStates[0][1] === 'complete' : explicitStates.length === 0 && headerStates.length > 0 && headerStates.every((state) => state[1] === 'complete');\n"
         "        executorRequiresFix = finalBlock === null || lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line)) || terminalState === 'blocked';\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
-        "        const cardRows = lines.map((line) => line.match(/^(IMPL-\\d+)\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*(OK|FAILED)(.*)$/)).filter(Boolean);\n"
+        # A card's repeated status rows count once, as `_all_measure_only` reads them.
+        "        const cardRows = lines.map((line) => line.match(/^(IMPL-\\d+)\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*(OK|FAILED)(.*)$/)).filter(Boolean).filter((row, index, rows) => rows.findIndex((other) => other[1] === row[1]) === index);\n"
         "        const declaredMeasureOnly = new Set(cardRows.filter((row) => row[2] === 'OK' && row[3].trim() === '\\u2014 measure-only').map((row) => row[1]));\n"
         "        const expectedCards = PIPELINE_CARDS[pipelineIndex] || [];\n"
         "        const allMeasureOnly = completeTerminal && !executorRequiresFix && expectedCards.length > 0 && cardRows.length === expectedCards.length && new Set(cardRows.map((row) => row[1])).size === expectedCards.length && expectedCards.every((card) => declaredMeasureOnly.has(card));\n"

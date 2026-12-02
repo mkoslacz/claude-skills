@@ -25,6 +25,27 @@ from tools import delegated_routing, evidence_retention, tier_honouring, workflo
 
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTED_BY = "Executed-by: codex gpt-6-luna max (delegated)"
+# Run c30-g423-w2's report shape: the brief's status block, then readings and
+# deviations whose lines its cards lead, plus one undeclared card's note.
+READINGS_AFTER_STATUSES = (
+    "Agent 2 — Workstream B: the delivery readers — **complete**\n"
+    "\n"
+    "Base: `1081a0d7d326dbe9ef3cc676deedfd58c4f67958`\n"
+    "Commit: not committed — orchestrator integrates\n"
+    "\n"
+    "- **IMPL-8: OK** — DoD 11/14; 15 new tests.\n"
+    "- **IMPL-9: {status}** — DoD 12/15; 9 new tests.\n"
+    "\n"
+    "### Readings and size pins\n"
+    "\n"
+    "- IMPL-8: `writer-check ran: family fixture, 1 of 1 run(s) exited 0`\n"
+    "- IMPL-9: `writer-check ran: family fixture, 1 of 1 run(s) exited 0`\n"
+    "\n"
+    "### Deviations\n"
+    "\n"
+    "- IMPL-9: the positive control omits the warning emoji.\n"
+    "- IMPL-3: owned by another workstream and not touched."
+)
 
 
 def _completed_spec(root: Path, final: str) -> dict[str, object]:
@@ -187,6 +208,54 @@ class ExecutorOutcomeTests(unittest.TestCase):
         for final, expected in cases:
             with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
                 spec = _completed_spec(Path(directory), final)
+                with self.assertRaisesRegex(ValueError, expected):
+                    workflow_codex.completed(spec)
+
+    def test_completed_reads_each_card_at_its_status_position(self):
+        for status, failed in (("OK", []), ("FAILED", ["IMPL-9"])):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
+                spec = _completed_spec(
+                    Path(root), READINGS_AFTER_STATUSES.format(status=status)
+                )
+                spec["cards"] = ["IMPL-8", "IMPL-9"]
+                receipt = workflow_codex.completed(spec)
+                self.assertEqual(
+                    (
+                        receipt["card_statuses"],
+                        receipt["failed_cards"],
+                        receipt["terminal_state"],
+                    ),
+                    ({"IMPL-8": "OK", "IMPL-9": status}, failed, "complete"),
+                )
+
+    def test_completed_keeps_refusing_the_status_position_and_conflicts(self):
+        for final, expected in (
+            # A status position that is not OK or FAILED refuses, even when a
+            # later line names a status word.
+            (
+                "IMPL-8: ok\n- IMPL-8: OK\nTerminal state: complete",
+                "malformed card status 'IMPL-8: ok'",
+            ),
+            (
+                "- IMPL-8: `writer-check ran`\nIMPL-8: OK",
+                "malformed card status 'IMPL-8: `writer-check ran`'",
+            ),
+            (
+                "IMPL-8: OK\n### Readings\n- IMPL-8: FAILED — moved\n"
+                "Terminal state: complete",
+                "duplicate card status IMPL-8",
+            ),
+            (
+                "IMPL-8: OK\n### Deviations\n- IMPL-9: FAILED\nTerminal state: complete",
+                "unknown card status IMPL-9",
+            ),
+            (
+                "### Readings\n- IMPL-9: `a reading`\nTerminal state: complete",
+                "missing card status IMPL-8",
+            ),
+        ):
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as root:
+                spec = _completed_spec(Path(root), final)
                 with self.assertRaisesRegex(ValueError, expected):
                     workflow_codex.completed(spec)
 
@@ -427,6 +496,20 @@ class GeneratedRouteTests(unittest.TestCase):
                 self.assertEqual(route_due, expected_fix)
                 self.assertEqual(retained_due, expected_fix)
                 self.assertEqual(route_due, retained_due)
+
+    def test_generated_route_and_stage_due_agree_past_card_led_readings(self):
+        script = _pipeline_script()
+        for status, expected_fix in (("OK", False), ("FAILED", True)):
+            final = READINGS_AFTER_STATUSES.format(status=status)
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
+                record, run = _stage_due_case(Path(root), final, ["IMPL-8", "IMPL-9"])
+                self.assertEqual(
+                    (
+                        "fix" in _run_pipeline(script, final),
+                        delegated_routing.stage_due(record, run, "fix") is not None,
+                    ),
+                    (expected_fix, expected_fix),
+                )
 
     def test_all_ok_and_complete_keeps_the_integrator_remeasurement_gate(self):
         for final in (
@@ -745,6 +828,18 @@ class IntegrationTableAndCloseTests(unittest.TestCase):
             closed = workflow_codex.close_receipts({"agents": [agent]})
         self.assertEqual(closed.refusals, [])
         self.assertEqual(len(closed), 1)
+
+    def test_close_admits_a_report_whose_readings_its_cards_lead(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            agent, _ = _close_fixture(
+                Path(directory),
+                READINGS_AFTER_STATUSES.format(status="OK"),
+                cards=("IMPL-8", "IMPL-9"),
+            )
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual((len(closed), closed.refusals), (1, []))
 
     def test_table_rows_unescape_pipes_and_reject_wrong_cell_counts_by_row(self):
         valid = (
