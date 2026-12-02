@@ -71,6 +71,10 @@ SQL_WRITE_WORD = re.compile(
     r"revoke|truncate|update|upsert)\b",
     re.IGNORECASE,
 )
+SUMMARY_PLACEHOLDER = re.compile(
+    r"(?<!\S)<[a-z]+(?:[ -][a-z]+)*>(?!\S)"
+    r"|[?&][a-z][a-z0-9_-]*=<[a-z]+(?:[ -][a-z]+)*>(?=$|[&\s])"
+)
 
 
 class ExportError(RuntimeError):
@@ -463,7 +467,7 @@ def summary_refusals(summary: Any) -> list[str]:
             )
             for field in placeholder_fields:
                 value = row.get(field)
-                if isinstance(value, str) and re.search(r"<[^>]+>", value):
+                if isinstance(value, str) and SUMMARY_PLACEHOLDER.search(value):
                     refusals.append(f"{label}.{field} contains a placeholder")
             has_slots = any(
                 isinstance(value, str)

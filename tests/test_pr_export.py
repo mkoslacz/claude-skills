@@ -1053,12 +1053,17 @@ class SummaryRefusalTests(unittest.TestCase):
             self.assert_refused(empty), ["at least one Required row is needed"]
         )
         placeholders = (
-            (0, "role", "<QA tester>"),
+            (0, "role", "<qa tester>"),
             (1, "where", "invoice for <reservation id>"),
+            (1, "where", "/reservation?id=<id>"),
             (1, "action", "run for <invoice id>"),
             (1, "expected", "status <code>"),
-            (1, "staging", "{{STAGING: <confirmed invoice id>}}"),
-            (1, "vault", "{{VAULT: <QA invoice account>}}"),
+            (
+                1,
+                "staging",
+                "{{STAGING: confirmed test invoice id}} <confirmed invoice id>",
+            ),
+            (1, "vault", "{{VAULT: qa invoice account}} <qa invoice account>"),
             (1, "select", "SELECT id FROM invoices WHERE id = <invoice id>"),
         )
         for index, field, value in placeholders:
@@ -1069,6 +1074,29 @@ class SummaryRefusalTests(unittest.TestCase):
                     self.assert_refused(summary),
                     [f"Required[{index}].{field} contains a placeholder"],
                 )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_shell_xml_and_sql_angle_values_are_not_placeholders(self) -> None:
+        cases = (
+            (
+                "action",
+                "php cron/export.php < staging-input.csv > /tmp/export.log",
+            ),
+            (
+                "action",
+                "curl -X POST https://staging.example/partner/booking -d "
+                "'<booking><id>42</id></booking>'",
+            ),
+            (
+                "select",
+                "SELECT id FROM invoices WHERE amount < 100 AND total > 0",
+            ),
+        )
+        for field, value in cases:
+            summary = filled_summary()
+            summary["required"][1][field] = value
+            with self.subTest(field=field, value=value):
+                self.assertEqual(pr_export.summary_refusals(summary), [])
 
     @test_level(INTEGRATION_LEVEL)
     def test_staging_or_vault_slots_require_one_read_only_select(self) -> None:
