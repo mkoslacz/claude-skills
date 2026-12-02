@@ -18,7 +18,8 @@ enumeration exactly as Step 1 asks.
 
 ## Launch call
 
-The launch call is `swarm{action:"add", name, brief, model}`. Record its selectors as Step 1 asks:
+The launch call is `swarm{action:"add", name, brief, model, workspace}`. Record its selectors as
+Step 1 asks:
 
 - **model:** `model` takes an agy model ID. The ID carries the effort (`gemini-4-neon-high`), so
   one value sets both Step 2 coordinates and there is no separate effort selector.
@@ -29,6 +30,25 @@ The launch call is `swarm{action:"add", name, brief, model}`. Record its selecto
   exact paths and the original requirements, as for any sub-agent.
 
 `swarm{action:"models"}` (or `agy models` in a shell) lists the IDs this account can run right now.
+
+A protected role launches through one route, in this order:
+
+1. **The toolkit renders the plan.** `python3 <toolkit>/tools/agy_models.py plan` writes one
+   `agy-swarm-launch-plan-v1` per role: each member's exact `swarm add` call, its model resolved
+   through the mapping below (the verifier, the outcome owner and the terminal owner take the
+   judgment model), `share` for a writer and `inherit` for every other role, and the code-owned
+   brief by path and SHA-256 with the terminal protocol and the operator-model exception.
+2. **The coordinator executes its calls in order**, exactly as rendered.
+3. **`collect-heads` runs before any `kill`.** It checks each `add` against the coordinator's
+   transcript and `members.json`, then carries each `share` writer's work into the worktree
+   `prepare` provisioned: uncommitted work byte for byte, or a commit by moving that worktree,
+   detached, to it. `kill` deletes the `share` worktree and its branch.
+4. **`retain` runs after `kill`.** It copies and hashes each member's records into one
+   `agy-swarm-collection-v1` per member, with the member's and the coordinator's
+   `conversation_summaries` rows exported read-only.
+
+A mismatched or missing `add`, a head that does not descend from the plan's base, or a member
+killed before collection refuses that role by name.
 
 ## Step 2 under Antigravity
 
