@@ -1358,8 +1358,14 @@ def protected_payload(
                 + ", ".join(f"`{path}`" for path in accepted[0])
                 + "; it is the value resume reads for this guide.\n"
             ).encode("utf-8")
-        guide = _blob_at(root, str(exact["expected_base"]), tokens[1]).decode("utf-8")
-        block = critical_paths.context_block("verifier", guide)
+        # The source-tuple check refuses a guide outside the bound sources by its
+        # own name; the critical-path context reads only a bound guide.
+        guide = (
+            _blob_at(root, str(exact["expected_base"]), tokens[1]).decode("utf-8")
+            if tokens[1] in exact["source_paths"]
+            else ""
+        )
+        block = critical_paths.context_block("verifier", guide) if guide else ""
         if block:
             path_lines = [
                 field.raw

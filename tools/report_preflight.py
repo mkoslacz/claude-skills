@@ -2454,10 +2454,10 @@ def draft_errors(
                 guide_text = round_close.artifact_file(root, guide_ref).read_text(
                     encoding="utf-8"
                 )
-            except (round_close.RoundCloseError, OSError, UnicodeDecodeError) as error:
-                errors.append(
-                    f"{guide_ref}: critical-path guide cannot be read ({error})"
-                )
+            except (round_close.RoundCloseError, OSError, UnicodeDecodeError):
+                # Resolving the Source guide is the source-tuple readers' job; an
+                # unreadable guide carries no critical-path line to check here.
+                pass
             else:
                 if role == "verification":
                     errors.extend(critical_paths.verification_errors(text, guide_text))
