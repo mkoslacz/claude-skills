@@ -9637,10 +9637,15 @@ class ExecutionPlanTierTests(unittest.TestCase):
     def test_card_template_records_an_optional_test_baseline(self) -> None:
         template = self.implementation_card_template()
         fields = re.findall(r"(?m)^\*\*([^*]+):\*\*", template)
-        self.assertEqual(len(fields), 10, fields)
+        self.assertEqual(len(fields), 11, fields)
         self.assertEqual(
             [field for field in fields if field.casefold() == "gate reader"],
             ["Gate reader"],
+            fields,
+        )
+        self.assertEqual(
+            [field for field in fields if field.casefold() == "critical business path"],
+            ["Critical business path"],
             fields,
         )
         baseline_fields = [
@@ -9816,7 +9821,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         }
         self.assertGreaterEqual(reading["baseline_read_sites"], 2, reading)
         self.assertEqual(reading["suite_run_orders"], 3, reading)
-        self.assertEqual(reading["card_fields"], 10, reading)
+        self.assertEqual(reading["card_fields"], 11, reading)
         self.assertEqual(reading["card_baseline_fields"], 1, reading)
         self.assertEqual(reading["impl_report_baseline_write_cells"], 1, reading)
 

@@ -55,3 +55,39 @@ runs `record_errors` and that `CLAUDE.md` rule, printing one refusal per line, a
 complete record. learn-project reports nothing about the record until `check` exits 0. `check`
 reads shape, never truth: whether the rows name the repository's real paths and callers is
 learn-project's judgment.
+
+## Card field
+
+Every implementation-guide card carries one reader-visible `**Critical business path:**` line,
+unless the target's record declares `**Running application:** none — {reason}`. With no record, the
+line is owed. Its grammar is:
+
+```text
+**Critical business path:** {path[, path...]}; class: {A|B|C} — {reason}; risk: {high|medium|low}; callers: {path:line (kind)[, ...][, unknown: {what could not be traced}]}; narrowing: {yes — what changes|no}
+```
+
+Use the team's path names from the record. A card that reaches no path says
+`**Critical business path:** none — {reason}`. Class each changed entry point A, B or C from the
+effect on the complete business flow; the PR takes its highest class. Name the reason. When a cast
+or escape decides the class, name the column type and where its type is defined; the consumer's PHP
+examples illustrate that check, they do not limit it.
+
+Risk follows the class and flow: a class C change or any narrowing is high; a shared helper on a
+money, document or booking path is high; class B is medium; class A is low. A path name must occur
+in the target record when it declares a running application. Callers come from tracing the code,
+not from the finding text: routes, templates and scripts, PDF self-fetches, e-mailed links, crons,
+partner calls and CLI entry points. Put any caller you could not trace after `unknown:`.
+
+A narrowing is class C at high risk and carries `**Decision needed:**` as a product decision that
+states the behaviour change. A path-bearing card carries either a Definition of Done bullet
+`exercised in the running app: {lane case or named manual check}` or
+`**Not E2E-verified:** {why}`. Verification, outcome review and the PR carry that proof or
+limitation forward. The field reader checks its shape; the verifier checks its claims against the
+code.
+
+## Writer duties
+
+A card that names a path is exercised in the running application. Its Definition of Done names the
+lane case or manual check with `exercised in the running app: {case}`, or the writer reports
+`**Not E2E-verified:** {why}`. A narrowing is never settled by editing the earlier test that
+encoded the old behaviour as legitimate. Trace callers before changing a shared helper.

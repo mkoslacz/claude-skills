@@ -66,6 +66,15 @@ CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 TABLE_RULE_CELL = re.compile(r":?-+:?")
 HIGH_IMPACT = re.compile(r"\bhigh\b", re.IGNORECASE)
 LIST_SEPARATOR = ", "
+CARD_PATH_FIELD = "**Critical business path:**"
+CARD_LINE = re.compile(
+    r"(?P<paths>[^;]+); class: (?P<class>[^;]*); risk: (?P<risk>[^;]*); "
+    r"callers: (?P<callers>.*?); narrowing: (?P<narrowing>.*)"
+)
+NONE_CARD_LINE = re.compile(r"none " + DASH + r" (?P<reason>\S.*)")
+RUNNING_APP_PROOF = re.compile(r"(?i)exercised in the running app:\s*(?P<value>\S.*)")
+NOT_E2E_FIELD = "**Not E2E-verified:**"
+DECISION_FIELD = "**Decision needed:**"
 
 
 @dataclass(frozen=True)
@@ -84,6 +93,22 @@ class CriticalPath:
     entry_points: tuple[EntryPoint, ...]
     callers: tuple[str, ...]
     flow: str
+
+
+@dataclass(frozen=True)
+class CardField:
+    identifier: str
+    raw: str | None
+    paths: tuple[str, ...] = ()
+    none_reason: str | None = None
+    classification: str | None = None
+    class_reason: str | None = None
+    risk: str | None = None
+    callers: tuple[str, ...] = ()
+    unknown_callers: str | None = None
+    narrowing: str | None = None
+    running_app_proof: str | None = None
+    not_e2e_verified: str | None = None
 
 
 # --- shared text readers ---------------------------------------------------------------
@@ -170,6 +195,80 @@ def card_blocks(text: str) -> list[tuple[str, list[str]]]:
     ]
 
 
+def _card_field(identifier: str, block: list[str]) -> CardField:
+    values = _field_values(block, CARD_PATH_FIELD)
+    value = values[0] if values else None
+    proof = next(
+        (
+            found["value"].strip()
+            for line in _section_lines(block, "#### Definition of Done")
+            if (found := RUNNING_APP_PROOF.search(line)) is not None
+        ),
+        None,
+    )
+    not_e2e = next(
+        (
+            reason.strip()
+            for reason in _field_values(block, NOT_E2E_FIELD)
+            if reason.strip()
+        ),
+        None,
+    )
+    if value is None:
+        return CardField(
+            identifier,
+            None,
+            running_app_proof=proof,
+            not_e2e_verified=not_e2e,
+        )
+    raw = f"{CARD_PATH_FIELD} {value}"
+    if (none_line := NONE_CARD_LINE.fullmatch(value)) is not None:
+        return CardField(
+            identifier,
+            raw,
+            none_reason=none_line["reason"].strip(),
+            running_app_proof=proof,
+            not_e2e_verified=not_e2e,
+        )
+    match = CARD_LINE.fullmatch(value)
+    if match is None:
+        return CardField(
+            identifier,
+            raw,
+            running_app_proof=proof,
+            not_e2e_verified=not_e2e,
+        )
+    class_parts = match["class"].strip().partition(f" {DASH} ")
+    caller_text = match["callers"].strip()
+    unknown_callers = None
+    unknown = re.search(r"(?:,\s*)?unknown:\s*(.*)$", caller_text)
+    if unknown is not None:
+        unknown_callers = unknown[1].strip() or None
+        caller_text = caller_text[: unknown.start()].strip(" ,")
+    return CardField(
+        identifier=identifier,
+        raw=raw,
+        paths=tuple(
+            path.strip() for path in match["paths"].split(", ") if path.strip()
+        ),
+        classification=class_parts[0].strip(),
+        class_reason=class_parts[2].strip() if class_parts[1] else "",
+        risk=match["risk"].strip(),
+        callers=tuple(
+            caller.strip() for caller in caller_text.split(",") if caller.strip()
+        ),
+        unknown_callers=unknown_callers,
+        narrowing=match["narrowing"].strip(),
+        running_app_proof=proof,
+        not_e2e_verified=not_e2e,
+    )
+
+
+def card_fields(guide: str) -> list[CardField]:
+    """The parsed critical-business-path field and running-app proof for each card."""
+    return [_card_field(identifier, block) for identifier, block in card_blocks(guide)]
+
+
 # --- the repository record -------------------------------------------------------------
 
 
@@ -200,6 +299,121 @@ def record_paths(text: str) -> list[CriticalPath]:
     """The parsed `## Critical business paths` rows of a record."""
     rows = _table_rows(_section_lines(visible_lines(text), PATHS_HEADING))
     return [_critical_path(row) for row in rows]
+
+
+def _record_has_no_application(record: str | None) -> bool:
+    if record is None:
+        return False
+    values = field_values(record, APPLICATION)
+    return len(values) == 1 and _is_none_with_reason(values[0])
+
+
+def _decision_needed(block: list[str]) -> bool:
+    return any(value.strip() for value in _field_values(block, DECISION_FIELD))
+
+
+def card_errors(guide: str, record: str | None = None) -> list[str]:
+    """Refuse malformed or incomplete card fields."""
+    blocks = card_blocks(guide)
+    fields = [_card_field(identifier, block) for identifier, block in blocks]
+    no_application = _record_has_no_application(record)
+    application_record = record is not None and not no_application
+    needs_field = not no_application
+    listed_paths = (
+        {path.name for path in record_paths(record)}
+        if application_record and record is not None
+        else set()
+    )
+    errors: list[str] = []
+
+    for (identifier, block), field in zip(blocks, fields, strict=True):
+        values = _field_values(block, CARD_PATH_FIELD)
+        if not values and needs_field:
+            errors.append(f"{identifier}: missing {CARD_PATH_FIELD}")
+        elif len(values) > 1:
+            errors.append(
+                f"{identifier}: {CARD_PATH_FIELD} appears {len(values)} times"
+            )
+
+        if values:
+            raw = values[0]
+            if raw.startswith("none"):
+                if field.none_reason is None:
+                    errors.append(
+                        f"{identifier}: {CARD_PATH_FIELD} is outside its grammar"
+                    )
+            else:
+                match = CARD_LINE.fullmatch(raw)
+                if match is None:
+                    errors.append(
+                        f"{identifier}: {CARD_PATH_FIELD} is outside its grammar"
+                    )
+                else:
+                    if not field.paths or any(
+                        path.casefold() == "none" for path in field.paths
+                    ):
+                        errors.append(
+                            f"{identifier}: {CARD_PATH_FIELD} is outside its grammar"
+                        )
+                    if field.classification not in {"A", "B", "C"}:
+                        errors.append(
+                            f"{identifier}: class {field.classification!r} is not A, B or C"
+                        )
+                    if not field.class_reason:
+                        errors.append(f"{identifier}: class has no reason")
+                    if field.risk not in {"high", "medium", "low"}:
+                        errors.append(
+                            f"{identifier}: risk {field.risk!r} is not high, medium or low"
+                        )
+                    if field.classification == "C" and field.risk in {"medium", "low"}:
+                        errors.append(f"{identifier}: class C requires high risk")
+                    if field.risk == "low" and field.classification in {"B", "C"}:
+                        errors.append(
+                            f"{identifier}: low risk is only allowed for class A"
+                        )
+                    if (
+                        field.narrowing != "no"
+                        and re.fullmatch(
+                            r"yes " + DASH + r" \S.*", field.narrowing or ""
+                        )
+                        is None
+                    ):
+                        errors.append(
+                            f"{identifier}: {CARD_PATH_FIELD} is outside its grammar"
+                        )
+                    elif field.narrowing is not None and field.narrowing.startswith(
+                        "yes"
+                    ):
+                        if field.classification != "C" or field.risk != "high":
+                            errors.append(
+                                f"{identifier}: narrowing requires class C at high risk"
+                            )
+                        if not _decision_needed(block):
+                            errors.append(
+                                f"{identifier}: narrowing requires {DECISION_FIELD}"
+                            )
+                    caller_text = match["callers"].strip()
+                    if (
+                        not CALLER_EVIDENCE.search(caller_text)
+                        and not field.unknown_callers
+                    ):
+                        errors.append(
+                            f"{identifier}: callers has neither a path:line caller nor an unknown: part"
+                        )
+                    if field.paths and not (
+                        field.running_app_proof or field.not_e2e_verified
+                    ):
+                        errors.append(
+                            f"{identifier}: path card has no running-app proof or {NOT_E2E_FIELD} reason"
+                        )
+                    if application_record:
+                        errors.extend(
+                            f"{identifier}: critical business path {path!r} is not listed in the target record"
+                            for path in field.paths
+                            if path not in listed_paths
+                        )
+
+    return errors
 
 
 def _is_none_with_reason(value: str) -> bool:

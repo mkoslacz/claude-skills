@@ -46,6 +46,58 @@ LANE_REFUSAL = (
     "the running-app lane is 'absent', not ci:, and CLAUDE.md has no line under "
     "## Known Issues & Tech Debt naming docs/plumbrule/critical-paths.md with impact high"
 )
+VALID_CARD_FIELD = (
+    "**Critical business path:** invoice; class: A — preserves the submitted export; "
+    "risk: low; callers: app/export.py:88 (form); narrowing: no"
+)
+NARROWING_CARD_FIELD = (
+    "**Critical business path:** invoice; class: C — adds a required parameter; "
+    "risk: high; callers: app/export.py:88 (form), unknown: partner scripts; "
+    "narrowing: yes — rejects exports without the parameter"
+)
+
+
+def guide_card(
+    identifier: str = "IMPL-1",
+    field: str | None = VALID_CARD_FIELD,
+    *,
+    source: str = "docs/audits/x.md#OP-01",
+    wave: int = 1,
+    decision: str | None = None,
+    lane: str | None = None,
+    scope_files: tuple[str, ...] = ("src/export.py",),
+    scope_new_files: tuple[str, ...] = (),
+    dod: tuple[str, ...] = ("- [ ] exercised in the running app: case S15",),
+    not_e2e: str | None = None,
+) -> str:
+    lines = [
+        f"### {identifier}: fixture",
+        "",
+        f"**Source:** `{source}`",
+        "",
+        f"**Wave:** {wave}",
+    ]
+    if field is not None:
+        lines.extend(("", field))
+    if decision is not None:
+        lines.extend(("", f"**Decision needed:** {decision}"))
+    if lane is not None:
+        lines.extend(("", f"**Running-app lane:** {lane}"))
+    if not_e2e is not None:
+        lines.extend(("", f"**Not E2E-verified:** {not_e2e}"))
+    lines.extend(("", "#### Scope"))
+    if scope_files:
+        lines.append("- Files: " + ", ".join(f"`{path}`" for path in scope_files))
+    if scope_new_files:
+        lines.append(
+            "- New files: " + ", ".join(f"`{path}`" for path in scope_new_files)
+        )
+    lines.extend(("", "#### Definition of Done", *dod))
+    return "\n".join(lines)
+
+
+def guide(*cards: str) -> str:
+    return "# Guide\n\n## Cards\n\n" + "\n\n".join(cards) + "\n"
 
 
 def row(path: str, entries: str, callers: str, flow: str) -> str:
@@ -366,6 +418,228 @@ class TextReaderTests(unittest.TestCase):
                 }
             ],
         )
+
+
+class CardFieldTests(unittest.TestCase):
+    def test_card_field_reads_path_class_risk_callers_and_running_app_proof(
+        self,
+    ) -> None:
+        self.assertEqual(
+            critical_paths.card_fields(guide(guide_card(field=NARROWING_CARD_FIELD))),
+            [
+                critical_paths.CardField(
+                    identifier="IMPL-1",
+                    raw=NARROWING_CARD_FIELD,
+                    paths=("invoice",),
+                    classification="C",
+                    class_reason="adds a required parameter",
+                    risk="high",
+                    callers=("app/export.py:88 (form)",),
+                    unknown_callers="partner scripts",
+                    narrowing="yes — rejects exports without the parameter",
+                    running_app_proof="case S15",
+                )
+            ],
+        )
+
+    def test_card_field_reads_none_reason_and_not_e2e_reason(self) -> None:
+        self.assertEqual(
+            critical_paths.card_fields(
+                guide(
+                    guide_card(
+                        field="**Critical business path:** none — test fixtures only",
+                        not_e2e="the target application is unavailable",
+                    )
+                )
+            ),
+            [
+                critical_paths.CardField(
+                    identifier="IMPL-1",
+                    raw="**Critical business path:** none — test fixtures only",
+                    none_reason="test fixtures only",
+                    running_app_proof="case S15",
+                    not_e2e_verified="the target application is unavailable",
+                )
+            ],
+        )
+
+    def test_card_field_keeps_proof_when_the_field_is_missing(self) -> None:
+        self.assertEqual(
+            critical_paths.card_fields(guide(guide_card(field=None))),
+            [
+                critical_paths.CardField(
+                    identifier="IMPL-1",
+                    raw=None,
+                    running_app_proof="case S15",
+                )
+            ],
+        )
+
+
+class CardErrorsTests(unittest.TestCase):
+    def errors(self, *cards: str, record: str | None = None) -> list[str]:
+        return critical_paths.card_errors(guide(*cards), record)
+
+    def test_field_is_required_without_a_record_or_for_a_running_application(
+        self,
+    ) -> None:
+        missing = guide_card(field=None)
+        self.assertEqual(
+            self.errors(missing), ["IMPL-1: missing **Critical business path:**"]
+        )
+        self.assertEqual(
+            self.errors(
+                guide_card("IMPL-1", field=None),
+                guide_card("IMPL-2"),
+                record=RUNNING,
+            ),
+            ["IMPL-1: missing **Critical business path:**"],
+        )
+        self.assertEqual(
+            self.errors(missing, record=NONE),
+            [],
+        )
+
+    def test_doubled_and_malformed_fields_are_refused(self) -> None:
+        doubled = guide_card(field=VALID_CARD_FIELD + "\n" + VALID_CARD_FIELD)
+        malformed = guide_card(field="**Critical business path:** invoice; risk high")
+        self.assertEqual(
+            self.errors(doubled),
+            ["IMPL-1: **Critical business path:** appears 2 times"],
+        )
+        self.assertEqual(
+            self.errors(malformed),
+            ["IMPL-1: **Critical business path:** is outside its grammar"],
+        )
+
+    def test_class_and_risk_grammar_and_risk_floor_are_enforced(self) -> None:
+        cases = (
+            (
+                VALID_CARD_FIELD.replace("class: A", "class: D"),
+                "IMPL-1: class 'D' is not A, B or C",
+            ),
+            (
+                VALID_CARD_FIELD.replace(
+                    "class: A — preserves the submitted export", "class: A"
+                ),
+                "IMPL-1: class has no reason",
+            ),
+            (
+                VALID_CARD_FIELD.replace("risk: low", "risk: urgent"),
+                "IMPL-1: risk 'urgent' is not high, medium or low",
+            ),
+            (
+                VALID_CARD_FIELD.replace("class: A", "class: C").replace(
+                    "risk: low", "risk: medium"
+                ),
+                "IMPL-1: class C requires high risk",
+            ),
+        )
+        for field, expected in cases:
+            with self.subTest(field=field):
+                self.assertEqual(self.errors(guide_card(field=field)), [expected])
+
+    def test_low_risk_is_only_allowed_for_class_a(self) -> None:
+        for classification in ("B", "C"):
+            field = VALID_CARD_FIELD.replace("class: A", f"class: {classification}")
+            expected = ["IMPL-1: low risk is only allowed for class A"]
+            if classification == "C":
+                expected.insert(0, "IMPL-1: class C requires high risk")
+            self.assertEqual(
+                self.errors(guide_card(field=field)),
+                expected,
+            )
+
+    def test_narrowing_requires_class_c_high_risk_and_a_decision(self) -> None:
+        class_b = NARROWING_CARD_FIELD.replace("class: C", "class: B")
+        class_c_medium = NARROWING_CARD_FIELD.replace("risk: high", "risk: medium")
+        no_decision = guide_card(field=NARROWING_CARD_FIELD)
+        self.assertEqual(
+            self.errors(guide_card(field=class_b, decision="Keep the behaviour")),
+            ["IMPL-1: narrowing requires class C at high risk"],
+        )
+        self.assertEqual(
+            self.errors(
+                guide_card(field=class_c_medium, decision="Is this change intended?")
+            ),
+            [
+                "IMPL-1: class C requires high risk",
+                "IMPL-1: narrowing requires class C at high risk",
+            ],
+        )
+        self.assertEqual(
+            self.errors(no_decision),
+            ["IMPL-1: narrowing requires **Decision needed:**"],
+        )
+        self.assertEqual(
+            self.errors(
+                guide_card(
+                    field=NARROWING_CARD_FIELD, decision="Is this change intended?"
+                )
+            ),
+            [],
+        )
+
+    def test_path_names_and_running_app_proof_are_checked(self) -> None:
+        other_path = VALID_CARD_FIELD.replace("invoice", "voucher")
+        no_proof = guide_card(field=VALID_CARD_FIELD, dod=("- [ ] unit tests pass",))
+        self.assertEqual(
+            self.errors(guide_card(field=other_path), record=RUNNING),
+            [
+                "IMPL-1: critical business path 'voucher' is not listed in the target record"
+            ],
+        )
+        self.assertEqual(
+            self.errors(no_proof),
+            [
+                "IMPL-1: path card has no running-app proof or **Not E2E-verified:** reason"
+            ],
+        )
+        self.assertEqual(
+            self.errors(
+                guide_card(
+                    field=VALID_CARD_FIELD,
+                    dod=("- [ ] unit tests pass",),
+                    not_e2e="there is no runnable target application",
+                )
+            ),
+            [],
+        )
+
+    def test_callers_need_path_line_evidence_or_an_unknown_part(self) -> None:
+        empty_callers = VALID_CARD_FIELD.replace("app/export.py:88 (form)", "")
+        unknown_only = VALID_CARD_FIELD.replace(
+            "app/export.py:88 (form)", "unknown: partner scripts"
+        )
+        self.assertEqual(
+            self.errors(guide_card(field=empty_callers)),
+            ["IMPL-1: callers has neither a path:line caller nor an unknown: part"],
+        )
+        self.assertEqual(self.errors(guide_card(field=unknown_only)), [])
+
+    def test_fenced_field_example_does_not_satisfy_the_card(self) -> None:
+        card = guide_card(field=None).replace(
+            "#### Scope", "```text\n" + VALID_CARD_FIELD + "\n```\n\n#### Scope"
+        )
+        self.assertEqual(
+            self.errors(card), ["IMPL-1: missing **Critical business path:**"]
+        )
+
+    def test_a_none_record_waives_the_line_but_still_checks_one_it_carries(
+        self,
+    ) -> None:
+        malformed = guide_card(field="**Critical business path:** none")
+        self.assertEqual(self.errors(guide_card(field=None), record=NONE), [])
+        self.assertEqual(
+            self.errors(malformed, record=NONE),
+            ["IMPL-1: **Critical business path:** is outside its grammar"],
+        )
+
+    def test_class_a_high_risk_is_valid_for_a_shared_money_path(self) -> None:
+        field = VALID_CARD_FIELD.replace("class: A", "class: A").replace(
+            "risk: low", "risk: high"
+        )
+        self.assertEqual(self.errors(guide_card(field=field), record=NONE), [])
 
 
 class SkeletonTests(unittest.TestCase):

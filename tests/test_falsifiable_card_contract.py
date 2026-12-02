@@ -79,7 +79,7 @@ from tests.test_report_content_contract_2 import (
     probe_naming_dod_bullets,
     restated_verification,
 )
-from tools import probe_runner, report_preflight
+from tools import critical_paths, probe_runner, report_preflight
 
 # OP-01 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
 # this reader's 107 tests ran whole for every staged artifact, including the 745
@@ -8123,6 +8123,76 @@ class StagedFindingClassTests(unittest.TestCase):
                 for error in report_preflight.class_card_errors(guide, sources)
             )
         self.assertEqual(defects, [])
+
+    def test_staged_guides_check_critical_path_fields(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["guide"]:
+            self.skipTest("the staged subject names no guide")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        record_path = target / "docs/plumbrule/critical-paths.md"
+        record = (
+            record_path.read_text(encoding="utf-8") if record_path.is_file() else None
+        )
+        defects = [
+            f"{relative}: {error}"
+            for relative in selected["guide"]
+            for error in critical_paths.card_errors(
+                (target / relative).read_text(encoding="utf-8"), record
+            )
+        ]
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_critical_path_guide_reader_self_test(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        empty_guide = (
+            "# Guide\n\n## Cards\n\n### IMPL-1: fixture\n\n"
+            "**Source:** `docs/audits/source.md#OP-01`\n\n**Wave:** 1\n\n"
+            "#### Scope\n- Files: `src/export.py`\n\n"
+            "#### Definition of Done\n- [ ] unit tests pass\n"
+        )
+        none_record = (
+            "**Running application:** none — library only\n"
+            "**Running-app lane:** not applicable\n**CI:** none — none present\n"
+        )
+        narrowing_guide = empty_guide.replace(
+            "**Wave:** 1\n\n",
+            "**Wave:** 1\n\n"
+            "**Critical business path:** invoice; class: C — adds a required parameter; "
+            "risk: high; callers: app/export.py:88 (form), unknown: partner scripts; "
+            "narrowing: yes — rejects exports without the parameter\n\n"
+            "**Decision needed:** Is this behaviour change intended?\n\n",
+        ).replace(
+            "#### Definition of Done\n- [ ] unit tests pass",
+            "#### Definition of Done\n- [ ] exercised in the running app: case S15",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            path = target / guide_path
+            path.parent.mkdir(parents=True)
+            path.write_text(empty_guide, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({guide_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(AssertionError, "IMPL-1: missing"):
+                    self.test_staged_guides_check_critical_path_fields()
+                record_path = target / "docs/plumbrule/critical-paths.md"
+                record_path.parent.mkdir(parents=True, exist_ok=True)
+                record_path.write_text(none_record, encoding="utf-8")
+                self.test_staged_guides_check_critical_path_fields()
+                path.write_text(narrowing_guide, encoding="utf-8")
+                self.test_staged_guides_check_critical_path_fields()
 
     def test_staged_implementation_reports_check_writer_sweeps(self) -> None:
         selected = self.staged_artifacts()
