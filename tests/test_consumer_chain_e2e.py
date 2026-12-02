@@ -240,6 +240,22 @@ CHAIN_MATRIX = (
         "NewScopedOutcomeTests.test_scoped_outcome",
         ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
     ),
+    ChainCell(
+        "legacy",
+        "agy",
+        THROUGH_TERMINAL,
+        "tests.test_agy_delivery_e2e",
+        "LegacyAgyChainTests.test_agy",
+        ("docs/audits/operator-findings-20261202-2109-antigravity-delivery.md#OP-04",),
+    ),
+    ChainCell(
+        "new",
+        "agy",
+        THROUGH_TERMINAL,
+        "tests.test_agy_delivery_e2e",
+        "NewAgyChainTests.test_agy",
+        ("docs/audits/operator-findings-20261202-2109-antigravity-delivery.md#OP-04",),
+    ),
 )
 
 
@@ -476,6 +492,7 @@ class ChainCensusTests(unittest.TestCase):
                 "landed",
                 "decision-supplement",
                 "scoped-outcome",
+                "agy",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})

@@ -1741,7 +1741,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         decisions.write_text(
             json.dumps(
                 {
-                    "signer_run_id": f"fixture-report-signer-{path}",
+                    "signer_run_id": self.signer_run_id(path),
                     "report_sha256": implementation_authorship.content_digest(draft),
                     "card_outcomes": {f"{guide}#{card}": outcome for card in cards},
                 }
@@ -1775,6 +1775,48 @@ class DeliveryFlowFixture(unittest.TestCase):
         facts["authorship"] = signer
         self._report_publish(path, report, facts, step=step, guide=guide)
         return report
+
+    def signer_run_id(self, path: str) -> str:
+        """The run ID the report signer's native record carries for cell ``path``."""
+        return f"fixture-report-signer-{path}"
+
+    def protected_admission(
+        self, path: str, role: str, request: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The admission a protected ``role`` report embeds, for cell ``path``.
+
+        ``request`` is the protected-payload request the report's sources and
+        envelope make; these cells admit its envelope, one instant ago.
+        """
+        envelope = request["envelope"]
+        admission_started = datetime.now(UTC)
+        _payload, binding = context_packet.protected_payload(request)
+        return {
+            "admission_started_at": admission_started.isoformat(),
+            "admitted_writer_rows": [
+                {
+                    "owner": "fixture-writer",
+                    "final_head": request["expected_base"],
+                    "joined_at": (admission_started - timedelta(seconds=1)).isoformat(),
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                }
+            ],
+            "direct_launch_receipt": {
+                "accepted_effort": envelope["resolved_effort"],
+                "accepted_model": envelope["resolved_model"],
+                "admitted_writer_owners": ["fixture-writer"],
+                "execution_owner": envelope["execution_owner"],
+                "expected_base": request["expected_base"],
+                "issued_at": admission_started.isoformat(),
+                "no_history_run_id": envelope["no_history_run_id"],
+                "verdict_owner": envelope["verdict_owner"],
+            },
+            "dispatch_payload_binding": binding,
+            "schema": "direct-protected-admission-v2",
+            "verifier_resolved_effort": envelope["resolved_effort"],
+            "verifier_resolved_model": envelope["resolved_model"],
+        }
 
     def _report_native(self, route_path: str, role: str, path: str) -> Path:
         route = json.loads(Path(route_path).read_text(encoding="utf-8"))["route"]
@@ -1944,7 +1986,6 @@ class DeliveryFlowFixture(unittest.TestCase):
         delivered = guide or self.guide
         path = path or rooted(self.artifact_root, VERIFICATION_REPORT)
         head = git(self.root, "rev-parse", "HEAD")
-        admission_started = datetime.now(UTC)
         model = "claude-opus-5-5"
         verifier_id = Path(path).stem
         self.assertIn(
@@ -1958,7 +1999,9 @@ class DeliveryFlowFixture(unittest.TestCase):
             "execution_owner": f"execution:fixture-verifier-{verifier_id}",
             "verdict_owner": f"verdict:fixture-verifier-{verifier_id}",
         }
-        _payload, dispatch_binding = context_packet.protected_payload(
+        admission = self.protected_admission(
+            log_path,
+            "verification",
             {
                 "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
                 "root": str(self.root),
@@ -1975,34 +2018,8 @@ class DeliveryFlowFixture(unittest.TestCase):
                     ["/impl-verify", delivered, implementation]
                     + ([previous_verification] if previous_verification else [])
                 ),
-            }
-        )
-        admission = {
-            "admission_started_at": admission_started.isoformat(),
-            "admitted_writer_rows": [
-                {
-                    "owner": "fixture-writer",
-                    "final_head": head,
-                    "joined_at": (admission_started - timedelta(seconds=1)).isoformat(),
-                    "terminal_state": "complete",
-                    "workspace_closeout": "clean",
-                }
-            ],
-            "direct_launch_receipt": {
-                "accepted_effort": admission_envelope["resolved_effort"],
-                "accepted_model": admission_envelope["resolved_model"],
-                "admitted_writer_owners": ["fixture-writer"],
-                "execution_owner": admission_envelope["execution_owner"],
-                "expected_base": head,
-                "issued_at": admission_started.isoformat(),
-                "no_history_run_id": admission_envelope["no_history_run_id"],
-                "verdict_owner": admission_envelope["verdict_owner"],
             },
-            "dispatch_payload_binding": dispatch_binding,
-            "schema": "direct-protected-admission-v2",
-            "verifier_resolved_effort": admission_envelope["resolved_effort"],
-            "verifier_resolved_model": admission_envelope["resolved_model"],
-        }
+        )
         facts = {
             "schema": report_preflight.SCHEMA,
             "role": "verification",
@@ -2283,7 +2300,6 @@ class DeliveryFlowFixture(unittest.TestCase):
             for finding in dict.fromkeys(card.finding for card in self.package_cards)
         )
         head = git(self.root, "rev-parse", "HEAD")
-        admission_started = datetime.now(UTC)
         model = "claude-opus-5-5"
         owner = f"fixture-outcome-{path}-{stamp}"
         envelope = {
@@ -2294,7 +2310,9 @@ class DeliveryFlowFixture(unittest.TestCase):
             "execution_owner": f"{owner}-execution",
             "verdict_owner": f"{owner}-verdict",
         }
-        _payload, binding = context_packet.protected_payload(
+        admission = self.protected_admission(
+            path,
+            "outcome",
             {
                 "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
                 "root": str(self.root),
@@ -2311,34 +2329,8 @@ class DeliveryFlowFixture(unittest.TestCase):
                     ["/outcome-review", source, verification]
                     + ([scoped_outcome] if scoped_outcome else [])
                 ),
-            }
-        )
-        admission = {
-            "admission_started_at": admission_started.isoformat(),
-            "admitted_writer_rows": [
-                {
-                    "owner": "fixture-writer",
-                    "final_head": head,
-                    "joined_at": (admission_started - timedelta(seconds=1)).isoformat(),
-                    "terminal_state": "complete",
-                    "workspace_closeout": "clean",
-                }
-            ],
-            "direct_launch_receipt": {
-                "accepted_effort": envelope["resolved_effort"],
-                "accepted_model": model,
-                "admitted_writer_owners": ["fixture-writer"],
-                "execution_owner": envelope["execution_owner"],
-                "expected_base": head,
-                "issued_at": admission_started.isoformat(),
-                "no_history_run_id": envelope["no_history_run_id"],
-                "verdict_owner": envelope["verdict_owner"],
             },
-            "dispatch_payload_binding": binding,
-            "schema": "direct-protected-admission-v2",
-            "verifier_resolved_effort": envelope["resolved_effort"],
-            "verifier_resolved_model": model,
-        }
+        )
         moment: dict[str, Any] = {
             "Commit": f"`{measured_commit or head}`",
             "Mode": mode,
@@ -2445,10 +2437,6 @@ class DeliveryFlowFixture(unittest.TestCase):
         accounting: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run the account-free terminal-owner protocol against this synthetic cycle."""
-        import io
-        from contextlib import redirect_stderr, redirect_stdout
-
-        from tests.test_terminal_owner import TerminalOwnerTests
         from tools import terminal_owner
 
         records = self.records / f"{path}-terminal"
@@ -2479,10 +2467,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             spec["outcome_accounting"] = accounting
         metadata = {
             "task_class": "verification",
-            "orchestrator_runtime": "claude-code",
-            "execution_runtime": "claude",
-            "record": str(records / "native.jsonl"),
-            "catalogue": str(self.claude_catalogue),
+            **self.terminal_runtime(records),
             "calls": str(records / "calls.json"),
             "terminal_owner": spec,
         }
@@ -2514,7 +2499,44 @@ class DeliveryFlowFixture(unittest.TestCase):
             },
         }
         self.addCleanup(patch.stopall)
+        self.terminal_owner_fixture()
+        collect = ["terminal", "--context", str(context), "--collect"]
+        results = [
+            self.terminal_member(
+                path, self.terminal_call(path, ["terminal", "--context", str(context)])
+            ),
+            self.terminal_call(path, collect),
+        ]
+        for result in results:
+            self.assertTrue(result.get("goal_handoff"))
+        self.assertEqual(results[0], results[1])
+        self.assertIn("goal_handoff", results[0])
+        return results[0]
+
+    def terminal_runtime(self, records: Path) -> dict[str, str]:
+        """The terminal-owner context's runtime, native record and catalogue."""
+        return {
+            "orchestrator_runtime": "claude-code",
+            "execution_runtime": "claude",
+            "record": str(records / "native.jsonl"),
+            "catalogue": str(self.claude_catalogue),
+        }
+
+    def terminal_owner_fixture(self) -> None:
+        """Stand in for the terminal owner's own runtime before its launch."""
+        from tests.test_terminal_owner import TerminalOwnerTests
+
         TerminalOwnerTests.claude_fixture(self)
+
+    def terminal_member(self, path: str, launched: dict[str, Any]) -> dict[str, Any]:
+        """The launch's result once its owner has run; a Claude owner runs within it."""
+        return launched
+
+    def terminal_call(self, path: str, arguments: list[str]) -> dict[str, Any]:
+        """Run one `round_close.py terminal` call in-process and log it as a step."""
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
         real_step = round_close.run_step
 
         def fixture_gate(step: str, argv: list[str], *, cwd: Path | None = None):
@@ -2522,45 +2544,36 @@ class DeliveryFlowFixture(unittest.TestCase):
                 return "fixture staged-role gate passed"
             return real_step(step, argv, cwd=cwd)
 
-        results: list[dict[str, Any]] = []
-        for arguments in (
-            ["terminal", "--context", str(context)],
-            ["terminal", "--context", str(context), "--collect"],
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(round_close, "run_step", side_effect=fixture_gate),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+            patch.dict(os.environ, child_environment(None)),
         ):
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with (
-                patch.object(round_close, "run_step", side_effect=fixture_gate),
-                redirect_stdout(stdout),
-                redirect_stderr(stderr),
-                patch.dict(os.environ, child_environment(None)),
-            ):
-                status = round_close.main(arguments)
-            self.assertEqual((0, ""), (status, stderr.getvalue()))
-            result = json.loads(stdout.getvalue().splitlines()[0])
-            self.assertTrue(result.get("goal_handoff"))
-            results.append(result)
-            with self.test_step_log.open("a", encoding="utf-8") as stream:
-                stream.write(
-                    json.dumps(
-                        {
-                            "path": path,
-                            "step": "terminal",
-                            "argv": [
-                                sys.executable,
-                                str(ROOT / "tools" / "round_close.py"),
-                                *arguments,
-                            ],
-                            "exit": status,
-                            "outcome": "ok",
-                            "role": None,
-                        },
-                        sort_keys=True,
-                    )
-                    + "\n"
+            status = round_close.main(arguments)
+        self.assertEqual((0, ""), (status, stderr.getvalue()))
+        result = dict(json.loads(stdout.getvalue().splitlines()[0]))
+        with self.test_step_log.open("a", encoding="utf-8") as stream:
+            stream.write(
+                json.dumps(
+                    {
+                        "path": path,
+                        "step": "terminal",
+                        "argv": [
+                            sys.executable,
+                            str(ROOT / "tools" / "round_close.py"),
+                            *arguments,
+                        ],
+                        "exit": status,
+                        "outcome": "ok",
+                        "role": None,
+                    },
+                    sort_keys=True,
                 )
-        self.assertEqual(results[0], results[1])
-        self.assertIn("goal_handoff", results[0])
-        return results[0]
+                + "\n"
+            )
+        return result
 
     def finish_closing_outcome(
         self,

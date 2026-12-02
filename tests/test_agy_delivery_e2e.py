@@ -1,0 +1,914 @@
+"""IMPL-6: the base delivery chain under an Antigravity (`agy`) orchestrator.
+
+Each cell drives the real CLIs from `prepare` to `terminal` with every protected
+role launched through its swarm plan: the writers, the report signer, the
+verifier, the outcome owner and the terminal owner. No agy member runs. Each
+role's coordinator work is replayed as agy records rendered in the shape of
+IMPL-2's committed fixtures (`tests/fixtures/agy/e11`), with values bound to the
+cell's own plan: brief digests, conversation IDs, each role's resolved model and,
+for a writer, its commit in a stand-in `share` worktree. IMPL-1's `collect_heads`
+runs before the stand-in `kill` and `retain` after it, into a temporary records
+root; `HOME` points into a temporary directory, so nothing reads `~/.gemini`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import site
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from tests import test_consumer_chain_e2e as chain
+from tests import test_delivery_flow_e2e as base
+from tests.claude_model_fixture import write_cache
+from tests.test_agy_models import LIVE_LISTING
+from tests.test_agy_native_records import (
+    ALPHA,
+    BETA,
+    E11,
+    FIXTURES,
+    executor_metadata,
+    jsonl,
+)
+from tools import agy_models, report_preflight
+
+FLOOR_ID = "gemini-4-neon-xhigh"
+#: The agy version a stand-in `retain` records; no `agy --version` runs.
+AGY_VERSION = "1.5.22"
+#: Binaries no step may start: the cells stand in for every member.
+REFUSED_BINARIES = frozenset({"agy", "claude", "codex"})
+#: The minute IMPL-2's E-11 records were written in; rendered instants keep their offset.
+TEMPLATE_MINUTE = datetime(2026, 12, 2, 20, 5, tzinfo=UTC)
+INSTANT = "%Y-%m-%dT%H:%M:%SZ"
+TEMPLATE = FIXTURES / "e11"
+#: The E-11 member whose records each workspace kind is rendered from.
+TEMPLATE_MEMBERS = {"share": ("alpha", ALPHA), "inherit": ("beta", BETA)}
+
+
+def _template_json(relative: str) -> Any:
+    return json.loads((TEMPLATE / relative).read_text(encoding="utf-8"))
+
+
+def _template_rows(relative: str) -> list[dict[str, Any]]:
+    text = (TEMPLATE / relative).read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines() if line]
+
+
+def _shifted(instant: str, slot: datetime) -> str:
+    """*instant*, a template `created_at`, moved into the launch's *slot* minute."""
+
+    offset = datetime.strptime(instant, INSTANT).replace(tzinfo=UTC) - TEMPLATE_MINUTE
+    return (slot + offset).strftime(INSTANT)
+
+
+def render_swarm(
+    records_root: Path,
+    plan: dict[str, Any],
+    *,
+    coordinator: str,
+    conversations: dict[str, str],
+    slot: datetime,
+    posts: dict[str, str],
+    workspaces: dict[str, Path],
+    killed: bool,
+    altered: frozenset[str] = frozenset(),
+) -> dict[str, str]:
+    """Write the agy records of one coordinator that executed *plan*'s `swarm add` calls.
+
+    Every file takes the key set and nesting of its E-11 template; the values come
+    from the plan: each member's `add_brief`, model and workspace, its
+    conversation ID and its terminal post `posts[name]` (after
+    `@coordinator [done] `). A member in *altered* carries a board return one byte
+    longer than its post. Returns each member's first instant, its issue time.
+    """
+
+    system = records_root / "brain" / coordinator / ".system_generated"
+    template_system = f"brain/{E11}/.system_generated"
+    template_members = _template_json(f"{template_system}/swarm/members.json")[
+        "members"
+    ]
+    planner, *results = _template_rows(f"{template_system}/logs/transcript_full.jsonl")
+    template_board = _template_rows(f"{template_system}/swarm/board.jsonl")
+    template_summaries = {
+        row["conversation_id"]: row
+        for row in _template_json("conversation_summaries-rows.json")
+    }
+    phase = "KILLED" if killed else "RUNNING"
+    members: dict[str, Any] = {}
+    calls: list[dict[str, Any]] = []
+    answers: list[dict[str, Any]] = []
+    briefs: list[dict[str, Any]] = []
+    returns: list[dict[str, Any]] = []
+    summaries = [{**template_summaries[E11], "conversation_id": coordinator}]
+    issued: dict[str, str] = {}
+    for seq, member in enumerate(plan["members"], start=1):
+        name, model, mode = member["name"], member["model"], member["workspace"]
+        conversation = conversations[name]
+        old_name, old_conversation = TEMPLATE_MEMBERS[mode]
+        uris = json.dumps([workspaces[name].as_uri()])
+        calls.append(
+            {
+                "name": "swarm",
+                "args": {
+                    "action": "add",
+                    "brief": member["add_brief"],
+                    "model": model,
+                    "name": name,
+                    "workspace": mode,
+                },
+            }
+        )
+        template_answer = results[0 if mode == "share" else 1]
+        *timing, result_line = template_answer["content"].split("\n")
+        result = json.loads(result_line)
+        line, _, effort = model.removeprefix(f"{agy_models.ID_PREFIX}-").partition("-")
+        result.update(
+            name=name,
+            model=model,
+            model_display_name=f"Gemini 4 {line.title()} ({effort.title()})",
+            conversation_id=conversation,
+            note=result["note"].replace("#1", f"#{seq}").replace("#2", f"#{seq}"),
+        )
+        if mode == "share":
+            result["workspace"] = str(workspaces[name])
+        answers.append(
+            {
+                **template_answer,
+                "step_index": len(answers) + 2,
+                "created_at": _shifted(template_answer["created_at"], slot),
+                "content": "\n".join([*timing, json.dumps(result)]),
+            }
+        )
+        entry = {
+            **template_members[old_name],
+            "conversation_id": conversation,
+            "desired_state": phase,
+            "desired_model": model,
+            "applied_model": model,
+            "workspace_mode": mode,
+            "phase": phase,
+            "killed": killed,
+            "model": model,
+        }
+        if mode == "share":
+            entry["workspace"] = str(workspaces[name])
+        members[name] = entry
+        template_brief = template_board[0 if mode == "share" else 1]
+        briefs.append(
+            {
+                **template_brief,
+                "seq": seq,
+                "text": f"@{name} {member['add_brief']}",
+                "request_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{name}/brief")),
+            }
+        )
+        post = f"@coordinator [done] {posts[name]}"
+        template_return = next(
+            row for row in template_board if row["agent"] == old_name
+        )
+        returns.append(
+            {
+                **template_return,
+                "agent": name,
+                "text": post + ("." if name in altered else ""),
+                "request_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{name}/return")),
+            }
+        )
+        subagent = _template_json(
+            f"{template_system}/subagents/{old_conversation}.json"
+        )
+        subagent.update(
+            conversationId=conversation,
+            subagentDescriptor={
+                **subagent["subagentDescriptor"],
+                "role": f"Swarm Worker ({name})",
+            },
+            state="SUBAGENT_STATE_KILLED" if killed else "SUBAGENT_STATE_RUNNING",
+            workspaceUris=[workspaces[name].as_uri()],
+        )
+        _write(system / "subagents" / f"{conversation}.json", json.dumps(subagent))
+        transcript = _member_transcript(
+            old_name,
+            old_conversation,
+            name=name,
+            seq=seq,
+            brief=member["add_brief"],
+            model=model,
+            post=post,
+            coordinator=coordinator,
+            slot=slot,
+        )
+        issued[name] = min(row["created_at"] for row in transcript)
+        _write(
+            records_root
+            / "brain"
+            / conversation
+            / ".system_generated"
+            / "logs"
+            / "transcript_full.jsonl",
+            jsonl(transcript),
+        )
+        _conversation_database(
+            records_root / "conversations" / f"{conversation}.db",
+            old_conversation,
+            model,
+        )
+        summaries.append(
+            {
+                **template_summaries[old_conversation],
+                "conversation_id": conversation,
+                "agent_name": name,
+                "parent_conversation_id": coordinator,
+                "killed": int(killed),
+                "workspace_uris": uris,
+            }
+        )
+    members["coordinator"] = {
+        **template_members["coordinator"],
+        "conversation_id": coordinator,
+    }
+    _write(
+        system / "logs" / "transcript_full.jsonl",
+        jsonl(
+            [
+                {
+                    **planner,
+                    "created_at": _shifted(planner["created_at"], slot),
+                    "tool_calls": calls,
+                },
+                *answers,
+            ]
+        ),
+    )
+    _write(
+        system / "swarm" / "members.json",
+        json.dumps({"title": "", "members": members}, indent=2),
+    )
+    _write(
+        system / "swarm" / "board.jsonl",
+        "".join(
+            json.dumps(row, separators=(",", ":")) + "\n" for row in briefs + returns
+        ),
+    )
+    swarm = _template_json(f"{template_system}/swarm/swarm.json")
+    swarm.update(swarm_id=coordinator, created_at=slot.strftime(INSTANT))
+    _write(system / "swarm" / "swarm.json", json.dumps(swarm, separators=(",", ":")))
+    _summaries_database(records_root / "conversation_summaries.db", summaries)
+    return issued
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _member_transcript(
+    old_name: str,
+    old_conversation: str,
+    *,
+    name: str,
+    seq: int,
+    brief: str,
+    model: str,
+    post: str,
+    coordinator: str,
+    slot: datetime,
+) -> list[dict[str, Any]]:
+    """The E-11 member's transcript, briefed, modelled and posting as this member."""
+
+    rows = _template_rows(
+        f"brain/{old_conversation}/.system_generated/logs/transcript_full.jsonl"
+    )
+    old_seq = 1 if old_name == "alpha" else 2
+    assignment = rows[1]["content"]
+    old_brief = assignment.split(f"for @{old_name}):\n\n", 1)[1].removesuffix(
+        "\n</SYSTEM_MESSAGE>"
+    )
+    for row in rows:
+        row["created_at"] = _shifted(row["created_at"], slot)
+        if row["type"] == "PLANNER_RESPONSE":
+            row["model"] = model
+            for call in row["tool_calls"]:
+                if call["name"] == "post_message":
+                    call["args"]["text"] = post
+    rows[0]["content"] = rows[0]["content"].replace(
+        f"new board message #{old_seq}", f"new board message #{seq}"
+    )
+    rows[1]["content"] = (
+        assignment.replace(f"sender={E11} ", f"sender={coordinator} ")
+        .replace(f"#{old_seq} for @{old_name}):", f"#{seq} for @{name}):")
+        .replace(old_brief, brief)
+    )
+    return rows
+
+
+def _conversation_database(path: Path, old_conversation: str, model: str) -> None:
+    """A member's `<cid>.db`: its template's rows, field 10.1.28 naming *model*."""
+
+    stored = json.loads(
+        (TEMPLATE / "conversations" / f"{old_conversation}.rows.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("create table executor_metadata (idx integer, data blob)")
+        connection.execute("create table steps (idx integer, status integer)")
+        connection.executemany(
+            "insert into executor_metadata values (?, ?)",
+            [
+                (row["idx"], executor_metadata(model))
+                for row in stored["executor_metadata"]
+            ],
+        )
+        connection.executemany(
+            "insert into steps values (?, ?)",
+            [(row["idx"], row["status"]) for row in stored["steps"]],
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _summaries_database(path: Path, rows: list[dict[str, Any]]) -> None:
+    """agy's `conversation_summaries.db`, holding exactly the columns `retain` reads."""
+
+    path.unlink(missing_ok=True)
+    connection = sqlite3.connect(path)
+    try:
+        columns = agy_models.SUMMARY_COLUMNS
+        connection.execute(
+            f"create table conversation_summaries ({', '.join(columns)})"
+        )
+        connection.executemany(
+            f"insert into conversation_summaries values ({', '.join('?' for _ in columns)})",
+            [tuple(row[column] for column in columns) for row in rows],
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+class _RefusingPopen(subprocess.Popen):  # type: ignore[type-arg]
+    """`subprocess.Popen` that refuses to start an agy, Claude or Codex binary."""
+
+    def __init__(self, args: Any, *positional: Any, **options: Any) -> None:
+        program = options.get("executable") or (
+            args if isinstance(args, (str, bytes, os.PathLike)) else args[0]
+        )
+        name = Path(os.fsdecode(program).split()[0]).name
+        if name in REFUSED_BINARIES:
+            raise AssertionError(f"a cell step started {name}: {args!r}")
+        super().__init__(args, *positional, **options)
+
+
+class AgyDeliveryFixture(base.DeliveryFlowFixture):
+    """The delivery fixture with an agy orchestrator: each protected role is a swarm member.
+
+    The seams it overrides are where a Claude cell's runtime appears: the runtime
+    arguments of `prepare`, `launch-verify`, `launch-outcome` and `report-kit`,
+    the writers' work, the signer's and the judgment roles' native records, and
+    the terminal owner's launch.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        # HOME and the refusing binaries cover every step, `package` included.
+        home = tempfile.TemporaryDirectory(
+            prefix=".plumbrule-agy-home-", dir=base.fixture_parent()
+        )
+        cls.addClassCleanup(home.cleanup)
+        shims = Path(home.name) / "refusing-bin"
+        shims.mkdir()
+        cls.started_log = Path(home.name) / "started.log"
+        for name in sorted(REFUSED_BINARIES):
+            shim = shims / name
+            shim.write_text(
+                f'#!/bin/sh\necho "{name} $*" >> "{cls.started_log}"\nexit 97\n',
+                encoding="utf-8",
+            )
+            shim.chmod(0o755)
+        for variable, value in (
+            ("PYTHONUSERBASE", os.environ.get("PYTHONUSERBASE", site.getuserbase())),
+            ("HOME", str(Path(home.name) / "home")),
+            ("CLAUDE_CONFIG_DIR", str(Path(home.name) / "home" / ".claude")),
+            ("PATH", os.pathsep.join([str(shims), os.environ.get("PATH", "")])),
+        ):
+            cls.addClassCleanup(
+                base._restore_environment, variable, os.environ.get(variable)
+            )
+            os.environ[variable] = value
+        # close-round's final `readings` step reads the Claude catalogue under
+        # CLAUDE_CONFIG_DIR on every runtime and refreshes a stale one with a
+        # headless `claude -p` call; a fresh one here means it starts none.
+        write_cache(
+            Path(os.environ["CLAUDE_CONFIG_DIR"])
+            / "cache"
+            / "model-catalog"
+            / "fixture.json"
+        )
+        super().setUpClass()
+        cls.listing = cls.temporary_root / "agy-models.txt"
+        cls.listing.write_text(LIVE_LISTING, encoding="utf-8")
+
+    def setUp(self) -> None:
+        super().setUp()
+        refusing = patch.object(subprocess, "Popen", _RefusingPopen)
+        refusing.start()
+        self.addCleanup(refusing.stop)
+        #: The next launch's earliest minute: launches never overlap and never precede
+        #: the declarations their round wrote before them.
+        self.next_slot = datetime.now(UTC).replace(microsecond=0)
+        self.launches = 0
+        self.judgment_out: dict[str, Path] = {}
+        self.writer_collections: list[Path] = []
+        #: (role, member, the model its plan names, the model its records carry).
+        self.admitted_models: list[tuple[str, str, str, str]] = []
+
+    # --- the runtime arguments ------------------------------------------------------
+
+    def step(
+        self,
+        path: str,
+        step: str,
+        script: str,
+        *arguments: str,
+        refusal: tuple[int, str] | None = None,
+        environment: dict[str, str] | None = None,
+        expected_status: str = "ok",
+    ) -> dict[str, Any]:
+        argv = list(arguments)
+        command = argv[0] if argv else ""
+        listing = ["--agy-models", str(self.listing)]
+        if script == "wave_driver.py" and command in {"prepare", "launch-verify"}:
+            argv += ["--orchestrator-runtime", agy_models.ANTIGRAVITY_RUNTIME, *listing]
+        elif script == "wave_driver.py" and command == "launch-outcome":
+            argv += ["--runtime", agy_models.ANTIGRAVITY_RUNTIME, *listing]
+        elif script == "round_close.py" and command == "report-kit":
+            argv[argv.index("--runtime") + 1] = agy_models.ANTIGRAVITY_RUNTIME
+            argv += listing
+        if command in {"launch-verify", "launch-outcome"}:
+            role = "verifier" if command == "launch-verify" else "outcome-owner"
+            self.judgment_out[role] = Path(argv[argv.index("--out") + 1])
+        return super().step(
+            path,
+            step,
+            script,
+            *argv,
+            refusal=refusal,
+            environment=environment,
+            expected_status=expected_status,
+        )
+
+    def close_round(
+        self,
+        path: str,
+        run_id: str,
+        wave: int,
+        *,
+        final: bool = False,
+        retain: bool = False,
+        extra: tuple[str, ...] = (),
+        expected_status: str = "ok",
+    ) -> dict[str, Any]:
+        """Close-round's `retain` step admits each writer's collection record."""
+        return super().close_round(
+            path,
+            run_id,
+            wave,
+            final=final,
+            retain=True,
+            extra=extra,
+            expected_status=expected_status,
+        )
+
+    # --- the swarm members ------------------------------------------------------------
+
+    def conversation(self, plan: Path, name: str) -> str:
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{self.id()}/{plan}/{name}"))
+
+    def swarm(
+        self,
+        plan_path: Path,
+        posts: dict[str, str],
+        records_dir: Path,
+        *,
+        workspaces: dict[str, Path] | None = None,
+        conversations: dict[str, str] | None = None,
+        provisioned: dict[str, Path] | None = None,
+        altered: frozenset[str] = frozenset(),
+    ) -> dict[str, str]:
+        """Replay one coordinator executing *plan_path*, then `kill`, then `retain`.
+
+        A `share` writer's work is carried by `collect_heads` into its
+        *provisioned* worktree before the stand-in `kill` removes its `share`
+        worktree and branch. Returns each member's issue instant.
+        """
+
+        plan, _digest = agy_models.load_plan(plan_path)
+        records_root = self.directory / "agy-records" / f"launch-{self.launches}"
+        slot = max(self.next_slot, datetime.now(UTC).replace(microsecond=0))
+        self.next_slot = slot + timedelta(minutes=1)
+        self.launches += 1
+        coordinator = self.conversation(plan_path, "coordinator")
+        names = [member["name"] for member in plan["members"]]
+        bound = conversations or {
+            name: self.conversation(plan_path, name) for name in names
+        }
+        spaces = workspaces or dict.fromkeys(names, self.root)
+        render = {
+            "coordinator": coordinator,
+            "conversations": bound,
+            "slot": slot,
+            "posts": posts,
+            "workspaces": spaces,
+            "altered": altered,
+        }
+        render_swarm(records_root, plan, killed=False, **render)
+        heads = None
+        if provisioned is not None:
+            heads = records_dir / "heads.json"
+            heads.parent.mkdir(parents=True, exist_ok=True)
+            collected = agy_models.collect_heads(
+                plan_path,
+                repo=self.root,
+                records_root=records_root,
+                coordinator=coordinator,
+                worktrees=provisioned,
+            )
+            heads.write_text(json.dumps(collected, indent=2) + "\n", encoding="utf-8")
+            for name in names:
+                share = spaces[name]
+                branch = git_branch(share)
+                base.git(self.root, "worktree", "remove", "--force", str(share))
+                base.git(self.root, "branch", "-D", branch)
+        issued = render_swarm(records_root, plan, killed=True, **render)
+        written = agy_models.retain(
+            plan_path,
+            records_root=records_root,
+            coordinator=coordinator,
+            records_dir=records_dir,
+            heads_path=heads,
+            agy_version=AGY_VERSION,
+        )
+        for member, record in zip(plan["members"], written, strict=True):
+            applied = json.loads(record.read_text(encoding="utf-8"))["member"]
+            self.admitted_models.append(
+                (
+                    plan["role"],
+                    member["name"],
+                    member["model"],
+                    applied["applied_model"],
+                )
+            )
+        return issued
+
+    def writer_commits(
+        self,
+        run_id: str,
+        *,
+        stacked: bool = False,
+        cards: tuple[str, ...] | None = None,
+        suffix: str = "",
+    ) -> list[str]:
+        """Each writer commits in its stand-in `share` worktree, as an agy member would."""
+
+        launch = json.loads(
+            (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
+        )
+        plan_path = Path(launch["agy"]["plan"])
+        agents = {agent["agy_member"]: agent for agent in launch["agents"]}
+        shares: dict[str, Path] = {}
+        posts: dict[str, str] = {}
+        for name, agent in agents.items():
+            share = self.directory / "agy-share" / f"{run_id}-{name}"
+            branch = f"swarm-{name}-{hashlib.sha256(name.encode()).hexdigest()[:8]}"
+            base.git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                branch,
+                str(share),
+                launch["base"],
+            )
+            for relative in dict.fromkeys(agent["files"]):
+                target = share / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    f"VALUE = {agent['name'] + suffix!r}\n", encoding="utf-8"
+                )
+                base.git(share, "add", "--", relative)
+            base.git(share, "commit", "--quiet", "--message", f"writer {agent['name']}")
+            shares[name] = share
+            posts[name] = f"HEAD={base.git(share, 'rev-parse', 'HEAD')} PWD={share}"
+        records_dir = Path(launch["agy"]["records_dir"])
+        self.swarm(
+            plan_path,
+            posts,
+            records_dir,
+            workspaces=shares,
+            provisioned={
+                name: Path(agent["worktree"]) for name, agent in agents.items()
+            },
+        )
+        self.writer_collections.extend(
+            records_dir / name / "collection.json" for name in agents
+        )
+        return [
+            base.git(Path(agent["worktree"]), "rev-parse", "HEAD")
+            for agent in agents.values()
+        ]
+
+    def signer_run_id(self, path: str) -> str:
+        return self.conversation(Path(path), "report-signer")
+
+    def _report_native(self, route_path: str, role: str, path: str) -> Path:
+        """The signer's collection record, retained from the kit's signer plan."""
+
+        run = Path(route_path).parent
+        plan_path = run / f"{role}.agy-plan.json"
+        plan, _digest = agy_models.load_plan(plan_path)
+        [member] = plan["members"]
+        self.swarm(
+            plan_path,
+            {member["name"]: "signed"},
+            run / "agy",
+            conversations={member["name"]: self.signer_run_id(path)},
+        )
+        return run / "agy" / member["name"] / "collection.json"
+
+    def admit_judgment(
+        self,
+        path: str,
+        role: str,
+        expected_base: str,
+        owners: tuple[str, str],
+        *,
+        altered: bool = False,
+        refusal: tuple[int, str] | None = None,
+    ) -> dict[str, Any]:
+        """Retain judgment *role*'s member, then admit it as `launch-verify` admits it."""
+
+        out = self.judgment_out[role]
+        plan_path = out / f"agy-{role}-plan.json"
+        plan, _digest = agy_models.load_plan(plan_path)
+        [member] = plan["members"]
+        name = member["name"]
+        issued = self.swarm(
+            plan_path,
+            {name: f"{role} complete"},
+            out / "agy",
+            altered=frozenset({name}) if altered else frozenset(),
+        )
+        writers = sorted(
+            (
+                json.loads(record.read_text(encoding="utf-8"))["member"][
+                    "conversation_id"
+                ],
+                record,
+            )
+            for record in self.writer_collections
+        )
+        state = out / "admitted-state.json"
+        state.write_text(
+            json.dumps(
+                {
+                    "admission_started_at": issued[name],
+                    "expected_base": expected_base,
+                    "execution_owner": owners[0],
+                    "verdict_owner": owners[1],
+                    "verifier_resolved_model": member["model"],
+                    "verifier_resolved_effort": member["model"].rsplit("-", 1)[1],
+                    "no_history_run_id": self.conversation(plan_path, name),
+                    "writers": [
+                        {
+                            "owner": owner,
+                            "final_head": expected_base,
+                            "workspace_closeout": "clean",
+                        }
+                        for owner, _record in writers
+                    ],
+                    "canonical_cwd": str(self.root),
+                }
+            ),
+            encoding="utf-8",
+        )
+        writer_arguments = [
+            argument
+            for _owner, record in writers
+            for argument in (
+                "--writer-runtime",
+                agy_models.ANTIGRAVITY_RUNTIME,
+                "--writer-native",
+                str(record),
+            )
+        ]
+        return base.run_toolkit_step(
+            self,
+            path,
+            f"{role}-admission",
+            "protected_runtime_record.py",
+            [
+                "--runtime",
+                agy_models.ANTIGRAVITY_RUNTIME,
+                "--native",
+                str(out / "agy" / name / "collection.json"),
+                "--state",
+                str(state),
+                "--dispatch-calls",
+                str(out / "dispatch-calls.json"),
+                "--launch-context",
+                str(out / "launch-context.json"),
+                *writer_arguments,
+            ],
+            cwd=self.root,
+            refusal=refusal,
+        )
+
+    def protected_admission(
+        self, path: str, role: str, request: dict[str, Any]
+    ) -> dict[str, Any]:
+        envelope = request["envelope"]
+        return self.admit_judgment(
+            path,
+            "verifier" if role == "verification" else "outcome-owner",
+            request["expected_base"],
+            (envelope["execution_owner"], envelope["verdict_owner"]),
+        )
+
+    def terminal_runtime(self, records: Path) -> dict[str, str]:
+        return {
+            "orchestrator_runtime": agy_models.ANTIGRAVITY_RUNTIME,
+            "execution_runtime": agy_models.ANTIGRAVITY_RUNTIME,
+            "record": str(records / "agy" / "terminal-owner" / "collection.json"),
+            "catalogue": str(self.listing),
+        }
+
+    def terminal_owner_fixture(self) -> None:
+        """No runtime to stand in for: the owner is a swarm member the plan names."""
+
+    def terminal_member(self, path: str, launched: dict[str, Any]) -> dict[str, Any]:
+        """The terminal owner posts the result, is killed and retained, then collected."""
+
+        self.assertEqual(
+            ("launched", "terminal-owner", FLOOR_ID),
+            (launched["state"], launched["member"], launched["model"]),
+        )
+        self.swarm(
+            Path(launched["plan"]),
+            {"terminal-owner": json.dumps(self.result)},
+            Path(launched["records_dir"]),
+        )
+        return self.terminal_call(
+            path, ["terminal", "--context", str(self.context), "--collect"]
+        )
+
+    # --- the cell -----------------------------------------------------------------------
+
+    def agy_chain(self, path: str) -> None:
+        _implementation, verification, collections, observed, resumed = (
+            self.first_chain_round(path)
+        )
+        assert observed is not None and resumed is not None
+        self.assertEqual(("verify clean", []), (resumed["phase"], resumed["dirty"]))
+        launched = self.launch_outcome(
+            path,
+            verification,
+            (*collections, self.records / f"verify-{path}" / "collect-final.json"),
+            include_ledger=False,
+        )
+        self.assertEqual(
+            ("ok", "launch-outcome"), (launched["status"], launched["command"])
+        )
+        resumed = self.finish_closing_outcome(path, verification, collections, observed)
+        self.assertEqual(True, resumed["cycle_complete"])
+        self.assertEqual(
+            [
+                (role, name, planned, planned)
+                for role, name, planned, _ in self.admitted_models
+            ],
+            self.admitted_models,
+        )
+        self.assertEqual(
+            [
+                ("verifier", FLOOR_ID),
+                ("outcome-owner", FLOOR_ID),
+                ("terminal-owner", FLOOR_ID),
+            ],
+            [
+                (role, model)
+                for role, _name, model, _applied in self.admitted_models
+                if role in agy_models.JUDGMENT_ROLES
+            ],
+        )
+        self.assertEqual(
+            ["writer", "signer", *agy_models.JUDGMENT_ROLES],
+            list(dict.fromkeys(role for role, *_rest in self.admitted_models)),
+        )
+        outcome = base.rooted(
+            self.artifact_root, f"docs/audits/outcome-review-{path}-20261130-1200.md"
+        )
+        self.assertEqual(
+            [(FLOOR_ID, "xhigh"), (FLOOR_ID, "xhigh")],
+            [self.admitted_pair(report) for report in (verification, outcome)],
+        )
+        self.assertEqual([], self.started_binaries())
+
+    def admitted_pair(self, report: str) -> tuple[str, str]:
+        """The model and effort a published report's protected admission accepted."""
+        payload, errors = report_preflight.admission_payload(
+            (self.root / report).read_text(encoding="utf-8")
+        )
+        self.assertEqual([], errors)
+        assert payload is not None
+        receipt = json.loads(payload)["direct_launch_receipt"]
+        return receipt["accepted_model"], receipt["accepted_effort"]
+
+    def started_binaries(self) -> list[str]:
+        """Every agy, Claude or Codex start a step made, as its refusing shim logged it."""
+        if not self.started_log.exists():
+            return []
+        return self.started_log.read_text(encoding="utf-8").splitlines()
+
+
+def git_branch(worktree: Path) -> str:
+    return base.git(worktree, "rev-parse", "--abbrev-ref", "HEAD")
+
+
+class LegacyAgyChainTests(AgyDeliveryFixture):
+    def test_agy(self) -> None:
+        self.agy_chain("legacy_agy")
+
+    def test_an_altered_verifier_return_refuses_at_admission(self) -> None:
+        path = "agy_refusal"
+        cards = tuple(card.card for card in self.package_cards)
+        run_ids = tuple(f"{path}-run-{card.wave}" for card in self.package_cards)
+        for index, (card, run_id) in enumerate(
+            zip(self.package_cards, run_ids, strict=True)
+        ):
+            self.prepare(path, run_id, wave=card.wave)
+            self.writer_commits(run_id)
+            final = index == len(run_ids) - 1
+            self.assertEqual(
+                "ok", self.close_round(path, run_id, card.wave, final=final)["status"]
+            )
+        self.retain_final_writer_captures(run_ids[-1])
+        implementation = self.stub_implementation_report(
+            path,
+            run_ids,
+            cards=cards,
+            wave_status=(
+                "wave 1: blocked — the first wave closed before final integration; "
+                "wave 2: 0 (marker present, log 13B)"
+            ),
+        )
+        collections = tuple(self.records / run / "collect.json" for run in run_ids)
+        self.launch_verify(path, implementation, collections=collections, cards=cards)
+        head = base.git(self.root, "rev-parse", "HEAD")
+        refused = self.admit_judgment(
+            path,
+            "verifier",
+            head,
+            ("execution:agy-refusal", "verdict:agy-refusal"),
+            altered=True,
+            refusal=(1, "unaltered return"),
+        )
+        verification = base.rooted(self.artifact_root, base.VERIFICATION_REPORT)
+        self.assertEqual(
+            (
+                "BLOCKED: Antigravity unaltered return: member 'verifier' has a board "
+                "row that differs from its post",
+                head,
+                False,
+            ),
+            (
+                refused["refusal"],
+                base.git(self.root, "rev-parse", "HEAD"),
+                (self.root / verification).exists(),
+            ),
+        )
+
+
+class NewAgyChainTests(AgyDeliveryFixture):
+    artifact_root = base.LAYOUT_NEW_ROOT
+    package_cards = chain.THREE_CARD_PACKAGE
+
+    def test_agy(self) -> None:
+        self.agy_chain("new_agy")
+
+
+if __name__ == "__main__":
+    unittest.main()
