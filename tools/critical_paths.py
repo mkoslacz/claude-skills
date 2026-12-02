@@ -72,6 +72,8 @@ CARD_LINE = re.compile(
     r"callers: (?P<callers>.*?); narrowing: (?P<narrowing>.*)"
 )
 NONE_CARD_LINE = re.compile(r"none " + DASH + r" (?P<reason>\S.*)")
+CARD_LANE_LINE = re.compile(r"`(?P<file>[^`]+)` job `(?P<job>[^`]+)`")
+CARD_WAVE = re.compile(r"\*\*Wave:\*\*\s*(\d+)")
 CARD_ID = re.compile(r"IMPL-\d+")
 RUNNING_APP_PROOF = re.compile(r"(?i)exercised in the running app:\s*(?P<value>\S.*)")
 NOT_E2E_FIELD = "**Not E2E-verified:**"
@@ -321,8 +323,17 @@ def _decision_needed(block: list[str]) -> bool:
     return any(value.strip() for value in _field_values(block, DECISION_FIELD))
 
 
+def _scope_files(block: list[str]) -> set[str]:
+    files: set[str] = set()
+    for line in _section_lines(block, "#### Scope"):
+        match = re.match(r"\s*[-*]\s+(?:Files|New files):\s*(.*)$", line)
+        if match is not None:
+            files.update(re.findall(r"`([^`]+)`", match[1]))
+    return files
+
+
 def card_errors(guide: str, record: str | None = None) -> list[str]:
-    """Refuse malformed or incomplete card fields."""
+    """Refuse malformed or incomplete card fields and running-app lane cards."""
     blocks = card_blocks(guide)
     fields = [_card_field(identifier, block) for identifier, block in blocks]
     no_application = _record_has_no_application(record)
@@ -334,6 +345,8 @@ def card_errors(guide: str, record: str | None = None) -> list[str]:
         else set()
     )
     errors: list[str] = []
+    lane_cards: list[tuple[str, bool]] = []
+    high_risk_cards: list[str] = []
 
     for (identifier, block), field in zip(blocks, fields, strict=True):
         values = _field_values(block, CARD_PATH_FIELD)
@@ -422,6 +435,61 @@ def card_errors(guide: str, record: str | None = None) -> list[str]:
                             if path not in listed_paths
                         )
 
+        lane_values = _field_values(block, LANE)
+        if lane_values:
+            wave_one = any(
+                (wave := CARD_WAVE.fullmatch(line)) is not None and wave[1] == "1"
+                for line in block
+            )
+            lane_cards.append((identifier, wave_one))
+            if len(lane_values) > 1:
+                errors.append(f"{identifier}: {LANE} appears {len(lane_values)} times")
+            lane_match = CARD_LANE_LINE.fullmatch(lane_values[0])
+            if lane_match is None:
+                errors.append(f"{identifier}: {LANE} is outside its grammar")
+            else:
+                ci_file = lane_match["file"]
+                if ci_file not in _scope_files(block):
+                    errors.append(
+                        f"{identifier}: running-app lane CI file {ci_file!r} is absent from Scope"
+                    )
+                definition = " ".join(
+                    _section_lines(block, "#### Definition of Done")
+                ).split()
+                if (
+                    "the lane runs in CI on the base branch and on every PR branch"
+                    not in " ".join(definition)
+                ):
+                    errors.append(
+                        f"{identifier}: Definition of Done omits the running-app CI branch check"
+                    )
+                ci_values = field_values(record, CI) if record is not None else []
+                no_ci = (
+                    record is None
+                    or not ci_values
+                    or _is_none_with_reason(ci_values[0])
+                )
+                if no_ci and not _decision_needed(block):
+                    errors.append(
+                        f"{identifier}: no-CI running-app lane needs {DECISION_FIELD}"
+                    )
+
+        if field.risk == "high":
+            high_risk_cards.append(identifier)
+
+    if application_record:
+        lane_values = field_values(record or "", LANE)
+        lane_is_in_ci = bool(lane_values and lane_values[0].startswith(LANE_IN_CI))
+        if (
+            high_risk_cards
+            and not lane_is_in_ci
+            and not any(wave_one for _, wave_one in lane_cards)
+        ):
+            errors.append(
+                "high-risk cards "
+                + ", ".join(high_risk_cards)
+                + " need a first-wave running-app lane card because the target record's lane is not ci:"
+            )
     return errors
 
 

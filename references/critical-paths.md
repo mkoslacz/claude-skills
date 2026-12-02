@@ -119,3 +119,25 @@ and `Evidence`. `achieved` requires a `running app` row for each named path. Oth
 is `not read`, with the reason `running app not exercised — measured on stubs only: {what ran}`.
 Its `EFF-nn` recommendation names the running-app reading that would produce it: the lane case or
 the CI job. This adds no class word.
+
+## Running-app lane in CI
+
+The lane deliverable is a CI job in the project's own CI system. It runs the lane on the base
+branch and every PR branch, fails on an unexpected difference, prints its summary for the PR, and
+uses an entry command that also runs locally. A lane card writes
+``**Running-app lane:** `{CI file}` job `{job}```, lists that CI file under `#### Scope` in `Files:`
+or `New files:`, and includes the Definition of Done bullet `the lane runs in CI on the base branch
+and on every PR branch`.
+
+When `**CI:** none — …` or no record is available, `**Decision needed:**` names each owner act:
+enabling the CI service, its minutes or billing, a PR-comment token, the first run, an optional
+merge check, and a self-hosted runner as fallback. A local run alone never verifies the lane.
+When the record says an application runs and its lane is not `ci:`, the planner adds a first-wave
+lane card if any guide card is high risk. A record declaring no running application owes no lane.
+
+Keep the lane stack-neutral: one case per critical path in the record; a base-against-branch
+comparison per step; and an intended-difference list with one line per case and its reason. Use a
+synthetic or dumped schema. Bound parallelism with `xargs -P N`, never shell job control in a
+non-interactive shell, and set a memory limit per container or VM. Local sweeps run under
+`python3 <resolved-toolkit>/tools/host_gate_lock.py run --` so they never overlap a verifier's
+container tests. The consumer's PHP, Docker and Bitbucket lane is a worked example, not the rule.

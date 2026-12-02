@@ -644,6 +644,135 @@ class CardErrorsTests(unittest.TestCase):
         self.assertEqual(self.errors(guide_card(field=field), record=NONE), [])
 
 
+class RunningAppLaneCardTests(unittest.TestCase):
+    LANE_CARD = "`ci/pipelines.yml` job `smoke`"
+    CI_RECORD = RUNNING.replace(
+        LANE,
+        "**Running-app lane:** ci: `.github/workflows/ci.yml` job `smoke` — entry `make up`\n",
+    ).replace(CI, "**CI:** GitHub Actions: `.github/workflows/ci.yml`\n")
+
+    def errors(self, card: str, record: str | None = RUNNING) -> list[str]:
+        return critical_paths.card_errors(guide(card), record)
+
+    def test_lane_line_grammar_scope_and_ci_dod_are_enforced(self) -> None:
+        malformed = guide_card(
+            lane="ci/pipelines.yml job smoke", decision="Owner decision"
+        )
+        missing_scope = guide_card(
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            scope_files=("tests/e2e/",),
+            decision="Owner decision",
+            dod=(
+                "- [ ] the lane runs in CI on the base branch and on every PR branch",
+            ),
+        )
+        missing_dod = guide_card(
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            scope_files=("ci/pipelines.yml",),
+            decision="Owner decision",
+            dod=("- [ ] unit tests pass",),
+        )
+        self.assertEqual(
+            self.errors(malformed),
+            ["IMPL-1: **Running-app lane:** is outside its grammar"],
+        )
+        self.assertEqual(
+            self.errors(missing_scope),
+            [
+                "IMPL-1: running-app lane CI file 'ci/pipelines.yml' is absent from Scope"
+            ],
+        )
+        self.assertEqual(
+            self.errors(missing_dod),
+            ["IMPL-1: Definition of Done omits the running-app CI branch check"],
+        )
+
+    def test_no_ci_lane_needs_owner_decision_and_lane_scope_can_be_new_file(
+        self,
+    ) -> None:
+        missing_decision = guide_card(
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            scope_files=("ci/pipelines.yml",),
+            dod=(
+                "- [ ] the lane runs in CI on the base branch and on every PR branch",
+            ),
+        )
+        new_file = guide_card(
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            scope_files=("tests/e2e/",),
+            scope_new_files=("ci/pipelines.yml",),
+            decision="Enable CI and provide a PR token.",
+            dod=(
+                "- [ ] the lane runs in CI on the base branch and on every PR branch",
+            ),
+        )
+        self.assertEqual(
+            self.errors(missing_decision),
+            ["IMPL-1: no-CI running-app lane needs **Decision needed:**"],
+        )
+        self.assertEqual(self.errors(new_file), [])
+        no_record_lane = guide_card(
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            scope_files=("ci/pipelines.yml",),
+            dod=(
+                "- [ ] the lane runs in CI on the base branch and on every PR branch",
+            ),
+        )
+        self.assertEqual(
+            self.errors(no_record_lane, record=None),
+            ["IMPL-1: no-CI running-app lane needs **Decision needed:**"],
+        )
+
+    def test_ci_record_waives_decision_and_first_wave_rule_is_enforced(self) -> None:
+        lane = guide_card(
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            scope_files=("ci/pipelines.yml",),
+            dod=(
+                "- [ ] the lane runs in CI on the base branch and on every PR branch",
+            ),
+        )
+        high = guide_card(
+            "IMPL-2",
+            NARROWING_CARD_FIELD,
+            decision="Is this change intended?",
+            wave=2,
+        )
+        self.assertEqual(self.errors(lane, record=self.CI_RECORD), [])
+        self.assertEqual(
+            self.errors(high, record=RUNNING),
+            [
+                "high-risk cards IMPL-2 need a first-wave running-app lane card because the target record's lane is not ci:"
+            ],
+        )
+
+    def test_first_wave_lane_card_satisfies_high_risk_guide(self) -> None:
+        high = guide_card(
+            "IMPL-2",
+            NARROWING_CARD_FIELD,
+            decision="Is this change intended?",
+            wave=2,
+        )
+        lane = guide_card(
+            "IMPL-1",
+            field="**Critical business path:** none — CI test infrastructure only",
+            lane=self.LANE_CARD,
+            decision="Enable CI and provide a PR token.",
+            scope_files=("ci/pipelines.yml", "tests/e2e/"),
+            dod=(
+                "- [ ] the lane runs in CI on the base branch and on every PR branch",
+            ),
+        )
+        self.assertEqual(self.errors(lane + "\n\n" + high, record=RUNNING), [])
+        self.assertEqual(self.errors(high, record=NONE), [])
+        self.assertEqual(self.errors(high, record=self.CI_RECORD), [])
+
+
 def verification_report(
     *,
     path: str = "invoice",
