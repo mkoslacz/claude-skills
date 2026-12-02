@@ -416,12 +416,12 @@ Every shipped tool needs a step.
 | plan code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
 | prepare a clean local PR export branch | `<resolved-toolkit>/tools/pr_export.py` |
 | register guardian folder trust and install Codex host wrapper | `<resolved-toolkit>/tools/guardian_register.py` via `./install.sh`, which installs `<resolved-toolkit>/tools/guardian_host.py` as `${XDG_DATA_HOME:-~/.local/share}/plumbrule/bin/guardian_host.py` |
-| launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py` |
+| launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/agy_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | worker packets | `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
 | launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
-| check launch tier against plan | `<resolved-toolkit>/tools/tier_honouring.py` |
+| check launch tier vs. plan | `tools/tier_honouring.py` |
 | worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close wave | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
 | close evidence run at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |

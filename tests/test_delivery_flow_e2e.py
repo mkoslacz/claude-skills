@@ -800,6 +800,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         verification: str | None = None,
         measurement_repairs: str | None = None,
         environment: dict[str, str] | None = None,
+        attempt_context: Path | None = None,
     ) -> dict[str, Any]:
         budget = self.directory / f"{run_id}-execution-budget.json"
         repair = verification is not None
@@ -857,6 +858,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--verification", verification])
         if measurement_repairs is not None:
             args.extend(["--measurement-repairs", measurement_repairs])
+        if attempt_context is not None:
+            args.extend(["--attempt-context", str(attempt_context)])
         return self.step(
             path, "prepare", "wave_driver.py", *args, environment=environment
         )
@@ -1564,6 +1567,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         verification_findings: dict[str, Any] | None = None,
         delivery_rounds: tuple[str, str] = ("2 of 2", "2 of 2"),
         launch_feedback: bool = False,
+        attempt_context: Path | None = None,
     ) -> tuple[str, str, tuple[Path, ...]]:
         """Run and publish one selected same-guide repair card and its verification.
 
@@ -1582,6 +1586,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             guide=delivered,
             verification=previous_verification,
             measurement_repairs=supplement,
+            attempt_context=attempt_context,
         )
         self.writer_commits(run_id, suffix="-repair")
         closed = self.close_round(path, run_id, wave, final=True)
@@ -2650,6 +2655,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         guide: str | None = None,
         suffix: str = "",
         verification: str | None = None,
+        attempt_context: Path | None = None,
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
@@ -2687,6 +2693,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--cards", card])
         if verification is not None:
             args.extend(["--verification", verification])
+        if attempt_context is not None:
+            args.extend(["--attempt-context", str(attempt_context)])
         return self.step(path, step, "wave_driver.py", *args, refusal=refusal)
 
     def _report_publish(

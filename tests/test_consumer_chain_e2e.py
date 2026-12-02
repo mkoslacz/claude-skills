@@ -93,6 +93,26 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " committed one is corrected, then observed and resumed"
         " (tests/test_source_reports_correction_e2e.py), both layouts each"
     ),
+    "docs/audits/pragmatic-review-report-v161.md": (
+        "a measurement-repair scope defect, not a chain shape: a reader inside the"
+        " guide is named and projected to no writer, and the repair round closes"
+        " through resume in both layouts in tests/test_in_artifact_reader_e2e.py;"
+        " the decision-supplement cell carries a file reader to terminal"
+    ),
+    "docs/audits/pragmatic-review-report-v162.md": (
+        "an admission-parity class: each repair-round point reads its later point's"
+        " predicate; the landed and below-floor repair rounds close through resume"
+        " and the other shapes stop at their earliest refusal, both layouts each in"
+        " tests/test_admission_parity_e2e_4.py and tests/test_admission_parity_e2e_5.py;"
+        " the operator-continued repair round closes through resume in"
+        " tests/test_admission_parity_e2e_6.py"
+    ),
+    "docs/audits/pragmatic-review-report-v163.md": (
+        "an attempt-context identity defect, not a chain shape: one repair attempt's"
+        " two waves name one repair-preflight result at two paths; report-kit and"
+        " launch-verify admit it and a context with other content still refuses, both"
+        " layouts in tests/test_attempt_context_identity_e2e.py"
+    ),
 }
 
 

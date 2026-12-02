@@ -755,8 +755,8 @@ Inspect what this session actually exposes, in this order:
    A model is a **value this file hands the runtime**; a call name is a
    **string the session matches its own live enumeration against**. Stale call names require
    fresh enumeration.
-2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
-   Corroborating evidence only; a symlinked skill can be read from either.
+2. **The install path this skill was loaded from** (`~/.claude/skills/…`, `~/.codex/skills/…`):
+   corroborating only. Under `agy`, read: `references/antigravity-runtime.md`.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
    and `AGENTS.md`, so their presence proves nothing about who is running.
 

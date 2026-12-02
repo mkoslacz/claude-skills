@@ -1,0 +1,361 @@
+"""The Antigravity (`agy`) model mapping and the protected-step boundary.
+
+The mapping is the operator's decision (OP-01 of the antigravity-runtime source
+report); these tests pin it row by row, check it against the live `agy models`
+listing recorded on 2026-12-02, and prove that every protected delivery entry
+point refuses the `antigravity` runtime value before it dispatches anything.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from tools import agy_models as subject
+from tools import (
+    codex_wave,
+    protected_runtime_record,
+    round_close,
+    terminal_owner,
+    wave_driver,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools" / "agy_models.py"
+
+#: `agy models` on mac-mini-bot, agy 1.5.22, 2026-12-02 (data rows only).
+LIVE_LISTING = """Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-4-neon-medium\tGemini 4 Neon (Medium)
+gemini-4-neon-low\tGemini 4 Neon (Low)
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)
+gemini-4-carbon-high\tGemini 4 Carbon (High)
+gemini-4-carbon-low\tGemini 4 Carbon (Low)
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+gemini-pro-orchestrator-argon\tOrchestrator (Argon)
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)
+"""
+
+#: The operator mapping, amended 2026-12-02: Sonnet one Neon level below Opus.
+EXPECTED_TABLE = [
+    ("opus", "low", "gemini-4-neon-low"),
+    ("opus", "medium", "gemini-4-neon-medium"),
+    ("opus", "high", "gemini-4-neon-high"),
+    ("opus", "xhigh", "gemini-4-neon-xhigh"),
+    ("opus", "max", "gemini-4-neon-xhigh"),
+    ("sonnet", "low", "gemini-4-neon-low"),
+    ("sonnet", "medium", "gemini-4-neon-low"),
+    ("sonnet", "high", "gemini-4-neon-medium"),
+    ("sonnet", "xhigh", "gemini-4-neon-high"),
+    ("sonnet", "max", "gemini-4-neon-high"),
+    ("fable", "low", "gemini-4-carbon-low"),
+    ("fable", "medium", "gemini-4-carbon-medium"),
+    ("fable", "high", "gemini-4-carbon-high"),
+    ("fable", "xhigh", "gemini-4-carbon-high"),
+    ("fable", "max", "gemini-4-carbon-high"),
+    ("haiku", "low", "gemini-4-hydrogen-low"),
+    ("haiku", "medium", "gemini-4-hydrogen-medium"),
+    ("haiku", "high", "gemini-4-hydrogen-high"),
+    ("haiku", "xhigh", "gemini-4-hydrogen-xhigh"),
+    ("haiku", "max", "gemini-4-hydrogen-xhigh"),
+]
+
+
+def run_quietly(call: object, *args: object) -> tuple[int, str]:
+    stderr = io.StringIO()
+    with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+        code = call(*args)  # type: ignore[operator]
+    return code, stderr.getvalue()
+
+
+class MappingTests(unittest.TestCase):
+    def test_the_table_is_the_operator_mapping(self) -> None:
+        self.assertEqual(subject.table(), EXPECTED_TABLE)
+
+    def test_every_row_resolves_against_the_live_listing(self) -> None:
+        for family, effort, agy_id in EXPECTED_TABLE:
+            with self.subTest(family=family, effort=effort):
+                self.assertEqual(subject.resolve(family, effort, LIVE_LISTING), agy_id)
+
+    def test_only_google_models_are_resolved(self) -> None:
+        listed_claude = {
+            agy_id
+            for agy_id in subject.live_ids(LIVE_LISTING)
+            if agy_id.startswith("claude-")
+        }
+        self.assertEqual(len(listed_claude), 6)
+        resolved = {agy_id for _, _, agy_id in subject.table()}
+        self.assertTrue(all(agy_id.startswith("gemini-") for agy_id in resolved))
+        self.assertFalse(resolved & listed_claude)
+
+    def test_a_claude_model_id_resolves_through_its_family(self) -> None:
+        self.assertEqual(
+            subject.resolve("claude-opus-5-5", "high"), "gemini-4-neon-high"
+        )
+        self.assertEqual(
+            subject.resolve("claude-sonnet-5-5", "high"), "gemini-4-neon-medium"
+        )
+        self.assertEqual(
+            subject.resolve("claude-fable-5-1", "xhigh"), "gemini-4-carbon-high"
+        )
+        self.assertEqual(
+            subject.resolve("claude-haiku-5-5-20261001", "low"),
+            "gemini-4-hydrogen-low",
+        )
+
+    def test_an_absent_id_is_refused_by_line_and_effort(self) -> None:
+        listing = LIVE_LISTING.replace("gemini-4-carbon-high\t", "retired\t")
+        with self.assertRaises(subject.AgyModelRefusal) as raised:
+            subject.resolve("fable", "max", listing)
+        self.assertEqual(
+            str(raised.exception),
+            "AGY_MODEL_ABSENT: line 'carbon' at effort 'high' (gemini-4-carbon-high) "
+            "is not in the live `agy models` listing",
+        )
+
+    def test_an_unmapped_family_and_an_unknown_effort_are_refused(self) -> None:
+        with self.assertRaisesRegex(subject.AgyModelRefusal, "AGY_FAMILY_UNMAPPED"):
+            subject.resolve("gpt-6-astra", "high")
+        with self.assertRaisesRegex(subject.AgyModelRefusal, "AGY_EFFORT_UNKNOWN"):
+            subject.resolve("opus", "ultra")
+
+    def test_script_mode_resolves_without_repository_pythonpath(self) -> None:
+        environment = os.environ.copy()
+        root = ROOT.resolve()
+        pythonpath = [
+            value
+            for value in environment.get("PYTHONPATH", "").split(os.pathsep)
+            if value and Path(value).resolve() != root
+        ]
+        if pythonpath:
+            environment["PYTHONPATH"] = os.pathsep.join(pythonpath)
+        else:
+            environment.pop("PYTHONPATH", None)
+        with tempfile.TemporaryDirectory() as working_directory:
+            listing = Path(working_directory) / "agy-models.txt"
+            listing.write_text(LIVE_LISTING, encoding="utf-8")
+            resolved = subprocess.run(
+                [
+                    sys.executable,
+                    str(TOOL),
+                    "resolve",
+                    "--model",
+                    "claude-sonnet-5-5",
+                    "--effort",
+                    "max",
+                    "--models-file",
+                    str(listing),
+                ],
+                cwd=working_directory,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            rows = subprocess.run(
+                [sys.executable, str(TOOL), "table"],
+                cwd=working_directory,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(resolved.returncode, 0, resolved.stderr)
+        self.assertEqual(resolved.stdout, "gemini-4-neon-high\n")
+        self.assertEqual(rows.returncode, 0, rows.stderr)
+        self.assertEqual(
+            rows.stdout.splitlines(),
+            ["family\teffort\tagy model"] + ["\t".join(row) for row in EXPECTED_TABLE],
+        )
+
+
+class ProtectedStepRefusalTests(unittest.TestCase):
+    """Each protected entry point refuses `antigravity` before any dispatch."""
+
+    def assert_refused(self, stderr: str, step: str) -> None:
+        self.assertIn("ANTIGRAVITY_PROTECTED_STEP", stderr)
+        self.assertIn(subject.PROTECTED_STEPS[step], stderr)
+        self.assertIn("not yet supported under Antigravity", stderr)
+        self.assertIn("run this step from a Claude Code or Codex session", stderr)
+
+    def test_other_runtimes_are_not_refused(self) -> None:
+        for step in subject.PROTECTED_STEPS:
+            self.assertIsNone(
+                subject.protected_step_refusal(step, "claude-code", "codex", None)
+            )
+
+    def test_writer_wave_prepare(self) -> None:
+        with patch.object(wave_driver, "prepare", side_effect=AssertionError):
+            code, stderr = run_quietly(
+                wave_driver.main,
+                ["prepare", "guide.md", "1", "HEAD", "--orchestrator-runtime"]
+                + ["antigravity"],
+            )
+        self.assertEqual(code, 2)
+        self.assert_refused(stderr, "writer-wave")
+
+    def test_codex_writer_wave(self) -> None:
+        with patch.object(codex_wave, "execute_wave", side_effect=AssertionError):
+            code, stderr = run_quietly(
+                codex_wave.main,
+                [
+                    "--guide",
+                    "guide.md",
+                    "--wave",
+                    "1",
+                    "--base",
+                    "HEAD",
+                    "--prompt-file",
+                    "brief.md",
+                    "--orchestrator-runtime",
+                    "antigravity",
+                ],
+            )
+        self.assertEqual(code, 1)
+        self.assert_refused(stderr, "writer-wave")
+
+    def test_launch_verify(self) -> None:
+        with patch.object(wave_driver, "launch_verify", side_effect=AssertionError):
+            code, stderr = run_quietly(
+                wave_driver.main,
+                [
+                    "launch-verify",
+                    "--guide",
+                    "g.md",
+                    "--report",
+                    "r.md",
+                    "--head",
+                    "HEAD",
+                    "--wave",
+                    "1",
+                    "--required-readings",
+                    "readings.json",
+                    "--model",
+                    "m",
+                    "--effort",
+                    "high",
+                    "--run-nonce",
+                    "n",
+                    "--out",
+                    "out",
+                    "--orchestrator-runtime",
+                    "antigravity",
+                ],
+            )
+        self.assertEqual(code, 2)
+        self.assert_refused(stderr, "launch-verify")
+
+    def test_launch_outcome(self) -> None:
+        with patch.object(wave_driver, "launch_outcome", side_effect=AssertionError):
+            code, stderr = run_quietly(
+                wave_driver.main,
+                [
+                    "launch-outcome",
+                    "--source",
+                    "s.md",
+                    "--verification",
+                    "v.md",
+                    "--guide",
+                    "g.md",
+                    "--head",
+                    "HEAD",
+                    "--runtime",
+                    "antigravity",
+                    "--model",
+                    "m",
+                    "--effort",
+                    "high",
+                    "--run-nonce",
+                    "n",
+                    "--target",
+                    "t",
+                    "--out",
+                    "out",
+                ],
+            )
+        self.assertEqual(code, 2)
+        self.assert_refused(stderr, "outcome-owner")
+
+    def test_report_kit_and_report_route(self) -> None:
+        kit = [
+            "report-kit",
+            "--guide",
+            "g.md",
+            "--run-dir",
+            "run",
+            "--collection",
+            "c.json",
+            "--output-dir",
+            "out",
+            "--runtime",
+            "antigravity",
+        ]
+        route = ["report-route", "--role", "signer", "--runtime", "antigravity"]
+        with patch.object(
+            round_close.implementation_authorship,
+            "resolve_route",
+            side_effect=AssertionError,
+        ):
+            for argv in (kit, route):
+                with self.subTest(command=argv[0]):
+                    code, stderr = run_quietly(round_close.main, argv)
+                    self.assertEqual(code, 1)
+                    self.assert_refused(stderr, "report-signing")
+
+    def test_protected_verifier_admission(self) -> None:
+        code, stderr = run_quietly(
+            protected_runtime_record._cli,
+            ["--runtime", "antigravity", "--native", "n.jsonl", "--state", "s.json"],
+        )
+        self.assertEqual(code, 1)
+        self.assert_refused(stderr, "launch-verify")
+
+    def test_protected_verifier_preflight(self) -> None:
+        result = protected_runtime_record.preflight_launch(
+            {
+                "launch_calls": [
+                    {
+                        "id": "swarm-add",
+                        "selected": True,
+                        "runtime": "antigravity",
+                        "command": "swarm add",
+                    }
+                ]
+            }
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertFalse(result["handoff"]["launch_performed"])
+        self.assert_refused(result["reason"], "launch-verify")
+
+    def test_terminal_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            context = Path(directory) / "terminal.json"
+            context.write_text(
+                json.dumps({"orchestrator_runtime": "antigravity"}), encoding="utf-8"
+            )
+            with self.assertRaises(ValueError) as raised:
+                terminal_owner.launch(context)
+        self.assert_refused(str(raised.exception), "terminal-owner")
+
+
+if __name__ == "__main__":
+    unittest.main()

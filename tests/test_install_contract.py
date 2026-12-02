@@ -125,6 +125,7 @@ class InstallContractTests(unittest.TestCase):
             not in {
                 "SKIP_CLAUDE",
                 "SKIP_CODEX",
+                "SKIP_ANTIGRAVITY",
                 "TMUX",
                 "TMUX_PANE",
                 "CLAUDE_CONFIG_DIR",
@@ -132,6 +133,8 @@ class InstallContractTests(unittest.TestCase):
         }
         env["HOME"] = str(self.home)
         env["SKIP_CODEX"] = "1"
+        # An `agy` on the host's PATH would otherwise add the Antigravity target.
+        env["SKIP_ANTIGRAVITY"] = "1"
         env.update(extra_env or {})
         return subprocess.run(
             ["bash", str(script)],
@@ -505,6 +508,125 @@ class InstallContractTests(unittest.TestCase):
             other.is_symlink() or other.exists(), f"{other} should be removed"
         )
         self.assertIn("1 skill(s) unlinked", result.stdout)
+
+
+class AntigravityInstallTests(unittest.TestCase):
+    """The Antigravity target: `~/.gemini/config/skills`, only when agy is installed.
+
+    Every run uses the fixture HOME, so the real `~/.gemini` is never touched,
+    and a PATH with no `agy` on it unless a test plants a fake one. The fixture
+    helpers are the parent class's own functions, borrowed rather than
+    inherited so its tests are not collected a second time.
+    """
+
+    setUpClass = InstallContractTests.setUpClass
+    setUp = InstallContractTests.setUp
+    make_repo = InstallContractTests.make_repo
+    _run = InstallContractTests._run
+    assert_ok = InstallContractTests.assert_ok
+
+    def agy_path(self, *, with_agy: bool) -> str:
+        """The host PATH minus every directory carrying an `agy`, plus a fake one."""
+
+        kept = [
+            entry
+            for entry in os.environ.get("PATH", "").split(os.pathsep)
+            if entry and not (Path(entry) / "agy").exists()
+        ]
+        if with_agy:
+            fake = self.base / "agy-bin"
+            fake.mkdir(exist_ok=True)
+            agy = fake / "agy"
+            agy.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            agy.chmod(0o755)
+            kept.insert(0, str(fake))
+        return os.pathsep.join(kept)
+
+    def run_agy(
+        self, script: Path, *, with_agy: bool
+    ) -> subprocess.CompletedProcess[str]:
+        return self._run(
+            script,
+            {
+                "SKIP_ANTIGRAVITY": "",
+                "SKIP_CLAUDE": "1",
+                "PATH": self.agy_path(with_agy=with_agy),
+            },
+        )
+
+    @property
+    def agy_skills(self) -> Path:
+        return self.home / ".gemini" / "config" / "skills"
+
+    def assert_agy_links_into(self, repo: Path) -> None:
+        for skill in SKILLS:
+            link = self.agy_skills / skill
+            self.assertTrue(link.is_symlink(), f"{link} should be a symlink")
+            self.assertEqual(
+                Path(os.readlink(link)).resolve(), (repo / skill).resolve()
+            )
+            self.assertEqual(
+                (link / "references" / "shared.md").read_bytes(),
+                b"shared reference\n",
+            )
+
+    def test_an_existing_gemini_config_links_every_skill_idempotently(self) -> None:
+        repo = self.make_repo("repo")
+        (self.home / ".gemini" / "config").mkdir(parents=True)
+
+        first = self.run_agy(repo / "install.sh", with_agy=False)
+        second = self.run_agy(repo / "install.sh", with_agy=False)
+
+        self.assert_ok(first)
+        self.assert_ok(second)
+        self.assert_agy_links_into(repo)
+        self.assertIn(f"→ {self.agy_skills}", first.stdout)
+        self.assertIn(f"{len(SKILLS)} skill(s) linked", second.stdout)
+        self.assertNotIn("skip:", second.stdout)
+
+    def test_agy_on_path_creates_the_target(self) -> None:
+        repo = self.make_repo("repo")
+
+        result = self.run_agy(repo / "install.sh", with_agy=True)
+
+        self.assert_ok(result)
+        self.assert_agy_links_into(repo)
+
+    def test_no_agy_and_no_gemini_config_leaves_gemini_absent(self) -> None:
+        repo = self.make_repo("repo")
+
+        result = self.run_agy(repo / "install.sh", with_agy=False)
+
+        self.assert_ok(result)
+        self.assertFalse((self.home / ".gemini").exists())
+        self.assertIn("Done. 0 link(s) across 0 agent(s).", result.stdout)
+
+    def test_a_non_symlink_in_a_skill_slot_is_refused_not_overwritten(self) -> None:
+        repo = self.make_repo("repo")
+        self.agy_skills.mkdir(parents=True)
+        occupied_file = self.agy_skills / SKILLS[0]
+        occupied_file.write_text("operator's own file\n", encoding="utf-8")
+        occupied_dir = self.agy_skills / SKILLS[1]
+        occupied_dir.mkdir()
+
+        result = self.run_agy(repo / "install.sh", with_agy=False)
+
+        self.assert_ok(result)
+        self.assertEqual(occupied_file.read_bytes(), b"operator's own file\n")
+        self.assertFalse(occupied_dir.is_symlink())
+        self.assertIn(f"skip: {SKILLS[0]} (non-symlink file exists", result.stdout)
+        self.assertIn(f"skip: {SKILLS[1]} (non-symlink directory exists", result.stdout)
+
+    def test_uninstall_removes_the_agy_links(self) -> None:
+        repo = self.make_repo("repo")
+        self.assert_ok(self.run_agy(repo / "install.sh", with_agy=True))
+
+        result = self.run_agy(repo / "uninstall.sh", with_agy=False)
+
+        self.assert_ok(result)
+        for skill in SKILLS:
+            self.assertFalse((self.agy_skills / skill).is_symlink())
+        self.assertIn(f"{len(SKILLS)} skill(s) unlinked", result.stdout)
 
 
 if __name__ == "__main__":

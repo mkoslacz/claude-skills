@@ -10,6 +10,7 @@ REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGETS=()
 [ -n "$SKIP_CLAUDE" ] || TARGETS+=("$HOME/.claude/skills")
 [ -n "$SKIP_CODEX" ]  || TARGETS+=("$HOME/.codex/skills")
+[ -n "$SKIP_ANTIGRAVITY" ] || TARGETS+=("$HOME/.gemini/config/skills")
 
 total=0
 for SKILLS_DIR in "${TARGETS[@]}"; do

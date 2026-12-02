@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
-from tools import claude_models, report_kit, round_close
+from tools import claude_models, report_kit, round_close, round_evidence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -450,6 +450,52 @@ class ReportKitTests(unittest.TestCase):
             re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
         )
 
+    def test_one_attempt_context_at_two_paths_is_one_context(self) -> None:
+        # `pragmatic-review-report-v163.md#CR-01`: a fresh repair-preflight result
+        # beside the first, byte-identical, is the same attempt context.
+        body = round_evidence.canonical_json(
+            {
+                "attempted_cards": [
+                    "docs/impl-guides/fixture.md#IMPL-1",
+                    "docs/impl-guides/fixture.md#IMPL-3",
+                ]
+            }
+        )
+        first = self.root / "rp.json"
+        second = self.root / "rp3.json"
+        first.write_text(body, encoding="utf-8")
+        second.write_text(body, encoding="utf-8")
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(first)}), encoding="utf-8"
+        )
+        second_run = self.root / "runs" / "wave-3"
+        second_run.mkdir()
+        (second_run / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(second)}), encoding="utf-8"
+        )
+
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root), second_run],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.root / "two-path-report",
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        brief = (self.root / "two-path-report" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            [
+                "docs/impl-guides/fixture.md#IMPL-1",
+                "docs/impl-guides/fixture.md#IMPL-3",
+            ],
+            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+        )
+
     def test_different_attempt_contexts_refuse_and_name_both_paths(self) -> None:
         first = self.root / "first-context.json"
         second = self.root / "second-context.json"
@@ -464,9 +510,7 @@ class ReportKitTests(unittest.TestCase):
             json.dumps({"attempt_context": str(second)}), encoding="utf-8"
         )
 
-        with self.assertRaisesRegex(
-            round_close.RoundCloseError, "different attempt contexts"
-        ) as refused:
+        with self.assertRaises(round_close.RoundCloseError) as refused:
             report_kit.generate(
                 root=self.root,
                 guide=self.guide.relative_to(self.root),
@@ -476,8 +520,19 @@ class ReportKitTests(unittest.TestCase):
                 runtime="codex",
                 catalogue=self.catalogue,
             )
-        self.assertIn(str(first), str(refused.exception))
-        self.assertIn(str(second), str(refused.exception))
+        self.assertEqual(
+            "report-kit: run directories name attempt contexts with different "
+            "content; prepare every wave of one attempt from one repair-preflight "
+            "result: "
+            + ", ".join(
+                sorted(
+                    f"{path.resolve()} (sha256 "
+                    f"{round_evidence.attempt_context_digest(path)})"
+                    for path in (first, second)
+                )
+            ),
+            str(refused.exception),
+        )
 
     def test_route_refusal_writes_no_kit_files(self) -> None:
         with (

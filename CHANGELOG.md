@@ -5,6 +5,57 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.64] - 2026-12-02
+
+Antigravity (`agy`) support, shipped from `main` (16.12.63) on the operator's request.
+
+Evidence:
+- [`operator-findings-20261202-1549-antigravity-runtime.md`](docs/audits/operator-findings-20261202-1549-antigravity-runtime.md) (OP-01, OP-02 landed, G-436).
+
+### Added
+- **The skills run under Antigravity at the operator's Google model mapping.** `tools/agy_models.py` owns the mapping, which uses Google models only:
+  - Opus → Neon.
+  - Sonnet → Neon, one effort level lower.
+  - Fable → Carbon.
+  - Haiku → Hydrogen.
+
+  An effort the agy line lacks takes the strongest level below it, and IDs resolve against the live `agy models` listing. `references/antigravity-runtime.md` covers detection, the `swarm` launch call and the boundary.
+- **`install.sh` links every skill into `~/.gemini/config/skills/`** when `agy` is present. `uninstall.sh` removes the links, and `SKIP_ANTIGRAVITY=1` skips the target.
+
+### Not yet supported
+- **Protected delivery steps under `agy`.** Writer waves, report signing, `launch-verify`, the protected verifier and the outcome and terminal owners refuse `antigravity` before any dispatch, with `ANTIGRAVITY_PROTECTED_STEP` naming the Claude Code or Codex route. Full support through an agy launch and record adapter is the next cycle.
+
+## [16.12.63] - 2026-12-02
+
+Hotfix from `main` (16.12.62) for a consumer repair attempt whose implementation report could not be built.
+
+Evidence:
+- [`pragmatic-review-report-v163.md`](docs/audits/pragmatic-review-report-v163.md) (CR-01 landed, G-434), reported by the consumer session abdiag.
+
+### Fixed
+- **An attempt context is identified by its content, not its path** (v163 CR-01, 3 instances). Two waves of one repair attempt prepared with byte-identical `repair-preflight` outputs saved at two paths were refused by `report-kit` ("run directories name different attempt contexts") and silently split by the final close, which read only the later wave. `round_evidence.attempt_context_digest` (SHA-256 of the canonical JSON, equal to the file's `shasum` for `repair-preflight` output) is now the one predicate in `report-kit` and in the final close's earlier-wave resolution. Contexts with different content still refuse, naming each path, its digest and the fix. Both layouts run the consumer's shape end to end.
+
+## [16.12.62] - 2026-12-02
+
+Hotfix from `main` (16.12.61) for a consumer repair round stopped at its spent cap.
+
+Evidence:
+- [`pragmatic-review-report-v162.md`](docs/audits/pragmatic-review-report-v162.md) (CR-01 landed, G-433), reported by the consumer session abdiag.
+
+### Fixed
+- **A repair-round object is decided by one predicate at every point that reads it, and the earliest refusal names the lawful fix** (v162 CR-01, 8 instances). A blocked writer's close names its two routes; a roots refusal names both lists; a `landed` row no longer conflicts once its planning card verifies; a below-floor Probe-defect IV admitted by `measurement-repair` is admitted by `begin_implementation_attempt`; a parallel verification is refused by resume and draft preflight as observe refuses it; a free planned dispatch after a spent repair of the same batch is refused naming the next identity.
+- **An operator grant continues a spent repair attempt, not only an initial one** (instance 8). `inner_redispatch.py --amend-request` takes a grant keyed by the exact (guide, feedback) pair with `report: none`; every safeguard stays (one quoted, digested operator-typed message; finite `additional`; effective bound at most 9; consecutive cycles; commit before dispatch; refusal of an unspent cap or a reused authorization). Both layouts run the consumer's shapes end to end.
+
+## [16.12.61] - 2026-12-02
+
+Hotfix from `main` (16.12.60) for a consumer repair round that could not finish.
+
+Evidence:
+- [`pragmatic-review-report-v161.md`](docs/audits/pragmatic-review-report-v161.md) (CR-01 landed, G-430), reported by the consumer session abdiag-readout-fixes.
+
+### Fixed
+- **A measurement repair whose reader lives inside a committed lifecycle artifact no longer projects that artifact into a writer's scope** (v161 CR-01). When a Probe-defect IV's reader was a `Read how` cell inside the guide, `prepare` admitted the guide to the writer and told it the reader could be edited; `collect` then refused the rewritten guide, and restoring it was refused by the writer-union check, so the round could not finish. The projection now admits no in-artifact reader; the brief says the reader admits no edit and the verifier applies the IV's adopted Recommendation from the supplement; `repair-preflight` and `measurement-repair` report `immutable_readers` before any writer runs. A reader file outside the lifecycle roots stays editable. Both layouts run the consumer's shape end to end.
+
 ## [16.12.60] - 2026-12-01
 
 Evidence:

@@ -34,6 +34,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import (
+    agy_models,
     context_packet,
     evidence_retention,
     lifecycle_gate_dispatch,
@@ -1760,7 +1761,8 @@ def _parser() -> argparse.ArgumentParser:
         "--cycle-invocation", help="identity of the active operator invocation"
     )
     parser.add_argument(
-        "--orchestrator-runtime", help="runtime hosting this invocation"
+        "--orchestrator-runtime",
+        help="runtime hosting this invocation; antigravity refuses before any dispatch",
     )
     parser.add_argument(
         "--routing-retries",
@@ -2159,6 +2161,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command_argv[:1] == ["close"]:
         return _close_main(command_argv)
     args = _parser().parse_args(command_argv)
+    refusal = agy_models.protected_step_refusal(
+        "writer-wave", args.orchestrator_runtime
+    )
+    if refusal is not None:
+        print(f"codex wave blocked: {refusal}", file=sys.stderr)
+        return 1
     try:
         parse_skip_declarations(args.skip, allowed_steps=(ADMISSION_STEP,))
     except ValueError as error:

@@ -5204,8 +5204,8 @@ class DeliveryPhaseMachine:
                 raise ScopeViolation(
                     "measurement correction must belong to a selected dirty card"
                 )
-            if correction.card not in self.open_target_ivs.get(
-                correction.finding_identity or correction.adjudication, frozenset()
+            if correction.card not in self._admitted_iv_cards(
+                correction.finding_identity or correction.adjudication
             ):
                 raise EvidenceViolation(
                     "measurement correction requires the admitted IV for its exact card"
@@ -6928,6 +6928,19 @@ class DeliveryPhaseMachine:
         """IVs held below the severity floor: globally open, never target work."""
 
         return frozenset(self._below_floor_ivs)
+
+    def _admitted_iv_cards(self, ref: str) -> frozenset[str]:
+        """The cards an IV of the admitted chain names, target work or held below the floor.
+
+        The floor decides what owes a replan or a carry, never which adjudication
+        may correct a dirty card's reader: `measurement-repair` admits a
+        below-floor `Probe defect`, so the repair it prescribes is admitted here
+        too, and the IV stays held below the floor (pragmatic v162 CR-01).
+        """
+
+        return self.open_target_ivs.get(ref) or self._below_floor_ivs.get(
+            ref, frozenset()
+        )
 
     @property
     def unchanged_scope_cards(self) -> frozenset[str]:

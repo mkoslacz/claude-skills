@@ -103,7 +103,11 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   LifecycleRef and PhysicalPath are distinct types; one gap predicate for verify and outcome. 16.12.58 (hotfix, v159):
   one accepted Source reports set before commit; correct-source restates a verification. 16.12.59 (G-408 item 2):
   a layout-differential lane in full; First found by: on new class rows. 16.12.60 (v158):
-  seven readers fold identities; KNOWN_DIFFERENTIAL empty.
+  seven readers fold identities; KNOWN_DIFFERENTIAL empty. 16.12.61 (hotfix, v161):
+  an in-artifact measurement reader joins no writer scope. 16.12.62 (hotfix, v162):
+  one predicate per repair-round object; an operator grant continues a spent repair attempt. 16.12.63 (hotfix, v163):
+  an attempt context is identified by its content, not its path. 16.12.64 (agy):
+  the skills run under Antigravity at the operator's Google model mapping.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

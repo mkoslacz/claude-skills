@@ -52,6 +52,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import agy_models
 from tools import context_packet, inner_redispatch, tier_honouring as tier
 from tools import evidence_retention
 from tools import worker_terminal_record
@@ -122,6 +123,14 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 #: parses, and the tool that is handed the canonical model ID.
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
+
+#: The protected step each launching command is, refused under Antigravity
+#: before any dispatch (`tools/agy_models.py`, `references/antigravity-runtime.md`).
+PROTECTED_STEP_BY_COMMAND = {
+    "prepare": "writer-wave",
+    "launch-verify": "launch-verify",
+    "launch-outcome": "outcome-owner",
+}
 
 #: G-399 (v147 CR-01): each protected report owner dry-runs its publication gate
 #: (`round_close.py preflight --staged-gate`) before it returns a draft. The
@@ -1254,10 +1263,18 @@ def render_brief(
                     root, correction["supplement"]
                 )
                 digest = hashlib.sha256(supplement_text.encode("utf-8")).hexdigest()
+                immutable = round_evidence.immutable_reader(correction)
                 repair_feedback += (
                     f"- Supplement `{supplement_physical}` SHA-256 `{digest}` "
-                    "admits editing its reader only within this scope: "
-                    f"{correction['reader_scope']}\n"
+                    + (
+                        "admits editing its reader only within this scope: "
+                        if immutable is None
+                        else f"admits no edit of its reader: `{immutable}` is an "
+                        "immutable lifecycle artifact, so edit no byte of it; the "
+                        "IV's full Recommendation is the correction the independent "
+                        "verifier applies. Reader scope: "
+                    )
+                    + f"{correction['reader_scope']}\n"
                 )
         parts.insert(
             -1,
@@ -5053,6 +5070,26 @@ def _runs_prepared_after(
     return later
 
 
+def same_attempt(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
+    """Whether two launch inputs declare one attempt's guide, feedback and context.
+
+    The feedback is the verification and its reader supplement. The context is
+    its content (`round_evidence.attempt_context_digest`), never its path: a fresh
+    `repair-preflight` result written beside the first is the same context
+    (`pragmatic-review-report-v163.md#CR-01`). An unreadable one keeps its path.
+    """
+    from tools.round_evidence import attempt_context_digest
+
+    def context(launch: Mapping[str, Any]) -> object:
+        value = launch.get("attempt_context")
+        return attempt_context_digest(value) or value
+
+    return all(
+        other.get(key) == declared.get(key)
+        for key in ("guide", "verification", "measurement_repairs")
+    ) and context(other) == context(declared)
+
+
 def _attempt_collections(
     records_root: Path,
     run_id: str,
@@ -5069,7 +5106,6 @@ def _attempt_collections(
     each has exactly one run holding a `collect.json`, none is resolved.
     """
 
-    keys = ("guide", "verification", "measurement_repairs", "attempt_context")
     found: dict[int, list[Path]] = {}
     for launch in sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")):
         try:
@@ -5079,7 +5115,7 @@ def _attempt_collections(
                 launch.parent.name != run_id
                 and type(number) is int
                 and number < wave
-                and all(other.get(key) == declared.get(key) for key in keys)
+                and same_attempt(other, declared)
                 and collection.is_file()
             ):
                 found.setdefault(number, []).append(collection)
@@ -5134,7 +5170,6 @@ def _attempt_earlier_runs(
     attempt context and an earlier wave, else what `_attempt_collections` resolves.
     """
 
-    keys = ("guide", "verification", "measurement_repairs", "attempt_context")
     paths = list(collections) or list(
         _attempt_collections(records_root, run_id, wave, declared, guide_text)[
             0
@@ -5153,7 +5188,7 @@ def _attempt_earlier_runs(
             and path.parent.name != run_id
             and type(other.get("wave")) is int
             and other["wave"] < wave
-            and all(other.get(key) == declared.get(key) for key in keys)
+            and same_attempt(other, declared)
         ):
             runs.append((path.parent.name, other, path))
     return runs
@@ -6254,7 +6289,17 @@ def close_round(
         next_note = f"Repair {failed_name} (see {failed.log if failed else ''}.out), then rerun this invocation; completed commits are detected and not repeated."
     elif status == "blocked":
         next_command = "none"
-        next_note = f"wave {wave}: blocked — no writer commit. The round ends here with no gate, report or verification; re-plan the wave with the operator."
+        # The two routes a blocked card writer's work takes (pragmatic v162 CR-01).
+        next_note = (
+            f"wave {wave}: blocked — no writer commit. The round ends here with no gate, "
+            "report or verification, and an integration commit stands in for no card "
+            "writer. Re-dispatch the card's writer at the next dispatch identity with "
+            "`prepare --decisions` naming any path outside its Scope, then adopt that path "
+            "with `--integration-path P --integration-repair P=REASON`; or keep an "
+            "orchestrator commit only under an approved unadmitted-writer act: "
+            "`round_evidence.py capture --unadmitted <act>`, then `close-round --writer "
+            "<commit> --capture <capture>` with the collect flags it prints."
+        )
     elif inputs.final:
         # Earlier waves, operator acts, and this wave's collection are cumulative
         # admission inputs. The verifier adds only its final integration capture.
@@ -9002,6 +9047,10 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--model", required=True)
     verifying.add_argument("--effort", required=True)
     verifying.add_argument("--run-nonce", required=True)
+    verifying.add_argument(
+        "--orchestrator-runtime",
+        help="runtime hosting this invocation; antigravity refuses before any dispatch",
+    )
     verifying.add_argument("--target", type=Path)
     verifying.add_argument("--out", type=Path, required=True)
     verifying.add_argument("--claude-catalogue", type=Path)
@@ -9049,7 +9098,10 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--guide", required=True)
     outcome.add_argument("--head", required=True)
     outcome.add_argument(
-        "--runtime", choices=("claude-code", "codex"), default="claude-code"
+        "--runtime",
+        choices=("claude-code", "codex", "antigravity"),
+        default="claude-code",
+        help="the orchestrator's runtime; antigravity refuses before any dispatch",
     )
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--observation")
@@ -9223,6 +9275,19 @@ def main(
     """
 
     args = _parser().parse_args(argv)
+    step = PROTECTED_STEP_BY_COMMAND.get(args.command)
+    refusal = (
+        agy_models.protected_step_refusal(
+            step,
+            getattr(args, "orchestrator_runtime", None),
+            getattr(args, "runtime", None),
+        )
+        if step is not None
+        else None
+    )
+    if refusal is not None:
+        print(f"wave driver: {refusal}", file=sys.stderr)
+        return 2
     try:
         if hasattr(args, "records_root"):
             args.records_root = _records_root(args)

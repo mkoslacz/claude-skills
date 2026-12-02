@@ -201,6 +201,7 @@ _OUTSIDE_THE_LANE = (
 NOT_IN_LANE: dict[str, str] = {
     "test_admission_parity_e2e": _SEAM_BUILDS_BOTH,
     "test_admission_parity_e2e_3": _OUTSIDE_THE_LANE,
+    "test_attempt_context_identity_e2e": _SEAM_BUILDS_BOTH,
     "test_codex_native_flow": _OUTSIDE_THE_LANE,
     "test_codex_thread": _OUTSIDE_THE_LANE,
     "test_codex_wave": _OUTSIDE_THE_LANE,
@@ -216,6 +217,7 @@ NOT_IN_LANE: dict[str, str] = {
     "test_goal_loop_contract": _OUTSIDE_THE_LANE,
     "test_historical_reader_corrections": _OUTSIDE_THE_LANE,
     "test_implementation_authorship": _OUTSIDE_THE_LANE,
+    "test_in_artifact_reader_e2e": _SEAM_BUILDS_BOTH,
     "test_inner_redispatch": _OUTSIDE_THE_LANE,
     "test_launch_outcome_routes": _OUTSIDE_THE_LANE,
     "test_launch_preconditions": _OUTSIDE_THE_LANE,

@@ -76,6 +76,7 @@ from tools.worker_terminal_record import (
     collect_receipts,
     clear_writer_provenance_cache,
     git_changed_paths,
+    lifecycle_record,
     normalize_ownership,
     validate_writer_provenance,
 )
@@ -2617,27 +2618,78 @@ def repair_measurement_corrections(
         raise RoundEvidenceError(str(error)) from error
 
 
+#: Why an adjudicated reader inside a lifecycle artifact reaches no writer.
+IMMUTABLE_READER_RULE = (
+    "never projected into a writer's scope: the reader lies inside an immutable "
+    "lifecycle artifact, so the IV's full Recommendation (adopted_reading) is the "
+    "correction the independent verifier applies from the supplement"
+)
+
+
+READER_FILE = re.compile(r"`([^`]+?)(?:::|`)")
+
+
+def reader_file(reader_scope: str) -> str:
+    """The exact repository-relative file an adjudicated reader scope begins with."""
+    reader = READER_FILE.match(reader_scope)
+    if reader is None:
+        raise RoundEvidenceError(
+            "adjudicated reader scope must begin with one exact backticked file"
+        )
+    path = reader[1]
+    if Path(path).is_absolute() or ".." in Path(path).parts or not Path(path).suffix:
+        raise RoundEvidenceError("adjudicated reader file is not repository-relative")
+    return path
+
+
+def immutable_reader(correction: Mapping[str, str]) -> str | None:
+    """The reader file when it lies in a lifecycle artifact, which no writer edits.
+
+    A guide's Read how is committed history (`references/review-lifecycle.md`:
+    a committed lifecycle artifact is immutable) under the integration boundary
+    no writer produces. Supplement admission, `repair-preflight`, the scope
+    projection and the writer brief all read this one predicate
+    (`docs/audits/pragmatic-review-report-v161.md#CR-01`).
+    """
+    reader = READER_FILE.match(correction["reader_scope"])
+    path = PurePosixPath(reader[1]).as_posix() if reader is not None else ""
+    return path if lifecycle_record(path) else None
+
+
+def immutable_readers(
+    corrections: Sequence[Mapping[str, str]],
+) -> list[dict[str, str]]:
+    """Each admitted in-artifact reader, named before any writer runs."""
+    named = {
+        (correction["adjudication"], correction["card"], path): None
+        for correction in corrections
+        if (path := immutable_reader(correction)) is not None
+    }
+    return [
+        {
+            "adjudication": adjudication,
+            "card": card,
+            "reader": path,
+            "rule": IMMUTABLE_READER_RULE,
+        }
+        for adjudication, card, path in named
+    ]
+
+
 def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]]) -> str:
-    """Project exact IV reader-file ownership into agent lines, without rewriting a guide."""
+    """Project exact IV reader-file ownership into agent lines, without rewriting a guide.
+
+    An in-artifact reader (`immutable_reader`) is projected nowhere: the IV's
+    full Recommendation is its correction, applied by the verifier.
+    """
     result = guide
     for correction in corrections:
+        if immutable_reader(correction) is not None:
+            continue
         card = tier.normalise_card(
             correction.get("dependency_card", correction["card"]).rpartition("#")[2]
         )
-        reader = re.match(r"`([^`]+?)(?:::|`)", correction["reader_scope"])
-        if reader is None:
-            raise RoundEvidenceError(
-                "adjudicated reader scope must begin with one exact backticked file"
-            )
-        path = reader[1]
-        if (
-            Path(path).is_absolute()
-            or ".." in Path(path).parts
-            or not Path(path).suffix
-        ):
-            raise RoundEvidenceError(
-                "adjudicated reader file is not repository-relative"
-            )
+        path = reader_file(correction["reader_scope"])
         owners = [
             agent
             for agent in tier.read_plan(guide)
@@ -3073,12 +3125,14 @@ def repair_preflight(
                 1, "omitted and not parked: " + ", ".join(sorted(omitted - selected))
             )
         raise RoundEvidenceError("; ".join(details)) from error
+    readers = immutable_readers(corrections)
     return {
         "launch_admitted": blocked is None,
         "reason": None if blocked is None else blocked.render(),
         "state": state,
         "attempted_cards": sorted(selected),
         "measurement_corrections": corrections,
+        **({"immutable_readers": readers} if readers else {}),
         **({"parked_cards": [row.card for row in parked_cards]} if parked else {}),
         "inputs": {
             "guide": guide,
@@ -3285,6 +3339,23 @@ def effect_first_pass_admission(
         attempt_context,
     )
     return True
+
+
+def attempt_context_digest(context: object) -> str | None:
+    """One attempt context's identity: the SHA-256 of its canonical JSON.
+
+    Every reader reads the parsed `repair-preflight` result, never its path, and
+    that command prints exactly this form, so the digest is its file's SHA-256.
+    Two paths holding one result are one context
+    (`pragmatic-review-report-v163.md#CR-01`). None when absent or unreadable.
+    """
+    if not isinstance(context, (str, Path)) or not str(context):
+        return None
+    try:
+        value = json.loads(Path(context).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 def repair_dispatch_context(
@@ -6397,10 +6468,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 draft=args.draft,
             )
         elif args.command == "measurement-repair":
+            rows = repair_measurement_corrections(
+                args.root, args.guide, args.verification, args.supplement
+            )
+            readers = immutable_readers(rows)
             result = {
-                "measurement_corrections": repair_measurement_corrections(
-                    args.root, args.guide, args.verification, args.supplement
-                )
+                "measurement_corrections": rows,
+                **({"immutable_readers": readers} if readers else {}),
             }
         elif args.command == "repair-preflight":
             result = repair_preflight(

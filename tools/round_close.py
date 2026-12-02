@@ -1598,11 +1598,26 @@ def observe(
     }
 
 
-def _observation_verification_head(root: Path, guide: str, text: str) -> str | None:
-    """Derive one committed guide-chain tip; ambiguity never selects a path."""
+def _observation_verification_head(
+    root: Path,
+    guide: str,
+    text: str,
+    *,
+    where: str = "observe/lineage",
+    draft: tuple[str, str] | None = None,
+) -> str | None:
+    """Derive one committed guide-chain tip; ambiguity never selects a path.
+
+    `observe`, `resume` and a verification draft's preflight read this one tip,
+    so a parallel verification of one attempt is refused where it is published
+    (pragmatic v162 CR-01). ``draft`` is that report's path and text.
+    """
     own: dict[str, tuple[str, str | None]] = {}
     reports: dict[str, str] = {}
-    for path, report in _head_texts(root, LIFECYCLE_MARKDOWN).items():
+    texts = dict(_head_texts(root, LIFECYCLE_MARKDOWN))
+    if draft is not None:
+        texts[draft[0]] = draft[1]
+    for path, report in texts.items():
         if not CARD_VERIFICATION.search(_unfenced(report)):
             continue
         sources = _report_guide_links(report)
@@ -1615,7 +1630,15 @@ def _observation_verification_head(root: Path, guide: str, text: str) -> str | N
     tips = set(own) - {previous for _, previous in own.values() if previous}
     if len(tips) > 1 or (own and not tips):
         raise RoundCloseError(
-            f"observe/lineage: {guide} has no unique committed verification-chain head"
+            f"{where}: {guide} has no unique committed verification-chain head"
+            + (
+                ": "
+                + ", ".join(sorted(f"`{own[tip][0]}`" for tip in tips))
+                + "; a later verification of one attempt names the earlier one as its "
+                "Previous verification-chain head"
+                if len(tips) > 1
+                else ""
+            )
         )
     if tips:
         return own[tips.pop()][0]
@@ -2181,7 +2204,14 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
         raise RoundCloseError("package: BC inventory differs from Goal rows")
     roots = goal_source_roots(_package_field(goal, "Source reports"))
     if roots != tuple(pointers["root_sources"]):
-        raise RoundCloseError("package: ordered source roots differ from Goal")
+        # Name both lists and the side resume reads (pragmatic v162 CR-01).
+        raise RoundCloseError(
+            "package: ordered source roots differ from Goal: facts root_sources "
+            f"{list(pointers['root_sources'])}, Goal Source reports {list(roots)}; "
+            "resume reads root_sources and outcome_pending from the Goal, so write its "
+            "list into the facts' root_sources: a root removed from the Goal is never "
+            "measured by a closing outcome"
+        )
     bound_surfaces = {goal_path, package["parent_cycle"]} & paths
     for path in bound_surfaces:
         text = texts[path]
@@ -6925,6 +6955,8 @@ def resume_machine(
             )
     recovered_terminals: list[dict[str, str]] = []
     _refuse_verification_successor(root, verification)
+    # observe's own chain tip: a fork it refuses is no head here either.
+    _observation_verification_head(root, guide, guide_text, where="resume")
     if segments[-1].links:
         if _prospective_observation is None:
             _refuse_successor_guide(root, segments[-1].links[-1][0])
@@ -9659,6 +9691,11 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     }
 
 
+#: A report-kit/report-route runtime. `antigravity` is accepted only to be refused
+#: by name before any launch input is written (`tools/agy_models.py`).
+PROTECTED_RUNTIME_CHOICES = ("claude-code", "codex", "antigravity")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -9697,7 +9734,7 @@ def _parser() -> argparse.ArgumentParser:
         "--collection", type=Path, action="append", dest="collections", required=True
     )
     kit.add_argument("--output-dir", type=Path, required=True)
-    kit.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    kit.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
     kit.add_argument("--catalogue", type=Path)
     kit.add_argument("--claude-probes", type=Path)
     kit.add_argument(
@@ -9710,7 +9747,7 @@ def _parser() -> argparse.ArgumentParser:
         "report-route", help="resolve the drafter or final signer before launch"
     )
     route.add_argument("--role", choices=implementation_authorship.ROLES, required=True)
-    route.add_argument("--runtime", choices=("claude-code", "codex"), required=True)
+    route.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
     route.add_argument("--catalogue", type=Path)
     route.add_argument("--claude-probes", type=Path)
     route.add_argument(
@@ -10048,6 +10085,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command in {"report-kit", "report-route"}:
+        from tools import agy_models
+
+        refusal = agy_models.protected_step_refusal("report-signing", args.runtime)
+        if refusal is not None:
+            print(f"round close blocked: {refusal}", file=sys.stderr)
+            return 1
     try:
         if args.command == "integrate":
             result: dict[str, Any] = integrate(
