@@ -198,6 +198,149 @@ def filled_summary() -> dict[str, Any]:
     }
 
 
+QA_DEPTH_FILL_MARKERS = [
+    "{{FILL: A, B or C}}",
+    "{{FILL: why this class fits the changed entry points}}",
+    "{{FILL: active, dormant or unknown; run a read-only production "
+    "usage query covering the last 90 days}}",
+    "{{FILL: code callers or operator query source}}",
+    "{{FILL: depth from the table}}",
+]
+STAGING_DEFAULT = "{{STAGING: a confirmed test value}}"
+VAULT_DEFAULT = "{{VAULT: the test account or secret location}}"
+
+# (case, row index, cell, planted value, recorded token)
+PLACEHOLDER_CASES = (
+    (1, 0, "role", "<role>", "<role>"),
+    (2, 0, "role", "<QA tester>", "<QA tester>"),
+    (3, 0, "role", "<Accountant>", "<Accountant>"),
+    (4, 1, "where", "/reservation?id=<id>", "<id>"),
+    (5, 1, "where", "/reservation?id=<ID>", "<ID>"),
+    (6, 1, "where", "/reservation/<id>", "<id>"),
+    (7, 1, "where", "/reservation/<id>/export", "<id>"),
+    (
+        8,
+        1,
+        "where",
+        "https://staging.example/invoices/<invoice id>",
+        "<invoice id>",
+    ),
+    (9, 1, "where", "invoice <reservation id>", "<reservation id>"),
+    (10, 1, "where", "<reservation id>", "<reservation id>"),
+    (
+        11,
+        1,
+        "action",
+        "GET /export?reservation=<reservation id>",
+        "<reservation id>",
+    ),
+    (12, 1, "action", "POST /api/invoices/<id>/send", "<id>"),
+    (13, 1, "action", "open invoice <invoice id>.", "<invoice id>"),
+    (14, 1, "action", "open invoice (<invoice id>)", "<invoice id>"),
+    (15, 1, "action", """curl -d '{"id": "<id>"}' https://staging.example/x""", "<id>"),
+    (16, 1, "action", "run for <invoice_id>", "<invoice_id>"),
+    (17, 1, "action", "run for <invoiceId>", "<invoiceId>"),
+    (18, 1, "action", "run for <invoice 2>", "<invoice 2>"),
+    (19, 1, "expected", "status <code>", "<code>"),
+    (20, 1, "expected", "status <code>,", "<code>"),
+    (21, 1, "expected", "Status: <HTTP code>", "<HTTP code>"),
+    (22, 1, "staging", "{{STAGING: <id>}}", "<id>"),
+    (
+        23,
+        1,
+        "staging",
+        "{{STAGING: <confirmed invoice id>}}",
+        "<confirmed invoice id>",
+    ),
+    (24, 1, "vault", "{{VAULT: <account>}}", "<account>"),
+    (25, 1, "vault", "{{VAULT: <QA invoice account>}}", "<QA invoice account>"),
+    (26, 1, "select", "SELECT id FROM invoices WHERE id = <id>", "<id>"),
+    (27, 1, "select", "SELECT id FROM invoices WHERE id=<id>", "<id>"),
+    (
+        28,
+        1,
+        "select",
+        "SELECT id FROM invoices WHERE number = '<invoice number>'",
+        "<invoice number>",
+    ),
+    (29, 0, "role", "<qa tester>", "<qa tester>"),
+    (30, 1, "where", "invoice for <reservation id>", "<reservation id>"),
+    (31, 1, "action", "run for <invoice id>", "<invoice id>"),
+    (
+        32,
+        1,
+        "staging",
+        "{{STAGING: confirmed test invoice id}} <confirmed invoice id>",
+        "<confirmed invoice id>",
+    ),
+    (
+        33,
+        1,
+        "vault",
+        "{{VAULT: qa invoice account}} <qa invoice account>",
+        "<qa invoice account>",
+    ),
+    (
+        34,
+        1,
+        "select",
+        "SELECT id FROM invoices WHERE id = <invoice id>",
+        "<invoice id>",
+    ),
+)
+# The cases carrying `<id>` in any letter case, refused without a record.
+UNRECORDED_ID_CASES = (4, 5, 6, 7, 12, 15, 22, 26, 27)
+
+# (real value, Required[1] cell, value)
+REAL_VALUES = (
+    (1, "action", "php cron/export.php < staging-input.csv > /tmp/export.log"),
+    (
+        2,
+        "action",
+        "curl -X POST https://staging.example/partner/booking -d "
+        "'<booking><id>42</id></booking>'",
+    ),
+    (3, "action", "sort < in.csv > out.csv"),
+    (
+        4,
+        "action",
+        "curl -X POST https://staging.example/partner/booking -H "
+        """'Content-Type: application/json' -d '{"id": 42}'""",
+    ),
+    (5, "expected", "HTTP 200 with body <status>ok</status>"),
+    (6, "expected", "the total is < 100 PLN and > 0 PLN"),
+    (7, "select", "SELECT id FROM invoices WHERE amount < 100 AND total > 0"),
+    (8, "select", "SELECT id FROM invoices WHERE amount<100 AND total>0"),
+)
+
+
+def three_entry_skeleton() -> dict[str, Any]:
+    """The skeleton for one card whose path has a clickable, a cron and a partner entry."""
+    guide = (
+        "### IMPL-1: Export an invoice\n"
+        "**Critical business path:** invoice; class: C — adds a required parameter; "
+        "risk: high; callers: app/export.py:88 (form); narrowing: no\n"
+    )
+    record = (
+        "**Running application:** php app.php\n"
+        "**Running-app lane:** absent\n"
+        "**CI:** GitHub Actions: `.github/workflows/test.yml`\n\n"
+        "## Critical business paths\n"
+        "| Path | Entry points | Callers | Flow |\n"
+        "|---|---|---|---|\n"
+        "| invoice | /invoices/export, php cron/export.php (cron), "
+        "POST /partner/booking (partner) | app/export.py:88 (form) | money |\n"
+    )
+    diff = (
+        "--- a/app/export.py\n"
+        "+++ b/app/export.py\n"
+        "@@ -1,1 +1,2 @@\n"
+        " def export(request):\n"
+        "+    require(request, valuta)\n"
+    )
+    return pr_export.summary_skeleton([guide], diff, record)
+
+
 def script_environment() -> dict[str, str]:
     environment = dict(os.environ)
     environment.pop("PYTHONPATH", None)
@@ -945,6 +1088,41 @@ class SummarySkeletonTests(unittest.TestCase):
         self.assertEqual(row["vault"], "{{VAULT: the test account or secret location}}")
         self.assertEqual(row["select"], "")
         self.assertEqual(summary["optional"], [])
+        self.assertEqual(
+            summary["placeholders"],
+            [
+                *QA_DEPTH_FILL_MARKERS,
+                "{{FILL: role}}",
+                "{{FILL: entry point: php cron/export.php (cron)}}",
+                "{{FILL: action}}",
+                "{{FILL: expected result}}",
+                STAGING_DEFAULT,
+                VAULT_DEFAULT,
+            ],
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_skeleton_records_each_written_token_once_and_writes_no_angle_token(
+        self,
+    ) -> None:
+        summary = three_entry_skeleton()
+        self.assertEqual(
+            summary["placeholders"],
+            [
+                *QA_DEPTH_FILL_MARKERS,
+                "{{FILL: role}}",
+                "{{FILL: entry point: /invoices/export}}",
+                "{{FILL: action}}",
+                "{{FILL: expected result}}",
+                "{{FILL: entry point: php cron/export.php (cron)}}",
+                STAGING_DEFAULT,
+                VAULT_DEFAULT,
+                "{{FILL: entry point: POST /partner/booking (partner)}}",
+            ],
+        )
+        self.assertEqual(
+            [token for token in summary["placeholders"] if "<" in token], []
+        )
 
     @test_level(INTEGRATION_LEVEL)
     def test_changed_paths_without_unified_hunks_still_get_class_inputs(self) -> None:
@@ -961,6 +1139,16 @@ class SummarySkeletonTests(unittest.TestCase):
         self.assertEqual(
             summary["required"][0]["where"],
             "{{FILL: entry point for assets/logo.bin}}",
+        )
+        self.assertEqual(
+            summary["placeholders"],
+            [
+                *QA_DEPTH_FILL_MARKERS,
+                "{{FILL: role}}",
+                "{{FILL: entry point for assets/logo.bin}}",
+                "{{FILL: action}}",
+                "{{FILL: expected result}}",
+            ],
         )
 
 
@@ -1046,57 +1234,145 @@ class SummaryRefusalTests(unittest.TestCase):
         )
 
     @test_level(INTEGRATION_LEVEL)
-    def test_no_required_row_and_final_angle_placeholder_are_refused(self) -> None:
+    def test_no_required_row_is_refused(self) -> None:
         empty = filled_summary()
         empty["required"] = []
         self.assertEqual(
             self.assert_refused(empty), ["at least one Required row is needed"]
         )
-        placeholders = (
-            (0, "role", "<qa tester>"),
-            (1, "where", "invoice for <reservation id>"),
-            (1, "where", "/reservation?id=<id>"),
-            (1, "action", "run for <invoice id>"),
-            (1, "expected", "status <code>"),
-            (
-                1,
-                "staging",
-                "{{STAGING: confirmed test invoice id}} <confirmed invoice id>",
-            ),
-            (1, "vault", "{{VAULT: qa invoice account}} <qa invoice account>"),
-            (1, "select", "SELECT id FROM invoices WHERE id = <invoice id>"),
-        )
-        for index, field, value in placeholders:
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_each_recorded_placeholder_left_in_a_cell_is_refused_once(self) -> None:
+        for case, index, field, value, token in PLACEHOLDER_CASES:
             summary = filled_summary()
             summary["required"][index][field] = value
-            with self.subTest(field=field):
+            summary["placeholders"] = [token]
+            with self.subTest(case=case):
                 self.assertEqual(
-                    self.assert_refused(summary),
-                    [f"Required[{index}].{field} contains a placeholder"],
+                    pr_export.summary_refusals(summary),
+                    [
+                        f"Required[{index}].{field} still contains the placeholder {token!r}"
+                    ],
                 )
 
     @test_level(INTEGRATION_LEVEL)
-    def test_shell_xml_and_sql_angle_values_are_not_placeholders(self) -> None:
-        cases = (
-            (
-                "action",
-                "php cron/export.php < staging-input.csv > /tmp/export.log",
-            ),
-            (
-                "action",
-                "curl -X POST https://staging.example/partner/booking -d "
-                "'<booking><id>42</id></booking>'",
-            ),
-            (
-                "select",
-                "SELECT id FROM invoices WHERE amount < 100 AND total > 0",
-            ),
-        )
-        for field, value in cases:
+    def test_real_values_pass_under_the_skeletons_own_record(self) -> None:
+        placeholders = three_entry_skeleton()["placeholders"]
+        for case, field, value in REAL_VALUES:
             summary = filled_summary()
             summary["required"][1][field] = value
-            with self.subTest(field=field, value=value):
+            summary["placeholders"] = placeholders
+            with self.subTest(case=case):
                 self.assertEqual(pr_export.summary_refusals(summary), [])
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_without_a_record_only_id_and_the_default_slot_texts_are_refused(
+        self,
+    ) -> None:
+        for case, index, field, value, _token in PLACEHOLDER_CASES:
+            summary = filled_summary()
+            summary["required"][index][field] = value
+            expected = (
+                [f"Required[{index}].{field} still contains the placeholder '<id>'"]
+                if case in UNRECORDED_ID_CASES
+                else []
+            )
+            with self.subTest(case=case):
+                self.assertEqual(pr_export.summary_refusals(summary), expected)
+        for case, field, value in REAL_VALUES:
+            summary = filled_summary()
+            summary["required"][1][field] = value
+            expected = (
+                [f"Required[1].{field} still contains the placeholder '<id>'"]
+                if case == 2
+                else []
+            )
+            with self.subTest(real_value=case):
+                self.assertEqual(pr_export.summary_refusals(summary), expected)
+        for field, default in (("staging", STAGING_DEFAULT), ("vault", VAULT_DEFAULT)):
+            summary = filled_summary()
+            summary["required"][1][field] = default
+            with self.subTest(field=field):
+                self.assertEqual(
+                    pr_export.summary_refusals(summary),
+                    [f"Required[1].{field} still contains the placeholder {default!r}"],
+                )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_a_replaced_token_passes_and_a_left_token_is_refused_in_any_case(
+        self,
+    ) -> None:
+        cases = (
+            (["<id>"], "/reservation?id=42", []),
+            (
+                ["<id>"],
+                "/reservation?id=<ID>",
+                ["Required[1].where still contains the placeholder '<id>'"],
+            ),
+            (
+                ["<id>"],
+                "/reservation/<id>/copy/<id>",
+                ["Required[1].where still contains the placeholder '<id>'"],
+            ),
+            (
+                ["<id>", "<code>"],
+                "/reservation/<id>?status=<code>",
+                [
+                    "Required[1].where still contains the placeholder '<id>'",
+                    "Required[1].where still contains the placeholder '<code>'",
+                ],
+            ),
+        )
+        for placeholders, where, expected in cases:
+            summary = filled_summary()
+            summary["required"][1]["where"] = where
+            summary["placeholders"] = placeholders
+            with self.subTest(where=where):
+                self.assertEqual(pr_export.summary_refusals(summary), expected)
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_an_optional_cell_is_checked_and_a_malformed_record_is_refused(
+        self,
+    ) -> None:
+        summary = filled_summary()
+        summary["optional"][0]["action"] = "open invoice <id>"
+        summary["placeholders"] = ["<id>"]
+        self.assertEqual(
+            pr_export.summary_refusals(summary),
+            ["Optional[0].action still contains the placeholder '<id>'"],
+        )
+        for record in ("<id>", None, [], [""], [" "], ["<id>", 3]):
+            summary = filled_summary()
+            summary["required"][1]["where"] = "/reservation?id=<id>"
+            summary["placeholders"] = record
+            expected = (
+                []
+                if record == []
+                else ["placeholders must be a list of non-empty strings"]
+            )
+            with self.subTest(record=record):
+                self.assertEqual(pr_export.summary_refusals(summary), expected)
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_a_recorded_fill_marker_is_the_fill_rules_single_refusal(self) -> None:
+        summary = filled_summary()
+        summary["required"][0]["action"] = "{{FILL: action}}"
+        summary["placeholders"] = ["{{FILL: action}}"]
+        self.assertEqual(
+            pr_export.summary_refusals(summary),
+            ["summary.required[0].action still contains an unfilled FILL marker"],
+        )
+        summary["required"][0]["action"] = "{{fill: action}}"
+        self.assertEqual(
+            pr_export.summary_refusals(summary),
+            ["Required[0].action still contains the placeholder '{{FILL: action}}'"],
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_a_filled_summary_keeping_the_skeleton_record_passes(self) -> None:
+        summary = filled_summary()
+        summary["placeholders"] = three_entry_skeleton()["placeholders"]
+        self.assertEqual(pr_export.summary_refusals(summary), [])
 
     @test_level(INTEGRATION_LEVEL)
     def test_staging_or_vault_slots_require_one_read_only_select(self) -> None:
@@ -1304,6 +1580,18 @@ class SummarySubcommandTests(unittest.TestCase):
                 "{{FILL: entry point: php cron/export.php (cron)}}",
             )
             self.assertEqual(skeleton["required"][0]["select"], "")
+            self.assertEqual(
+                skeleton["placeholders"],
+                [
+                    *QA_DEPTH_FILL_MARKERS,
+                    "{{FILL: role}}",
+                    "{{FILL: entry point: php cron/export.php (cron)}}",
+                    "{{FILL: action}}",
+                    "{{FILL: expected result}}",
+                    STAGING_DEFAULT,
+                    VAULT_DEFAULT,
+                ],
+            )
 
             skeleton_path = parent / "summary.json"
             skeleton_path.write_text(json.dumps(skeleton), encoding="utf-8")
@@ -1366,7 +1654,15 @@ class SummarySubcommandTests(unittest.TestCase):
                 text=True,
                 check=False,
             )
+            self.assertEqual(filled["placeholders"], skeleton["placeholders"])
             self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            body = body_path.read_text(encoding="utf-8")
+            self.assertEqual(body, pr_export.render_summary(filled))
             self.assertEqual(
-                body_path.read_text(encoding="utf-8"), pr_export.render_summary(filled)
+                [
+                    text
+                    for text in ["placeholders", *filled["placeholders"]]
+                    if text in body
+                ],
+                [],
             )

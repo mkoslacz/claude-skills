@@ -71,9 +71,28 @@ SQL_WRITE_WORD = re.compile(
     r"revoke|truncate|update|upsert)\b",
     re.IGNORECASE,
 )
-SUMMARY_PLACEHOLDER = re.compile(
-    r"(?<!\S)<[a-z]+(?:[ -][a-z]+)*>(?!\S)"
-    r"|[?&][a-z][a-z0-9_-]*=<[a-z]+(?:[ -][a-z]+)*>(?=$|[&\s])"
+SUMMARY_FILL_PREFIX = "{{FILL:"
+SUMMARY_ROLE_FILL = "{{FILL: role}}"
+SUMMARY_ACTION_FILL = "{{FILL: action}}"
+SUMMARY_EXPECTED_FILL = "{{FILL: expected result}}"
+SUMMARY_STAGING_DEFAULT = "{{STAGING: a confirmed test value}}"
+SUMMARY_VAULT_DEFAULT = "{{VAULT: the test account or secret location}}"
+# Operator decision G-439 (answer A): a summary without the skeleton's
+# `placeholders` record is checked against the two default slot texts and the
+# one token the OP-05 acceptance reading plants.
+SUMMARY_UNRECORDED_PLACEHOLDERS = (
+    SUMMARY_STAGING_DEFAULT,
+    SUMMARY_VAULT_DEFAULT,
+    "<id>",
+)
+SUMMARY_ROW_CELLS = (
+    "role",
+    "where",
+    "action",
+    "expected",
+    "staging",
+    "vault",
+    "select",
 )
 
 
@@ -316,6 +335,23 @@ def summary_skeleton(
         for path, lines in files.items()
     }
 
+    placeholders: list[str] = []
+
+    def written(token: str) -> str:
+        if token not in placeholders:
+            placeholders.append(token)
+        return token
+
+    qa_depth = {
+        "class": written("{{FILL: A, B or C}}"),
+        "why": written("{{FILL: why this class fits the changed entry points}}"),
+        "usage": written(
+            "{{FILL: active, dormant or unknown; run a read-only production "
+            "usage query covering the last 90 days}}"
+        ),
+        "usage_source": written("{{FILL: code callers or operator query source}}"),
+        "depth": written("{{FILL: depth from the table}}"),
+    }
     required: list[dict[str, Any]] = []
     record_by_name = {
         critical_path.name: critical_path
@@ -334,16 +370,16 @@ def summary_skeleton(
             display = entry.text + (f" ({entry.mark})" if entry.mark else "")
             row: dict[str, Any] = {
                 "kind": "flow",
-                "role": "{{FILL: role}}",
-                "where": "{{FILL: entry point: " + display + "}}",
-                "action": "{{FILL: action}}",
-                "expected": "{{FILL: expected result}}",
+                "role": written(SUMMARY_ROLE_FILL),
+                "where": written("{{FILL: entry point: " + display + "}}"),
+                "action": written(SUMMARY_ACTION_FILL),
+                "expected": written(SUMMARY_EXPECTED_FILL),
             }
             if not entry.clickable:
                 row.update(
                     {
-                        "staging": "{{STAGING: a confirmed test value}}",
-                        "vault": "{{VAULT: the test account or secret location}}",
+                        "staging": written(SUMMARY_STAGING_DEFAULT),
+                        "vault": written(SUMMARY_VAULT_DEFAULT),
                         "select": "",
                     }
                 )
@@ -352,10 +388,10 @@ def summary_skeleton(
         required.extend(
             {
                 "kind": "flow",
-                "role": "{{FILL: role}}",
-                "where": "{{FILL: entry point for " + path + "}}",
-                "action": "{{FILL: action}}",
-                "expected": "{{FILL: expected result}}",
+                "role": written(SUMMARY_ROLE_FILL),
+                "where": written("{{FILL: entry point for " + path + "}}"),
+                "action": written(SUMMARY_ACTION_FILL),
+                "expected": written(SUMMARY_EXPECTED_FILL),
             }
             for path in files
         )
@@ -364,18 +400,10 @@ def summary_skeleton(
         "touches": touches,
         "not_e2e": not_e2e,
         "class_inputs": class_inputs,
-        "qa_depth": {
-            "class": "{{FILL: A, B or C}}",
-            "why": "{{FILL: why this class fits the changed entry points}}",
-            "usage": (
-                "{{FILL: active, dormant or unknown; run a read-only production "
-                "usage query covering the last 90 days}}"
-            ),
-            "usage_source": "{{FILL: code callers or operator query source}}",
-            "depth": "{{FILL: depth from the table}}",
-        },
+        "qa_depth": qa_depth,
         "required": required,
         "optional": [],
+        "placeholders": placeholders,
     }
 
 
@@ -406,10 +434,24 @@ def summary_refusals(summary: Any) -> list[str]:
     """Return every unfilled or unsafe summary shape before it can be rendered."""
     if not isinstance(summary, dict):
         return ["summary must be an object"]
+    # The record holds the skeleton's own FILL markers; the FILL rule reads
+    # the summary's content, never that record.
     refusals = [
         f"{path} still contains an unfilled FILL marker"
-        for path in _fill_marker_paths(summary)
+        for path in _fill_marker_paths(
+            {key: value for key, value in summary.items() if key != "placeholders"}
+        )
     ]
+    tokens: Sequence[str] = SUMMARY_UNRECORDED_PLACEHOLDERS
+    if "placeholders" in summary:
+        recorded = summary["placeholders"]
+        if isinstance(recorded, list) and all(
+            isinstance(token, str) and token.strip() for token in recorded
+        ):
+            tokens = recorded
+        else:
+            refusals.append("placeholders must be a list of non-empty strings")
+            tokens = ()
     qa_depth = summary.get("qa_depth")
     if not isinstance(qa_depth, dict):
         refusals.append("qa_depth must be an object")
@@ -460,15 +502,20 @@ def summary_refusals(summary: Any) -> list[str]:
                 for field in ("role", "where", "action", "expected")
                 if not isinstance(row.get(field), str) or not row[field].strip()
             )
-            placeholder_fields = (
-                ("role", "where", "action", "expected", "staging", "vault", "select")
-                if section == "Required"
-                else ("where",)
-            )
-            for field in placeholder_fields:
+            for field in SUMMARY_ROW_CELLS:
                 value = row.get(field)
-                if isinstance(value, str) and SUMMARY_PLACEHOLDER.search(value):
-                    refusals.append(f"{label}.{field} contains a placeholder")
+                if not isinstance(value, str):
+                    continue
+                refusals.extend(
+                    f"{label}.{field} still contains the placeholder {token!r}"
+                    for token in dict.fromkeys(tokens)
+                    if token.casefold() in value.casefold()
+                    # A FILL marker in this cell is already the FILL rule's refusal.
+                    and not (
+                        token.startswith(SUMMARY_FILL_PREFIX)
+                        and SUMMARY_FILL_PREFIX in value
+                    )
+                )
             has_slots = any(
                 isinstance(value, str)
                 and ("{{STAGING:" in value or "{{VAULT:" in value)

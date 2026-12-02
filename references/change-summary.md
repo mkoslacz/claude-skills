@@ -56,9 +56,18 @@ test identity. The rendered Developer prep count names how many rows still need 
 the vault entry. Do not put an attack, injection, or crafted-payload row in a staging or production
 checklist; those are not accepted summary row kinds.
 
+The skeleton's `placeholders` list records every token it wrote, verbatim and in writing order:
+each `{{FILL: …}}` marker and each default `{{STAGING: …}}` and `{{VAULT: …}}` slot text. Keep the
+list as written; the rendered body never shows it. A recorded token still present in any Required
+or Optional row cell (`role`, `where`, `action`, `expected`, `staging`, `vault`, `select`), in any
+letter case, is refused, naming the row, the cell and the token. Any value you write yourself is a
+real value the operator checks, whatever its brackets: `<booking><id>42</id></booking>` passes in a
+summary that keeps the skeleton's list. A summary without the list is checked against one fixed
+list instead: the two default slot texts and `<id>`.
+
 `summary_refusals` rejects any remaining `{{FILL: …}}` marker, an invalid class or depth, missing
-Required rows, unfinished entry points, unsafe SQL, and unsupported row kinds. Once the list is
-empty, render the body with:
+Required rows, a recorded placeholder left in a row cell, unsafe SQL, and unsupported row kinds.
+Once its refusal list is empty, render the body with:
 
 `python3 <resolved-toolkit>/tools/pr_export.py summary --filled <summary.json> --body-file <body.md>`
 
