@@ -95,6 +95,10 @@ LAUNCH_INPUT_NAME = "launch-input.json"
 CALLS_NAME = "calls.json"
 LAUNCH_SCRIPT_NAME = "launch.workflow.js"
 RECORDS_DIRNAME = "records"
+#: Under Antigravity the swarm launch plan stands where the Workflow script does,
+#: and the coordinator's `retain` writes each member's collection beneath it.
+AGY_WRITER_PLAN_NAME = "agy-writer-plan.json"
+AGY_RECORDS_DIRNAME = "agy"
 
 # Closing is deliberately a closed sequence.  A typo in ``--skip`` must not
 # manufacture a new optional step or leave a mandatory one silently omitted.
@@ -127,7 +131,6 @@ LAUNCH_TOOL = "Workflow.agent"
 #: The protected step each launching command is, refused under Antigravity
 #: before any dispatch (`tools/agy_models.py`, `references/antigravity-runtime.md`).
 PROTECTED_STEP_BY_COMMAND = {
-    "prepare": "writer-wave",
     "launch-verify": "launch-verify",
     "launch-outcome": "outcome-owner",
 }
@@ -1097,6 +1100,16 @@ def validate_writer_call(
                     "WRITER_TEST_SCOPE: native message differs from generated brief"
                 )
             return
+        swarm = call.get("swarm")
+        agy = call.get("runtime") == agy_models.ANTIGRAVITY_RUNTIME
+        if agy and (
+            not isinstance(swarm, Mapping)
+            or swarm.get("add_brief")
+            != agy_models.add_brief(brief, hashlib.sha256(actual.encode()).hexdigest())
+        ):
+            raise WaveDriverError(
+                "WRITER_TEST_SCOPE: the swarm add brief differs from the generated brief"
+            )
         worktree = call.get("worktree")
         # prepare provisions it at <run>/worktrees/<workstream>; the brief is <run>/briefs/.
         provisioned = Path(brief).parent.parent / "worktrees" / _worktree_name(agent)
@@ -1104,6 +1117,8 @@ def validate_writer_call(
             raise WaveDriverError(
                 f"WRITER_TEST_SCOPE: native launch must name its provisioned worktree {provisioned}"
             )
+        if agy:
+            return
         if (
             not isinstance(arguments, dict)
             or set(arguments) != {"model", "effort", "cwd", "prompt"}
@@ -1512,6 +1527,112 @@ def _initial_target_iv_feedback(
     return feedback
 
 
+#: The launch tool an agy writer call names: the coordinator's `swarm add`.
+AGY_LAUNCH_TOOL = "swarm.add"
+
+
+def _agy_writer_listing(
+    runtime: str | None, listing: Path | None, codex_flags: Mapping[str, object]
+) -> str | None:
+    """The `agy models` listing of the agy writer route, or None off that route.
+
+    The route is one choice: the delegated Codex pipeline's flags name another
+    executor, and a listing without the runtime names no route at all.
+    """
+
+    if runtime != agy_models.ANTIGRAVITY_RUNTIME:
+        if listing is not None:
+            raise WaveDriverError(
+                "WAVE_DRIVER_AGY_ROUTE: --agy-models belongs to "
+                "--orchestrator-runtime antigravity"
+            )
+        return None
+    mixed = [flag for flag, value in codex_flags.items() if value is not None]
+    if mixed:
+        raise WaveDriverError(
+            "WAVE_DRIVER_AGY_ROUTE: --orchestrator-runtime antigravity is the agy "
+            f"writer route; {', '.join(mixed)} choose the delegated Codex pipeline, "
+            "another route"
+        )
+    if listing is None:
+        raise WaveDriverError(
+            "WAVE_DRIVER_AGY_ROUTE: --orchestrator-runtime antigravity needs "
+            "--agy-models, a saved `agy models` listing"
+        )
+    try:
+        return agy_models.listing_text(listing)
+    except (OSError, agy_models.AgyModelRefusal) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_AGY_MODEL: {error}") from error
+
+
+def _agy_writer_model(
+    agent: WaveAgent, model: str, effort: str | None, listing: str
+) -> str:
+    """The agy ID one writer's Claude pair translates to against *listing*."""
+
+    try:
+        return agy_models.resolve(model, effort or "", listing)
+    except agy_models.AgyModelRefusal as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_MODEL: {agent.label}: {error}"
+        ) from error
+
+
+def _agy_writer_member(
+    call: dict[str, Any],
+    *,
+    name: str,
+    tier_name: str,
+    model: str,
+    plan: Path,
+    listing: Path,
+) -> dict[str, Any]:
+    """Turn one rendered writer call into its swarm member; return the plan member.
+
+    The brief, its dispatch and the Claude pair stay the Claude route's own; the
+    call names the plan member that launches them instead of a Workflow agent.
+    """
+
+    arguments = call.pop("arguments")
+    claude = {"model": arguments["model"], "effort": arguments["effort"]}
+    brief = str(call["writer_dispatch"]["brief"])
+    digest = hashlib.sha256(Path(brief).read_bytes()).hexdigest()
+    call.update(
+        {
+            "runtime": agy_models.ANTIGRAVITY_RUNTIME,
+            "catalogue": str(listing.resolve()),
+            "swarm": {
+                "plan": str(plan),
+                "member": name,
+                "model": model,
+                "effort": model.rsplit("-", 1)[1],
+                "claude": claude,
+                "add_brief": agy_models.add_brief(brief, digest),
+            },
+            "launcher": {"tool": AGY_LAUNCH_TOOL, "plan": str(plan), "member": name},
+        }
+    )
+    return {
+        "name": name,
+        "claude": claude,
+        "tier": tier_name,
+        "brief": {"path": brief, "sha256": digest},
+        "workspace": "share",
+    }
+
+
+def _agy_writer_plan(
+    run_id: str, base: str, listing: str, members: Sequence[Mapping[str, Any]]
+) -> str:
+    """The wave's `agy-swarm-launch-plan-v1` text, role `writer`."""
+
+    try:
+        plan = agy_models.render_plan("writer", run_id, base, listing, members)
+    except agy_models.AgyModelRefusal as error:
+        raise WaveDriverError(f"WAVE_DRIVER_AGY_PLAN: {error}") from error
+    return json.dumps(plan, indent=2) + "\n"
+
+
 def prepare(
     *,
     root: Path,
@@ -1541,6 +1662,7 @@ def prepare(
     codex_writable_roots: Sequence[str] = (),
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
     session_effort_override: str | None = None,
+    agy_listing: Path | None = None,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -1553,6 +1675,10 @@ def prepare(
     record and reason, which admit exactly its next calibrated rung, once.
     ``session_effort_override`` is the launching session's effort setting, which
     the CLI reads from its own environment; this function reads none.
+    ``orchestrator_runtime`` ``antigravity`` with ``agy_listing``, a saved
+    `agy models` listing, is the agy writer route: the same briefs and worktrees,
+    each Claude pair translated once, and an `agy-swarm-launch-plan-v1` in place
+    of the Workflow script.
     """
 
     if FULL_SHA.fullmatch(base) is None:
@@ -1609,6 +1735,17 @@ def prepare(
     agents = read_wave_agents(text, wave, cards)
     from tools import workflow_codex
 
+    listing = _agy_writer_listing(
+        orchestrator_runtime,
+        agy_listing,
+        {
+            "--executor-choice": executor_choice,
+            "--cycle-invocation": cycle_invocation,
+            "--native-capabilities": native_capabilities,
+            "--codex-network-access": codex_network_access or None,
+            "--codex-writable-root": list(codex_writable_roots) or None,
+        },
+    )
     delegated: set[str] = set()
     executor_context = {
         "executor_choice": executor_choice,
@@ -1618,7 +1755,7 @@ def prepare(
         "network_access": codex_network_access,
         "writable_roots": list(codex_writable_roots),
     }
-    if any(
+    if listing is None and any(
         value is not None
         for value in (executor_choice, cycle_invocation, orchestrator_runtime)
     ):
@@ -1657,7 +1794,7 @@ def prepare(
             raise WaveDriverError(
                 "DELEGATED_RUN_EXISTS: retain the existing run; choose a new run ID"
             )
-    elif codex_network_access or codex_writable_roots:
+    elif listing is None and (codex_network_access or codex_writable_roots):
         raise WaveDriverError(
             "EXECUTOR_CHOICE_REQUIRED: executor settings require the cycle act"
         )
@@ -1901,6 +2038,18 @@ def prepare(
             else:
                 model, effort = claude_models.resolve(model, effort, model_evidence)
         selected_pairs[agent.plan.name] = (model, effort)
+    # One translation per writer, before any worktree exists: an ID the live
+    # listing lacks refuses here and leaves nothing to reclaim.
+    agy_ids = (
+        {
+            agent.plan.name: _agy_writer_model(
+                agent, *selected_pairs[agent.plan.name], listing
+            )
+            for agent in agents
+        }
+        if listing is not None
+        else {}
+    )
     claude_launch_pairs = [
         selected_pairs[agent.plan.name]
         for agent in agents
@@ -1978,6 +2127,8 @@ def prepare(
         )
         rendered: list[dict[str, Any]] = []
         calls: list[dict[str, Any]] = []
+        plan_members: list[dict[str, Any]] = []
+        plan_path = run_dir / AGY_WRITER_PLAN_NAME
         worktree_root = run_dir / "worktrees"
         seen_worktrees: set[Path] = set()
         for index, agent in enumerate(agents, start=1):
@@ -2117,6 +2268,20 @@ def prepare(
                 if agent.plan.name in retries:
                     call["routing_retry"] = dict(retries[agent.plan.name])
                 call["arguments"]["task_name"] = codex_native.task_name(call)
+            if listing is not None:
+                assert agy_listing is not None
+                member = _agy_writer_member(
+                    calls[-1],
+                    name=slug,
+                    tier_name=assigned_tier,
+                    model=agy_ids[agent.plan.name],
+                    plan=plan_path,
+                    listing=agy_listing,
+                )
+                plan_members.append(member)
+                rendered[-1].update(
+                    {"agy_member": slug, "agy_model": agy_ids[agent.plan.name]}
+                )
             if agent.plan.name in delegated:
                 assert model_evidence is not None
                 spec, call = workflow_codex.prepare_executor(
@@ -2189,16 +2354,21 @@ def prepare(
                 indent=2,
             )
             if native is not None
+            else _agy_writer_plan(run_id, base, listing, plan_members)
+            if listing is not None
             else render_launch_script(guide=relative, wave=wave, agents=rendered)
         )
         emitted = len(script.encode("utf-8"))
-        if native is None and emitted > LAUNCH_SCRIPT_LIMIT_BYTES:
+        if native is None and listing is None and emitted > LAUNCH_SCRIPT_LIMIT_BYTES:
             raise WaveDriverError(
                 f"WAVE_DRIVER_SCRIPT_SIZE: the composed launch script is {emitted} B "
                 f"against the harness limit of {LAUNCH_SCRIPT_LIMIT_BYTES} B"
             )
-        script_path = run_dir / (
-            "launch.native.json" if native is not None else LAUNCH_SCRIPT_NAME
+        script_path = (
+            plan_path
+            if listing is not None
+            else run_dir
+            / ("launch.native.json" if native is not None else LAUNCH_SCRIPT_NAME)
         )
         script_path.write_text(script, encoding="utf-8")
 
@@ -2265,6 +2435,21 @@ def prepare(
                 else {}
             ),
             **({"executor_context": executor_context} if executor_choice else {}),
+            **(
+                {
+                    "orchestrator_runtime": agy_models.ANTIGRAVITY_RUNTIME,
+                    "agy": {
+                        "plan": str(plan_path),
+                        "plan_sha256": hashlib.sha256(
+                            plan_path.read_bytes()
+                        ).hexdigest(),
+                        "records_dir": str(run_dir / AGY_RECORDS_DIRNAME),
+                        "models_file": str(agy_listing.resolve()),
+                    },
+                }
+                if listing is not None and agy_listing is not None
+                else {}
+            ),
         }
         launch_input.write_text(
             json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -5510,6 +5695,101 @@ def local_writers(declared: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     ]
 
 
+def agy_writer_records(declared: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Admit each agy writer's collection record where a Claude run retains its transcript.
+
+    Every record is read through the `antigravity` adapter's `read_writers`; it
+    must be bound to this run's writer plan and member, carry the member's
+    planned model, and hold the tree its provisioned worktree holds now. The
+    admitted record is copied, its retained root made absolute, to the writer
+    call's own record path, where capture and tier honouring read it.
+    """
+
+    from tools import round_evidence
+
+    agy = declared["agy"]
+    plan, plan_sha = agy_models.load_plan(Path(str(agy["plan"])))
+    if plan_sha != agy.get("plan_sha256"):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_PLAN: {agy['plan']} changed since prepare wrote it"
+        )
+    members = {
+        member["name"]: member
+        for member in plan["members"]
+        if isinstance(member, Mapping) and "name" in member
+    }
+    adapter = round_evidence.registered_runtime(agy_models.ANTIGRAVITY_RUNTIME).adapter
+    admitted: list[dict[str, Any]] = []
+    for agent in local_writers(declared):
+        name, label = agent.get("agy_member"), agent.get("label")
+        member = members.get(str(name))
+        if member is None:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_AGY_PLAN: writer {label} has no member in {agy['plan']}"
+            )
+        path = Path(str(agy["records_dir"])) / str(name) / "collection.json"
+        if not path.is_file():
+            raise WaveDriverError(
+                f"WAVE_DRIVER_AGY_COLLECTION: writer {label} (member {name}) has no "
+                f"collection record {path}; run `agy_models.py retain` after kill"
+            )
+        record = json.loads(path.read_text(encoding="utf-8"))
+        bound = record.get("member") if isinstance(record, Mapping) else None
+        if (
+            not isinstance(bound, Mapping)
+            or (record.get("plan") or {}).get("sha256") != plan_sha
+            or bound.get("name") != name
+            or bound.get("add_brief_sha256") != member.get("add_brief_sha256")
+        ):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_AGY_COLLECTION: writer {label}: {path} is bound to "
+                "another plan or member"
+            )
+        if bound.get("applied_model") != member.get("model"):
+            raise WaveDriverError(
+                f"WAVE_DRIVER_AGY_MODEL: writer {label} ran "
+                f"{bound.get('applied_model')!r}; its plan member names "
+                f"{member.get('model')!r}"
+            )
+        writers = adapter.read_writers(path)["writers"]
+        retained = Path(str(record["retained_root"]))
+        copy = {
+            **record,
+            "retained_root": str(
+                retained
+                if retained.is_absolute()
+                else (path.parent / retained).resolve()
+            ),
+        }
+        text = json.dumps(copy, sort_keys=True) + "\n"
+        target = Path(str(agent["record"]))
+        # A rerun after this writer's commit finds its record already admitted.
+        if not (target.is_file() and target.read_text(encoding="utf-8") == text):
+            worktree = Path(str(agent["worktree"]))
+            head = record.get("head") or {}
+            held = (
+                agy_models.worktree_tree(worktree),
+                _git(worktree, "rev-parse", "HEAD"),
+            )
+            if (head.get("tree"), head.get("head")) != held:
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_AGY_HEAD: writer {label} collected tree "
+                    f"{head.get('tree')} at {head.get('head')}; its provisioned "
+                    f"worktree {worktree} holds tree {held[0]} at {held[1]}"
+                )
+            target.write_text(text, encoding="utf-8")
+        admitted.append(
+            {
+                "agent": agent["name"],
+                "member": name,
+                "collection": str(path),
+                "record": str(agent["record"]),
+                "writers": writers,
+            }
+        )
+    return admitted
+
+
 def _slug(agent: Mapping[str, Any]) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(agent["name"]).lower()).strip("-")
 
@@ -5706,6 +5986,7 @@ def close_round(
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
+    agy_run = isinstance(declared.get("agy"), Mapping)
     native_codex_wave = False
     if not workflow_dir and not any(
         isinstance(agent, Mapping) and agent.get("workflow_executor")
@@ -5751,6 +6032,16 @@ def close_round(
                         detail=skips["retain"],
                         skip_reason=skips["retain"],
                     )
+                )
+            elif agy_run:
+                if workflow_dir or inputs.sibling_runs:
+                    raise WaveDriverError(
+                        "WAVE_DRIVER_AGY_ROUTE: an agy run retains collection records, "
+                        "never Workflow transcripts or a sibling run's"
+                    )
+                log.keep(
+                    StepResult(name, "ok", 0, "agy writer collections admitted"),
+                    json.dumps(agy_writer_records(declared), indent=2, sort_keys=True),
                 )
             elif not workflow_dir and native_codex_wave:
                 reason = "run declares no Workflow executor"
@@ -6080,7 +6371,7 @@ def close_round(
                     "--agent",
                     str(agent["name"]),
                     "--runtime",
-                    LAUNCH_RUNTIME,
+                    agy_models.ANTIGRAVITY_RUNTIME if agy_run else LAUNCH_RUNTIME,
                 ]
                 if agent.get("record"):
                     argv += ["--record", str(agent["record"])]
@@ -8948,7 +9239,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     render.add_argument("--executor-choice")
     render.add_argument("--cycle-invocation")
-    render.add_argument("--orchestrator-runtime")
+    render.add_argument(
+        "--orchestrator-runtime",
+        help="antigravity selects the agy writer route, which needs --agy-models",
+    )
+    render.add_argument(
+        "--agy-models",
+        type=Path,
+        help="a saved `agy models` listing each writer's Claude pair translates against",
+    )
     render.add_argument("--codex-network-access", action="store_true")
     render.add_argument("--codex-writable-root", action="append", default=[])
     render.add_argument(
@@ -9328,6 +9627,7 @@ def main(
                 session_effort_override=_session_effort_override(environ)
                 if environ is not None and args.native_capabilities is None
                 else None,
+                agy_listing=args.agy_models,
             )
             if args.json:
                 json.dump(result, sys.stdout, indent=2, sort_keys=True)

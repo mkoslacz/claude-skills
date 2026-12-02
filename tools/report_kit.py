@@ -1,4 +1,8 @@
-"""Build the evidence briefs and Workflow launch scripts for report authors."""
+"""Build the evidence briefs and launch scripts for report authors.
+
+Under Claude Code or Codex an author launches from a Workflow script; under
+Antigravity from an `agy-swarm-launch-plan-v1` whose member is that author.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from tools import claude_models, implementation_authorship, round_close, round_evidence
+from tools import (
+    agy_models,
+    claude_models,
+    implementation_authorship,
+    round_close,
+    round_evidence,
+)
+
+#: The launch artifact each runtime's author starts from, beside its route.
+AGY_PLAN_SUFFIX = ".agy-plan.json"
+WORKFLOW_SUFFIX = ".workflow.js"
 
 
 def _input_path(root: Path, value: Path, *, directory: bool) -> Path:
@@ -203,6 +217,7 @@ def _route(
     claude_probes: Path | None,
     report: str | None = None,
     outcomes: Mapping[str, str] | None = None,
+    listing: str | None = None,
 ) -> dict[str, Any]:
     """`report-route`'s resolution; the signer's reads its card-outcome map."""
     try:
@@ -215,6 +230,7 @@ def _route(
                     probes=None if claude_probes is None else root / claude_probes,
                     report=report,
                     outcomes=outcomes,
+                    listing=listing,
                 )
             )
         )
@@ -244,6 +260,53 @@ def _route(
     return result
 
 
+def _agy_plan(
+    role: str,
+    root: Path,
+    output: Path,
+    brief: Path,
+    digest: str,
+    route: Mapping[str, Any],
+    listing: str,
+) -> str:
+    """The author's `agy-swarm-launch-plan-v1`: one member at the route's agy ID.
+
+    The member carries the Claude pair the route resolved; a signer the route
+    floored names the judgment model it was floored to.
+    """
+    claude = route["claude"]
+    resolved = route["resolved"]["model"]
+    floored = (
+        role == "signer"
+        and agy_models.resolve(claude["model"], claude["effort"], listing) != resolved
+    )
+    try:
+        plan = agy_models.render_plan(
+            role,
+            output.name,
+            round_close.git(root, "report-kit/base", "rev-parse", "HEAD").strip(),
+            listing,
+            [
+                {
+                    "name": f"report-{role}",
+                    "claude": dict(claude),
+                    "tier": route["tier"],
+                    "brief": {"path": str(brief), "sha256": digest},
+                    "workspace": "inherit",
+                    **({"model": resolved} if floored else {}),
+                }
+            ],
+        )
+    except agy_models.AgyModelRefusal as error:
+        raise round_close.RoundCloseError(f"report-kit: {error}") from error
+    if plan["members"][0]["model"] != resolved:
+        raise round_close.RoundCloseError(
+            f"report-kit: the {role} plan launches {plan['members'][0]['model']}, "
+            f"not its route's {resolved}"
+        )
+    return json.dumps(plan, indent=2) + "\n"
+
+
 def generate(
     *,
     root: Path,
@@ -255,14 +318,30 @@ def generate(
     catalogue: Path | None = None,
     claude_probes: Path | None = None,
     report: Path | None = None,
+    agy_models_file: Path | None = None,
 ) -> dict[str, Any]:
     """Write the single report-author brief, its route-bound launch script and route file.
 
     The signer's route binds a card-outcome map: the drafted *report*'s when one
     is named, else the map the collections predict, each card a collection
     admitted reading `implemented` (any other terminal state is kept as read).
+    Under ``antigravity`` the launch script is the signer's swarm plan, its pair
+    translated against *agy_models_file*.
     """
     root = root.resolve()
+    agy = runtime == agy_models.ANTIGRAVITY_RUNTIME
+    listing: str | None = None
+    if agy:
+        if agy_models_file is None:
+            raise round_close.RoundCloseError(
+                "report-kit: --runtime antigravity needs --agy-models"
+            )
+        try:
+            listing = agy_models.listing_text(
+                _input_path(root, agy_models_file, directory=False)
+            )
+        except agy_models.AgyModelRefusal as error:
+            raise round_close.RoundCloseError(f"report-kit: {error}") from error
     guide_path = _input_path(root, guide, directory=False)
     guide_text = guide_path.read_text(encoding="utf-8")
     card_names = round_close.CARD_HEADING.findall(guide_text)
@@ -412,9 +491,10 @@ def generate(
         raise round_close.RoundCloseError(
             f"report-kit: output path is not a directory: {output}"
         )
+    launch_suffix = AGY_PLAN_SUFFIX if agy else WORKFLOW_SUFFIX
     artifacts = [output / f"signer-brief{suffix}" for suffix in (".md", ".sha256")] + [
         output / "signer-run" / name
-        for name in ("signer.workflow.js", "signer-route.json")
+        for name in (f"signer{launch_suffix}", "signer-route.json")
     ]
     existing = [path for path in artifacts if path.exists()]
     if existing:
@@ -430,6 +510,7 @@ def generate(
             claude_probes=claude_probes,
             report=draft if draft is not None else None,
             outcomes=predicted if draft is None else None,
+            listing=listing,
         )
     }
     bases = {"signer": basis}
@@ -502,26 +583,29 @@ def generate(
         digest_path = output / f"{role}-brief.sha256"
         run_path = output / f"{role}-run"
         run_path.mkdir()
-        script_path = run_path / f"{role}.workflow.js"
+        script_path = run_path / f"{role}{launch_suffix}"
         route_path = run_path / f"{role}-route.json"
         model, effort = models[role]
         evidence = routes[role].get("model_evidence")
+        with brief_path.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+        script = (
+            _agy_plan(role, root, output, brief_path, digest, routes[role], listing)
+            if listing is not None
+            else _workflow_script(
+                role,
+                brief=brief_path,
+                digest=digest,
+                model=model,
+                effort=effort,
+                expires_at=None
+                if evidence is None
+                else claude_models.expires_at(evidence),
+            )
+        )
         for path, content in (
-            (brief_path, text),
             (digest_path, digest + "\n"),
-            (
-                script_path,
-                _workflow_script(
-                    role,
-                    brief=brief_path,
-                    digest=digest,
-                    model=model,
-                    effort=effort,
-                    expires_at=None
-                    if evidence is None
-                    else claude_models.expires_at(evidence),
-                ),
-            ),
+            (script_path, script),
             (
                 route_path,
                 json.dumps(

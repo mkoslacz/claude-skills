@@ -17,10 +17,11 @@ ID (`gemini-4-neon-high`), so the resolved ID is the whole launch value. A live
 `agy models` listing (`<id>\\t<label>` rows) is the availability check: an ID it
 does not list is refused by line and effort, never replaced by a neighbour.
 
-Protected delivery steps need Claude Code's Workflow transcripts or Codex's
-native records; no agy record adapter exists yet. `protected_step_refusal`
-is the one message every protected entry point returns for the `antigravity`
-runtime value, before any dispatch.
+The writer wave and report signing launch through the swarm plan below and are
+admitted through the `antigravity` record adapter. The judgment steps still need
+Claude Code's Workflow transcripts or Codex's native records:
+`protected_step_refusal` is the one message each of their entry points returns
+for the `antigravity` runtime value, before any dispatch.
 
 The launch route is code-owned here too: `render_plan` writes one
 `agy-swarm-launch-plan-v1` per protected role, the agy coordinator executes its
@@ -65,8 +66,6 @@ LINE_EFFORTS = {
     "hydrogen": ("low", "medium", "high", "xhigh"),
 }
 PROTECTED_STEPS = {
-    "writer-wave": "/start-impl writer waves",
-    "report-signing": "report-kit/report-author signing",
     "launch-verify": "launch-verify and the protected verifier",
     "outcome-owner": "the protected outcome owner",
     "terminal-owner": "the terminal owner",
@@ -283,8 +282,10 @@ def render_plan(
     Each member carries `name`, `claude` {`model`, `effort`}, `tier`, `brief`
     {`path`, `sha256`} and `workspace`. A writer's or signer's model is its Claude
     pair through `resolve`; a judgment role's is `judgment_model`, whatever pair it
-    arrives with, and an optional member `model` below that floor refuses. Every
-    model is checked against *listing* before anything returns.
+    arrives with, and an optional member `model` below that floor refuses. A
+    signer outside the single-author class names that floor as its `model` and
+    takes it, keeping its Claude pair as resolved. Every model is checked against
+    *listing* before anything returns.
     """
 
     if role not in PLAN_ROLES:
@@ -341,6 +342,8 @@ def render_plan(
         effort = pair.get("effort") if isinstance(pair, Mapping) else None
         if role in JUDGMENT_ROLES:
             claude_model, effort = JUDGMENT_PAIR
+            model = judgment_model(listing, member.get("model"))
+        elif role == "signer" and member.get("model") is not None:
             model = judgment_model(listing, member.get("model"))
         elif isinstance(claude_model, str) and isinstance(effort, str):
             model = resolve(claude_model, effort, listing)

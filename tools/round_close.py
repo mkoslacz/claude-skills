@@ -9691,9 +9691,10 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     }
 
 
-#: A report-kit/report-route runtime. `antigravity` is accepted only to be refused
-#: by name before any launch input is written (`tools/agy_models.py`).
+#: A report-kit/report-route runtime. `antigravity` resolves as `claude-code` does
+#: and translates the pair once against `--agy-models` (`tools/agy_models.py`).
 PROTECTED_RUNTIME_CHOICES = ("claude-code", "codex", "antigravity")
+AGY_MODELS_HELP = "a saved `agy models` listing; required with --runtime antigravity"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -9735,6 +9736,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     kit.add_argument("--output-dir", type=Path, required=True)
     kit.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
+    kit.add_argument("--agy-models", type=Path, help=AGY_MODELS_HELP)
     kit.add_argument("--catalogue", type=Path)
     kit.add_argument("--claude-probes", type=Path)
     kit.add_argument(
@@ -9748,6 +9750,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     route.add_argument("--role", choices=implementation_authorship.ROLES, required=True)
     route.add_argument("--runtime", choices=PROTECTED_RUNTIME_CHOICES, required=True)
+    route.add_argument("--agy-models", type=Path, help=AGY_MODELS_HELP)
     route.add_argument("--catalogue", type=Path)
     route.add_argument("--claude-probes", type=Path)
     route.add_argument(
@@ -10085,13 +10088,6 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.command in {"report-kit", "report-route"}:
-        from tools import agy_models
-
-        refusal = agy_models.protected_step_refusal("report-signing", args.runtime)
-        if refusal is not None:
-            print(f"round close blocked: {refusal}", file=sys.stderr)
-            return 1
     try:
         if args.command == "integrate":
             result: dict[str, Any] = integrate(
@@ -10117,8 +10113,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 catalogue=args.catalogue,
                 claude_probes=args.claude_probes,
                 report=args.report,
+                agy_models_file=args.agy_models,
             )
         elif args.command == "report-route":
+            from tools import agy_models
+
             result = implementation_authorship.resolve_route(
                 args.role,
                 args.runtime,
@@ -10129,6 +10128,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.report is not None
                     else None
                 ),
+                listing=agy_models.listing_text(args.agy_models)
+                if args.agy_models is not None
+                else None,
             )
         elif args.command == "report-author":
             result = report_author(

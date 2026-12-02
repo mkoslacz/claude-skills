@@ -75,13 +75,13 @@ Review, advisory and guide skills run natively here, with sub-agents through `sw
 models: code, pragmatic, product, UX and tests reviews, `guide-me`, `impl-guide` planning,
 `toolkit-help`, `session-wrap-up`, `brain-memory`, `open-threads` and `progress-status`.
 
-Protected delivery needs Claude Code's Workflow transcripts or Codex's native records, and no agy
-launch and record adapter exists yet. These steps are not yet supported under Antigravity:
+Writer waves and report signing take the route above: `wave_driver.py prepare --orchestrator-runtime antigravity --agy-models <listing>` writes the writer plan and close-round admits each writer's collection through the adapter; `round_close.py report-route`/`report-kit --runtime antigravity --agy-models <listing>` resolve and plan the signer, and `report-author` admits its collection.
+
+The judgment steps still need Claude Code's Workflow transcripts or Codex's native records. These
+steps are not yet supported under Antigravity:
 
 | Step | Entry point that refuses `antigravity` |
 |---|---|
-| `/start-impl` writer waves | `wave_driver.py prepare --orchestrator-runtime antigravity`; `codex_wave.py --orchestrator-runtime antigravity` |
-| `report-kit`/`report-author` signing | `round_close.py report-kit` / `report-route --runtime antigravity` (`report-author` needs `report-route`'s resolution) |
 | `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity`; `protected_runtime_record.py --runtime antigravity` and `--preflight` on an `antigravity` call or context |
 | the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity` |
 | the terminal owner | `round_close.py terminal` on a context whose runtime is `antigravity` |

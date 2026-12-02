@@ -3719,11 +3719,20 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
     """
     entry = registered_runtime(call.get("runtime"))
     if entry.pair_source == "swarm":
-        raise RoundEvidenceError(
-            f"SWARM_PAIR_SOURCE: {entry.label} launches through the agy swarm launch "
-            "plan; its pair is the plan member's model, proven by the member's "
-            "collection record, never a launch call's arguments or argv"
-        )
+        swarm = call.get("swarm")
+        model = swarm.get("model") if isinstance(swarm, Mapping) else None
+        effort = swarm.get("effort") if isinstance(swarm, Mapping) else None
+        if (
+            not isinstance(model, str)
+            or not isinstance(effort, str)
+            or not model.endswith(f"-{effort}")
+        ):
+            raise RoundEvidenceError(
+                f"SWARM_PAIR_SOURCE: {entry.label} launches through the agy swarm "
+                "launch plan; its pair is the plan member's model, proven by the "
+                "member's collection record, never a launch call's arguments or argv"
+            )
+        return model, effort
     if entry.runtime_family == "codex" and call.get("transport") == "native":
         from tools import codex_native
 
@@ -4103,6 +4112,88 @@ def writer_budget_scope(
         )
 
 
+def _swarm_writer_routing(
+    guide: Path,
+    agent: tier.PlanAgent,
+    call: Mapping[str, Any],
+    pair: tuple[str, str | None],
+    contract: str | None,
+) -> dict[str, Any]:
+    """An agy writer's routing: its Claude pair, admitted as a Claude writer's is,
+    and the plan member whose model is that pair's one translation.
+
+    The Claude half is Step 2's resolution with its model evidence; the agy half
+    is the member of the swarm plan the call names, re-resolved against the
+    `agy models` listing the call carries.
+    """
+
+    from tools import agy_models, claude_models
+    from tools.delegated_routing import RoutingRefusal, validate_request
+    import time
+
+    swarm = call["swarm"]
+    claude = swarm.get("claude")
+    claude_model = claude.get("model") if isinstance(claude, Mapping) else None
+    claude_effort = claude.get("effort") if isinstance(claude, Mapping) else None
+    if not isinstance(claude_model, str):
+        raise RoundEvidenceError(
+            "SWARM_PAIR_SOURCE: an agy writer call has no Claude pair"
+        )
+    try:
+        routing = validate_request(
+            guide=guide,
+            cards=agent.cards,
+            tier=str(agent.assigned_tier),
+            profile=agent.start_profile,
+            model=claude_model,
+            effort=claude_effort,
+            call=call,
+            contract=contract or read_runtime_contract(),
+        )
+        proof = call.get("model_evidence")
+        claude_models.require_pair(
+            claude_model, claude_effort, proof, at=time.time() * 1000
+        )
+    except (RoutingRefusal, ValueError) as error:
+        raise RoundEvidenceError(str(error)) from error
+    try:
+        listing = agy_models.listing_text(Path(str(call.get("catalogue"))))
+        translated = agy_models.resolve(claude_model, claude_effort or "", listing)
+        plan, _digest = agy_models.load_plan(Path(str(swarm.get("plan"))))
+    except (OSError, agy_models.AgyModelRefusal) as error:
+        raise RoundEvidenceError(f"SWARM_PAIR_SOURCE: {error}") from error
+    if translated != pair[0]:
+        raise RoundEvidenceError(
+            f"SWARM_PAIR_DISAGREES: {claude_model}/{claude_effort} translates to "
+            f"{translated}, not the call's {pair[0]}"
+        )
+    member = next(
+        (
+            entry
+            for entry in plan.get("members") or ()
+            if isinstance(entry, Mapping) and entry.get("name") == swarm.get("member")
+        ),
+        None,
+    )
+    if (
+        plan.get("role") != "writer"
+        or member is None
+        or member.get("model") != pair[0]
+        or member.get("add_brief") != swarm.get("add_brief")
+    ):
+        raise RoundEvidenceError(
+            f"SWARM_PAIR_SOURCE: member {swarm.get('member')!r} of the writer plan "
+            f"{swarm.get('plan')} does not launch this call's brief at {pair[0]}"
+        )
+    return {
+        **routing,
+        "requested_model": pair[0],
+        "requested_effort": pair[1],
+        "claude": {"model": claude_model, "effort": claude_effort},
+        "model_evidence": proof,
+    }
+
+
 def declare(
     guide: Path,
     wave: int,
@@ -4244,6 +4335,10 @@ def declare(
                 routing["model_evidence"] = proof
             except ValueError as error:
                 raise RoundEvidenceError(str(error)) from error
+        elif entry.pair_source == "swarm":
+            routing = _swarm_writer_routing(
+                guide, agent, call, (model, effort), contract_text
+            )
         resolution_reason: str | None = None
         if executor_choice is not None:
             routing["executor_choice"] = executor_choice
@@ -4292,7 +4387,7 @@ def declare(
                 raise RoundEvidenceError(
                     f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}"
                 )
-        elif entry.catalogue_probe is not None:
+        elif entry.catalogue_probe is not None and entry.pair_source != "swarm":
             if effort is None:
                 raise RoundEvidenceError(
                     "launch call has no explicit model/effort pair"

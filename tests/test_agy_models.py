@@ -3,7 +3,8 @@
 The mapping is the operator's decision (OP-01 of the antigravity-runtime source
 report); these tests pin it row by row, check it against the live `agy models`
 listing recorded on 2026-12-02, and prove that every protected delivery entry
-point refuses the `antigravity` runtime value before it dispatches anything.
+point still in `PROTECTED_STEPS` refuses the `antigravity` runtime value before it
+dispatches anything, while the writer wave and report signing reach their agy route.
 """
 
 from __future__ import annotations
@@ -204,16 +205,32 @@ class ProtectedStepRefusalTests(unittest.TestCase):
             )
 
     def test_writer_wave_prepare(self) -> None:
-        with patch.object(wave_driver, "prepare", side_effect=AssertionError):
+        # OP-04: the writer wave left the boundary; prepare is reached with the
+        # agy route's runtime and listing, and nothing refuses it by step.
+        with (
+            tempfile.TemporaryDirectory() as records,
+            patch.object(
+                wave_driver, "prepare", return_value={"launch_input": "launch.json"}
+            ) as prepared,
+        ):
             code, stderr = run_quietly(
                 wave_driver.main,
-                ["prepare", "guide.md", "1", "HEAD", "--orchestrator-runtime"]
-                + ["antigravity"],
+                ["prepare", "guide.md", "1", "HEAD", "--records-root", records]
+                + ["--orchestrator-runtime", "antigravity"]
+                + ["--agy-models", "agy-models.txt"],
             )
-        self.assertEqual(code, 2)
-        self.assert_refused(stderr, "writer-wave")
+        self.assertEqual(
+            (0, "", "antigravity", Path("agy-models.txt")),
+            (
+                code,
+                stderr,
+                prepared.call_args.kwargs["orchestrator_runtime"],
+                prepared.call_args.kwargs["agy_listing"],
+            ),
+        )
 
     def test_codex_writer_wave(self) -> None:
+        # The Codex writer route refuses agy by its own name and names the agy route.
         with patch.object(codex_wave, "execute_wave", side_effect=AssertionError):
             code, stderr = run_quietly(
                 codex_wave.main,
@@ -230,8 +247,15 @@ class ProtectedStepRefusalTests(unittest.TestCase):
                     "antigravity",
                 ],
             )
-        self.assertEqual(code, 1)
-        self.assert_refused(stderr, "writer-wave")
+        self.assertEqual(
+            (
+                1,
+                "codex wave blocked: CODEX_WAVE_AGY_ROUTE: this is the Codex writer "
+                "route; under Antigravity the writer wave runs through "
+                "`wave_driver.py prepare --orchestrator-runtime antigravity`\n",
+            ),
+            (code, stderr),
+        )
 
     def test_launch_verify(self) -> None:
         with patch.object(wave_driver, "launch_verify", side_effect=AssertionError):
@@ -296,30 +320,55 @@ class ProtectedStepRefusalTests(unittest.TestCase):
         self.assert_refused(stderr, "outcome-owner")
 
     def test_report_kit_and_report_route(self) -> None:
-        kit = [
-            "report-kit",
-            "--guide",
-            "g.md",
-            "--run-dir",
-            "run",
-            "--collection",
-            "c.json",
-            "--output-dir",
-            "out",
-            "--runtime",
-            "antigravity",
-        ]
-        route = ["report-route", "--role", "signer", "--runtime", "antigravity"]
-        with patch.object(
-            round_close.implementation_authorship,
-            "resolve_route",
-            side_effect=AssertionError,
-        ):
-            for argv in (kit, route):
-                with self.subTest(command=argv[0]):
-                    code, stderr = run_quietly(round_close.main, argv)
-                    self.assertEqual(code, 1)
-                    self.assert_refused(stderr, "report-signing")
+        # Report signing left the boundary: both commands reach their resolver
+        # with the antigravity runtime and the listing's own text.
+        with tempfile.TemporaryDirectory() as directory:
+            listing = Path(directory) / "agy-models.txt"
+            listing.write_text(LIVE_LISTING, encoding="utf-8")
+            kit = [
+                "report-kit",
+                "--guide",
+                "g.md",
+                "--run-dir",
+                "run",
+                "--collection",
+                "c.json",
+                "--output-dir",
+                "out",
+                "--runtime",
+                "antigravity",
+                "--agy-models",
+                str(listing),
+            ]
+            route = ["report-route", "--role", "signer", "--runtime", "antigravity"]
+            route += ["--agy-models", str(listing)]
+            from tools import report_kit
+
+            with (
+                patch.object(
+                    report_kit, "generate", return_value={"kit": "ok"}
+                ) as generated,
+                patch.object(
+                    round_close.implementation_authorship,
+                    "resolve_route",
+                    return_value={"route": "ok"},
+                ) as resolved,
+            ):
+                kit_code, kit_stderr = run_quietly(round_close.main, kit)
+                route_code, route_stderr = run_quietly(round_close.main, route)
+        self.assertEqual(
+            (0, "", "antigravity", listing, 0, "", "antigravity", LIVE_LISTING),
+            (
+                kit_code,
+                kit_stderr,
+                generated.call_args.kwargs["runtime"],
+                generated.call_args.kwargs["agy_models_file"],
+                route_code,
+                route_stderr,
+                resolved.call_args.args[1],
+                resolved.call_args.kwargs["listing"],
+            ),
+        )
 
     def test_protected_verifier_admission(self) -> None:
         code, stderr = run_quietly(

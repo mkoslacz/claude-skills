@@ -17,7 +17,7 @@ from typing import Any
 
 from markdown_it import MarkdownIt
 
-from tools import claude_models, launch_preconditions as routes
+from tools import agy_models, claude_models, launch_preconditions as routes
 from tools.protected_runtime_record import (
     _duplicate_free,
     _reject_constant,
@@ -138,6 +138,40 @@ def _signer_floor(
     return routes.resolve_judgment_route(runtime, "standard", "promoted", contract)
 
 
+def _agy_author_model(
+    role: str,
+    claude: Mapping[str, Any],
+    listing: str,
+    contract: str,
+    outcomes: Mapping[str, str] | None,
+) -> str:
+    """The agy ID one report author launches at: its Claude pair, translated once.
+
+    A signer outside the single-author class takes the `antigravity` judgment
+    floor instead, the one ID `resolve_judgment_route('antigravity', …)` offers.
+    """
+
+    try:
+        if role == "signer" and not (
+            outcomes is not None and single_author_class(outcomes)
+        ):
+            floor = _signer_floor(agy_models.ANTIGRAVITY_RUNTIME, contract, outcomes)
+            pairs = routes.judgment_pairs_at_or_above(
+                agy_models.ANTIGRAVITY_RUNTIME, floor, contract, catalogue=listing
+            )
+            if not pairs:
+                agy_models.resolve(*agy_models.JUDGMENT_PAIR, listing)
+                raise AuthorshipError(
+                    f"REPORT_SIGNER_BELOW_FLOOR: no agy model at {floor[0]}/{floor[1]}"
+                )
+            return pairs[0][0]
+        return agy_models.resolve(
+            str(claude.get("model")), str(claude.get("effort")), listing
+        )
+    except agy_models.AgyModelRefusal as error:
+        raise AuthorshipError(f"REPORT_AGY_MODEL: {error}") from error
+
+
 def resolve_route(
     role: str,
     runtime: str,
@@ -147,11 +181,14 @@ def resolve_route(
     contract: str | None = None,
     report: str | None = None,
     outcomes: Mapping[str, str] | None = None,
+    listing: str | None = None,
 ) -> dict[str, Any]:
     """Resolve one report role's route; a signer's class reads a card-outcome map.
 
     The map is the *report*'s own outcomes when its text is given, else
     *outcomes*: a map predicted before the report exists. No map keeps the floor.
+    Under ``antigravity`` the role resolves exactly as under ``claude-code`` and
+    its pair is translated once against *listing*, a saved `agy models` listing.
     """
     if role not in ROLES:
         raise AuthorshipError("REPORT_AUTHORSHIP_ROLE: expected drafter or signer")
@@ -160,6 +197,33 @@ def resolve_route(
             "REPORT_SIGNER_DECISIONS: pass the report or its predicted outcomes, not both"
         )
     contract = contract or routes.read_runtime_contract()
+    if runtime == agy_models.ANTIGRAVITY_RUNTIME:
+        if listing is None:
+            raise AuthorshipError(
+                "REPORT_AGY_MODEL: an antigravity report route needs its "
+                "`agy models` listing"
+            )
+        claude = resolve_route(
+            role,
+            "claude-code",
+            catalogue=catalogue,
+            probes=probes,
+            contract=contract,
+            report=report,
+            outcomes=outcomes,
+        )
+        if role == "signer" and report is not None:
+            outcomes = card_outcomes(report)
+        model = _agy_author_model(role, claude["resolved"], listing, contract, outcomes)
+        agy_pair = {"model": model, "effort": model.rsplit("-", 1)[1]}
+        return {
+            **claude,
+            "runtime": agy_models.ANTIGRAVITY_RUNTIME,
+            "claude": dict(claude["resolved"]),
+            "resolved": agy_pair,
+            "arguments": dict(agy_pair),
+            "listing": listing,
+        }
     if role == "signer" and report is not None:
         outcomes = card_outcomes(report)
     if role == "signer" and outcomes is not None and single_author_class(outcomes):
@@ -405,7 +469,10 @@ def _validate_author(
     if not isinstance(r, Mapping) or not isinstance(receipt, Mapping):
         raise AuthorshipError("REPORT_AUTHORSHIP_SHAPE: unreadable author")
     runtime = r.get("runtime")
-    if runtime not in {"claude-code", "codex"} or r.get("schema") != "cardless-rung-v1":
+    if (
+        runtime not in {"claude-code", "codex", agy_models.ANTIGRAVITY_RUNTIME}
+        or r.get("schema") != "cardless-rung-v1"
+    ):
         raise AuthorshipError("REPORT_AUTHORSHIP_ROUTE: unregistered cardless route")
     if r.get("task_class") != ROLES[role] or r.get("authority") != (
         "evidence-only" if role == "drafter" else "final"
@@ -420,7 +487,7 @@ def _validate_author(
             "ROUTING_EXPLICIT_PAIR_REQUIRED: missing report author selectors"
         )
     model, effort = pair.get("model"), pair.get("effort")
-    effort_key = "effort" if runtime == "claude-code" else "reasoning_effort"
+    effort_key = "reasoning_effort" if runtime == "codex" else "effort"
     if (
         not isinstance(model, str)
         or not isinstance(effort, str)
@@ -450,7 +517,21 @@ def _validate_author(
             raise AuthorshipError(
                 "REPORT_SIGNER_BELOW_FLOOR: final signer is below its runtime floor"
             )
-    if runtime == "claude-code":
+    if runtime == agy_models.ANTIGRAVITY_RUNTIME:
+        listing, claude = r.get("listing"), r.get("claude")
+        if not isinstance(listing, str) or not isinstance(claude, Mapping):
+            raise AuthorshipError(
+                "REPORT_AUTHORSHIP_ROUTE: an antigravity author records no listing "
+                "or Claude pair"
+            )
+        if model != _agy_author_model(role, claude, listing, contract, outcomes):
+            raise AuthorshipError(
+                "REPORT_SIGNER_BELOW_FLOOR: final signer is below its runtime floor"
+                if role == "signer"
+                else "REPORT_AUTHORSHIP_ROUTE: the agy model is not its Claude pair's "
+                "translation"
+            )
+    elif runtime == "claude-code":
         claude_models.require_pair(model, effort, r.get("model_evidence"))
         column = routes.advisory_claude_column(contract)
         rung_index = PROFILE_WORDS.index(profile)

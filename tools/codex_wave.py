@@ -1762,7 +1762,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--orchestrator-runtime",
-        help="runtime hosting this invocation; antigravity refuses before any dispatch",
+        help=(
+            "runtime hosting this invocation; antigravity refuses, naming "
+            "`wave_driver.py prepare --orchestrator-runtime antigravity`"
+        ),
     )
     parser.add_argument(
         "--routing-retries",
@@ -2161,11 +2164,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command_argv[:1] == ["close"]:
         return _close_main(command_argv)
     args = _parser().parse_args(command_argv)
-    refusal = agy_models.protected_step_refusal(
-        "writer-wave", args.orchestrator_runtime
-    )
-    if refusal is not None:
-        print(f"codex wave blocked: {refusal}", file=sys.stderr)
+    if args.orchestrator_runtime == agy_models.ANTIGRAVITY_RUNTIME:
+        print(
+            "codex wave blocked: CODEX_WAVE_AGY_ROUTE: this is the Codex writer "
+            "route; under Antigravity the writer wave runs through "
+            "`wave_driver.py prepare --orchestrator-runtime antigravity`",
+            file=sys.stderr,
+        )
         return 1
     try:
         parse_skip_declarations(args.skip, allowed_steps=(ADMISSION_STEP,))
