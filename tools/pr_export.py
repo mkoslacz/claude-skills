@@ -456,9 +456,15 @@ def summary_refusals(summary: Any) -> list[str]:
                 for field in ("role", "where", "action", "expected")
                 if not isinstance(row.get(field), str) or not row[field].strip()
             )
-            where = row.get("where")
-            if isinstance(where, str) and re.search(r"<[^>]+>", where):
-                refusals.append(f"{label}.where contains a placeholder")
+            placeholder_fields = (
+                ("role", "where", "action", "expected", "staging", "vault", "select")
+                if section == "Required"
+                else ("where",)
+            )
+            for field in placeholder_fields:
+                value = row.get(field)
+                if isinstance(value, str) and re.search(r"<[^>]+>", value):
+                    refusals.append(f"{label}.{field} contains a placeholder")
             has_slots = any(
                 isinstance(value, str)
                 and ("{{STAGING:" in value or "{{VAULT:" in value)

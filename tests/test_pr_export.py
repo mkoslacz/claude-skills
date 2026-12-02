@@ -1052,12 +1052,23 @@ class SummaryRefusalTests(unittest.TestCase):
         self.assertEqual(
             self.assert_refused(empty), ["at least one Required row is needed"]
         )
-        placeholder = filled_summary()
-        placeholder["required"][1]["where"] = "invoice for <reservation id>"
-        self.assertEqual(
-            self.assert_refused(placeholder),
-            ["Required[1].where contains a placeholder"],
+        placeholders = (
+            (0, "role", "<QA tester>"),
+            (1, "where", "invoice for <reservation id>"),
+            (1, "action", "run for <invoice id>"),
+            (1, "expected", "status <code>"),
+            (1, "staging", "{{STAGING: <confirmed invoice id>}}"),
+            (1, "vault", "{{VAULT: <QA invoice account>}}"),
+            (1, "select", "SELECT id FROM invoices WHERE id = <invoice id>"),
         )
+        for index, field, value in placeholders:
+            summary = filled_summary()
+            summary["required"][index][field] = value
+            with self.subTest(field=field):
+                self.assertEqual(
+                    self.assert_refused(summary),
+                    [f"Required[{index}].{field} contains a placeholder"],
+                )
 
     @test_level(INTEGRATION_LEVEL)
     def test_staging_or_vault_slots_require_one_read_only_select(self) -> None:
@@ -1069,6 +1080,10 @@ class SummaryRefusalTests(unittest.TestCase):
             ),
             (
                 "SELECT id FROM reservations; DELETE FROM invoices",
+                "Required[1].select must be one read-only SELECT",
+            ),
+            (
+                "SELECT id FROM reservations FOR UPDATE",
                 "Required[1].select must be one read-only SELECT",
             ),
         )
