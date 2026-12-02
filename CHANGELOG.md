@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.62] - 2026-12-02
+
+Hotfix from `main` (16.12.61) for a consumer repair round stopped at its spent cap.
+
+Evidence:
+- [`pragmatic-review-report-v162.md`](docs/audits/pragmatic-review-report-v162.md) (CR-01 landed, G-433), reported by the consumer session abdiag.
+
+### Fixed
+- **A repair-round object is decided by one predicate at every point that reads it, and the earliest refusal names the lawful fix** (v162 CR-01, 8 instances). A blocked writer's close names its two routes; a roots refusal names both lists; a `landed` row no longer conflicts once its planning card verifies; a below-floor Probe-defect IV admitted by `measurement-repair` is admitted by `begin_implementation_attempt`; a parallel verification is refused by resume and draft preflight as observe refuses it; a free planned dispatch after a spent repair of the same batch is refused naming the next identity.
+- **An operator grant continues a spent repair attempt, not only an initial one** (instance 8). `inner_redispatch.py --amend-request` takes a grant keyed by the exact (guide, feedback) pair with `report: none`; every safeguard stays (one quoted, digested operator-typed message; finite `additional`; effective bound at most 9; consecutive cycles; commit before dispatch; refusal of an unspent cap or a reused authorization). Both layouts run the consumer's shapes end to end.
+
 ## [16.12.61] - 2026-12-02
 
 Hotfix from `main` (16.12.60) for a consumer repair round that could not finish.
