@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.65] - 2026-12-02
+
+Delivery of G-423 (`docs/audits/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane.md`, guide `…-impl-guide-20261201-2136.md`), merged with `main` 16.12.58–16.12.64.
+
+Evidence:
+- Verifications `…-verify-report-20261202-1533.md` (IMPL-1–4, IMPL-6, IMPL-7 verified), `…-1853.md` and `…-1957.md` (IMPL-5 partial). The cycle stopped on a stall after three attempts (G-438). OP-05 continues in its own one-card cycle (G-438-Q1).
+- [`pragmatic-review-report-v160.md`](docs/audits/pragmatic-review-report-v160.md) (CR-01 landed, G-432).
+
+### Added
+- **Critical business paths.** A repository record of its critical paths and a per-card critical-path line in guides. Verification reports unit-level-only evidence as its own state, and outcome review separates running-app from stub evidence. Planner packets, writer briefs and protected verifier/outcome payloads include the critical-path context through code (IMPL-1..4, IMPL-7).
+- **PR/Jira change summary.** `pr-export` renders a "what this touches and what to check by hand" summary from the cards and the diff, and refuses it until complete (IMPL-5; its placeholder rule is still being refined under OP-05).
+- **Running-app lane as a CI job.** The lane is a CI job, and the guide rules enforce it (IMPL-6).
+
+### Fixed
+- **The delegated collector reads each card's status only at its status position** (v160 CR-01): a later readings line led by a card ID no longer refuses the whole executor report.
+
 ## [16.12.64] - 2026-12-02
 
 Antigravity (`agy`) support, shipped from `main` (16.12.63) on the operator's request.
