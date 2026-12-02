@@ -3956,7 +3956,11 @@ class RetriedPreAdmissionBlockTests(unittest.TestCase):
                 forks = "unavailable — the verification chain forks: "
                 self.assertEqual(
                     (*fork, forks),
-                    (observe, preflight[: len(fork[1])], progress[: len(forks)]),
+                    (
+                        observe[: len(fork[0])],
+                        preflight[: len(fork[1])],
+                        progress[: len(forks)],
+                    ),
                 )
 
 

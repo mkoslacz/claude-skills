@@ -103,17 +103,19 @@ whole-scope dispatch. The delivery-round counter remains unchanged by this inter
 
 #### Explicit operator continuation
 
-An operator may explicitly add a finite number of internal cycles to a pending initial
-attempt with no verification. This is an exception authorized by the operator, never an
-agent's interpretation of a failed test. Keep the guide, package, delivery round and all
+An operator may explicitly add a finite number of internal cycles to a pending attempt whose
+recorded cap is spent: the initial one with no verification, or a later one keyed by its exact
+`(guide, feedback)` pair until an implementation report names it. It is an operator exception,
+never an agent's reading of a failed test. Keep the guide, package, delivery round and all
 spent reservations. Record the grant with:
 
 ```bash
 python3 <resolved-toolkit>/tools/inner_redispatch.py --root . --guide <same-guide> --amend-request <request.json>
 ```
 
-The request contains `record`, `feedback`, `additional`, `native` and `message`; optional
-`report` provenance is `path@commit` or `none`:
+The request contains `record`, `feedback` (as the attempt's cost rows spell it), `additional`,
+`native` and `message`; optional `report` provenance is `path@commit` or `none`, and `none` for a
+later attempt:
 
 ```json
 {"record":"docs/cycle-state/<existing-ledger>.md","feedback":"initial","additional":2,"report":"none","native":"/absolute/path/to/original-codex-rollout.jsonl","message":"<original-user-message-id>"}
@@ -125,15 +127,15 @@ Claude Code transcript for the current `CLAUDE_CODE_SESSION_ID` with one top-lev
 external user message; both accept text-only content. Harness/meta rows, sidechains, tool results,
 and messages from another session are refused. The route stages an append in the existing ledger's
 `## Operator budget amendments` table immediately before its cost section. Its prior-row count and
-digest bind the complete spent history. The caller must establish that the quoted instruction actually authorizes
-the requested number and scope; finding a user message does not prove that meaning.
+digest bind the complete spent history. The caller must establish that the quoted instruction
+authorizes the requested number and scope; a found user message does not prove that meaning.
 Commit the amendment before dispatch. The immutable guide limit and every old cost row stay
 unchanged; the effective bound is derived from committed grants and cannot exceed 9. For a
 spent limit 1, an added 2 admits consecutive repair cycles 2 and 3, never planned cycle 0 or
 cycle 4. Reservations still happen before launch and aborted launches remain spent.
 
 This route refuses an unspent cap, reused authorization, another guide/report, dirty amendment,
-changed cost prefix, non-user native item, or any verification of the initial attempt. It does
+changed cost prefix, non-user native item, or any verification of the attempt. It does
 not reopen completed delivery or reset a consumer's acceptance counter. If admission itself
 needs the authorized repair, record that bootstrap deviation and its allocation before writing;
 later command success cannot retroactively claim that its earlier launch passed admission.

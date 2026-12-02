@@ -6256,7 +6256,17 @@ def close_round(
         next_note = f"Repair {failed_name} (see {failed.log if failed else ''}.out), then rerun this invocation; completed commits are detected and not repeated."
     elif status == "blocked":
         next_command = "none"
-        next_note = f"wave {wave}: blocked — no writer commit. The round ends here with no gate, report or verification; re-plan the wave with the operator."
+        # The two routes a blocked card writer's work takes (pragmatic v162 CR-01).
+        next_note = (
+            f"wave {wave}: blocked — no writer commit. The round ends here with no gate, "
+            "report or verification, and an integration commit stands in for no card "
+            "writer. Re-dispatch the card's writer at the next dispatch identity with "
+            "`prepare --decisions` naming any path outside its Scope, then adopt that path "
+            "with `--integration-path P --integration-repair P=REASON`; or keep an "
+            "orchestrator commit only under an approved unadmitted-writer act: "
+            "`round_evidence.py capture --unadmitted <act>`, then `close-round --writer "
+            "<commit> --capture <capture>` with the collect flags it prints."
+        )
     elif inputs.final:
         # Earlier waves, operator acts, and this wave's collection are cumulative
         # admission inputs. The verifier adds only its final integration capture.

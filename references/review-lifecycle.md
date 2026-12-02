@@ -277,19 +277,20 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   yours too.
 - A rejection closes only work no active guide plans. Overriding a live card would turn the escape
   hatch into a silent way to drop planned work, so such a row is an error.
-- **Abandoned planning is not active planning.** A finding every one of whose planning cards ran
-  and stopped short of `verified` is closable by an operator decision, because nothing is still
-  doing that work. The checker derives it and never reads it from the row: a guide planning the
-  finding is superseded when another guide *planning that same finding* carries a strictly later
-  minute stamp — the finding's own planning chain, never age, so a newer guide that does not plan it
-  supersedes nothing and an unstamped guide neither supersedes nor is superseded — and every card
-  that is not superseded must carry a `partial`, `failed` or `blocked` outcome. A card with no
-  recorded outcome, or only `not checked`, is work in flight and keeps the finding open. A
-  `verified` outcome anywhere disqualifies the finding outright: the verification already closed it
-  and no decision row takes that back. This narrows the rule above rather than excepting it, so it
-  reaches `landed` on the same terms; `discharged` remains the only declared exception. Measured on
-  `docs/audits/operator-findings-20260908-1150-unclosable-finding.md#OP-01`, where five cards across
-  five immutable guides held one finding open in perpetuity and every closure word refused it.
+- **Abandoned planning is not active planning.** A finding whose every planning card ran and
+  stopped short of `verified` is closable by an operator decision, as nothing still does that
+  work. The checker derives it, never from the row: a guide planning the finding is superseded
+  when another guide *planning that same finding* carries a strictly later minute stamp — the
+  finding's own planning chain, never age, so a newer guide that does not plan it supersedes
+  nothing and an unstamped guide neither supersedes nor is superseded — and every card that is not
+  superseded carries a `partial`, `failed` or `blocked` outcome. A card with no recorded outcome,
+  or only `not checked`, is in-flight work, keeping the finding open. A `verified` outcome anywhere
+  disqualifies it outright: the verification closed it and no decision row takes that back; a
+  `landed` row stays admitted once its planning verifies, both recording one delivery. This
+  narrows the rule above, not excepting it, so it reaches `landed` on the same terms;
+  `discharged` remains the only declared exception. Measured on
+  `docs/audits/operator-findings-20260908-1150-unclosable-finding.md#OP-01`, where five immutable
+  guides held one finding open and every closure word refused it.
 - `discharged` is that rule's one exception and is narrower than it: the finding's planned work
   has landed, and each remaining card cannot legally reach `verified` — a DoD naming text in an
   immutable report, or an operator decision foreclosing its substance. Its mandatory sixth cell,

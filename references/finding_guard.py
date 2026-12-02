@@ -3111,6 +3111,26 @@ def _abandoned_findings(
     return abandoned
 
 
+def _closed_by_verification(
+    card_refs: Iterable[str], outcomes: Mapping[str, set[str]]
+) -> bool:
+    """Whether some guide's whole planning group of one finding is `verified`.
+
+    `open` reads a finding closed by verification exactly so, and the decision
+    conflict reads it too: a `landed` row admitted while the finding's planning
+    was abandoned stays admitted once that planning verifies, because the row and
+    the verification record one delivery and no planned work is dropped
+    (pragmatic v162 CR-01).
+    """
+    groups: dict[str, list[str]] = defaultdict(list)
+    for card_ref in card_refs:
+        groups[card_ref.rsplit("#", 1)[0]].append(card_ref)
+    return any(
+        all("verified" in outcomes.get(card, set()) for card in cards)
+        for cards in groups.values()
+    )
+
+
 def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     """Drop refused refs from `artifact.decisions` — the one mutation point.
 
@@ -3546,13 +3566,19 @@ def analyze(root: Path) -> Analysis:
         # exemption only by re-deriving below what it claims about the graph.
         # `_abandoned_findings` is not a second exception but a truer reading of
         # the rule's own word: a card every guide left terminal and non-verified
-        # is not work an active guide plans.
+        # is not work an active guide plans. A `landed` row also agrees with
+        # planning `open` reads closed by verification, in either order, so a
+        # later `verified` never revokes it; a rejection it contradicts stays.
         conflicted = [
             finding_ref
             for finding_ref in artifact.decisions
             if identity(finding_ref) in planned
             and finding_ref not in artifact.discharges
             and identity(finding_ref) not in abandoned
+            and not (
+                finding_ref in artifact.landed
+                and _closed_by_verification(planned[identity(finding_ref)], outcomes)
+            )
         ]
         errors.extend(
             f"{artifact.path}: decision on {finding_ref} conflicts with "
@@ -5709,10 +5735,8 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
         if not groups:
             rows.append(("unplanned", finding, "no guide"))
             continue
-        if any(
-            cards
-            and all("verified" in verifications.get(card, set()) for card in cards)
-            for cards in groups.values()
+        if _closed_by_verification(
+            (card for cards in groups.values() for card in cards), verifications
         ):
             continue
         cards = [card for group in groups.values() for card in group]

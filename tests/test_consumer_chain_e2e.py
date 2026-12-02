@@ -99,6 +99,14 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " through resume in both layouts in tests/test_in_artifact_reader_e2e.py;"
         " the decision-supplement cell carries a file reader to terminal"
     ),
+    "docs/audits/pragmatic-review-report-v162.md": (
+        "an admission-parity class: each repair-round point reads its later point's"
+        " predicate; the landed and below-floor repair rounds close through resume"
+        " and the other shapes stop at their earliest refusal, both layouts each in"
+        " tests/test_admission_parity_e2e_4.py and tests/test_admission_parity_e2e_5.py;"
+        " the operator-continued repair round closes through resume in"
+        " tests/test_admission_parity_e2e_6.py"
+    ),
 }
 
 

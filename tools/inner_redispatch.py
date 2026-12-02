@@ -651,6 +651,24 @@ def _effective_limit(text: str, guide: str, feedback: str, bound: int) -> int:
     )
 
 
+def _repeated_batch(
+    rows: Sequence[tuple[str, ...]], wave: int, agents: Sequence[str]
+) -> list[tuple[str, ...]]:
+    """The planned and repair reservations that dispatched ``wave`` for one of ``agents``.
+
+    One reading of a repeated writer batch for both kinds: a repeated planned
+    wave/owner is a repair, never another free planned wave
+    (`references/execution-cost-controls.md`; pragmatic v162 CR-01).
+    """
+    return [
+        row
+        for row in rows
+        if row[4] in {"planned", "repair"}
+        and row[5] == str(wave)
+        and set(row[6].split(",")) & set(agents)
+    ]
+
+
 def cycle_identity_error(
     kind: str, cycle: int, used: int, effective: int
 ) -> str | None:
@@ -722,6 +740,97 @@ def _latest_ledger_row(text: str) -> dict[str, str] | None:
     return dict(zip(columns, latest, strict=True)) if latest is not None else None
 
 
+def _pending_attempt(
+    root: Path, text: str, guide: str, feedback: str, own_head: bool
+) -> str | None:
+    """Why one attempt is no longer pending, or ``None`` while it is.
+
+    The one reading of a continued attempt for its grant (`amend`) and for every
+    dispatch under it (`admit`; pragmatic v162 CR-01). The initial attempt is
+    pending while the ledger's latest row is this guide's `implement`
+    observation. A later attempt, whose admitted feedback has no verification
+    successor, is pending while no committed implementation report names it
+    (`Source:` this guide and its previous head).
+    """
+    if feedback == "initial":
+        if _pending_implementation(text, guide):
+            return None
+        latest = _latest_ledger_row(text) or {}
+        return (
+            "INNER_REDISPATCH: latest ledger row Iter "
+            f"{latest.get('Iter', '<missing>')}, phase "
+            f"{latest.get('Phase', '<missing>')!r}, guide "
+            f"{latest.get('Current guide', '<missing>')!r} is not this guide's "
+            "pending implementation. Persist the in-flight attempt with "
+            "round_close.py observe as the exact O(n) predecessor in the same "
+            "delivery round (costs unchanged), commit, then amend; never re-run replay"
+        )
+    from tools import round_close
+
+    def ref(value: str) -> str:
+        return "none" if value.lower() == "none" else round_close.canonical_ref(value)
+
+    attempt = (ref(guide), ref(feedback) if own_head else "none")
+    for path, report in sorted(
+        round_close._head_texts(
+            root, round_close.IMPLEMENTATION_REPORT_PATTERNS
+        ).items()
+    ):
+        sources = round_close.source_field(report)
+        if len(sources) == 2 and (ref(sources[0]), ref(sources[1])) == attempt:
+            return (
+                f"INNER_REDISPATCH: {path} already reports the attempt fed by "
+                f"{feedback}; an operator grant ends at its implementation report. "
+                f"Verify it (/impl-verify {guide} {path}); its verification feeds "
+                "the next attempt under a fresh limit"
+            )
+    return None
+
+
+def _attempt_feedback(
+    root: Path, guide_path: str, guide_text: str, feedback: object
+) -> tuple[str, bool, bool]:
+    """One reading of an attempt's execution feedback, for its dispatch and its grant.
+
+    Returns the feedback, whether it is this guide's own verification head, and
+    whether it is a target-IV replan guide's first pass (fed by its replan
+    source). An EFF replan guide's first pass is fed by its closing outcome
+    source, with no verification to check.
+    """
+    if feedback == "initial":
+        return "initial", False, False
+    feedback = _relative(root, feedback)
+    if not _committed_lifecycle_text(root, "HEAD", feedback, optional=True):
+        raise InnerRedispatchError("INNER_REDISPATCH: feedback is not committed")
+    if eff_replan_feedback(root, guide_path, guide_text, feedback):
+        return feedback, False, False
+    from tools import round_close
+    from tools.report_preflight import _guard
+
+    feedback_text = _committed_lifecycle_text(root, "HEAD", feedback)
+    source = round_close.source_field(feedback_text)
+    if len(source) != 3 or (
+        round_close.canonical_ref(source[0]) != round_close.canonical_ref(guide_path)
+        and not _feedback_source(round_close.source_field(guide_text), feedback)
+    ):
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: feedback is not this guide's exact verification head"
+        )
+    report, _ = _guard()._artifact_from_text(feedback, feedback_text)
+    if not report.verifications or report.errors:
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: feedback lacks valid card verification evidence"
+        )
+    try:
+        round_close._refuse_verification_successor(root, feedback)
+    except ValueError as error:
+        raise InnerRedispatchError(str(error)) from error
+    own_head = round_close.canonical_ref(source[0]) == round_close.canonical_ref(
+        guide_path
+    )
+    return feedback, own_head, not own_head
+
+
 def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     """Record an explicit operator grant in the existing ledger, never a new attempt.
 
@@ -749,10 +858,15 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment guide must be committed"
         )
-    if request["feedback"] != "initial" or type(request["additional"]) is not int:
+    if type(request["additional"]) is not int:
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: operator recovery extends only a pending initial attempt"
+            "INNER_REDISPATCH: operator extension must remain within 0 through 9"
         )
+    # Any attempt whose recorded cap is spent: the initial one, or a later one
+    # keyed by its exact (guide, feedback) pair, read as its dispatch reads it.
+    feedback, own_head, _first_pass = _attempt_feedback(
+        root, guide_path, guide_text, request["feedback"]
+    )
     record = _relative(root, request["record"])
     committed = _git(root, "show", f"HEAD:{record}")
     if not _is_ledger(committed):
@@ -769,8 +883,8 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         )
     bound = limit_from_plan(guide_text)
     prior = _rows(committed)
-    effective = _effective_limit(committed, guide_path, "initial", bound)
-    same = [row for row in prior if row[:2] == (guide_path, "initial")]
+    effective = _effective_limit(committed, guide_path, feedback, bound)
+    same = [row for row in prior if row[:2] == (guide_path, feedback)]
     used = max((int(row[3]) for row in same), default=0)
     if not same or used != effective:
         raise InnerRedispatchError(
@@ -778,17 +892,9 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
             f"{used} of {effective} cycles are reserved, so reserve repair cycle "
             f"{used + 1} first; no observation or amendment is owed"
         )
-    if not _pending_implementation(committed, guide_path):
-        latest = _latest_ledger_row(committed) or {}
-        raise InnerRedispatchError(
-            "INNER_REDISPATCH: latest ledger row Iter "
-            f"{latest.get('Iter', '<missing>')}, phase "
-            f"{latest.get('Phase', '<missing>')!r}, guide "
-            f"{latest.get('Current guide', '<missing>')!r} is not this guide's "
-            "pending implementation. Persist the in-flight attempt with "
-            "round_close.py observe as the exact O(n) predecessor in the same "
-            "delivery round (costs unchanged), commit, then amend; never re-run replay"
-        )
+    stopped = _pending_attempt(root, committed, guide_path, feedback, own_head)
+    if stopped is not None:
+        raise InnerRedispatchError(stopped)
     report_ref = request.get("report", "none")
     if not isinstance(report_ref, str) or (
         report_ref != "none" and re.fullmatch(r".+@[0-9a-f]{40}", report_ref) is None
@@ -796,11 +902,20 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: report provenance must be path@commit or none"
         )
+    if feedback != "initial" and report_ref != "none":
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: a later attempt's grant precedes its implementation "
+            "report; its report provenance is none"
+        )
     from tools import round_close
 
-    for candidate in round_close._head_texts(
-        root, round_close.VERIFICATION_REPORT_PATTERNS
-    ).values():
+    # A later attempt's verification follows its report, refused above.
+    verifications = (
+        round_close._head_texts(root, round_close.VERIFICATION_REPORT_PATTERNS)
+        if feedback == "initial"
+        else {}
+    )
+    for candidate in verifications.values():
         sources = round_close.source_field(candidate)
         if sources and round_close.canonical_ref(
             sources[0]
@@ -901,7 +1016,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         )
     values = (
         guide_path,
-        "initial",
+        feedback,
         str(effective),
         str(extra),
         str(effective + extra),
@@ -1153,46 +1268,11 @@ def admit(
             + EXECUTION_BUDGET_ERROR_SUFFIX
         )
     record = _relative(root, request["record"])
-    feedback = request["feedback"]
-    if feedback != "initial":
-        feedback = _relative(root, feedback)
-        if not _committed_lifecycle_text(root, "HEAD", feedback, optional=True):
-            raise InnerRedispatchError("INNER_REDISPATCH: feedback is not committed")
+    feedback, own_head, replan_first_pass = _attempt_feedback(
+        root, guide_path, guide_text, request["feedback"]
+    )
     from tools import round_close
 
-    # A guide's own verification head feeds its later passes; a target-IV
-    # replan guide's first pass is fed by its replan source instead, and an EFF
-    # replan guide's by its closing outcome source (no verification to check).
-    own_head = replan_first_pass = False
-    if feedback != "initial" and not eff_replan_feedback(
-        root, guide_path, guide_text, feedback
-    ):
-        feedback_text = _committed_lifecycle_text(root, "HEAD", feedback)
-        source = round_close.source_field(feedback_text)
-        replan_source = round_close.source_field(guide_text)
-        if len(source) != 3 or (
-            round_close.canonical_ref(source[0])
-            != round_close.canonical_ref(guide_path)
-            and not _feedback_source(replan_source, feedback)
-        ):
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: feedback is not this guide's exact verification head"
-            )
-        from tools.report_preflight import _guard
-
-        report, _ = _guard()._artifact_from_text(str(feedback), feedback_text)
-        if not report.verifications or report.errors:
-            raise InnerRedispatchError(
-                "INNER_REDISPATCH: feedback lacks valid card verification evidence"
-            )
-        try:
-            round_close._refuse_verification_successor(root, str(feedback))
-        except ValueError as error:
-            raise InnerRedispatchError(str(error)) from error
-        own_head = round_close.canonical_ref(source[0]) == round_close.canonical_ref(
-            guide_path
-        )
-        replan_first_pass = not own_head
     kind, cycle, dispatch = request["kind"], request["cycle"], request["dispatch"]
     if kind not in KINDS or type(cycle) is not int or cycle < 0:
         raise InnerRedispatchError("INNER_REDISPATCH: invalid dispatch kind or cycle")
@@ -1334,7 +1414,11 @@ def admit(
         abandonments = _abandonments(committed)
         _validate_abandonments(rows, abandonments)
         effective = _effective_limit(committed, guide_path, str(feedback), bound)
-        continued = effective > bound and _pending_implementation(committed, guide_path)
+        continued = (
+            effective > bound
+            and _pending_attempt(root, committed, guide_path, feedback, own_head)
+            is None
+        )
         if effective > bound and not continued:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: operator recovery continues the pending attempt; it cannot restart planned work"
@@ -1421,13 +1505,18 @@ def admit(
         abandonment_values: list[tuple[str, ...]] = []
         if kind == "planned":
             abandoned = {row[0] for row in abandonments}
+            repeated = _repeated_batch(same, wave, agents)
+            repaired = [row for row in repeated if row[4] == "repair"]
+            if repaired:
+                raise InnerRedispatchError(
+                    "INNER_REDISPATCH: repeated planned work must be an explicit repair "
+                    f"cycle: {repaired[-1][7]} already dispatched wave {wave} as repair | "
+                    f"{repaired[-1][3]}; the next is repair | {used + 1}"
+                )
             conflicts = [
                 row
-                for row in same
-                if row[4] == "planned"
-                and row[5] == str(wave)
-                and set(row[6].split(",")) & set(agents)
-                and row[7] not in abandoned
+                for row in repeated
+                if row[4] == "planned" and row[7] not in abandoned
             ]
             if conflicts and claim is None:
                 raise InnerRedispatchError(
@@ -1469,16 +1558,8 @@ def admit(
                     "INNER_REDISPATCH: repeated integration needs a new admitted repair cycle"
                 )
         else:
-            if any(
-                int(row[3]) == cycle
-                and row[4] == kind
-                and (
-                    kind == "hunt"
-                    or row[5] == str(wave)
-                    and set(row[6].split(",")) & set(agents)
-                )
-                for row in same
-            ):
+            batch = same if kind == "hunt" else _repeated_batch(same, wave, agents)
+            if any(int(row[3]) == cycle and row[4] == kind for row in batch):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated hunt/repair needs the next cycle; no extra launch in a spent pass"
                 )

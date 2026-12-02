@@ -524,9 +524,9 @@ class InnerRedispatchTests(RedispatchFixture):
         original = self.ledger.read_bytes()
         for change, message in (
             ({"message": "unknown"}, "original native user"),
-            ({"additional": True}, "pending initial"),
+            ({"additional": True}, "within 0 through 9"),
             ({"additional": 9}, "within 0 through 9"),
-            ({"feedback": "foreign.md"}, "pending initial"),
+            ({"feedback": "foreign.md"}, "feedback is not committed"),
         ):
             with (
                 self.subTest(change=change),
@@ -3101,3 +3101,223 @@ class InRoundImplementObservationTests(RedispatchFixture):
             ((1, 1), (0, 1)),
             ((repair["used"], repair["limit"]), (planned["used"], planned["limit"])),
         )
+
+
+class RepairAttemptGrantTests(RedispatchFixture):
+    """`pragmatic-review-report-v162.md#CR-01` instance 8: abdiag's spent repair attempt.
+
+    Round 1 is verified dirty and observed. The repair attempt that verification
+    feeds reserved its one cycle, and a toolkit refusal voided the writer's work.
+    The operator's grant continues that attempt, keyed by its exact (guide,
+    feedback) pair, under every safeguard of the initial route.
+    """
+
+    guide_ref = "docs/impl-guides/guide.md"
+    feedback = "docs/impl-guides/guide-verify-report-20261202-0014.md"
+    session = "claude-repair-session"
+    quote = "Tak, od zapisanego patcha (Recommended)"
+
+    def setUp(self) -> None:
+        super().setUp()
+        directory = self.root / "docs/impl-guides"
+        directory.mkdir(parents=True)
+        self.guide = self.guide.rename(directory / "guide.md")
+        row = f"| 0 | 0 | package | `{self.guide_ref}` |\n"
+        self.ledger.write_text(
+            self.ledger.read_text()
+            + "\n| Iter | Delivery round | Phase | Current guide |\n|---|---|---|---|\n"
+            + row
+        )
+        self.commit()
+        self.admit(self.request())
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                row, row + f"| 1 | 1 | verify dirty | `{self.guide_ref}` |\n"
+            )
+        )
+        self.verification(self.feedback, "none")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.native = Path(folder.name) / f"{self.session}.jsonl"
+        typed = {
+            "type": "user",
+            "userType": "external",
+            "isSidechain": False,
+            "sessionId": self.session,
+            "origin": {"kind": "human"},
+            "promptSource": "typed",
+        }
+        self.native.write_text(
+            "".join(
+                json.dumps(row) + "\n"
+                for row in (
+                    {
+                        **typed,
+                        "uuid": "notification-1",
+                        "origin": {"kind": "task-notification"},
+                        "message": {
+                            "role": "user",
+                            "content": "<task-notification>done</task-notification>",
+                        },
+                    },
+                    {
+                        **typed,
+                        "uuid": "typed-1",
+                        "message": {"role": "user", "content": self.quote},
+                    },
+                    {
+                        **typed,
+                        "uuid": "typed-2",
+                        "message": {"role": "user", "content": "Tak."},
+                    },
+                )
+            )
+        )
+
+    def verification(self, path: str, previous: str) -> None:
+        (self.root / path).write_text(
+            f"**Source:** `{self.guide_ref}`, `docs/impl-guides/impl.md`, `{previous}`\n"
+            f"**Previous verification-chain head:** `{previous}`\n\n"
+            "## Card verification\n\n| Card | Status |\n|---|---|\n"
+            f"| {self.guide_ref}#IMPL-1 | partial |\n"
+        )
+        self.commit()
+
+    def repair(self, cycle: int, **overrides: object) -> dict[str, object]:
+        return self.request("repair", cycle, feedback=self.feedback, **overrides)
+
+    def grant(self, message: str = "typed-1", **overrides: object) -> dict[str, object]:
+        request = {
+            "record": "ledger.md",
+            "feedback": self.feedback,
+            "additional": 1,
+            "report": "none",
+            "native": str(self.native),
+            "message": message,
+            **overrides,
+        }
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": self.session}):
+            return budget.amend(root=self.root, guide=self.guide, request=request)
+
+    def test_a_spent_repair_attempt_takes_the_operators_claude_code_grant(self) -> None:
+        self.admit(self.repair(1))
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 1/1 spent"):
+            self.admit(self.repair(2), reserve=False)
+        spent = budget._rows(self.ledger.read_text())
+        granted = self.grant()
+        amendment = budget._amendments(self.ledger.read_text())[0]
+        self.assertEqual(
+            (2, False, (self.guide_ref, self.feedback, "1", "1", "2", "2", "none")),
+            (
+                granted["effective_limit"],
+                granted["reserved"],
+                amendment[:6] + amendment[7:8],
+            ),
+        )
+        self.assertEqual(("typed-1", self.quote), (amendment[9], amendment[11]))
+        self.commit()
+        admitted = self.admit(self.repair(2))
+        self.assertEqual((2, 2), (admitted["used"], admitted["limit"]))
+        self.assert_committed()
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "exceeds 2/2 spent"):
+            self.admit(self.repair(3), reserve=False)
+        rows = budget._rows(self.ledger.read_text())
+        self.assertEqual((spent, {"1"}), (rows[:2], {row[2] for row in rows}))
+        # Keyed by its pair: the grant never extends the initial attempt.
+        self.assertEqual(
+            1,
+            budget._effective_limit(
+                self.ledger.read_text(), self.guide_ref, "initial", 1
+            ),
+        )
+        self.assertIsNone(
+            budget.replay_cycle_identities(
+                self.ledger.read_text(), self.guide_ref, self.feedback, 1
+            )
+        )
+        with self.assertRaisesRegex(budget.InnerRedispatchError, "already used"):
+            self.grant()
+
+    def test_a_repair_grant_keeps_the_initial_routes_refusals(self) -> None:
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            self.grant()
+        self.assertEqual(
+            "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent; "
+            "0 of 1 cycles are reserved, so reserve repair cycle 1 first; no "
+            "observation or amendment is owed",
+            str(caught.exception),
+        )
+        self.admit(self.repair(1))
+        other = "docs/impl-guides/other-verify-report-20261202-0014.md"
+        (self.root / other).write_text(
+            "**Source:** `docs/impl-guides/other.md`, `docs/impl-guides/impl.md`, `none`\n\n"
+            "## Card verification\n\n| Card | Status |\n|---|---|\n"
+            "| docs/impl-guides/other.md#IMPL-1 | partial |\n"
+        )
+        self.commit()
+        original = self.ledger.read_bytes()
+        for change, refusal in (
+            (
+                {"feedback": other},
+                "feedback is not this guide's exact verification head",
+            ),
+            (
+                {"report": f"{self.feedback}@{'0' * 40}"},
+                "its report provenance is none",
+            ),
+        ):
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(budget.InnerRedispatchError, refusal),
+            ):
+                self.grant(**change)
+        self.assertEqual(original, self.ledger.read_bytes())
+        self.grant()
+        self.commit()
+        # v162 instance 6: no free planned dispatch of the repaired batch.
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError,
+            r"already dispatched wave 1 as repair \| 1; the next is repair \| 2",
+        ):
+            self.admit(self.request(feedback=self.feedback), reserve=False)
+        # A verification of the attempt after the grant point ends it.
+        self.verification(
+            "docs/impl-guides/guide-verify-report-20261202-0200.md", self.feedback
+        )
+        for attempt in (
+            lambda: self.admit(self.repair(2), reserve=False),
+            lambda: self.grant("typed-2"),
+        ):
+            with self.assertRaisesRegex(
+                budget.InnerRedispatchError, "has a committed successor"
+            ):
+                attempt()
+
+    def test_an_implementation_report_ends_a_repair_attempts_grant(self) -> None:
+        self.admit(self.repair(1))
+        report = "docs/impl-guides/guide-impl-report-20261202-0100.md"
+        (self.root / report).write_text(
+            f"# Implementation\n\n**Source:** `{self.guide_ref}`, `{self.feedback}`\n"
+        )
+        self.commit()
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            self.grant()
+        self.assertEqual(
+            f"INNER_REDISPATCH: {report} already reports the attempt fed by "
+            f"{self.feedback}; an operator grant ends at its implementation report. "
+            f"Verify it (/impl-verify {self.guide_ref} {report}); its verification "
+            "feeds the next attempt under a fresh limit",
+            str(caught.exception),
+        )
+        self.git("rm", "-q", "--", report)
+        self.commit()
+        self.grant()
+        self.commit()
+        (self.root / report).write_text(
+            f"# Implementation\n\n**Source:** `{self.guide_ref}`, `{self.feedback}`\n"
+        )
+        self.commit()
+        with self.assertRaisesRegex(
+            budget.InnerRedispatchError, "continues the pending attempt"
+        ):
+            self.admit(self.repair(2), reserve=False)

@@ -1552,6 +1552,35 @@ def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]
     return errors
 
 
+def verification_fork_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
+    """A verification draft that would fork its guide's chain, read as `observe` reads it.
+
+    `observe`, `resume` and this read one tip, `round_close._observation_verification_head`,
+    so a parallel verification of one attempt is refused while it is editable
+    (pragmatic v162 CR-01). A guide that cannot be read is its own readers' refusal.
+    """
+    standalone = standalone_sources(text)
+    try:
+        sources = _tuple(standalone[0]) if len(standalone) == 1 else []
+    except DraftError:
+        return []  # source_errors names the malformed tuple
+    if len(sources) != 3:
+        return []
+    from tools import round_close
+
+    try:
+        guide, guide_text = round_close._committed_text(root, sources[0])
+    except round_close.RoundCloseError:
+        return []
+    try:
+        round_close._observation_verification_head(
+            root, guide, guide_text, where="preflight", draft=(artifact_path, text)
+        )
+    except round_close.RoundCloseError as error:
+        return [str(error)]
+    return []
+
+
 def source_reports_errors(text: str, *, root: Path, artifact_path: str) -> list[str]:
     """A delivery report's declared `Source reports` against the set resume accepts.
 
@@ -2373,6 +2402,9 @@ def draft_errors(
         if _guard()._committed_history(root, artifact_path) is not True:
             errors.extend(
                 source_reports_errors(text, root=root, artifact_path=artifact_path)
+            )
+            errors.extend(
+                verification_fork_errors(text, root=root, artifact_path=artifact_path)
             )
     if role == "verification" and not pre_admission:
         from tools import round_close

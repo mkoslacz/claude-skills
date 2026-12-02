@@ -2039,8 +2039,14 @@ class CloseRoundTests(base.StubToolkitFixture):
         fields, note, words = self.handover()
         self.assertEqual("blocked", fields["Status"])
         self.assertEqual(
-            "wave 1: blocked — no writer commit. The round ends here with no gate, report or verification; "
-            "re-plan the wave with the operator. Start it in a fresh orchestrator session from this file.",
+            "wave 1: blocked — no writer commit. The round ends here with no gate, report or "
+            "verification, and an integration commit stands in for no card writer. Re-dispatch "
+            "the card's writer at the next dispatch identity with `prepare --decisions` naming "
+            "any path outside its Scope, then adopt that path with `--integration-path P "
+            "--integration-repair P=REASON`; or keep an orchestrator commit only under an "
+            "approved unadmitted-writer act: `round_evidence.py capture --unadmitted <act>`, "
+            "then `close-round --writer <commit> --capture <capture>` with the collect flags "
+            "it prints. Start it in a fresh orchestrator session from this file.",
             note,
         )
         self.assertEqual(["none"], words)
