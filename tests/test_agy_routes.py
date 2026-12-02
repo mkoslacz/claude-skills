@@ -1,12 +1,15 @@
-"""IMPL-4: the agy route at the writer wave and at report signing.
+"""IMPL-4 and IMPL-5: the agy route at every protected step.
 
 `wave_driver.py prepare --orchestrator-runtime antigravity` renders the Claude
 route's briefs and worktrees and writes the writer swarm plan in place of the
 Workflow script; close-round admits each writer's collection record through the
 `antigravity` adapter; `round_close.py report-route`/`report-kit --runtime
 antigravity` resolve and plan the signer, and `report-author` admits its
-collection. Every collection here is built from IMPL-2's committed fixtures,
-re-bound to this test's own plan, member, model and worktree.
+collection. `launch-verify`, `launch-outcome` and `round_close.py terminal` write
+one judgment-role plan at the floor; admission and `terminal --collect` read its
+member's collection through the adapter. Every collection here is built from
+IMPL-2's committed fixtures, re-bound to this test's own plan, member, model and
+worktree.
 """
 
 from __future__ import annotations
@@ -22,8 +25,11 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+from tests import test_terminal_owner as terminal_tests
 from tests import test_wave_driver as base
+from tests import test_wave_driver_2 as wave_two
 from tests.claude_model_fixture import write_cache
 from tests.test_agy_models import LIVE_LISTING
 from tests.test_agy_native_records import (
@@ -35,7 +41,16 @@ from tests.test_agy_native_records import (
     jsonl,
 )
 from tests.test_wave_driver import GUIDE_PATH, STUB, drive, git
-from tools import agy_models, implementation_authorship, round_close, round_evidence
+from tools import (
+    agy_models,
+    context_packet,
+    implementation_authorship,
+    protected_runtime_record,
+    round_close,
+    round_evidence,
+    terminal_owner,
+    wave_driver,
+)
 from tools.protected_runtime_record import (
     ADAPTERS,
     ProtectedAdmissionError,
@@ -50,6 +65,8 @@ WRITER_CONVERSATIONS = (
     "66666666-7777-4888-9999-aaaaaaaaaaaa",
 )
 SIGNER_CONVERSATION = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+JUDGE_CONVERSATION = "cccccccc-dddd-4eee-8fff-000000000000"
+FLOOR_ID = "gemini-4-neon-xhigh"
 
 
 def _swapped(value: Any, swaps: list[tuple[str, str]]) -> Any:
@@ -78,12 +95,16 @@ def agy_collection(
     brief: str,
     plan_sha256: str,
     head: dict[str, str] | None = None,
+    returned: str | None = None,
+    extra_swaps: tuple[tuple[str, str], ...] = (),
 ) -> Path:
     """One `agy-swarm-collection-v1` built from IMPL-2's *fixture* member.
 
     The member is renamed *name*, runs *model* under *conversation* and was briefed
-    with *brief* (its plan's `add_brief`); every retained file is rewritten to
-    agree, so the adapter's four proofs hold for the new identity.
+    with *brief* (its plan's `add_brief`); *returned*, when given, replaces the
+    text of its one terminal post after its marker, and *extra_swaps* rewrite any
+    other string last. Every retained file is rewritten to agree, so the adapter's
+    four proofs hold for the new identity.
     """
 
     case, coordinator, old_conversation = MEMBERS[fixture]
@@ -100,11 +121,18 @@ def agy_collection(
         for row in board_rows
         if row.get("kind") == "brief" and row["text"].startswith(f"@{fixture} ")
     )
+    old_return = next(
+        row["text"].split("] ", 1)[1]
+        for row in board_rows
+        if row.get("agent") == fixture
+    )
     swaps = [
+        *([(old_return, returned)] if returned is not None else []),
         (old_brief, brief),
         (FIXTURE_MODELS[fixture], model),
         (old_conversation, conversation),
         (fixture, name),
+        *extra_swaps,
     ]
     root = directory / "retained"
     if root.exists():
@@ -870,6 +898,456 @@ class CollectionFixtureTests(unittest.TestCase):
                 },
                 dict(ADAPTER.read(record)),
             )
+
+
+def write_listing(directory: Path) -> Path:
+    listing = directory / "agy-models.txt"
+    listing.write_text(LIVE_LISTING, encoding="utf-8")
+    return listing
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verifier_launch(directory: Path) -> dict[str, Any]:
+    """A committed target, its verifier payload and the dispatch calls bound to its plan.
+
+    The payload and binding are `context_packet`'s own; the call is written by the
+    route `launch-verify` writes it through, `publish_agy_dispatch`.
+    """
+
+    root = directory / "target"
+    root.mkdir()
+    (root / "report.md").write_text("# report\n", encoding="utf-8")
+    git(directory, "init", "--quiet", str(root))
+    for argv in (
+        ("config", "user.email", "agy@example.com"),
+        ("config", "user.name", "Agy"),
+        ("add", "--all"),
+        ("commit", "--quiet", "--message", "target"),
+    ):
+        git(root, *argv)
+    head = git(root, "rev-parse", "HEAD")
+    listing = write_listing(directory)
+    payload, binding = context_packet.protected_payload(
+        {
+            "schema": context_packet.PROTECTED_REQUEST_SCHEMA,
+            "root": str(root),
+            "toolkit_root": str(Path(__file__).resolve().parents[1]),
+            "expected_base": head,
+            "source_paths": ["report.md"],
+            "instruction": "/impl-verify report.md",
+            "envelope": {"model": FLOOR_ID, "effort": "xhigh"},
+        }
+    )
+    prompt = directory / "prompt.txt"
+    prompt.write_bytes(payload)
+    calls = directory / "dispatch-calls.json"
+    call = wave_driver.publish_agy_dispatch(
+        {"dispatch-calls": calls},
+        {
+            "runtime": "antigravity",
+            "provenance": "verification",
+            "catalogue": str(listing),
+            "swarm": {"model": FLOOR_ID, "effort": "xhigh"},
+        },
+        binding,
+        role="verifier",
+        run="nonce-1",
+        base=head,
+        listing=LIVE_LISTING,
+        prompt=prompt,
+        tier_name="high",
+        resolved_model=FLOOR_ID,
+        efforts=["xhigh"],
+    )
+    return {"root": root, "head": head, "calls": calls, "call": call}
+
+
+def admit_verifier(
+    launch: dict[str, Any], directory: Path, model: str, brief: str | None = None
+) -> tuple[int, str, str]:
+    """`protected_runtime_record.py --runtime antigravity` on a verifier collection.
+
+    The round's one writer is an agy `share` member, read from its own collection;
+    its instants move before the E-10 verifier's, as a writer joins before its
+    verifier is admitted.
+    """
+
+    swarm = launch["call"]["swarm"]
+    writer = agy_collection(
+        directory / "writer",
+        "alpha",
+        name="writer-a",
+        conversation=WRITER_CONVERSATIONS[0],
+        model="gemini-4-neon-low",
+        brief="Read the writer brief.",
+        plan_sha256="0" * 64,
+        head={"tree": "a" * 40, "head": launch["head"]},
+        extra_swaps=(("2026-12-02T20:05", "2026-12-02T15:05"),),
+    )
+    record = agy_collection(
+        directory,
+        "reviewer",
+        name="verifier",
+        conversation=JUDGE_CONVERSATION,
+        model=model,
+        brief=brief or swarm["add_brief"],
+        plan_sha256=swarm["plan_sha256"],
+    )
+    native = ADAPTER.read_verifier(record)
+    state = directory / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "admission_started_at": native["issued_at"],
+                "expected_base": launch["head"],
+                "execution_owner": "verifier:nonce-1",
+                "verdict_owner": "verdict:nonce-1",
+                "verifier_resolved_model": model,
+                "verifier_resolved_effort": native["accepted_effort"],
+                "no_history_run_id": JUDGE_CONVERSATION,
+                "writers": [
+                    {
+                        "owner": WRITER_CONVERSATIONS[0],
+                        "final_head": launch["head"],
+                        "workspace_closeout": "clean",
+                    }
+                ],
+                "canonical_cwd": str(launch["root"]),
+            }
+        ),
+        encoding="utf-8",
+    )
+    return run_quietly(
+        protected_runtime_record._cli,
+        [
+            "--runtime",
+            "antigravity",
+            "--native",
+            str(record),
+            "--state",
+            str(state),
+            "--dispatch-calls",
+            str(launch["calls"]),
+            "--writer-runtime",
+            "antigravity",
+            "--writer-native",
+            str(writer),
+        ],
+    )
+
+
+class AgyLaunchVerifyTests(unittest.TestCase):
+    """`launch-verify --orchestrator-runtime antigravity` writes one verifier plan."""
+
+    def setUp(self) -> None:
+        self.fixture = wave_two.LaunchVerifyTests(
+            "test_launch_verify_writes_every_launch_input_and_the_dispatch_call"
+        )
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.listing = write_listing(self.fixture.directory)
+
+    def test_the_verifier_plan_carries_the_floor_and_the_dispatch_payload(
+        self,
+    ) -> None:
+        code, result, err = self.fixture.launch_verify(
+            "--orchestrator-runtime", "antigravity", "--agy-models", str(self.listing)
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        out = self.fixture.out.resolve()
+        plan_path = out / "agy-verifier-plan.json"
+        plan, digest = agy_models.load_plan(plan_path)
+        [member] = plan["members"]
+        [call] = json.loads((out / "dispatch-calls.json").read_text())
+        envelope = json.loads((out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]["envelope"]
+        inventory = json.loads((out / "inventory.json").read_text())
+        prompt = out / "prompt.txt"
+        self.assertEqual(
+            (
+                "verifier",
+                self.fixture.head,
+                FLOOR_ID,
+                "inherit",
+                {"path": str(prompt), "sha256": sha256(prompt)},
+                [
+                    "catalogue",
+                    "dispatch_payload_binding",
+                    "launcher",
+                    "provenance",
+                    "runtime",
+                    "swarm",
+                ],
+                {
+                    "plan": str(plan_path),
+                    "plan_sha256": digest,
+                    "member": "verifier",
+                    "model": FLOOR_ID,
+                    "effort": "xhigh",
+                    "add_brief": member["add_brief"],
+                    "add_brief_sha256": member["add_brief_sha256"],
+                },
+                str(self.listing.resolve()),
+                (FLOOR_ID, "xhigh", agy_models.LAUNCH_COMMAND, False),
+                ["swarm-add"],
+                False,
+                {
+                    "runtime": "antigravity",
+                    "tool": "swarm.add",
+                    "plan": str(plan_path),
+                    "member": "verifier",
+                    "dispatch_calls": str(out / "dispatch-calls.json"),
+                    "report_draft": str(
+                        out / "verifier" / wave_driver.REPORT_DRAFT_NAME
+                    ),
+                },
+            ),
+            (
+                plan["role"],
+                plan["base"],
+                member["model"],
+                member["workspace"],
+                member["brief"],
+                sorted(call),
+                call["swarm"],
+                call["catalogue"],
+                (
+                    envelope["resolved_model"],
+                    envelope["resolved_effort"],
+                    envelope["launch_call"],
+                    "read_source_command" in envelope,
+                ),
+                [entry["id"] for entry in inventory["launch_calls"]],
+                (out / "args.json").exists(),
+                result["launch"],
+            ),
+        )
+
+    def test_a_listing_without_the_floor_refuses_before_any_step(self) -> None:
+        self.listing.write_text(
+            LIVE_LISTING.replace(FLOOR_ID + "\t", "retired\t"), encoding="utf-8"
+        )
+        code, result, err = self.fixture.launch_verify(
+            "--orchestrator-runtime", "antigravity", "--agy-models", str(self.listing)
+        )
+        self.assertEqual(
+            (
+                2,
+                {},
+                "wave driver: WAVE_DRIVER_AGY_MODEL: AGY_MODEL_ABSENT: line 'neon' at "
+                f"effort 'xhigh' ({FLOOR_ID}) is not in the live `agy models` listing\n",
+                False,
+            ),
+            (code, result, err, self.fixture.out.exists()),
+        )
+
+
+class AgyLaunchOutcomeTests(unittest.TestCase):
+    """`launch-outcome --runtime antigravity` writes one outcome-owner plan."""
+
+    def setUp(self) -> None:
+        self.fixture = wave_two.LaunchOutcomeTests(
+            "test_launch_outcome_reads_canonical_and_physical_paths_under_docs_plumbrule"
+        )
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.listing = write_listing(self.fixture.directory)
+
+    def test_the_outcome_owner_plan_carries_the_floor(self) -> None:
+        code, result, err = self.fixture.launch_outcome(
+            "--runtime", "antigravity", "--agy-models", str(self.listing)
+        )
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        out = self.fixture.out.resolve()
+        plan, digest = agy_models.load_plan(out / "agy-outcome-owner-plan.json")
+        [member] = plan["members"]
+        [call] = json.loads((out / "dispatch-calls.json").read_text())
+        prompt = out / "prompt.txt"
+        self.assertEqual(
+            (
+                "outcome-owner",
+                FLOOR_ID,
+                {"path": str(prompt), "sha256": sha256(prompt)},
+                (digest, FLOOR_ID, "xhigh"),
+                False,
+            ),
+            (
+                plan["role"],
+                member["model"],
+                member["brief"],
+                (
+                    call["swarm"]["plan_sha256"],
+                    call["swarm"]["model"],
+                    call["swarm"]["effort"],
+                ),
+                "arguments" in call,
+            ),
+        )
+
+
+class AgyVerifierAdmissionTests(unittest.TestCase):
+    """Admission reads the plan the verifier launch wrote, never a later one."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name).resolve()
+        self.launch = verifier_launch(self.directory)
+
+    def test_a_collection_briefed_with_another_payload_refuses_by_name(self) -> None:
+        code, _out, err = admit_verifier(
+            self.launch, self.directory / "other", FLOOR_ID, "Another payload."
+        )
+        self.assertEqual(
+            (
+                1,
+                "BLOCKED: Antigravity authorship: member 'verifier' add_brief_sha256 "
+                "binds another dispatch payload than the plan the launch wrote\n",
+            ),
+            (code, err),
+        )
+
+    def test_a_plan_rewritten_after_the_launch_is_never_read(self) -> None:
+        plan = Path(self.launch["call"]["swarm"]["plan"])
+        plan.write_text(plan.read_text() + "\n", encoding="utf-8")
+        code, _out, err = admit_verifier(self.launch, self.directory / "x", FLOOR_ID)
+        self.assertEqual(
+            (
+                1,
+                f"BLOCKED: Antigravity launch: plan {plan} changed after the launch "
+                "wrote it\n",
+            ),
+            (code, err),
+        )
+
+
+class AgyTerminalOwnerTests(unittest.TestCase):
+    """`round_close.py terminal` under agy: a plan at the floor, then `--collect`."""
+
+    def setUp(self) -> None:
+        self.owner = terminal_tests.TerminalOwnerTests(
+            "test_bound_cannot_be_reported_as_product_success"
+        )
+        self.owner.setUp()
+        self.addCleanup(self.owner.doCleanups)
+        records = self.owner.records
+        self.listing = write_listing(records)
+        self.record = records / "agy" / "terminal-owner" / "collection.json"
+        metadata = json.loads(self.owner.context.read_text())
+        metadata.update(
+            orchestrator_runtime="antigravity",
+            execution_runtime="antigravity",
+            catalogue=str(self.listing),
+            record=str(self.record),
+        )
+        self.owner.context.write_text(json.dumps(metadata))
+
+    def retain(self, model: str = FLOOR_ID) -> Path:
+        """Stand in for `agy_models.py retain`: the member's collection record."""
+
+        [call] = json.loads((self.owner.records / "calls.json").read_text())
+        return agy_collection(
+            self.record.parent,
+            "reviewer",
+            name="terminal-owner",
+            conversation=JUDGE_CONVERSATION,
+            model=model,
+            brief=call["swarm"]["add_brief"],
+            plan_sha256=call["swarm"]["plan_sha256"],
+            returned=json.dumps(self.owner.result),
+        )
+
+    def collect(self) -> dict[str, Any]:
+        real = round_close.run_step
+
+        def steps(step: str, argv: list[str], *, cwd: Path | None = None) -> str:
+            if step == "terminal/gate":
+                return "fixture staged-role gate passed"
+            return real(step, argv, cwd=cwd)
+
+        with patch.object(round_close, "run_step", side_effect=steps):
+            return terminal_owner.collect(self.owner.context)
+
+    def refusal(self) -> str:
+        with self.assertRaises(ValueError) as raised:
+            self.collect()
+        return str(raised.exception)
+
+    def test_the_launch_writes_a_floor_plan_and_starts_no_process(self) -> None:
+        launched = terminal_owner.launch(self.owner.context)
+        plan, digest = agy_models.load_plan(Path(launched["plan"]))
+        [member] = plan["members"]
+        [call] = json.loads((self.owner.records / "calls.json").read_text())
+        prompt = self.owner.context.with_suffix(".prompt.txt")
+        self.assertEqual(
+            (
+                {
+                    "schema": terminal_owner.AGY_LAUNCH_SCHEMA,
+                    "state": "launched",
+                    "plan": str(self.owner.context.with_suffix(".agy-plan.json")),
+                    "member": "terminal-owner",
+                    "model": FLOOR_ID,
+                    "effort": "xhigh",
+                    "records_dir": str(self.record.parent.parent),
+                    "record": str(self.record),
+                    "launch_admitted": False,
+                },
+                ("terminal-owner", FLOOR_ID, "inherit"),
+                {"path": str(prompt), "sha256": sha256(prompt)},
+                (digest, "antigravity", str(self.record)),
+                False,
+            ),
+            (
+                launched,
+                (plan["role"], member["model"], member["workspace"]),
+                member["brief"],
+                (call["swarm"]["plan_sha256"], call["runtime"], call["record"]),
+                self.record.exists(),
+            ),
+        )
+
+    def test_collect_before_retain_refuses_naming_retain(self) -> None:
+        terminal_owner.launch(self.owner.context)
+        self.assertEqual(
+            f"terminal owner: no Antigravity collection record at {self.record}; "
+            "kill the member, run `agy_models.py retain`, then collect",
+            self.refusal(),
+        )
+
+    def test_collect_twice_returns_one_result(self) -> None:
+        terminal_owner.launch(self.owner.context)
+        self.retain()
+        first = self.collect()
+        second = self.collect()
+        self.assertEqual(first, second)
+        self.assertEqual(
+            ("blocked", JUDGE_CONVERSATION, False),
+            (first["state"], first["owner"], first["product_success"]),
+        )
+
+    def test_a_mutated_retained_byte_refuses_naming_the_file(self) -> None:
+        terminal_owner.launch(self.owner.context)
+        self.retain()
+        board = _agy_retained_paths(E10, JUDGE_CONVERSATION)["board"]
+        retained = self.record.parent / "retained" / board
+        retained.write_bytes(retained.read_bytes() + b"\n")
+        self.assertEqual(
+            f"Antigravity collection: digest mismatch for {board}", self.refusal()
+        )
+
+    def test_a_collection_below_the_floor_refuses_naming_the_floor(self) -> None:
+        terminal_owner.launch(self.owner.context)
+        self.retain("gemini-4-neon-high")
+        self.assertEqual(
+            "terminal owner: native owner does not meet the protected reasoning "
+            f"floor: launched {FLOOR_ID}/xhigh, native gemini-4-neon-high/high, "
+            f"allowed {FLOOR_ID}/xhigh",
+            self.refusal(),
+        )
 
 
 if __name__ == "__main__":

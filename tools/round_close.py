@@ -10392,7 +10392,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"round close blocked: {error}", file=sys.stderr)
         return 1
     print(canonical_json(result), end="")
-    if args.command == "terminal" and not args.status:
+    # An agy terminal launch returns its swarm plan; only a collected verdict hands off.
+    if args.command == "terminal" and not args.status and "goal_handoff" in result:
         print(result["goal_handoff"])
     return 0
 

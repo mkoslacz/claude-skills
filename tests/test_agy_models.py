@@ -1,16 +1,15 @@
-"""The Antigravity (`agy`) model mapping and the protected-step boundary.
+"""The Antigravity (`agy`) model mapping and the protected-step routes.
 
 The mapping is the operator's decision (OP-01 of the antigravity-runtime source
 report); these tests pin it row by row, check it against the live `agy models`
 listing recorded on 2026-12-02, and prove that every protected delivery entry
-point still in `PROTECTED_STEPS` refuses the `antigravity` runtime value before it
-dispatches anything, while the writer wave and report signing reach their agy route.
+point reaches its agy route with the `antigravity` runtime value: the writer
+wave, report signing, the verifier, the outcome owner and the terminal owner.
 """
 
 from __future__ import annotations
 
 import io
-import json
 import os
 import subprocess
 import sys
@@ -189,20 +188,8 @@ class MappingTests(unittest.TestCase):
         )
 
 
-class ProtectedStepRefusalTests(unittest.TestCase):
-    """Each protected entry point refuses `antigravity` before any dispatch."""
-
-    def assert_refused(self, stderr: str, step: str) -> None:
-        self.assertIn("ANTIGRAVITY_PROTECTED_STEP", stderr)
-        self.assertIn(subject.PROTECTED_STEPS[step], stderr)
-        self.assertIn("not yet supported under Antigravity", stderr)
-        self.assertIn("run this step from a Claude Code or Codex session", stderr)
-
-    def test_other_runtimes_are_not_refused(self) -> None:
-        for step in subject.PROTECTED_STEPS:
-            self.assertIsNone(
-                subject.protected_step_refusal(step, "claude-code", "codex", None)
-            )
+class ProtectedStepRouteTests(unittest.TestCase):
+    """Each protected entry point reaches its agy route with `antigravity` (OP-04)."""
 
     def test_writer_wave_prepare(self) -> None:
         # OP-04: the writer wave left the boundary; prepare is reached with the
@@ -258,7 +245,9 @@ class ProtectedStepRefusalTests(unittest.TestCase):
         )
 
     def test_launch_verify(self) -> None:
-        with patch.object(wave_driver, "launch_verify", side_effect=AssertionError):
+        with patch.object(
+            wave_driver, "launch_verify", return_value={"status": "ok"}
+        ) as launched:
             code, stderr = run_quietly(
                 wave_driver.main,
                 [
@@ -274,7 +263,7 @@ class ProtectedStepRefusalTests(unittest.TestCase):
                     "--required-readings",
                     "readings.json",
                     "--model",
-                    "m",
+                    "opus",
                     "--effort",
                     "high",
                     "--run-nonce",
@@ -283,13 +272,20 @@ class ProtectedStepRefusalTests(unittest.TestCase):
                     "out",
                     "--orchestrator-runtime",
                     "antigravity",
+                    "--agy-models",
+                    "agy-models.txt",
                 ],
             )
-        self.assertEqual(code, 2)
-        self.assert_refused(stderr, "launch-verify")
+        inputs = launched.call_args.kwargs["inputs"]
+        self.assertEqual(
+            (0, "", "antigravity", Path("agy-models.txt")),
+            (code, stderr, inputs.orchestrator_runtime, inputs.agy_listing),
+        )
 
     def test_launch_outcome(self) -> None:
-        with patch.object(wave_driver, "launch_outcome", side_effect=AssertionError):
+        with patch.object(
+            wave_driver, "launch_outcome", return_value={"status": "ok"}
+        ) as launched:
             code, stderr = run_quietly(
                 wave_driver.main,
                 [
@@ -304,8 +300,10 @@ class ProtectedStepRefusalTests(unittest.TestCase):
                     "HEAD",
                     "--runtime",
                     "antigravity",
+                    "--agy-models",
+                    "agy-models.txt",
                     "--model",
-                    "m",
+                    "opus",
                     "--effort",
                     "high",
                     "--run-nonce",
@@ -316,8 +314,11 @@ class ProtectedStepRefusalTests(unittest.TestCase):
                     "out",
                 ],
             )
-        self.assertEqual(code, 2)
-        self.assert_refused(stderr, "outcome-owner")
+        inputs = launched.call_args.kwargs["inputs"]
+        self.assertEqual(
+            (0, "", "antigravity", Path("agy-models.txt")),
+            (code, stderr, inputs.runtime, inputs.agy_listing),
+        )
 
     def test_report_kit_and_report_route(self) -> None:
         # Report signing left the boundary: both commands reach their resolver
@@ -371,39 +372,70 @@ class ProtectedStepRefusalTests(unittest.TestCase):
         )
 
     def test_protected_verifier_admission(self) -> None:
-        code, stderr = run_quietly(
-            protected_runtime_record._cli,
-            ["--runtime", "antigravity", "--native", "n.jsonl", "--state", "s.json"],
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state.json"
+            state.write_text("{}", encoding="utf-8")
+            with patch.object(
+                protected_runtime_record, "produce_record", return_value="record\n"
+            ) as produced:
+                code, stderr = run_quietly(
+                    protected_runtime_record._cli,
+                    [
+                        "--runtime",
+                        "antigravity",
+                        "--native",
+                        "collection.json",
+                        "--state",
+                        str(state),
+                    ],
+                )
+        self.assertEqual(
+            (0, "", ("antigravity", Path("collection.json"), {}), {}),
+            (
+                code,
+                stderr,
+                produced.call_args.args,
+                produced.call_args.kwargs["judgment_context"],
+            ),
         )
-        self.assertEqual(code, 1)
-        self.assert_refused(stderr, "launch-verify")
 
     def test_protected_verifier_preflight(self) -> None:
-        result = protected_runtime_record.preflight_launch(
+        with tempfile.TemporaryDirectory() as directory:
+            listing = Path(directory) / "agy-models.txt"
+            listing.write_text(LIVE_LISTING, encoding="utf-8")
+            result = protected_runtime_record.preflight_launch(
+                {
+                    "launch_calls": [
+                        wave_driver.agy_judgment_launch_call(
+                            "gemini-4-neon-xhigh", "xhigh", listing
+                        )
+                    ]
+                }
+            )
+        self.assertEqual(
             {
-                "launch_calls": [
-                    {
-                        "id": "swarm-add",
-                        "selected": True,
-                        "runtime": "antigravity",
-                        "command": "swarm add",
-                    }
-                ]
-            }
+                "status": "ready",
+                "route": {
+                    "call_id": "swarm-add",
+                    "receipt_producing_launch_call": subject.LAUNCH_COMMAND,
+                    "required_coordinates": list(
+                        protected_runtime_record.REQUIRED_COORDINATES
+                    ),
+                },
+            },
+            result,
         )
-        self.assertEqual(result["status"], "blocked")
-        self.assertFalse(result["handoff"]["launch_performed"])
-        self.assert_refused(result["reason"], "launch-verify")
 
     def test_terminal_owner(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            context = Path(directory) / "terminal.json"
-            context.write_text(
-                json.dumps({"orchestrator_runtime": "antigravity"}), encoding="utf-8"
-            )
-            with self.assertRaises(ValueError) as raised:
-                terminal_owner.launch(context)
-        self.assert_refused(str(raised.exception), "terminal-owner")
+        launched = {"schema": terminal_owner.AGY_LAUNCH_SCHEMA, "state": "launched"}
+        with patch.object(terminal_owner, "launch", return_value=launched) as launching:
+            stdout = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                code = round_close.main(["terminal", "--context", "terminal.json"])
+        self.assertEqual(
+            (0, round_close.canonical_json(launched), (Path("terminal.json"),)),
+            (code, stdout.getvalue(), launching.call_args.args),
+        )
 
 
 if __name__ == "__main__":

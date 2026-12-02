@@ -2,7 +2,8 @@
 
 Read on demand, only from `references/runtime-execution.md` Step 1 when this session is Antigravity
 (`agy`). Everything that file says still applies; this file adds the three things it leaves to
-"any other runtime": the launch call, how Step 2 resolves a tier, and which steps refuse here.
+"any other runtime": the launch call, how Step 2 resolves a tier, and the route each protected
+step takes here.
 
 ## Detection
 
@@ -75,20 +76,22 @@ Review, advisory and guide skills run natively here, with sub-agents through `sw
 models: code, pragmatic, product, UX and tests reviews, `guide-me`, `impl-guide` planning,
 `toolkit-help`, `session-wrap-up`, `brain-memory`, `open-threads` and `progress-status`.
 
-Writer waves and report signing take the route above: `wave_driver.py prepare --orchestrator-runtime antigravity --agy-models <listing>` writes the writer plan and close-round admits each writer's collection through the adapter; `round_close.py report-route`/`report-kit --runtime antigravity --agy-models <listing>` resolve and plan the signer, and `report-author` admits its collection.
+Every protected step takes the launch route above: the toolkit writes the plan, the coordinator
+executes its `swarm add` calls, `collect-heads` runs before `kill` for a `share` writer, `retain`
+runs after it, and the `antigravity` adapter admits each member's `agy-swarm-collection-v1`. The
+verifier, the outcome owner and the terminal owner are one `inherit` member each, at the judgment
+floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path and SHA-256:
 
-The judgment steps still need Claude Code's Workflow transcripts or Codex's native records. These
-steps are not yet supported under Antigravity:
+| Step | Plan written by | Admitted by |
+|---|---|---|
+| writer wave | `wave_driver.py prepare --orchestrator-runtime antigravity --agy-models <listing>` | `close-round`, through `read_writers` |
+| report signing | `round_close.py report-route`/`report-kit --runtime antigravity --agy-models <listing>` | `report-author` |
+| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | `protected_runtime_record.py --runtime antigravity --native <collection> --dispatch-calls <calls>`; `--preflight` reads the `swarm add` call at the floor |
+| the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | the same producer |
+| the terminal owner | `round_close.py terminal --context <context>` whose runtime is `antigravity`, whose `catalogue` is the listing and whose `record` is `<records-dir>/terminal-owner/collection.json` | `round_close.py terminal --context <context> --collect`, after `retain --records-dir <records-dir>` |
 
-| Step | Entry point that refuses `antigravity` |
-|---|---|
-| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity`; `protected_runtime_record.py --runtime antigravity` and `--preflight` on an `antigravity` call or context |
-| the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity` |
-| the terminal owner | `round_close.py terminal` on a context whose runtime is `antigravity` |
-
-Pass `antigravity` as the runtime value at each of them; each refuses with
-`ANTIGRAVITY_PROTECTED_STEP` before any dispatch. Run the step from a Claude Code or Codex session
-on the same repository; the lifecycle artifacts are plain Markdown, so the cycle continues there.
+A judgment member's collection must name the plan bytes its launch wrote and that member's
+`add_brief_sha256`; a later plan, another brief, or a model below the floor refuses by name.
 
 ## Install
 

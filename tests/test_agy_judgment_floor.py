@@ -2,8 +2,9 @@
 
 Exact values at each place the floor is enforced, each through the function that
 place calls: the route and its ladder (`tools/launch_preconditions.py`), preflight
-and a new admission (`tools/protected_runtime_record.py`), the launch plan before
-its `swarm add` (`tools/agy_models.py`), and the terminal owner's reading
+and a new admission (`tools/protected_runtime_record.py`, in-process and through
+its `preflight_launch` and `_cli` entry points), the launch plan before its
+`swarm add` (`tools/agy_models.py`), and the terminal owner's reading
 (`tools/terminal_owner.py`). G-440-Q3 refuses by name when the floor ID is
 unlisted; G-440-Q4 admits no other line, effort or `claude-*` ID agy lists.
 """
@@ -22,7 +23,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.test_agy_models import LIVE_LISTING
-from tools import agy_models, terminal_owner
+from tests.test_agy_routes import admit_verifier, verifier_launch
+from tools import agy_models, terminal_owner, wave_driver
 from tools.launch_preconditions import (
     RUNTIME_EXECUTION_CONTRACT,
     judgment_pairs_at_or_above,
@@ -32,7 +34,9 @@ from tools.protected_runtime_record import (
     JudgmentRefusal,
     ProtectedAdmissionError,
     _admit_judgment_pair,
+    _cli,
     _require_judgment_floor,
+    preflight_launch,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -253,6 +257,82 @@ class PreflightAndAdmissionTests(Scratch):
             outcome(lambda: _require_judgment_floor("antigravity", *FLOOR_PAIR, {})),
             "ProtectedAdmissionError: new Antigravity admission names no catalogue: "
             "pass --launch-context or --dispatch-calls",
+        )
+
+
+BELOW_FLOOR = ("gemini-4-neon-high", "high")
+PREFLIGHT_BELOW = (
+    "protected judgment launch pair is unavailable or below the required floor "
+    f"high/default: gemini-4-neon-high/high is not one of {FLOOR_ID}/xhigh"
+)
+
+
+class EntryPointFloorTests(Scratch):
+    """`preflight_launch` and `_cli` on an `antigravity` call, at and below the floor."""
+
+    def inventory(self, model: str, effort: str) -> dict[str, Any]:
+        listing = Path(self.listing(LIVE_LISTING))
+        return {
+            "launch_calls": [
+                wave_driver.agy_judgment_launch_call(model, effort, listing)
+            ]
+        }
+
+    def test_preflight_launch_reads_ready_at_the_floor_and_blocked_below(self) -> None:
+        self.assertEqual(
+            [
+                (
+                    result["status"],
+                    result.get("reason"),
+                    result.get("handoff", {}).get("missing_admission_coordinate"),
+                )
+                for result in (
+                    preflight_launch(self.inventory(*pair))
+                    for pair in (FLOOR_PAIR, BELOW_FLOOR)
+                )
+            ],
+            [("ready", None, None), ("blocked", PREFLIGHT_BELOW, "accepted_model")],
+        )
+
+    def test_the_preflight_cli_reads_ready_at_the_floor_and_blocked_below(
+        self,
+    ) -> None:
+        rows = []
+        for pair in (FLOOR_PAIR, BELOW_FLOOR):
+            path = self.directory / f"{pair[1]}-inventory.json"
+            path.write_text(json.dumps(self.inventory(*pair)), encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                code = _cli(["--preflight", str(path)])
+            result = json.loads(out.getvalue())
+            rows.append((code, result["status"], result.get("reason")))
+        self.assertEqual(rows, [(0, "ready", None), (0, "blocked", PREFLIGHT_BELOW)])
+
+    def test_the_admission_cli_admits_the_floor_and_refuses_below_it(self) -> None:
+        launch = verifier_launch(self.directory)
+        code, out, err = admit_verifier(launch, self.directory / "floor", FLOOR_ID)
+        receipt = json.loads(out)["direct_launch_receipt"] if code == 0 else {}
+        below = admit_verifier(launch, self.directory / "below", BELOW_FLOOR[0])
+        self.assertEqual(
+            (
+                (0, "", FLOOR_ID, "xhigh"),
+                (
+                    1,
+                    "",
+                    "BLOCKED: native verifier pair gemini-4-neon-high/high is below "
+                    "the protected judgment floor high/default: expected one of "
+                    f"{FLOOR_ID}/xhigh\n",
+                ),
+            ),
+            (
+                (
+                    code,
+                    err,
+                    receipt.get("accepted_model"),
+                    receipt.get("accepted_effort"),
+                ),
+                below,
+            ),
         )
 
 

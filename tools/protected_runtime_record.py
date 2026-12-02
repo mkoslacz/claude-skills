@@ -27,6 +27,7 @@ from typing import Any, Protocol
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import agy_models  # noqa: E402
 from tools.worker_terminal_record import (  # noqa: E402
     SCHEMA as TERMINAL_RECEIPT_SCHEMA,
     CommittedReport,
@@ -1132,20 +1133,6 @@ def preflight_launch(
         return blocked_handoff(
             "accepted_model", "preflight: selected call must expose its launch command"
         )
-    from tools import agy_models
-
-    declared = (
-        inventory.get("execution_context") if isinstance(inventory, Mapping) else None
-    )
-    declared = declared if isinstance(declared, Mapping) else {}
-    agy_refusal = agy_models.protected_step_refusal(
-        "launch-verify",
-        chosen.get("runtime"),
-        declared.get("execution_runtime"),
-        declared.get("orchestrator_runtime"),
-    )
-    if agy_refusal is not None:
-        return {**blocked_handoff("accepted_model", call_text), "reason": agy_refusal}
     for coordinate in REQUIRED_COORDINATES:
         if not _explicit_selector(chosen, coordinate) or not _proves(
             chosen, coordinate
@@ -2127,7 +2114,7 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
         ]
 
 
-AGY_COLLECTION_SCHEMA = "agy-swarm-collection-v1"
+AGY_COLLECTION_SCHEMA = agy_models.COLLECTION_SCHEMA
 _AGY_KEYS = {
     "collection": frozenset(
         {
@@ -2577,14 +2564,15 @@ def _agy_prove(path: Path) -> dict[str, Any]:
     issued_at, joined_at = first_step.get("created_at"), post_step.get("created_at")
     if _instant(issued_at) is None or _instant(joined_at) is None:
         raise refuse("single terminal writer", "has a step with no created_at instant")
+    marker, terminal_state = next(
+        (marker, state)
+        for marker, state in _AGY_TERMINAL_STATES.items()
+        if text.startswith(marker)
+    )
     writer = {
         "joined_at": str(joined_at),
         "owner": conversation,
-        "terminal_state": next(
-            state
-            for marker, state in _AGY_TERMINAL_STATES.items()
-            if text.startswith(marker)
-        ),
+        "terminal_state": terminal_state,
     }
     return {
         "launch": {
@@ -2596,7 +2584,72 @@ def _agy_prove(path: Path) -> dict[str, Any]:
         "writers": [writer] if member["workspace_mode"] == "share" else [],
         "member": name,
         "workspace_mode": member["workspace_mode"],
+        "returned": {**writer, "text": text[len(marker) :].strip()},
     }
+
+
+def agy_member_return(path: Path) -> dict[str, str]:
+    """A proven agy member's one terminal post: its state, its text and its instant.
+
+    The text is the post after its `@coordinator [done]` or `[blocked]` marker,
+    read only once the collection record passes all four proofs.
+    """
+
+    return dict(_agy_prove(path)["returned"])
+
+
+def _agy_plan_binding(call: Mapping[str, Any], native_path: Path) -> None:
+    """Refuse a judgment collection the plan its launch wrote does not bind.
+
+    The protected call names that plan by path and SHA-256, and its member; the
+    collection must name the same plan bytes and member and carry that member's
+    `add_brief_sha256`, and the member's brief must be the bound dispatch payload.
+    A plan rewritten after the launch is never read in its place.
+    """
+
+    swarm = call.get("swarm")
+    if not isinstance(swarm, Mapping):
+        raise ProtectedAdmissionError(
+            "Antigravity launch: the protected call names no swarm plan member"
+        )
+    try:
+        plan, digest = agy_models.load_plan(Path(str(swarm.get("plan"))))
+    except (OSError, agy_models.AgyModelRefusal) as error:
+        raise ProtectedAdmissionError(f"Antigravity launch: {error}") from error
+    if digest != swarm.get("plan_sha256"):
+        raise ProtectedAdmissionError(
+            f"Antigravity launch: plan {swarm.get('plan')} changed after the launch "
+            "wrote it"
+        )
+    name = swarm.get("member")
+    record, _files, _database = _agy_collection(native_path)
+    bound = record["member"]
+    members = [
+        member
+        for member in plan.get("members", ())
+        if isinstance(member, Mapping) and member.get("name") == name
+    ]
+    if len(members) != 1 or record["plan"]["sha256"] != digest or bound["name"] != name:
+        raise ProtectedAdmissionError(
+            f"Antigravity authorship: member {bound['name']!r} is bound to another "
+            f"plan or member than the launch's {name!r}"
+        )
+    if bound["add_brief_sha256"] != members[0].get("add_brief_sha256"):
+        raise ProtectedAdmissionError(
+            f"Antigravity authorship: member {name!r} add_brief_sha256 binds another "
+            "dispatch payload than the plan the launch wrote"
+        )
+    binding = call.get("dispatch_payload_binding")
+    brief = members[0].get("brief")
+    if (
+        not isinstance(binding, Mapping)
+        or not isinstance(brief, Mapping)
+        or (brief.get("sha256") != binding.get("payload_sha256"))
+    ):
+        raise ProtectedAdmissionError(
+            f"Antigravity authorship: member {name!r} was briefed with another "
+            "dispatch payload than the launch bound"
+        )
 
 
 class AntigravityNativeRecordAdapter(_NativeRecordAdapter):
@@ -2999,6 +3052,8 @@ def produce_record(
             )
         dispatch_binding = recorded_binding
         calls_catalogue = protected_calls[0].get("catalogue")
+        if adapter.runtime == agy_models.ANTIGRAVITY_RUNTIME:
+            _agy_plan_binding(protected_calls[0], native_path)
     if judgment_context is not None:
         _require_judgment_floor(
             adapter.runtime,
@@ -3118,7 +3173,7 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--runtime",
         choices=sorted(ADAPTERS),
-        help="native runtime; antigravity refuses by name",
+        help="native runtime; antigravity reads an agy-swarm-collection-v1 record",
     )
     parser.add_argument(
         "--native", type=Path, help="the verifier's own native JSONL launch receipt"
@@ -3169,11 +3224,6 @@ def _cli(argv: list[str] | None = None) -> int:
             return 0
         if args.runtime is None or args.native is None or args.state is None:
             parser.error("provide --validate or --runtime, --native, and --state")
-        from tools import agy_models
-
-        refusal = agy_models.protected_step_refusal("launch-verify", args.runtime)
-        if refusal is not None:
-            raise ProtectedAdmissionError(refusal)
         state = json.loads(args.state.read_text(encoding="utf-8"))
         if not isinstance(state, Mapping):
             raise ProtectedAdmissionError("admitted state is not an object")

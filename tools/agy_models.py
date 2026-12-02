@@ -1,4 +1,4 @@
-"""Antigravity (`agy`) model mapping and the protected-step boundary.
+"""Antigravity (`agy`) model mapping and the protected-step launch route.
 
 The mapping is Mateusz's operator decision of 2026-12-02 (source report
 `operator-findings-20261202-1549-antigravity-runtime.md`, OP-01): "wszystko na
@@ -17,11 +17,10 @@ ID (`gemini-4-neon-high`), so the resolved ID is the whole launch value. A live
 `agy models` listing (`<id>\\t<label>` rows) is the availability check: an ID it
 does not list is refused by line and effort, never replaced by a neighbour.
 
-The writer wave and report signing launch through the swarm plan below and are
-admitted through the `antigravity` record adapter. The judgment steps still need
-Claude Code's Workflow transcripts or Codex's native records:
-`protected_step_refusal` is the one message each of their entry points returns
-for the `antigravity` runtime value, before any dispatch.
+Every protected step launches through the swarm plan below and is admitted
+through the `antigravity` record adapter: the writer wave and report signing,
+and the verifier, the outcome owner and the terminal owner, which take the
+judgment floor through `judgment_launch`.
 
 The launch route is code-owned here too: `render_plan` writes one
 `agy-swarm-launch-plan-v1` per protected role, the agy coordinator executes its
@@ -65,18 +64,15 @@ LINE_EFFORTS = {
     "carbon": ("low", "medium", "high"),
     "hydrogen": ("low", "medium", "high", "xhigh"),
 }
-PROTECTED_STEPS = {
-    "launch-verify": "launch-verify and the protected verifier",
-    "outcome-owner": "the protected outcome owner",
-    "terminal-owner": "the terminal owner",
-}
-
 PLAN_SCHEMA = "agy-swarm-launch-plan-v1"
 COLLECTION_SCHEMA = "agy-swarm-collection-v1"
 PLAN_ROLES = ("writer", "signer", "verifier", "outcome-owner", "terminal-owner")
 #: Roles whose model is `judgment_model`, never the pair their caller resolved.
 JUDGMENT_ROLES = ("verifier", "outcome-owner", "terminal-owner")
 JUDGMENT_PAIR = ("opus", "max")
+#: The coordinator's launch tool, as a launch call and its inventory name it.
+LAUNCH_TOOL = "swarm.add"
+LAUNCH_COMMAND = 'swarm{action:"add", name, brief, model, workspace}'
 DEFAULT_RECORDS_ROOT = "~/.gemini/antigravity-cli"
 TERMINAL_PROTOCOL = (
     "When you finish, post `@coordinator [done] <your return>` or "
@@ -174,19 +170,6 @@ def table() -> list[tuple[str, str, str]]:
         for name in FAMILY_LINES
         for effort in EFFORT_ORDER
     ]
-
-
-def protected_step_refusal(step: str, *runtimes: object) -> str | None:
-    """The refusal for a protected *step* when any of *runtimes* is agy, else None."""
-
-    if ANTIGRAVITY_RUNTIME not in runtimes:
-        return None
-    return (
-        f"ANTIGRAVITY_PROTECTED_STEP: {PROTECTED_STEPS[step]} are not yet "
-        "supported under Antigravity (planned: an agy launch and record adapter); "
-        "run this step from a Claude Code or Codex session on the same repository "
-        "(references/antigravity-runtime.md)"
-    )
 
 
 # --- the swarm launch plan ---------------------------------------------------------
@@ -372,6 +355,44 @@ def render_plan(
         "base": base,
         "listing_sha256": _sha256(listing.encode("utf-8")),
         "members": planned,
+    }
+
+
+def judgment_launch(
+    role: str, run: str, base: str, listing: str, brief: Path, tier: str, plan: Path
+) -> dict[str, Any]:
+    """Write the one-member plan of judgment *role* briefed by *brief*; return its call fields.
+
+    The member is named after its role, takes `inherit` and the judgment floor,
+    and is briefed by *brief*'s path and SHA-256. The returned `swarm` and
+    `launcher` fields bind a protected call to the plan's bytes and its member.
+    """
+
+    if role not in JUDGMENT_ROLES:
+        raise _plan_refusal(
+            "AGY_PLAN_ROLE", role, f"judgment roles: {', '.join(JUDGMENT_ROLES)}"
+        )
+    member = {
+        "name": role,
+        "claude": dict(zip(("model", "effort"), JUDGMENT_PAIR, strict=True)),
+        "tier": tier,
+        "brief": {"path": str(brief), "sha256": _sha256(brief.read_bytes())},
+        "workspace": "inherit",
+    }
+    text = json.dumps(render_plan(role, run, base, listing, [member]), indent=2) + "\n"
+    plan.write_text(text, encoding="utf-8")
+    planned = json.loads(text)["members"][0]
+    return {
+        "swarm": {
+            "plan": str(plan),
+            "plan_sha256": _sha256(text.encode("utf-8")),
+            "member": role,
+            "model": planned["model"],
+            "effort": planned["model"].rsplit("-", 1)[1],
+            "add_brief": planned["add_brief"],
+            "add_brief_sha256": planned["add_brief_sha256"],
+        },
+        "launcher": {"tool": LAUNCH_TOOL, "plan": str(plan), "member": role},
     }
 
 

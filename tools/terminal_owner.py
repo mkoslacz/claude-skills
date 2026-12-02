@@ -25,6 +25,7 @@ from typing import Any
 import markdown_it
 
 from tools import (
+    agy_models,
     claude_models,
     context_packet,
     report_preflight,
@@ -42,6 +43,7 @@ from tools.launch_preconditions import (
 from tools.protected_runtime_record import (
     ADAPTERS,
     _instant,
+    agy_member_return,
     floor_efforts,
     produce_record,
     produce_runtime_cost_receipt,
@@ -77,6 +79,23 @@ ON_DEMAND_BOOTSTRAP_GUIDANCE = BOOTSTRAP_GUIDANCE.replace(
 # 31.9 s on a fresh binary and 10.7 s on a scanned one. A start that must return
 # is bounded above that, never retried; a hang still fails.
 CLAUDE_START_BOUND_SECONDS = 60
+#: The runtime families a terminal owner launches on; any other is refused by name.
+TERMINAL_FAMILIES = ("claude", "codex", "antigravity")
+#: What an Antigravity terminal launch returns: its plan, never a collected verdict.
+AGY_LAUNCH_SCHEMA = "terminal-agy-launch-v1"
+AGY_MEMBER = "terminal-owner"
+
+
+def _runtime_family(metadata: Mapping[str, Any]) -> str:
+    """The execution runtime's family, refused by name unless a terminal route has it."""
+    family = round_evidence.registered_runtime(
+        metadata["execution_runtime"]
+    ).runtime_family
+    if family not in TERMINAL_FAMILIES:
+        raise ValueError(
+            f"terminal owner: runtime family {family!r} has no terminal route"
+        )
+    return family
 
 
 def _digest(data: str) -> str:
@@ -655,10 +674,7 @@ def validate_context(metadata: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         )
     if request["expected_base"] != spec["expected_base"]:
         raise ValueError("terminal owner: admission HEAD differs from dispatch")
-    claude = (
-        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
-        == "claude"
-    )
+    claude = _runtime_family(metadata) == "claude"
     if claude and (
         request["envelope"].get("read_only_bootstrap") != _bootstrap_commands(request)
         or request["envelope"].get("bootstrap_guidance")
@@ -1790,6 +1806,7 @@ def require_external_terminal_outputs(context: Path, metadata: dict[str, Any]) -
                 ".binding.json",
                 ".log.jsonl",
                 ".stderr.txt",
+                ".agy-plan.json",
             )
         },
     }
@@ -1852,15 +1869,6 @@ def _launch(
     from tools.terminal_recovery import validate_replacement
 
     metadata = json.loads(context.read_text())
-    from tools import agy_models
-
-    refusal = agy_models.protected_step_refusal(
-        "terminal-owner",
-        metadata.get("orchestrator_runtime"),
-        metadata.get("execution_runtime"),
-    )
-    if refusal is not None:
-        raise ValueError(refusal)
     recovery = validate_replacement(context, metadata)
     spec = metadata["terminal_owner"]
     root = Path(spec["root"]).resolve()
@@ -1925,10 +1933,10 @@ def _launch(
         "verification",
         orchestrator_runtime=metadata.get("orchestrator_runtime"),
     )
-    if (
-        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
-        == "codex"
-    ):
+    family = _runtime_family(metadata)
+    if family == "antigravity":
+        _agy_record_path(metadata)
+    if family == "codex":
         from tools.codex_runtime import FreshAppServer
 
         if socket is not None:
@@ -1947,18 +1955,15 @@ def _launch(
             step="terminal/catalogue",
         )
         metadata["catalogue"] = str(catalogue_path)
-    elif shutil.which("claude") is None:
+    elif family == "claude" and shutil.which("claude") is None:
         # Claude Code writes the model evidence: an absent runtime is refused by
         # name before any evidence is read, never reported as stale evidence.
         raise ValueError("terminal owner: Claude Code runtime is unavailable")
     model, effort = _resolved_pair(metadata, machine)
     source_paths = _source_paths(root, machine, summary, spec)
     # A Claude owner reads its bound originals on demand: a long cycle's originals
-    # do not fit one native session read in full. The Codex transport keeps v1.
-    claude = (
-        round_evidence.registered_runtime(metadata["execution_runtime"]).runtime_family
-        == "claude"
-    )
+    # do not fit one native session read in full. Codex and agy keep v1.
+    claude = family == "claude"
     metadata["protected_dispatch"] = {
         "schema": (
             context_packet.PROTECTED_ON_DEMAND_REQUEST_SCHEMA
@@ -2027,6 +2032,10 @@ def _launch(
     round_close._write_exclusive(
         binding_path, round_close.canonical_json(binding), step="terminal/binding"
     )
+    if family == "antigravity":
+        if socket is not None:
+            raise ValueError("terminal owner: an agy swarm takes no Codex socket")
+        return _launch_agy(context, metadata, binding, tier)
     if claude:
         if socket is not None:
             raise ValueError("terminal owner: Claude CLI takes no Codex socket")
@@ -2062,6 +2071,105 @@ def _launch(
         argv += ["--socket", socket]
     round_close.run_step("terminal/launch", argv)
     return collect(context)
+
+
+def _agy_record_path(metadata: Mapping[str, Any]) -> Path:
+    """Where `agy_models.py retain` writes the terminal member's collection record.
+
+    `retain` writes `<records-dir>/<member>/collection.json`; a context naming
+    another path could never be collected, so it is refused before any launch.
+    """
+    record = Path(metadata["record"])
+    if record.name != "collection.json" or record.parent.name != AGY_MEMBER:
+        raise ValueError(
+            f"terminal owner: an Antigravity record is <records-dir>/{AGY_MEMBER}/"
+            f"collection.json, which `agy_models.py retain` writes; not {record}"
+        )
+    return record
+
+
+def _launch_agy(
+    context: Path, metadata: dict[str, Any], binding: dict[str, Any], tier: str
+) -> dict[str, Any]:
+    """Write the terminal owner's swarm plan and its one call; start no process.
+
+    The agy coordinator runs the plan's `swarm add`; after `kill`,
+    `agy_models.py retain` writes the member's collection record, and
+    `terminal --collect` reads it.
+    """
+    request = metadata["protected_dispatch"]
+    envelope = request["envelope"]
+    plan = context.with_suffix(".agy-plan.json")
+    fields = agy_models.judgment_launch(
+        AGY_MEMBER,
+        context.stem,
+        request["expected_base"],
+        agy_models.listing_text(Path(metadata["catalogue"])),
+        context.with_suffix(".prompt.txt"),
+        tier,
+        plan,
+    )
+    swarm = fields["swarm"]
+    if (swarm["model"], swarm["effort"]) != (envelope["model"], envelope["effort"]):
+        raise ValueError(
+            "terminal owner: the swarm plan member differs from the resolved floor pair"
+        )
+    call = {
+        "runtime": metadata["execution_runtime"],
+        "orchestrator_runtime": metadata["orchestrator_runtime"],
+        "execution_runtime": metadata["execution_runtime"],
+        "provenance": "verification",
+        "record": metadata["record"],
+        "catalogue": metadata["catalogue"],
+        **fields,
+        "dispatch_payload_binding": binding,
+    }
+    round_evidence.launch_pair(call)
+    round_close._write_exclusive(
+        Path(metadata["calls"]),
+        round_close.canonical_json([call]),
+        step="terminal/calls",
+    )
+    return {
+        "schema": AGY_LAUNCH_SCHEMA,
+        "state": "launched",
+        "plan": str(plan),
+        "member": AGY_MEMBER,
+        "model": swarm["model"],
+        "effort": swarm["effort"],
+        "records_dir": str(Path(metadata["record"]).parent.parent),
+        "record": metadata["record"],
+        "launch_admitted": False,
+    }
+
+
+def _agy_native_result(
+    metadata: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], object]:
+    """The member's return, read only through the adapter's proven collection record."""
+    record = _agy_record_path(metadata)
+    calls = round_evidence.read_calls(Path(metadata["calls"]))
+    if (
+        len(calls) != 1
+        or calls[0].get("runtime") != metadata["execution_runtime"]
+        or Path(str(calls[0].get("record", ""))).resolve() != record.resolve()
+    ):
+        raise ValueError(
+            "terminal owner: Antigravity requires one recorded swarm launch"
+        )
+    if not record.is_file():
+        raise ValueError(
+            f"terminal owner: no Antigravity collection record at {record}; kill the "
+            "member, run `agy_models.py retain`, then collect"
+        )
+    native = dict(ADAPTERS[metadata["execution_runtime"]].read_verifier(record))
+    returned = agy_member_return(record)
+    if returned["terminal_state"] != "complete":
+        raise ValueError(
+            "terminal owner: the Antigravity owner posted [blocked]: "
+            + json.dumps(returned["text"][:4000], ensure_ascii=False)
+        )
+    return native, _returned_result(returned["text"]), returned["joined_at"]
 
 
 def _owner_cost_receipt(
@@ -2209,8 +2317,11 @@ def collect(context: Path) -> dict[str, Any]:
         if current != head or changed_paths != {spec["output"]}:
             raise ValueError("terminal owner: source tree changed after admission")
     runtime = metadata["execution_runtime"]
-    if round_evidence.registered_runtime(runtime).runtime_family == "claude":
+    family = _runtime_family(metadata)
+    if family == "claude":
         native, result, completed_at = _claude_native_result(context, metadata)
+    elif family == "antigravity":
+        native, result, completed_at = _agy_native_result(metadata)
     else:
         _recover_native(context, metadata)
         native, result, completed_at = _native_result(Path(metadata["record"]))
@@ -2319,7 +2430,7 @@ def collect(context: Path) -> dict[str, Any]:
         state,
         dispatch_calls_path=Path(metadata["calls"]),
     )
-    if round_evidence.registered_runtime(runtime).runtime_family == "codex":
+    if family == "codex":
         execution = envelope.get("protected_execution", {})
         if execution.get("route") != "fresh-app-server-stdio":
             raise ValueError(

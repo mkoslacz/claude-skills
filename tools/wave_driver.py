@@ -128,13 +128,6 @@ LAUNCH_SCRIPT_LIMIT_BYTES = 524288
 LAUNCH_RUNTIME = "claude-code"
 LAUNCH_TOOL = "Workflow.agent"
 
-#: The protected step each launching command is, refused under Antigravity
-#: before any dispatch (`tools/agy_models.py`, `references/antigravity-runtime.md`).
-PROTECTED_STEP_BY_COMMAND = {
-    "launch-verify": "launch-verify",
-    "launch-outcome": "outcome-owner",
-}
-
 #: G-399 (v147 CR-01): each protected report owner dry-runs its publication gate
 #: (`round_close.py preflight --staged-gate`) before it returns a draft. The
 #: report names the clean HEAD, so a refusal found only at commit costs the run.
@@ -1528,7 +1521,7 @@ def _initial_target_iv_feedback(
 
 
 #: The launch tool an agy writer call names: the coordinator's `swarm add`.
-AGY_LAUNCH_TOOL = "swarm.add"
+AGY_LAUNCH_TOOL = agy_models.LAUNCH_TOOL
 
 
 def _agy_writer_listing(
@@ -6791,6 +6784,8 @@ class LaunchVerifyInputs:
     measurement_repairs: str | None = None
     attempt_context: str | None = None
     gate_environment: Path | None = None
+    orchestrator_runtime: str | None = None
+    agy_listing: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -6817,6 +6812,7 @@ class OutcomeLaunchInputs:
     claude_probes: Path | None = None
     codex_catalogue: Path | None = None
     timeout: float | None = None
+    agy_listing: Path | None = None
 
 
 def outcome_launch_plan() -> tuple[str, ...]:
@@ -7000,6 +6996,27 @@ def validate_verify_call(
         raise WaveDriverError(
             "WAVE_DRIVER_DISPATCH: a verification call carries no `agent` key"
         )
+    if call.get("runtime") == agy_models.ANTIGRAVITY_RUNTIME:
+        swarm = call.get("swarm")
+        if (
+            not isinstance(swarm, Mapping)
+            or swarm.get("model") != resolved_model
+            or swarm.get("effort") not in efforts
+        ):
+            raise WaveDriverError(
+                "WAVE_DRIVER_DISPATCH: the Antigravity call needs its plan member's "
+                "judgment floor model and effort"
+            )
+        if (
+            "arguments" in call
+            or call.get("provenance") != "verification"
+            or not isinstance(call.get("catalogue"), str)
+            or not isinstance(call.get("dispatch_payload_binding"), Mapping)
+        ):
+            raise WaveDriverError(
+                "WAVE_DRIVER_DISPATCH: the Antigravity verification call is incomplete"
+            )
+        return
     arguments = call.get("arguments")
     if not isinstance(arguments, Mapping):
         raise WaveDriverError("WAVE_DRIVER_DISPATCH: the call needs its arguments")
@@ -7063,7 +7080,7 @@ def build_protected_launch_bundle(
     inventory_envelope: Mapping[str, Any],
     launch_envelope: Mapping[str, Any],
     launch_calls: Sequence[Mapping[str, Any]],
-    arguments: Mapping[str, Any],
+    arguments: Mapping[str, Any] | None,
     resolved_model: str,
     efforts: Sequence[str],
     binding_path: Path,
@@ -7072,7 +7089,11 @@ def build_protected_launch_bundle(
     context_fields: Mapping[str, Any] | None = None,
     call_fields: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the common protected launch artifacts from one role specification."""
+    """Assemble the common protected launch artifacts from one role specification.
+
+    An Antigravity call carries no ``arguments``: its pair is the swarm plan
+    member's, which the dispatch step writes once the payload exists.
+    """
 
     if role not in {"verify", "outcome"}:
         raise WaveDriverError(f"WAVE_DRIVER_DISPATCH: unknown launch role {role!r}")
@@ -7122,7 +7143,7 @@ def build_protected_launch_bundle(
         "runtime": runtime,
         "provenance": "verification",
         **(call_fields or {}),
-        "arguments": dict(arguments),
+        **({"arguments": dict(arguments)} if arguments is not None else {}),
         "dispatch_payload_binding": {"path": str(binding_path)},
     }
     validate_verify_call(call, resolved_model, efforts)
@@ -7188,6 +7209,81 @@ def publish_bound_dispatch(
     )
     paths["args"].write_text(
         json.dumps(arguments, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return bound
+
+
+#: Each judgment role's swarm plan under Antigravity, beside its dispatch calls.
+AGY_JUDGMENT_PLAN_NAME = "agy-{role}-plan.json"
+AGY_JUDGMENT_LISTING_HELP = (
+    "a saved `agy models` listing the judgment floor is read against; required "
+    "under antigravity"
+)
+
+
+def _agy_judgment_route(listing: Path | None) -> tuple[Path, str, str, str]:
+    """The listing's path and text, and the judgment floor's model and effort in it."""
+
+    if listing is None:
+        raise WaveDriverError(
+            "WAVE_DRIVER_AGY_ROUTE: an antigravity judgment launch needs "
+            "--agy-models, a saved `agy models` listing"
+        )
+    try:
+        text = agy_models.listing_text(listing)
+        model = agy_models.judgment_model(text)
+    except (OSError, agy_models.AgyModelRefusal) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_AGY_MODEL: {error}") from error
+    return listing.resolve(), text, model, model.rsplit("-", 1)[1]
+
+
+def agy_judgment_launch_call(model: str, effort: str, listing: Path) -> dict[str, Any]:
+    """The selected `swarm add` entry an Antigravity judgment launch inventory names."""
+
+    from tools.protected_runtime_record import REQUIRED_COORDINATES
+
+    return {
+        "id": "swarm-add",
+        "selected": True,
+        "runtime": agy_models.ANTIGRAVITY_RUNTIME,
+        "catalogue": str(listing),
+        "command": agy_models.LAUNCH_COMMAND,
+        "parameters": {"model": model, "effort": effort},
+        "proves": list(REQUIRED_COORDINATES),
+    }
+
+
+def publish_agy_dispatch(
+    paths: Mapping[str, Path],
+    call: Mapping[str, Any],
+    binding: Mapping[str, Any],
+    *,
+    role: str,
+    run: str,
+    base: str,
+    listing: str,
+    prompt: Path,
+    tier_name: str,
+    resolved_model: str,
+    efforts: Sequence[str],
+) -> dict[str, Any]:
+    """Write *role*'s one-member plan briefed by the payload; bind the call to both.
+
+    In place of a Workflow agent call, the call names the plan's bytes and its
+    member, whose model is the judgment floor's, and is re-validated and written.
+    """
+
+    plan = paths["dispatch-calls"].with_name(AGY_JUDGMENT_PLAN_NAME.format(role=role))
+    try:
+        fields = agy_models.judgment_launch(
+            role, run, base, listing, prompt, tier_name, plan
+        )
+    except (OSError, agy_models.AgyModelRefusal) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_AGY_PLAN: {error}") from error
+    bound = {**call, **fields, "dispatch_payload_binding": binding}
+    validate_verify_call(bound, resolved_model, efforts)
+    paths["dispatch-calls"].write_text(
+        json.dumps([bound], indent=1, sort_keys=True) + "\n", encoding="utf-8"
     )
     return bound
 
@@ -7395,20 +7491,39 @@ def launch_verify(
     )
     target = inputs.target or (out / "target")
 
-    model_evidence = claude_models.capture(
-        inputs.claude_catalogue, inputs.claude_probes
-    )
-    canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
-    claude_models.require_pair(canonical, inputs.effort, model_evidence)
-    resolved: dict[str, Any] = {
-        "model": canonical,
-        "efforts": list(claude_models.models(model_evidence)[canonical]),
-    }
+    # Under Antigravity the verifier is one swarm plan member at the judgment
+    # floor, read against the saved listing; --model and --effort name no agy pair.
+    agy = inputs.orchestrator_runtime == agy_models.ANTIGRAVITY_RUNTIME
+    listing = ""
+    if agy:
+        listing_path, listing, canonical, effort = _agy_judgment_route(
+            inputs.agy_listing
+        )
+        launch_call = agy_judgment_launch_call(canonical, effort, listing_path)
+        resolved: dict[str, Any] = {"model": canonical, "efforts": [effort]}
+        execution_runtime = agy_models.ANTIGRAVITY_RUNTIME
+    else:
+        if inputs.agy_listing is not None:
+            raise WaveDriverError(
+                "WAVE_DRIVER_AGY_ROUTE: --agy-models belongs to "
+                "--orchestrator-runtime antigravity"
+            )
+        model_evidence = claude_models.capture(
+            inputs.claude_catalogue, inputs.claude_probes
+        )
+        canonical = claude_models.newest(f"claude-{inputs.model}-1", model_evidence)
+        effort = inputs.effort
+        claude_models.require_pair(canonical, effort, model_evidence)
+        resolved = {
+            "model": canonical,
+            "efforts": list(claude_models.models(model_evidence)[canonical]),
+        }
+        launch_call = workflow_agent_launch_call(canonical, effort, model_evidence)
+        execution_runtime = "claude-code"
     from tools import protected_runtime_record
 
-    launch_call = workflow_agent_launch_call(canonical, inputs.effort, model_evidence)
     judgment_context = {
-        "execution_runtime": "claude-code",
+        "execution_runtime": execution_runtime,
         "start_profile": "promoted",
         **judgment_fields,
         "protected_dispatch": {
@@ -7416,14 +7531,12 @@ def launch_verify(
                 "start_profile": "promoted",
                 **judgment_fields,
                 "model": canonical,
-                "effort": inputs.effort,
+                "effort": effort,
             }
         },
     }
     try:
-        protected_runtime_record._admit_judgment_pair(
-            {**launch_call, "model_evidence": model_evidence}, judgment_context
-        )
+        protected_runtime_record._admit_judgment_pair(launch_call, judgment_context)
     except protected_runtime_record.JudgmentRefusal as error:
         return {
             "command": "launch-verify",
@@ -7696,7 +7809,9 @@ def launch_verify(
                 "dispatch_calls": str(paths["dispatch-calls"]),
                 "execution_owner": f"verifier:{inputs.run_nonce}",
                 "expected_base": inputs.head,
-                "launch_call": "Workflow agent(prompt, {label, phase, model, effort})",
+                "launch_call": agy_models.LAUNCH_COMMAND
+                if agy
+                else "Workflow agent(prompt, {label, phase, model, effort})",
                 "launch_preconditions": {
                     "command": shlex.join(
                         [
@@ -7719,15 +7834,22 @@ def launch_verify(
                 },
                 "payload_binding": str(paths["binding"]),
                 "publication": VERIFY_PUBLICATION,
-                "resolved_effort": inputs.effort,
+                "resolved_effort": effort,
                 "resolved_model": resolved["model"],
                 "run_nonce": inputs.run_nonce,
                 "task_class": "independent verification",
                 "start_profile": "promoted",
                 **judgment_fields,
                 "verdict_owner": f"verdict:{inputs.run_nonce}",
-                "read_source_command": read_source_command(
-                    toolkit, paths["launch-context"], paths["binding"]
+                # The agy owner reads its originals in full (protected v1).
+                **(
+                    {}
+                    if agy
+                    else {
+                        "read_source_command": read_source_command(
+                            toolkit, paths["launch-context"], paths["binding"]
+                        )
+                    }
                 ),
                 "report_draft": str(scratch / REPORT_DRAFT_NAME),
                 "verifier_scratch": str(scratch),
@@ -7751,7 +7873,7 @@ def launch_verify(
                 "start_profile": "promoted",
                 **judgment_fields,
                 "model": canonical,
-                "effort": inputs.effort,
+                "effort": effort,
             }
             bundle = build_protected_launch_bundle(
                 role="verify",
@@ -7762,17 +7884,17 @@ def launch_verify(
                 source_paths=sources,
                 instruction=f"/impl-verify {physical_guide} {physical_report}",
                 inventory_context={
-                    "execution_runtime": "claude-code",
+                    "execution_runtime": execution_runtime,
                     "start_profile": "promoted",
                     **judgment_fields,
                     "before_verifier": str(paths["readiness"]),
                 },
                 inventory_envelope=inventory_envelope,
                 launch_envelope=envelope,
-                launch_calls=[
-                    workflow_agent_launch_call(
-                        canonical, inputs.effort, model_evidence
-                    ),
+                launch_calls=[launch_call]
+                if agy
+                else [
+                    launch_call,
                     {
                         "id": "agent-tool",
                         "selected": False,
@@ -7782,8 +7904,10 @@ def launch_verify(
                         "proves": ["accepted_model", "no_history_run_id"],
                     },
                 ],
-                arguments={
-                    "effort": inputs.effort,
+                arguments=None
+                if agy
+                else {
+                    "effort": effort,
                     "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
                     "model": inputs.model,
                     "phase": "Verify",
@@ -7792,6 +7916,13 @@ def launch_verify(
                 resolved_model=resolved["model"],
                 efforts=resolved["efforts"],
                 binding_path=paths["binding"],
+                runtime=execution_runtime,
+                call_fields={
+                    "catalogue": launch_call["catalogue"],
+                    "swarm": {"model": canonical, "effort": effort},
+                }
+                if agy
+                else None,
             )
             paths["inventory"].write_text(
                 json.dumps(bundle["inventory"], indent=1) + "\n",
@@ -7849,30 +7980,48 @@ def launch_verify(
             )
         else:
             binding = json.loads(paths["binding"].read_text(encoding="utf-8"))
-            message = (
-                f"run_nonce: {inputs.run_nonce}\nYour complete protected dispatch payload is the file {prompt} "
-                f"({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}). As your first act, verify its byte count "
-                "and digest with `wc -c` and `shasum -a 256`, then read it in full with the Read tool. On any mismatch stop and "
-                "return the pre-admission-blocked-v1 form. That file is your entire task and instruction; this message adds nothing to it."
-            )
-            arguments = {
-                "effort": inputs.effort,
-                "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
-                "model": inputs.model,
-                "phase": "Verify",
-                "prompt": message,
-            }
             assert bundle is not None
-            publish_bound_dispatch(
-                paths,
-                bundle["dispatch_call"],
-                arguments,
-                binding,
-                resolved["model"],
-                resolved["efforts"],
-            )
+            if agy:
+                call = publish_agy_dispatch(
+                    paths,
+                    bundle["dispatch_call"],
+                    binding,
+                    role="verifier",
+                    run=inputs.run_nonce,
+                    base=inputs.head,
+                    listing=listing,
+                    prompt=prompt,
+                    tier_name=judgment_fields["reasoning_tier"],
+                    resolved_model=resolved["model"],
+                    efforts=resolved["efforts"],
+                )
+                launch.update(
+                    runtime=agy_models.ANTIGRAVITY_RUNTIME, **call["launcher"]
+                )
+            else:
+                message = (
+                    f"run_nonce: {inputs.run_nonce}\nYour complete protected dispatch payload is the file {prompt} "
+                    f"({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}). As your first act, verify its byte count "
+                    "and digest with `wc -c` and `shasum -a 256`, then read it in full with the Read tool. On any mismatch stop and "
+                    "return the pre-admission-blocked-v1 form. That file is your entire task and instruction; this message adds nothing to it."
+                )
+                arguments = {
+                    "effort": effort,
+                    "label": f"impl-verify {Path(inputs.guide).stem}"[:60],
+                    "model": inputs.model,
+                    "phase": "Verify",
+                    "prompt": message,
+                }
+                publish_bound_dispatch(
+                    paths,
+                    bundle["dispatch_call"],
+                    arguments,
+                    binding,
+                    resolved["model"],
+                    resolved["efforts"],
+                )
+                launch.update(arguments=arguments)
             launch.update(
-                arguments=arguments,
                 dispatch_calls=str(paths["dispatch-calls"]),
                 report_draft=str(out / "verifier" / REPORT_DRAFT_NAME),
             )
@@ -8337,7 +8486,7 @@ def launch_outcome(
         )
     if inputs.outcome_accounting is not None and inputs.ledger is None:
         raise refuse("--outcome-accounting requires --ledger")
-    if inputs.runtime not in {"claude-code", "codex"}:
+    if inputs.runtime not in {"claude-code", "codex", agy_models.ANTIGRAVITY_RUNTIME}:
         raise refuse(f"--runtime is unsupported: {inputs.runtime!r}")
     if inputs.runtime == "claude-code" and (
         claude_model(inputs.model) is not None
@@ -8583,6 +8732,13 @@ def launch_outcome(
             ]
         except claude_models.ModelRefusal as error:
             return refused_before_steps(str(error))
+    # Under Antigravity the outcome owner is one swarm plan member at the judgment
+    # floor, read against the saved listing; --model and --effort name no agy pair.
+    agy_route: tuple[Path, str, str, str] | None = None
+    if inputs.runtime == agy_models.ANTIGRAVITY_RUNTIME:
+        agy_route = _agy_judgment_route(inputs.agy_listing)
+    elif inputs.agy_listing is not None:
+        raise refuse("--agy-models belongs to --runtime antigravity")
 
     outcome_accounting: Any = None
     if inputs.outcome_accounting is not None:
@@ -8893,7 +9049,7 @@ def launch_outcome(
                 }
                 context_fields: dict[str, Any] = {}
                 call_fields: dict[str, Any] = {}
-                call_arguments = {
+                call_arguments: dict[str, Any] | None = {
                     "model": inputs.model,
                     "effort": inputs.effort,
                     "label": f"outcome-review {Path(inputs.source).stem}"[:60],
@@ -8901,6 +9057,28 @@ def launch_outcome(
                     "prompt": str(prompt),
                 }
                 call_argv: list[str] = []
+                launch_effort = inputs.effort
+            elif agy_route is not None:
+                listing_path, _listing, canonical, launch_effort = agy_route
+                efforts = [launch_effort]
+                launch_runtime = inventory_runtime = agy_models.ANTIGRAVITY_RUNTIME
+                launch_calls = [
+                    agy_judgment_launch_call(canonical, launch_effort, listing_path)
+                ]
+                inventory_fields = {
+                    "task_class": "outcome measurement",
+                    "invocation_mode": "closing",
+                    "phase": "Outcome",
+                    "provenance": "verification",
+                    **judgment_fields,
+                }
+                context_fields = {}
+                call_fields = {
+                    "catalogue": str(listing_path),
+                    "swarm": {"model": canonical, "effort": launch_effort},
+                }
+                call_arguments = None
+                call_argv = []
             else:
                 assert (
                     codex_catalogue is not None
@@ -8973,12 +9151,13 @@ def launch_outcome(
                     "catalogue": str(inputs.codex_catalogue),
                     "argv": call_argv,
                 }
+                launch_effort = inputs.effort
             resolved.update(model=canonical, efforts=efforts)
             envelope: dict[str, Any] = {
                 "model": canonical,
-                "effort": inputs.effort,
+                "effort": launch_effort,
                 "resolved_model": canonical,
-                "resolved_effort": inputs.effort,
+                "resolved_effort": launch_effort,
                 "expected_base": inputs.head,
                 "collections": collected,
                 "run_nonce": inputs.run_nonce,
@@ -9133,6 +9312,28 @@ def launch_outcome(
         elif name == "dispatch-calls":
             binding = json.loads(paths["binding"].read_text(encoding="utf-8"))
             assert bundle is not None
+            if agy_route is not None:
+                call = publish_agy_dispatch(
+                    paths,
+                    bundle["dispatch_call"],
+                    binding,
+                    role="outcome-owner",
+                    run=inputs.run_nonce,
+                    base=inputs.head,
+                    listing=agy_route[1],
+                    prompt=prompt,
+                    tier_name=judgment_fields["reasoning_tier"],
+                    resolved_model=resolved["model"],
+                    efforts=resolved["efforts"],
+                )
+                launch.update(
+                    runtime=agy_models.ANTIGRAVITY_RUNTIME,
+                    **call["launcher"],
+                    dispatch_calls=str(paths["dispatch-calls"]),
+                    report_draft=str(out / "outcome" / REPORT_DRAFT_NAME),
+                )
+                log.keep(StepResult(name, "ok", 0, f"{paths['dispatch-calls']}"))
+                return
             if inputs.runtime == "claude-code":
                 message = f"run_nonce: {inputs.run_nonce}\nYour protected outcome task is in {prompt} ({binding['payload_bytes']} bytes, SHA-256 {binding['payload_sha256']}); verify, read and follow it exactly."
                 arguments = {
@@ -9348,8 +9549,10 @@ def _parser() -> argparse.ArgumentParser:
     verifying.add_argument("--run-nonce", required=True)
     verifying.add_argument(
         "--orchestrator-runtime",
-        help="runtime hosting this invocation; antigravity refuses before any dispatch",
+        help="runtime hosting this invocation; antigravity writes a verifier swarm "
+        "plan at the judgment floor, which needs --agy-models",
     )
+    verifying.add_argument("--agy-models", type=Path, help=AGY_JUDGMENT_LISTING_HELP)
     verifying.add_argument("--target", type=Path)
     verifying.add_argument("--out", type=Path, required=True)
     verifying.add_argument("--claude-catalogue", type=Path)
@@ -9400,8 +9603,10 @@ def _parser() -> argparse.ArgumentParser:
         "--runtime",
         choices=("claude-code", "codex", "antigravity"),
         default="claude-code",
-        help="the orchestrator's runtime; antigravity refuses before any dispatch",
+        help="the orchestrator's runtime; antigravity writes an outcome-owner swarm "
+        "plan at the judgment floor, which needs --agy-models",
     )
+    outcome.add_argument("--agy-models", type=Path, help=AGY_JUDGMENT_LISTING_HELP)
     outcome.add_argument("--ledger", type=Path)
     outcome.add_argument("--observation")
     outcome.add_argument("--outcome-accounting", type=Path)
@@ -9574,19 +9779,6 @@ def main(
     """
 
     args = _parser().parse_args(argv)
-    step = PROTECTED_STEP_BY_COMMAND.get(args.command)
-    refusal = (
-        agy_models.protected_step_refusal(
-            step,
-            getattr(args, "orchestrator_runtime", None),
-            getattr(args, "runtime", None),
-        )
-        if step is not None
-        else None
-    )
-    if refusal is not None:
-        print(f"wave driver: {refusal}", file=sys.stderr)
-        return 2
     try:
         if hasattr(args, "records_root"):
             args.records_root = _records_root(args)
@@ -9678,6 +9870,8 @@ def main(
                     measurement_repairs=args.measurement_repairs,
                     attempt_context=args.attempt_context,
                     gate_environment=args.gate_environment,
+                    orchestrator_runtime=args.orchestrator_runtime,
+                    agy_listing=args.agy_models,
                 ),
                 toolkit=args.toolkit,
             )
@@ -9708,6 +9902,7 @@ def main(
                     claude_probes=args.claude_probes,
                     codex_catalogue=args.codex_catalogue,
                     timeout=args.timeout,
+                    agy_listing=args.agy_models,
                 ),
                 toolkit=args.toolkit,
             )
