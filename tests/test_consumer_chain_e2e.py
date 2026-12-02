@@ -107,6 +107,12 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " the operator-continued repair round closes through resume in"
         " tests/test_admission_parity_e2e_6.py"
     ),
+    "docs/audits/pragmatic-review-report-v163.md": (
+        "an attempt-context identity defect, not a chain shape: one repair attempt's"
+        " two waves name one repair-preflight result at two paths; report-kit and"
+        " launch-verify admit it and a context with other content still refuses, both"
+        " layouts in tests/test_attempt_context_identity_e2e.py"
+    ),
 }
 
 

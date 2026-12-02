@@ -2655,6 +2655,7 @@ class DeliveryFlowFixture(unittest.TestCase):
         guide: str | None = None,
         suffix: str = "",
         verification: str | None = None,
+        attempt_context: Path | None = None,
     ) -> dict[str, Any]:
         readings = self.directory / "required-readings.json"
         readings.write_text("[]\n", encoding="utf-8")
@@ -2692,6 +2693,8 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--cards", card])
         if verification is not None:
             args.extend(["--verification", verification])
+        if attempt_context is not None:
+            args.extend(["--attempt-context", str(attempt_context)])
         return self.step(path, step, "wave_driver.py", *args, refusal=refusal)
 
     def _report_publish(

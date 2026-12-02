@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 
 from collections.abc import Sequence
 from itertools import pairwise
@@ -6798,3 +6799,47 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
                 self.assertIn(expected, err)
                 self.assertEqual([], self.calls())
                 self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
+
+
+class AttemptContextIdentityTests(unittest.TestCase):
+    """`pragmatic-review-report-v163.md#CR-01`: an attempt context is its content."""
+
+    def test_the_final_close_reads_an_earlier_wave_whose_context_is_a_copy(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            records = Path(temporary)
+            body = round_evidence.canonical_json({"attempted_cards": ["g.md#IMPL-1"]})
+            contexts = {
+                name: records / f"{name}.json" for name in ("rp", "rp3", "other")
+            }
+            for name, path in contexts.items():
+                path.write_text(
+                    body if name != "other" else body.replace("1", "2"),
+                    encoding="utf-8",
+                )
+            declared = {
+                "guide": "g.md",
+                "verification": "v.md",
+                "measurement_repairs": None,
+                "attempt_context": str(contexts["rp3"]),
+            }
+            collections = []
+            for run, context in (("wave1", "rp"), ("wave1-other", "other")):
+                (records / run).mkdir()
+                (records / run / subject.LAUNCH_INPUT_NAME).write_text(
+                    json.dumps(
+                        {
+                            **declared,
+                            "wave": 1,
+                            "attempt_context": str(contexts[context]),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                collections.append(records / run / "collect.json")
+                collections[-1].write_text("{}", encoding="utf-8")
+            runs = subject._attempt_earlier_runs(
+                records, "wave3", 3, declared, "", collections
+            )
+        self.assertEqual(["wave1"], [run for run, _launch, _path in runs])

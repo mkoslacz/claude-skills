@@ -3341,6 +3341,23 @@ def effect_first_pass_admission(
     return True
 
 
+def attempt_context_digest(context: object) -> str | None:
+    """One attempt context's identity: the SHA-256 of its canonical JSON.
+
+    Every reader reads the parsed `repair-preflight` result, never its path, and
+    that command prints exactly this form, so the digest is its file's SHA-256.
+    Two paths holding one result are one context
+    (`pragmatic-review-report-v163.md#CR-01`). None when absent or unreadable.
+    """
+    if not isinstance(context, (str, Path)) or not str(context):
+        return None
+    try:
+        value = json.loads(Path(context).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
 def repair_dispatch_context(
     root: Path,
     guide: str,

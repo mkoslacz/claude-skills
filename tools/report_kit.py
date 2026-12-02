@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from tools import claude_models, implementation_authorship, round_close
+from tools import claude_models, implementation_authorship, round_close, round_evidence
 
 
 def _input_path(root: Path, value: Path, *, directory: bool) -> Path:
@@ -273,7 +273,9 @@ def generate(
     guide_ref = _display(guide_path, root)
     card_ids = [f"{guide_ref}#{name}" for name in card_names]
     run_paths = [_input_path(root, path, directory=True) for path in run_dirs]
-    attempt_contexts: set[Path] = set()
+    # One attempt reads one context, identified by its content, never its path
+    # (`pragmatic-review-report-v163.md#CR-01`).
+    attempt_contexts: dict[str, set[Path]] = {}
     launched: list[set[str] | None] = []
     for run_path in run_paths:
         launch_path = run_path / "launch-input.json"
@@ -297,18 +299,35 @@ def generate(
                 raise round_close.RoundCloseError(
                     f"report-kit: launch input has an invalid attempt context: {launch_path}"
                 )
-            attempt_contexts.add(_input_path(root, Path(context), directory=False))
+            context_path = _input_path(root, Path(context), directory=False)
+            try:
+                json.loads(context_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise round_close.RoundCloseError(
+                    "report-kit: attempt context is not readable JSON: "
+                    f"{context_path}: {error}"
+                ) from error
+            digest = round_evidence.attempt_context_digest(context_path)
+            attempt_contexts.setdefault(str(digest), set()).add(context_path)
     named = [ids for ids in launched if ids is not None]
     if run_paths and len(named) == len(run_paths):
         launched_ids = set[str]().union(*named)
         card_ids = [c for c in card_ids if c.rpartition("#")[2] in launched_ids]
     if len(attempt_contexts) > 1:
         raise round_close.RoundCloseError(
-            "report-kit: run directories name different attempt contexts: "
-            + ", ".join(sorted(map(str, attempt_contexts)))
+            "report-kit: run directories name attempt contexts with different "
+            "content; prepare every wave of one attempt from one repair-preflight "
+            "result: "
+            + ", ".join(
+                sorted(
+                    f"{path} (sha256 {digest})"
+                    for digest, paths in attempt_contexts.items()
+                    for path in paths
+                )
+            )
         )
     if attempt_contexts:
-        context_path = next(iter(attempt_contexts))
+        context_path = min(next(iter(attempt_contexts.values())))
         try:
             context = json.loads(context_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:

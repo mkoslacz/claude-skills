@@ -5055,6 +5055,26 @@ def _runs_prepared_after(
     return later
 
 
+def same_attempt(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
+    """Whether two launch inputs declare one attempt's guide, feedback and context.
+
+    The feedback is the verification and its reader supplement. The context is
+    its content (`round_evidence.attempt_context_digest`), never its path: a fresh
+    `repair-preflight` result written beside the first is the same context
+    (`pragmatic-review-report-v163.md#CR-01`). An unreadable one keeps its path.
+    """
+    from tools.round_evidence import attempt_context_digest
+
+    def context(launch: Mapping[str, Any]) -> object:
+        value = launch.get("attempt_context")
+        return attempt_context_digest(value) or value
+
+    return all(
+        other.get(key) == declared.get(key)
+        for key in ("guide", "verification", "measurement_repairs")
+    ) and context(other) == context(declared)
+
+
 def _attempt_collections(
     records_root: Path,
     run_id: str,
@@ -5071,7 +5091,6 @@ def _attempt_collections(
     each has exactly one run holding a `collect.json`, none is resolved.
     """
 
-    keys = ("guide", "verification", "measurement_repairs", "attempt_context")
     found: dict[int, list[Path]] = {}
     for launch in sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")):
         try:
@@ -5081,7 +5100,7 @@ def _attempt_collections(
                 launch.parent.name != run_id
                 and type(number) is int
                 and number < wave
-                and all(other.get(key) == declared.get(key) for key in keys)
+                and same_attempt(other, declared)
                 and collection.is_file()
             ):
                 found.setdefault(number, []).append(collection)
@@ -5136,7 +5155,6 @@ def _attempt_earlier_runs(
     attempt context and an earlier wave, else what `_attempt_collections` resolves.
     """
 
-    keys = ("guide", "verification", "measurement_repairs", "attempt_context")
     paths = list(collections) or list(
         _attempt_collections(records_root, run_id, wave, declared, guide_text)[
             0
@@ -5155,7 +5173,7 @@ def _attempt_earlier_runs(
             and path.parent.name != run_id
             and type(other.get("wave")) is int
             and other["wave"] < wave
-            and all(other.get(key) == declared.get(key) for key in keys)
+            and same_attempt(other, declared)
         ):
             runs.append((path.parent.name, other, path))
     return runs
