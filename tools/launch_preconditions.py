@@ -234,10 +234,10 @@ def _calibrated_profile(runtime: str, tier: str, profile: str, contract: str) ->
     stronger tier above it, so the floor takes the rung it has instead of naming one no
     launch can resolve. A lower tier lacking its promoted rung is never lowered: it
     stays unresolved and the launch refuses. A contract with no readable advisory
-    column leaves the route as asked.
+    column leaves the route as asked, and so does `antigravity`, which has none.
     """
 
-    if profile != "promoted" or tier != JUDGMENT_TIERS[-1]:
+    if runtime == "antigravity" or profile != "promoted" or tier != JUDGMENT_TIERS[-1]:
         return profile
     try:
         if runtime == "claude-code":
@@ -267,9 +267,11 @@ def resolve_judgment_route(
         return ValueError(f"JUDGMENT_ROUTE_UNRESOLVED: {detail}")
 
     runtime = "claude-code" if runtime == "claude" else runtime
+    # `antigravity` is optional so a retained contract without its row still reads.
     runtimes = {"claude-code", "codex"}
+    known = runtimes | {"antigravity"}
     if (
-        runtime not in runtimes
+        runtime not in known
         or tier not in JUDGMENT_TIERS
         or profile not in JUDGMENT_PROFILES
     ):
@@ -302,7 +304,7 @@ def resolve_judgment_route(
             raise refuse("independent judgment table row is invalid")
         name, minimum_tier, minimum_profile = (cell[1:-1] for cell in row)
         if (
-            name not in runtimes
+            name not in known
             or name in floors
             or minimum_tier not in JUDGMENT_TIERS
             or minimum_profile not in JUDGMENT_PROFILES
@@ -310,8 +312,10 @@ def resolve_judgment_route(
         ):
             raise refuse("independent judgment table floor is invalid or ambiguous")
         floors[name] = (minimum_tier, minimum_profile)
-    if floors.keys() != runtimes:
+    if not runtimes <= floors.keys():
         raise refuse("independent judgment table must name each runtime once")
+    if runtime not in floors:
+        raise refuse(f"independent judgment table names no {runtime!r} floor")
     route = max((tier, profile), floors[runtime], key=judgment_strength)
     return route[0], _calibrated_profile(runtime, *route, contract)
 
@@ -746,7 +750,7 @@ def judgment_pairs_at_or_above(
     floor: tuple[str, str],
     contract: str,
     *,
-    catalogue: Mapping[str, Any] | None = None,
+    catalogue: Mapping[str, Any] | str | None = None,
     transport: str = "cli",
 ) -> list[tuple[str, str]]:
     """Every launch pair the runtime's calibration offers at or above ``floor``.
@@ -759,6 +763,10 @@ def judgment_pairs_at_or_above(
     catalogue cannot offer adds nothing, so the caller sees an empty set and refuses
     naming the floor; any other failure propagates under its own name.
 
+    An `antigravity` rung, at every rung, is the one judgment ID `agy_models`
+    resolves (G-440-Q4), offered only when ``catalogue`` — the text of an
+    `agy models` listing — lists it (G-440-Q3); its effort is the ID's own suffix.
+
     Each Claude pair is a listed family minimum: a caller admits a model through
     `model_at_or_above` and an effort by equality, never by membership, so a
     newer release of a listed family needs no table edit and no second parser.
@@ -769,10 +777,22 @@ def judgment_pairs_at_or_above(
         raise ValueError(
             f"JUDGMENT_ROUTE_UNRESOLVED: {floor[0]}/{floor[1]} is no judgment rung"
         )
-    if runtime == "codex" and catalogue is None:
+    if runtime == "codex" and not isinstance(catalogue, Mapping):
         raise ValueError(
             "JUDGMENT_ROUTE_UNRESOLVED: a Codex ladder needs its catalogue"
         )
+    if runtime == "antigravity":
+        if not isinstance(catalogue, str):
+            raise ValueError(
+                "JUDGMENT_ROUTE_UNRESOLVED: an Antigravity ladder needs its "
+                "`agy models` listing"
+            )
+        from tools import agy_models
+
+        agy_id = agy_models.resolve(*agy_models.JUDGMENT_PAIR)
+        if agy_id not in agy_models.live_ids(catalogue):
+            return []
+        return [(agy_id, agy_id.rsplit("-", 1)[1])]
     if runtime not in ("claude-code", "codex"):
         raise ValueError(f"JUDGMENT_ROUTE_UNRESOLVED: invalid runtime {runtime!r}")
     if runtime == "codex":
@@ -790,7 +810,7 @@ def judgment_pairs_at_or_above(
                     for effort in arm.efforts
                 )
             continue
-        assert catalogue is not None
+        assert isinstance(catalogue, Mapping)
         try:
             pairs.append(
                 resolve_codex_pair(

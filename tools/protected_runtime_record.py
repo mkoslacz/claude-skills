@@ -931,7 +931,7 @@ def floor_efforts(
     """Every effort the judgment floor *allowed* lists for *model*.
 
     The one membership test preflight, a new admission and the terminal owner
-    share. A Codex rung is an exact pair. A Claude pair is a listed family
+    share. A Codex or Antigravity rung is an exact pair. A Claude pair is a listed family
     minimum: *model* takes the efforts of each listed arm whose minimum it meets
     through `model_at_or_above`, so one arm's effort never admits another family.
     """
@@ -974,7 +974,7 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
     A well-formed call the floor refuses raises :class:`JudgmentRefusal`; a
     structurally malformed context or envelope stays a plain admission error.
     """
-    from tools import codex_native
+    from tools import agy_models, codex_native
     from tools.launch_preconditions import (
         RUNTIME_EXECUTION_CONTRACT,
         codex_preflight,
@@ -1012,7 +1012,7 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
         raise JudgmentRefusal("protected judgment launch differs from envelope pair")
     allowed: list[tuple[str, str]] = []
     transport = "cli"
-    catalogue: Mapping[str, Any] | None = None
+    catalogue: Mapping[str, Any] | str | None = None
     if runtime != "claude-code":
         catalogue_path = call.get("catalogue", context.get("catalogue"))
         if not isinstance(catalogue_path, str) or not catalogue_path:
@@ -1021,6 +1021,14 @@ def _admit_judgment_pair(call: Mapping[str, Any], context: Mapping[str, Any]) ->
                 "`catalogue` on the selected call or its execution_context"
             )
         path = Path(catalogue_path)
+    if runtime == agy_models.ANTIGRAVITY_RUNTIME:
+        try:
+            catalogue = agy_models.listing_text(path)
+        except (OSError, ValueError) as error:
+            raise JudgmentRefusal(
+                f"protected judgment launch catalogue is unreadable: {error}"
+            ) from error
+    elif runtime != "claude-code":
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError) as error:
@@ -2747,9 +2755,12 @@ def _require_judgment_floor(
     the context's, else the one on the launch's call row. Only a `claude-*`
     identifier is judged on Claude: it is what a Claude transcript records for a
     launched model. A floor family's alias is therefore no launched model and is
-    refused; any other string names no ladder rung. Retained owners are read at
-    their original floor by the terminal owner, never by this check.
+    refused; any other string names no ladder rung. An Antigravity pair is judged
+    against the `agy models` listing its launch recorded, in the same places.
+    Retained owners are read at their original floor by the terminal owner, never
+    by this check.
     """
+    from tools import agy_models
     from tools.launch_preconditions import (
         RUNTIME_EXECUTION_CONTRACT,
         judgment_pairs_at_or_above,
@@ -2773,22 +2784,24 @@ def _require_judgment_floor(
             "native verifier pair differs from its launch envelope pair"
         )
     catalogue_path: str | None = None
-    if runtime == "codex":
+    if runtime in ("codex", agy_models.ANTIGRAVITY_RUNTIME):
         recorded = context.get("catalogue") or calls_catalogue
         if not isinstance(recorded, str) or not recorded:
+            label = "Codex" if runtime == "codex" else "Antigravity"
             raise ProtectedAdmissionError(
-                "new Codex admission names no catalogue: "
+                f"new {label} admission names no catalogue: "
                 "pass --launch-context or --dispatch-calls"
             )
         catalogue_path = recorded
     try:
         contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
         floor = _judgment_floor(runtime, envelope, contract)
-        transport, catalogue = (
-            ("cli", None)
-            if catalogue_path is None
-            else _judgment_catalogue(catalogue_path)
-        )
+        transport: str = "cli"
+        catalogue: Mapping[str, Any] | str | None = None
+        if catalogue_path is not None and runtime == agy_models.ANTIGRAVITY_RUNTIME:
+            catalogue = agy_models.listing_text(Path(catalogue_path))
+        elif catalogue_path is not None:
+            transport, catalogue = _judgment_catalogue(catalogue_path)
         allowed = judgment_pairs_at_or_above(
             runtime, floor, contract, catalogue=catalogue, transport=transport
         )

@@ -922,16 +922,29 @@ def instruction(
 
 def _resolved_pair(metadata: dict[str, Any], machine: Any) -> tuple[str, str]:
     """Resolve a new launch at today's judgment floor."""
+    from tools import agy_models
+
     profile = machine.terminal_package_context.start_profile
     tier = "standard" if profile == "promoted" else "high"
     runtime = round_evidence.registered_runtime(metadata["execution_runtime"])
+    floor_runtime = _floor_runtime(metadata)
     contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
     tier, profile = resolve_judgment_route(
-        "codex" if runtime.runtime_family == "codex" else "claude-code",
-        tier,
-        profile,
-        contract=contract,
+        floor_runtime, tier, profile, contract=contract
     )
+    if floor_runtime == "antigravity":
+        pairs = judgment_pairs_at_or_above(
+            floor_runtime,
+            (tier, profile),
+            contract,
+            catalogue=agy_models.listing_text(Path(metadata["catalogue"])),
+        )
+        if not pairs:
+            raise ValueError(
+                "terminal owner: no Antigravity judgment owner at the floor "
+                f"{tier}/{profile} in the recorded `agy models` listing"
+            )
+        return pairs[0]
     if runtime.runtime_family == "codex":
         return resolve_codex_pair(
             tier,
@@ -1011,7 +1024,10 @@ def _floor_runtime(metadata: dict[str, Any]) -> str:
     family = round_evidence.registered_runtime(
         metadata["execution_runtime"]
     ).runtime_family
-    return "codex" if family == "codex" else "claude-code"
+    ladders = {"claude": "claude-code", "codex": "codex", "antigravity": "antigravity"}
+    if family not in ladders:
+        raise ValueError(f"terminal owner: runtime family {family!r} has no ladder")
+    return ladders[family]
 
 
 def _launch_floor_pairs(
@@ -1023,20 +1039,25 @@ def _launch_floor_pairs(
     contract governs new launches. An unreadable historical contract refuses by
     name; an unreadable catalogue propagates under its own name.
     """
+    from tools import agy_models
+
     profile = machine.terminal_package_context.start_profile
     minimum = ("standard", profile) if profile == "promoted" else ("high", profile)
     runtime = _floor_runtime(metadata)
-    catalogue = (
-        json.loads(Path(metadata["catalogue"]).read_text())
-        if runtime == "codex"
-        else None
-    )
+    catalogue: Mapping[str, Any] | str | None = None
+    if runtime == "codex":
+        catalogue = json.loads(Path(metadata["catalogue"]).read_text())
+    elif runtime == "antigravity":
+        catalogue = agy_models.listing_text(Path(metadata["catalogue"]))
     current = judgment_pairs_at_or_above(
         runtime,
         minimum,
         RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8"),
         catalogue=catalogue,
     )
+    if runtime == "antigravity":
+        # The guide-base contract predates the `antigravity` row: today's floor.
+        return current
     history_commit = "667c1719a47422045763759d7e077bec48920889"
     try:
         history = subprocess.run(

@@ -66,6 +66,8 @@ operator's decision and lives only in that module: it resolves Google models onl
 `claude-*` IDs agy also lists. The operator asked for these models, which is the exception the
 `swarm` skill's "run every worker on your own model" rule allows; state it when you add a worker.
 Record the Claude pair and the agy ID per agent, and a step-down as Step 2's degradation.
+Planning, review and verdict owners resolve to the floor `gemini-4-neon-xhigh` only, refused by
+name when the live listing lacks it.
 
 ## Protected-step boundary
 

@@ -193,10 +193,48 @@ def protected_step_refusal(step: str, *runtimes: object) -> str | None:
 # --- the swarm launch plan ---------------------------------------------------------
 
 
-def judgment_model(listing: str) -> str:
-    """The one agy model the verifier, outcome owner and terminal owner run on."""
+def listing_text(path: Path) -> str:
+    """A saved `agy models` listing's text; a JSON (Codex) catalogue refuses by name."""
 
-    return resolve(*JUDGMENT_PAIR, listing)
+    text = path.read_text(encoding="utf-8")
+    try:
+        json.loads(text)
+    except ValueError:
+        return text
+    raise AgyModelRefusal(
+        f"AGY_LISTING_NOT_AGY: {path} is a JSON catalogue, not an `agy models` listing"
+    )
+
+
+def judgment_model(listing: str, requested: str | None = None) -> str:
+    """The one agy model the verifier, outcome owner and terminal owner run on.
+
+    It is the `antigravity` judgment ladder at today's floor. An unlisted floor ID
+    refuses by line and effort (G-440-Q3); a *requested* model the ladder does not
+    offer refuses naming the floor (G-440-Q4).
+    """
+
+    from tools.launch_preconditions import (
+        RUNTIME_EXECUTION_CONTRACT,
+        judgment_pairs_at_or_above,
+        resolve_judgment_route,
+    )
+
+    contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+    floor = resolve_judgment_route(ANTIGRAVITY_RUNTIME, "standard", "default", contract)
+    pairs = judgment_pairs_at_or_above(
+        ANTIGRAVITY_RUNTIME, floor, contract, catalogue=listing
+    )
+    if not pairs:
+        resolve(*JUDGMENT_PAIR, listing)  # refuses AGY_MODEL_ABSENT, naming the ID
+        raise AgyModelRefusal(f"AGY_JUDGMENT_FLOOR: none at {floor[0]}/{floor[1]}")
+    offered = [model for model, _ in pairs]
+    if requested is not None and requested not in offered:
+        raise AgyModelRefusal(
+            f"AGY_JUDGMENT_FLOOR: {requested} is below the judgment floor "
+            f"{floor[0]}/{floor[1]}; it admits only {', '.join(offered)}"
+        )
+    return offered[0]
 
 
 def _sha256(data: bytes) -> str:
@@ -245,7 +283,8 @@ def render_plan(
     Each member carries `name`, `claude` {`model`, `effort`}, `tier`, `brief`
     {`path`, `sha256`} and `workspace`. A writer's or signer's model is its Claude
     pair through `resolve`; a judgment role's is `judgment_model`, whatever pair it
-    arrives with. Every model is checked against *listing* before anything returns.
+    arrives with, and an optional member `model` below that floor refuses. Every
+    model is checked against *listing* before anything returns.
     """
 
     if role not in PLAN_ROLES:
@@ -302,7 +341,7 @@ def render_plan(
         effort = pair.get("effort") if isinstance(pair, Mapping) else None
         if role in JUDGMENT_ROLES:
             claude_model, effort = JUDGMENT_PAIR
-            model = judgment_model(listing)
+            model = judgment_model(listing, member.get("model"))
         elif isinstance(claude_model, str) and isinstance(effort, str):
             model = resolve(claude_model, effort, listing)
         else:
