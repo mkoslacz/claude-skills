@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261202-2109-antigravity-delivery-impl-guide-20261202-2202.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | c30-agy-w1 | launch:4759f06d989e90a87670b2359c9cd197b195ef70afab8bf08937131198057188 |
+| docs/impl-guides/operator-findings-20261202-2109-antigravity-delivery-impl-guide-20261202-2202.md | initial | 1 | 0 | planned | 2 | Agent 3 | c30-agy-w2 | launch:f2805339bf6a2fbeb9e98ba49e01ae74c68646a8465ba970f833e1a16662ab32 |
