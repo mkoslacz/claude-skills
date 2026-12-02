@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.66] - 2026-12-02
+
+The one-card OP-05 package (`docs/impl-guides/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane-impl-guide-20261202-2035.md`, Mateusz's G-438-Q1): verified on its first attempt, outcome achieved, `cycle_complete`.
+
+### Fixed
+- **The PR/Jira change summary refuses exactly the placeholders its skeleton wrote** (OP-05). `summary_skeleton` records every token it writes in `placeholders`, and `summary_refusals` refuses a recorded token left in any cell, case-folded. The angle-bracket guess is gone, so real shell, XML and SQL values with `<`/`>` pass. A summary without a record is checked against a fixed list (G-439).
+
+### Added
+- Source report for full plumbrule delivery under Antigravity (`docs/audits/operator-findings-20261202-2109-antigravity-delivery.md`), with its route decisions G-440 and G-441; its delivery cycle follows.
+
 ## [16.12.65] - 2026-12-02
 
 Delivery of G-423 (`docs/audits/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane.md`, guide `…-impl-guide-20261201-2136.md`), merged with `main` 16.12.58–16.12.64.
