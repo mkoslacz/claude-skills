@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.61] - 2026-12-02
+
+Hotfix from `main` (16.12.60) for a consumer repair round that could not finish.
+
+Evidence:
+- [`pragmatic-review-report-v161.md`](docs/audits/pragmatic-review-report-v161.md) (CR-01 landed, G-430), reported by the consumer session abdiag-readout-fixes.
+
+### Fixed
+- **A measurement repair whose reader lives inside a committed lifecycle artifact no longer projects that artifact into a writer's scope** (v161 CR-01). When a Probe-defect IV's reader was a `Read how` cell inside the guide, `prepare` admitted the guide to the writer and told it the reader could be edited; `collect` then refused the rewritten guide, and restoring it was refused by the writer-union check, so the round could not finish. The projection now admits no in-artifact reader; the brief says the reader admits no edit and the verifier applies the IV's adopted Recommendation from the supplement; `repair-preflight` and `measurement-repair` report `immutable_readers` before any writer runs. A reader file outside the lifecycle roots stays editable. Both layouts run the consumer's shape end to end.
+
 ## [16.12.60] - 2026-12-01
 
 Evidence:
