@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import evidence_retention, round_evidence
+from tools import critical_paths, evidence_retention, round_evidence
 
 
 def _load_finding_guard() -> Any:
@@ -51,6 +52,25 @@ LEAK_PATTERNS = {
 }
 BRANCH_MARKERS = ("codex", "claude", "chatgpt", "openclaw")
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+SUMMARY_REFERENCE_PATH = "references/change-summary.md"
+SUMMARY_REFERENCE = Path(__file__).resolve().parents[1] / SUMMARY_REFERENCE_PATH
+CREATE_TABLE = re.compile(
+    r"\bCREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+\S+?\s*\(",
+    re.IGNORECASE,
+)
+SQL_COLUMN = re.compile(
+    r'^\s*(?P<name>`[^`]+`|"[^"]+"|\[[^\]]+\]|[A-Za-z_][\w$]*)\s+'
+    r"(?P<type>[A-Za-z_][\w$]*(?:\s*\([^)]*\))?(?:\s+(?:PRECISION|VARYING))?)",
+    re.IGNORECASE,
+)
+SQL_CONSTRAINTS = frozenset(
+    {"check", "constraint", "exclude", "foreign", "index", "key", "primary", "unique"}
+)
+SQL_WRITE_WORD = re.compile(
+    r"\b(?:alter|call|create|delete|drop|execute|exec|grant|insert|merge|replace|"
+    r"revoke|truncate|update|upsert)\b",
+    re.IGNORECASE,
+)
 
 
 class ExportError(RuntimeError):
@@ -114,9 +134,504 @@ def _changes(root: Path, base: str, head: str) -> list[Change]:
     ]
 
 
+def _diff_path(value: str) -> str:
+    if value.startswith(("a/", "b/")):
+        return value[2:]
+    return value
+
+
+def _diff_files(diff: str) -> dict[str, list[str]]:
+    files: dict[str, list[str]] = {}
+    old_path = ""
+    current_path = ""
+    for line in diff.splitlines():
+        if line.startswith("--- "):
+            old_path = line[4:]
+            if old_path != "/dev/null":
+                old_path = _diff_path(old_path)
+        elif line.startswith("+++ "):
+            new_path = line[4:]
+            current_path = old_path if new_path == "/dev/null" else _diff_path(new_path)
+            if current_path:
+                files.setdefault(current_path, [])
+        elif current_path and line.startswith(("+", "-")):
+            files[current_path].append(line)
+    return files
+
+
+def _sql_close(text: str, opening: int) -> int | None:
+    depth = 1
+    quote: str | None = None
+    index = opening + 1
+    while index < len(text):
+        character = text[index]
+        if quote is not None:
+            if character == quote:
+                if index + 1 < len(text) and text[index + 1] == quote:
+                    index += 1
+                else:
+                    quote = None
+        elif character in "'\"`":
+            quote = character
+        elif character == "[":
+            quote = "]"
+        elif character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _sql_column_declarations(
+    text: str, schema_path: str
+) -> list[tuple[str, str, str, int]]:
+    declarations: list[tuple[str, str, str, int]] = []
+    for table in CREATE_TABLE.finditer(text):
+        body_start = table.end()
+        closing = _sql_close(text, body_start - 1)
+        if closing is None:
+            continue
+        body = text[body_start:closing]
+        depth = 0
+        quote: str | None = None
+        segment_start = 0
+        segments: list[tuple[str, int]] = []
+        index = 0
+        while index < len(body):
+            character = body[index]
+            if quote is not None:
+                if character == quote:
+                    if index + 1 < len(body) and body[index + 1] == quote:
+                        index += 1
+                    else:
+                        quote = None
+            elif character in "'\"`":
+                quote = character
+            elif character == "[":
+                quote = "]"
+            elif character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+            elif character == "," and depth == 0:
+                segments.append((body[segment_start:index], segment_start))
+                segment_start = index + 1
+            index += 1
+        segments.append((body[segment_start:], segment_start))
+        for segment, offset in segments:
+            match = SQL_COLUMN.match(segment)
+            if match is None:
+                continue
+            column = match["name"].strip('`"[]')
+            if column.casefold() in SQL_CONSTRAINTS:
+                continue
+            line = (
+                text.count("\n", 0, body_start)
+                + body.count("\n", 0, offset + match.start("name"))
+                + 1
+            )
+            declarations.append((column, match["type"], schema_path, line))
+    return declarations
+
+
+def _schema_files_at(root: Path, head: str) -> dict[str, str]:
+    paths = _git(root, "ls-tree", "-r", "--name-only", head).stdout.decode(
+        "utf-8", errors="surrogateescape"
+    )
+    return {
+        path: _blob(root, head, path)
+        for path in paths.splitlines()
+        if path.endswith(".sql")
+    }
+
+
+def _changed_column_types(
+    changed_lines: Sequence[str], schema_files: Mapping[str, str]
+) -> list[str] | str:
+    if not schema_files:
+        return "column types: no schema file found"
+    changed_text = "\n".join(line[1:] for line in changed_lines)
+    columns: list[str] = []
+    for schema_path, content in schema_files.items():
+        for name, type_name, declared_path, line in _sql_column_declarations(
+            content, schema_path
+        ):
+            if re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", changed_text, re.I):
+                columns.append(f"{name}: {type_name} ({declared_path}:{line})")
+    return columns
+
+
 def _blob(root: Path, commit: str, path: str) -> str:
     result = _git(root, "show", f"{commit}:{path}")
     return result.stdout.decode("utf-8", errors="replace")
+
+
+def summary_skeleton(
+    guides: Sequence[str],
+    diff: str,
+    record: str | None = None,
+    *,
+    schema_files: Mapping[str, str] | None = None,
+    changed_paths: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Build the operator-filled PR/Jira summary from committed card and diff text."""
+    touches: list[dict[str, Any]] = []
+    not_e2e: list[dict[str, str]] = []
+    for guide in guides:
+        for field in critical_paths.card_fields(guide):
+            if field.raw is None or field.none_reason is not None:
+                continue
+            touches.append(
+                {
+                    "card": field.identifier,
+                    "paths": list(field.paths),
+                    "class": field.classification,
+                    "why": field.class_reason,
+                    "risk": field.risk,
+                    "callers": list(field.callers),
+                    "unknown_callers": field.unknown_callers,
+                }
+            )
+            if field.not_e2e_verified is not None:
+                not_e2e.append(
+                    {"card": field.identifier, "reason": field.not_e2e_verified}
+                )
+
+    files = _diff_files(diff)
+    for path in changed_paths:
+        files.setdefault(path, [])
+    schemas = schema_files or {}
+    class_inputs = {
+        path: {
+            "changed_lines": lines,
+            "column_types": _changed_column_types(lines, schemas),
+        }
+        for path, lines in files.items()
+    }
+
+    required: list[dict[str, Any]] = []
+    record_by_name = {
+        critical_path.name: critical_path
+        for critical_path in critical_paths.record_paths(record or "")
+    }
+    path_names: list[str] = []
+    for touch in touches:
+        for name in touch["paths"]:
+            if name not in path_names:
+                path_names.append(name)
+    for name in path_names:
+        critical_path = record_by_name.get(name)
+        if critical_path is None:
+            continue
+        for entry in critical_path.entry_points:
+            display = entry.text + (f" ({entry.mark})" if entry.mark else "")
+            row: dict[str, Any] = {
+                "kind": "flow",
+                "role": "{{FILL: role}}",
+                "where": "{{FILL: entry point: " + display + "}}",
+                "action": "{{FILL: action}}",
+                "expected": "{{FILL: expected result}}",
+            }
+            if not entry.clickable:
+                row.update(
+                    {
+                        "staging": "{{STAGING: a confirmed test value}}",
+                        "vault": "{{VAULT: the test account or secret location}}",
+                        "select": "",
+                    }
+                )
+            required.append(row)
+    if not required:
+        required.extend(
+            {
+                "kind": "flow",
+                "role": "{{FILL: role}}",
+                "where": "{{FILL: entry point for " + path + "}}",
+                "action": "{{FILL: action}}",
+                "expected": "{{FILL: expected result}}",
+            }
+            for path in files
+        )
+
+    return {
+        "touches": touches,
+        "not_e2e": not_e2e,
+        "class_inputs": class_inputs,
+        "qa_depth": {
+            "class": "{{FILL: A, B or C}}",
+            "why": "{{FILL: why this class fits the changed entry points}}",
+            "usage": (
+                "{{FILL: active, dormant or unknown; run a read-only production "
+                "usage query covering the last 90 days}}"
+            ),
+            "usage_source": "{{FILL: code callers or operator query source}}",
+            "depth": "{{FILL: depth from the table}}",
+        },
+        "required": required,
+        "optional": [],
+    }
+
+
+def _fill_marker_paths(value: Any, path: str = "summary") -> list[str]:
+    if isinstance(value, str):
+        return [path] if "{{FILL:" in value else []
+    if isinstance(value, dict):
+        return [
+            marker
+            for key, child in value.items()
+            for marker in _fill_marker_paths(child, f"{path}.{key}")
+        ]
+    if isinstance(value, list):
+        return [
+            marker
+            for index, child in enumerate(value)
+            for marker in _fill_marker_paths(child, f"{path}[{index}]")
+        ]
+    return []
+
+
+def _summary_rows(summary: Mapping[str, Any], section: str) -> list[Any]:
+    value = summary.get(section)
+    return value if isinstance(value, list) else []
+
+
+def summary_refusals(summary: Any) -> list[str]:
+    """Return every unfilled or unsafe summary shape before it can be rendered."""
+    if not isinstance(summary, dict):
+        return ["summary must be an object"]
+    refusals = [
+        f"{path} still contains an unfilled FILL marker"
+        for path in _fill_marker_paths(summary)
+    ]
+    qa_depth = summary.get("qa_depth")
+    if not isinstance(qa_depth, dict):
+        refusals.append("qa_depth must be an object")
+        qa_depth = {}
+    classification = qa_depth.get("class")
+    if not isinstance(classification, str) or classification not in ("A", "B", "C"):
+        refusals.append("class must be A, B or C")
+    usage = qa_depth.get("usage")
+    if classification in ("B", "C") and not (isinstance(usage, str) and usage.strip()):
+        refusals.append(f"class {classification} needs a usage reading")
+    elif classification in ("B", "C") and usage not in (
+        "active",
+        "dormant",
+        "unknown",
+    ):
+        refusals.append("usage must be active, dormant or unknown")
+    expected_depth: str | None = None
+    if classification == "A":
+        expected_depth = "smoke"
+    elif classification == "B":
+        expected_depth = "smoke + edges"
+    elif classification == "C":
+        expected_depth = "smoke + changed rule" if usage == "dormant" else "full"
+    if expected_depth is not None and qa_depth.get("depth") != expected_depth:
+        refusals.append(
+            f"class {classification} with usage {usage!r} requires depth {expected_depth!r}"
+        )
+
+    required = _summary_rows(summary, "required")
+    optional = _summary_rows(summary, "optional")
+    if not required:
+        refusals.append("at least one Required row is needed")
+    for section, rows in (("Required", required), ("Optional", optional)):
+        for index, row in enumerate(rows):
+            label = f"{section}[{index}]"
+            if not isinstance(row, dict):
+                refusals.append(f"{label} must be an object")
+                continue
+            if row.get("kind") is not None and (
+                not isinstance(row["kind"], str)
+                or row["kind"] not in ("flow", "edge", "changed-rule", "smoke")
+            ):
+                refusals.append(
+                    f"{label} kind must be flow, edge, changed-rule or smoke"
+                )
+            refusals.extend(
+                f"{label}.{field} is required"
+                for field in ("role", "where", "action", "expected")
+                if not isinstance(row.get(field), str) or not row[field].strip()
+            )
+            where = row.get("where")
+            if isinstance(where, str) and re.search(r"<[^>]+>", where):
+                refusals.append(f"{label}.where contains a placeholder")
+            has_slots = any(
+                isinstance(value, str)
+                and ("{{STAGING:" in value or "{{VAULT:" in value)
+                for value in row.values()
+            )
+            if has_slots:
+                query = row.get("select")
+                if not isinstance(query, str) or not query.strip():
+                    refusals.append(
+                        f"{label}.select is required for staging or vault slots"
+                    )
+                    continue
+                normalized_query = query.strip()
+                if normalized_query.endswith(";"):
+                    normalized_query = normalized_query[:-1].rstrip()
+                if (
+                    not re.match(r"SELECT\b", normalized_query, re.IGNORECASE)
+                    or ";" in normalized_query
+                    or SQL_WRITE_WORD.search(normalized_query) is not None
+                ):
+                    refusals.append(f"{label}.select must be one read-only SELECT")
+    return refusals
+
+
+class SummaryRefusalError(ExportError):
+    def __init__(self, reasons: list[str]) -> None:
+        super().__init__("; ".join(reasons))
+        self.reasons = reasons
+
+
+def _markdown_cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", "<br>")
+
+
+def _render_summary_rows(rows: Sequence[Any]) -> list[str]:
+    rendered = [
+        "| Role | Where | Action | Expected result |",
+        "|---|---|---|---|",
+    ]
+    for row in rows:
+        where = str(row["where"])
+        for key in ("staging", "vault"):
+            if row.get(key):
+                where += "<br>" + str(row[key])
+        rendered.append(
+            "| "
+            + " | ".join(
+                _markdown_cell(value)
+                for value in (row["role"], where, row["action"], row["expected"])
+            )
+            + " |"
+        )
+        if row.get("select"):
+            rendered.append(
+                "| | Read-only check: `" + _markdown_cell(row["select"]) + "` | | |"
+            )
+    return rendered
+
+
+def render_summary(summary: Any) -> str:
+    """Refuse unfilled summaries, then render the PR body and Jira scope section."""
+    refusals = summary_refusals(summary)
+    if refusals:
+        raise SummaryRefusalError(refusals)
+    assert isinstance(summary, dict)
+    touches = summary.get("touches", [])
+    not_e2e = summary.get("not_e2e", [])
+    qa_depth = summary["qa_depth"]
+    required = summary["required"]
+    optional = summary["optional"]
+    lines = ["## What this touches", ""]
+    if not touches:
+        lines.append("- No business paths are named in the guide cards.")
+    for touch in touches:
+        if isinstance(touch, str):
+            lines.append(f"- {touch}")
+            continue
+        callers = ", ".join(touch["callers"]) or "none found"
+        unknown = touch.get("unknown_callers") or "none"
+        lines.append(
+            f"- {touch['card']}: {', '.join(touch['paths'])} "
+            f"(risk {touch['risk']}); callers: {callers}; unknown: {unknown}"
+        )
+    lines.extend(
+        f"- {item['card']}: Not E2E-verified — {item['reason']}" for item in not_e2e
+    )
+    lines.extend(
+        [
+            "",
+            "## QA depth",
+            "",
+            f"Class: {qa_depth['class']} — {qa_depth['why']}",
+            (
+                "Usage: not needed for A"
+                if qa_depth["class"] == "A" and not qa_depth.get("usage")
+                else f"Usage: {qa_depth['usage']} (source: {qa_depth['usage_source']})"
+            ),
+            f"Depth: {qa_depth['depth']}",
+        ]
+    )
+    slot_rows = sum(
+        1
+        for row in required + optional
+        if isinstance(row, dict)
+        and any(
+            isinstance(value, str) and ("{{STAGING:" in value or "{{VAULT:" in value)
+            for value in row.values()
+        )
+    )
+    lines.extend(
+        [
+            "Developer prep: "
+            f"{slot_rows} row(s) need staging values and a vault entry before QA "
+            "(marked {{STAGING}} / {{VAULT}})",
+            "",
+            "### Required",
+            "",
+            *_render_summary_rows(required),
+            "",
+            "### Optional",
+            "",
+            *_render_summary_rows(optional),
+            "",
+            "## For the Jira task",
+            "",
+            "**Scope of tests**",
+            "",
+            *_render_summary_rows(required),
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _summary_from_repository(
+    root: Path, base: str, head: str, guide_paths: Sequence[str]
+) -> dict[str, Any]:
+    from tools.lifecycle_paths import blob_at, committed_physical_path
+
+    root = root.resolve(strict=True)
+    base_commit = _commit(root, base)
+    head_commit = _commit(root, head)
+    guides = [
+        blob_at(
+            root, head_commit, committed_physical_path(root, head_commit, path)
+        ).decode("utf-8", errors="replace")
+        for path in guide_paths
+    ]
+    record_entry = _tree_entry(root, head_commit, critical_paths.RECORD_PATH)
+    record = (
+        _blob(root, head_commit, critical_paths.RECORD_PATH)
+        if record_entry is not None
+        else None
+    )
+    diff = _git(
+        root,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--unified=0",
+        base_commit,
+        head_commit,
+    ).stdout.decode("utf-8", errors="replace")
+    changes = _changes(root, base_commit, head_commit)
+    return summary_skeleton(
+        guides,
+        diff,
+        record,
+        schema_files=_schema_files_at(root, head_commit),
+        changed_paths=[change.path for change in changes],
+    )
 
 
 def _lifecycle_roots() -> tuple[str, ...]:
@@ -388,12 +903,58 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--branch", required=True)
             command.add_argument("--message-file", type=Path, required=True)
             command.add_argument("--update", action="store_true")
+    summary = commands.add_parser("summary")
+    summary.add_argument("--root", type=Path)
+    summary.add_argument("--base")
+    summary.add_argument("--head", default="HEAD")
+    summary.add_argument("--guide", action="append", default=[])
+    summary.add_argument("--filled", type=Path)
+    summary.add_argument("--body-file", type=Path)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     try:
+        if arguments.command == "summary":
+            if arguments.filled is not None:
+                if (
+                    arguments.body_file is None
+                    or arguments.root is not None
+                    or arguments.base is not None
+                    or arguments.guide
+                ):
+                    raise ExportError(
+                        "summary --filled needs --body-file and cannot take repository inputs"
+                    )
+                try:
+                    summary = json.loads(arguments.filled.read_text(encoding="utf-8"))
+                    body = render_summary(summary)
+                except SummaryRefusalError as error:
+                    for reason in error.reasons:
+                        print(f"refused: {reason}", file=sys.stderr)
+                    return 2
+                arguments.body_file.write_text(body, encoding="utf-8")
+                return 0
+            if (
+                arguments.root is None
+                or arguments.base is None
+                or not arguments.guide
+                or arguments.body_file is not None
+            ):
+                raise ExportError(
+                    "summary needs --root, --base and at least one --guide"
+                )
+            skeleton = _summary_from_repository(
+                arguments.root,
+                arguments.base,
+                arguments.head,
+                arguments.guide,
+            )
+            print(json.dumps(skeleton, ensure_ascii=False, indent=2, sort_keys=True))
+            print()
+            sys.stdout.write(SUMMARY_REFERENCE.read_text(encoding="utf-8"))
+            return 0
         if arguments.command == "plan":
             plan = plan_export(arguments.root, arguments.base, arguments.head)
             if arguments.json:

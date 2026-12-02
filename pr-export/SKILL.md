@@ -13,6 +13,8 @@ Before the first read of changed files, a commit message, or a branch name you d
 
 This route prepares one local branch from a private copy. The tool derives its cut from the toolkit's live readers. It never publishes.
 
+For every PR or Jira task for a foreign repository, run `python3 <resolved-toolkit>/tools/pr_export.py summary --root <repository> --base <base> --head <head> --guide <guide>`; fill the skeleton until `summary_refusals` returns no refusals and pass the body with `--body-file`.
+
 ## Procedure
 
 1. Ask the operator for the target repository, base revision, and intended head revision. Default the head to `HEAD` only when the operator agrees.
@@ -32,7 +34,7 @@ This route prepares one local branch from a private copy. The tool derives its c
 
    ```text
    git push -u origin <branch>
-   gh pr create --base <base> --head <branch>
+   gh pr create --base <base> --head <branch> --body-file <body.md>
    ```
 
    Run either command only when the operator explicitly directs it. Never force a push. If the push is rejected, stop and report the rejection.

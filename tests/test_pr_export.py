@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import copy
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from tests.gate_scope import (
@@ -141,6 +143,72 @@ def refs(root: Path) -> tuple[str, ...]:
 def index_path(root: Path) -> Path:
     path = Path(git(root, "rev-parse", "--git-path", "index"))
     return path if path.is_absolute() else root / path
+
+
+def filled_summary() -> dict[str, Any]:
+    return {
+        "touches": [
+            {
+                "card": "IMPL-1",
+                "paths": ["invoice"],
+                "class": "C",
+                "why": "adds a required check",
+                "risk": "high",
+                "callers": ["app/export.py:88 (form)"],
+                "unknown_callers": None,
+            }
+        ],
+        "not_e2e": [{"card": "IMPL-1", "reason": "the lane is unavailable"}],
+        "class_inputs": {},
+        "qa_depth": {
+            "class": "C",
+            "why": "adds a required check",
+            "usage": "active",
+            "usage_source": "read-only 90-day operator query",
+            "depth": "full",
+        },
+        "required": [
+            {
+                "kind": "flow",
+                "role": "QA tester",
+                "where": "invoice export form",
+                "action": "export an invoice with a valid amount",
+                "expected": "the invoice downloads",
+            },
+            {
+                "kind": "flow",
+                "role": "Operations",
+                "where": "invoice export cron",
+                "action": "run one confirmed test invoice",
+                "expected": "one invoice is exported",
+                "staging": "{{STAGING: confirmed test invoice id}}",
+                "vault": "{{VAULT: QA invoice account}}",
+                "select": "SELECT id FROM invoices WHERE status = 'confirmed'",
+            },
+        ],
+        "optional": [
+            {
+                "kind": "smoke",
+                "role": "QA tester",
+                "where": "invoice list",
+                "action": "open the invoice list",
+                "expected": "the list loads",
+            }
+        ],
+    }
+
+
+def script_environment() -> dict[str, str]:
+    environment = dict(os.environ)
+    environment.pop("PYTHONPATH", None)
+    kept = [
+        item
+        for item in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+        if item and Path(item).resolve() != ROOT.resolve()
+    ]
+    if kept:
+        environment["PYTHONPATH"] = os.pathsep.join(kept)
+    return environment
 
 
 def invoke_build(
@@ -767,6 +835,14 @@ class PrExportSkillAndToolTextTests(unittest.TestCase):
             self.assertEqual("references/version-display.md" in skill, True)
             self.assertEqual("first line of the printed summary" in skill, True)
             self.assertEqual("references/untrusted-content.md" in skill, True)
+            self.assertEqual(
+                "every PR or Jira task for a foreign repository" in skill, True
+            )
+            self.assertEqual(
+                "python3 <resolved-toolkit>/tools/pr_export.py summary" in skill, True
+            )
+            self.assertEqual("summary_refusals" in skill, True)
+            self.assertEqual("--body-file" in skill, True)
             review_arguments = [
                 line.split("/latest-changes-review ", 1)[1].split("`", 1)[0]
                 for line in skill.splitlines()
@@ -782,8 +858,14 @@ class PrExportSkillAndToolTextTests(unittest.TestCase):
                 os.readlink(skill_path.parent / "references"), "../references"
             )
             self.assertEqual("references/artifact-roots.md" in skill, False)
+            self.assertEqual("references/change-summary.md" in skill, False)
             self.assertEqual("docs/audits" in skill, False)
             self.assertEqual("docs/impl-guides" in skill, False)
+            self.assertEqual(
+                "gh pr create --base <base> --head <branch> --body-file <body.md>"
+                in skill,
+                True,
+            )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     @test_level(INTEGRATION_LEVEL)
@@ -797,3 +879,451 @@ class PrExportSkillAndToolTextTests(unittest.TestCase):
             and node.value in {"push", "fetch", "pull", "remote"}
         ]
         self.assertEqual(forbidden, [])
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class SummarySkeletonTests(unittest.TestCase):
+    @test_level(INTEGRATION_LEVEL)
+    def test_skeleton_carries_card_inputs_nonclickable_entry_points_and_no_schema(self):
+        guide = (
+            "### IMPL-1: Export an invoice\n"
+            "**Critical business path:** invoice; class: C — adds a required parameter; "
+            "risk: high; callers: app/export.py:88 (form), unknown: partner scripts; "
+            "narrowing: no\n"
+            "**Not E2E-verified:** no running lane is available\n"
+        )
+        record = (
+            "**Running application:** php app.php\n"
+            "**Running-app lane:** absent\n"
+            "**CI:** GitHub Actions: `.github/workflows/test.yml`\n\n"
+            "## Critical business paths\n"
+            "| Path | Entry points | Callers | Flow |\n"
+            "|---|---|---|---|\n"
+            "| invoice | php cron/export.php (cron) | app/export.py:88 (cron) | money |\n"
+        )
+        diff = (
+            "--- a/app/export.py\n"
+            "+++ b/app/export.py\n"
+            "@@ -1,1 +1,2 @@\n"
+            " def export(request):\n"
+            "+    require(request, valuta)\n"
+        )
+        summary = pr_export.summary_skeleton([guide], diff, record)
+        self.assertEqual(
+            summary["touches"],
+            [
+                {
+                    "card": "IMPL-1",
+                    "paths": ["invoice"],
+                    "class": "C",
+                    "why": "adds a required parameter",
+                    "risk": "high",
+                    "callers": ["app/export.py:88 (form)"],
+                    "unknown_callers": "partner scripts",
+                }
+            ],
+        )
+        self.assertEqual(
+            summary["not_e2e"],
+            [{"card": "IMPL-1", "reason": "no running lane is available"}],
+        )
+        self.assertEqual(
+            summary["class_inputs"],
+            {
+                "app/export.py": {
+                    "changed_lines": ["+    require(request, valuta)"],
+                    "column_types": "column types: no schema file found",
+                }
+            },
+        )
+        row = summary["required"][0]
+        self.assertEqual(row["kind"], "flow")
+        self.assertEqual(
+            row["where"], "{{FILL: entry point: php cron/export.php (cron)}}"
+        )
+        self.assertEqual(row["staging"], "{{STAGING: a confirmed test value}}")
+        self.assertEqual(row["vault"], "{{VAULT: the test account or secret location}}")
+        self.assertEqual(row["select"], "")
+        self.assertEqual(summary["optional"], [])
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_changed_paths_without_unified_hunks_still_get_class_inputs(self) -> None:
+        summary = pr_export.summary_skeleton([], "", changed_paths=["assets/logo.bin"])
+        self.assertEqual(
+            summary["class_inputs"],
+            {
+                "assets/logo.bin": {
+                    "changed_lines": [],
+                    "column_types": "column types: no schema file found",
+                }
+            },
+        )
+        self.assertEqual(
+            summary["required"][0]["where"],
+            "{{FILL: entry point for assets/logo.bin}}",
+        )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class SummaryRefusalTests(unittest.TestCase):
+    def assert_refused(self, summary: dict[str, Any]) -> list[str]:
+        refusals = pr_export.summary_refusals(summary)
+        self.assertEqual(bool(refusals), True)
+        return refusals
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_fill_markers_in_a_field_and_a_required_row_are_refused(self) -> None:
+        field_marker = filled_summary()
+        field_marker["qa_depth"]["why"] = "{{FILL: explain the class}}"
+        row_marker = filled_summary()
+        row_marker["required"][0]["action"] = "{{FILL: action}}"
+        self.assertEqual(
+            self.assert_refused(field_marker),
+            ["summary.qa_depth.why still contains an unfilled FILL marker"],
+        )
+        self.assertEqual(
+            self.assert_refused(row_marker),
+            ["summary.required[0].action still contains an unfilled FILL marker"],
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_missing_and_invalid_class_are_refused(self) -> None:
+        missing = filled_summary()
+        del missing["qa_depth"]["class"]
+        invalid = filled_summary()
+        invalid["qa_depth"]["class"] = "D"
+        self.assertEqual(self.assert_refused(missing), ["class must be A, B or C"])
+        self.assertEqual(self.assert_refused(invalid), ["class must be A, B or C"])
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_classes_b_and_c_need_usage(self) -> None:
+        summary = filled_summary()
+        summary["qa_depth"]["usage"] = ""
+        self.assertEqual(
+            self.assert_refused(summary), ["class C needs a usage reading"]
+        )
+        summary["qa_depth"]["class"] = "B"
+        summary["qa_depth"]["depth"] = "smoke + edges"
+        self.assertEqual(
+            self.assert_refused(summary), ["class B needs a usage reading"]
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_usage_must_be_named_and_depth_must_follow_the_table(self) -> None:
+        cases = (
+            ("A", "", "full", "class A with usage '' requires depth 'smoke'"),
+            (
+                "B",
+                "active",
+                "smoke",
+                "class B with usage 'active' requires depth 'smoke + edges'",
+            ),
+            (
+                "C",
+                "dormant",
+                "full",
+                "class C with usage 'dormant' requires depth 'smoke + changed rule'",
+            ),
+            (
+                "C",
+                "active",
+                "smoke + changed rule",
+                "class C with usage 'active' requires depth 'full'",
+            ),
+        )
+        for classification, usage, depth, expected in cases:
+            summary = filled_summary()
+            summary["qa_depth"].update(
+                {"class": classification, "usage": usage, "depth": depth}
+            )
+            with self.subTest(classification=classification, usage=usage, depth=depth):
+                self.assertEqual(self.assert_refused(summary), [expected])
+        invalid_usage = filled_summary()
+        invalid_usage["qa_depth"]["usage"] = "maybe"
+        self.assertEqual(
+            self.assert_refused(invalid_usage),
+            ["usage must be active, dormant or unknown"],
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_no_required_row_and_final_angle_placeholder_are_refused(self) -> None:
+        empty = filled_summary()
+        empty["required"] = []
+        self.assertEqual(
+            self.assert_refused(empty), ["at least one Required row is needed"]
+        )
+        placeholder = filled_summary()
+        placeholder["required"][1]["where"] = "invoice for <reservation id>"
+        self.assertEqual(
+            self.assert_refused(placeholder),
+            ["Required[1].where contains a placeholder"],
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_staging_or_vault_slots_require_one_read_only_select(self) -> None:
+        cases = (
+            (None, "Required[1].select is required for staging or vault slots"),
+            (
+                "UPDATE reservations SET status = 'used'",
+                "Required[1].select must be one read-only SELECT",
+            ),
+            (
+                "SELECT id FROM reservations; DELETE FROM invoices",
+                "Required[1].select must be one read-only SELECT",
+            ),
+        )
+        for query, expected in cases:
+            summary = filled_summary()
+            if query is None:
+                del summary["required"][1]["select"]
+            else:
+                summary["required"][1]["select"] = query
+            with self.subTest(query=query):
+                self.assertEqual(self.assert_refused(summary), [expected])
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_attack_row_kind_is_refused(self) -> None:
+        summary = filled_summary()
+        summary["required"][0]["kind"] = "attack"
+        self.assertEqual(
+            self.assert_refused(summary),
+            ["Required[0] kind must be flow, edge, changed-rule or smoke"],
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_unspecified_row_kind_uses_the_flow_default(self) -> None:
+        summary = filled_summary()
+        for section in ("required", "optional"):
+            for row in summary[section]:
+                row.pop("kind")
+        self.assertEqual(pr_export.summary_refusals(summary), [])
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_a_usage_and_depth_combinations_from_the_table_pass(self) -> None:
+        cases = (
+            ("A", None, "smoke"),
+            ("B", "active", "smoke + edges"),
+            ("C", "unknown", "full"),
+            ("C", "dormant", "smoke + changed rule"),
+        )
+        for classification, usage, depth in cases:
+            summary = filled_summary()
+            summary["qa_depth"].update(
+                {"class": classification, "usage": usage, "depth": depth}
+            )
+            if usage is None:
+                del summary["qa_depth"]["usage"]
+            with self.subTest(classification=classification, usage=usage, depth=depth):
+                self.assertEqual(pr_export.summary_refusals(summary), [])
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class SummaryRenderTests(unittest.TestCase):
+    @test_level(INTEGRATION_LEVEL)
+    def test_jira_section_is_last_and_contains_only_required_rows(self) -> None:
+        body = pr_export.render_summary(filled_summary())
+        headings = [line for line in body.splitlines() if line.startswith("#")]
+        self.assertEqual(
+            headings,
+            [
+                "## What this touches",
+                "## QA depth",
+                "### Required",
+                "### Optional",
+                "## For the Jira task",
+            ],
+        )
+        self.assertEqual(body.count("## For the Jira task"), 1)
+        jira = body.split("## For the Jira task", 1)[1]
+        self.assertEqual("run one confirmed test invoice" in jira, True)
+        self.assertEqual("open the invoice list" in jira, False)
+        self.assertEqual(body.count("run one confirmed test invoice"), 2)
+        self.assertEqual(
+            "Developer prep: 1 row(s) need staging values and a vault entry before QA "
+            "(marked {{STAGING}} / {{VAULT}})" in body,
+            True,
+        )
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_empty_touches_and_class_a_render_their_specific_usage_line(self) -> None:
+        summary = filled_summary()
+        summary["touches"] = []
+        summary["not_e2e"] = []
+        summary["required"] = [summary["required"][0]]
+        summary["optional"] = []
+        summary["qa_depth"].update({"class": "A", "depth": "smoke"})
+        del summary["qa_depth"]["usage"]
+        body = pr_export.render_summary(summary)
+        self.assertEqual(
+            "- No business paths are named in the guide cards." in body, True
+        )
+        self.assertEqual("Usage: not needed for A" in body, True)
+
+    @test_level(INTEGRATION_LEVEL)
+    def test_string_touches_render_for_summary_records_without_card_detail(
+        self,
+    ) -> None:
+        summary = filled_summary()
+        summary["touches"] = ["invoice (risk high) from IMPL-1"]
+        summary.pop("not_e2e")
+        body = pr_export.render_summary(summary)
+        self.assertEqual(
+            "- invoice (risk high) from IMPL-1" in body,
+            True,
+        )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class SummarySubcommandTests(unittest.TestCase):
+    @test_level(E2E_LEVEL)
+    def test_subcommands_build_validate_and_write_a_real_body(self) -> None:
+        with synthetic_repository() as (root, _initial_base, parent):
+            write(
+                root,
+                "docs/impl-guides/guide.md",
+                "# Guide\n\n### IMPL-1: Recalculate invoice amounts\n"
+                "**Critical business path:** invoice; class: C — changes the amount; "
+                "risk: high; callers: app/export.py:1 (cron); narrowing: no\n"
+                "**Not E2E-verified:** the worker has no running app\n",
+            )
+            write(
+                root,
+                "docs/plumbrule/critical-paths.md",
+                "**Running application:** php app.php\n"
+                "**Running-app lane:** absent\n"
+                "**CI:** GitHub Actions: `.github/workflows/test.yml`\n\n"
+                "## Critical business paths\n"
+                "| Path | Entry points | Callers | Flow |\n"
+                "|---|---|---|---|\n"
+                "| invoice | php cron/export.php (cron) | app/export.py:1 (cron) | money |\n",
+            )
+            write(
+                root,
+                "schema.sql",
+                "CREATE TABLE invoices (\n"
+                "  invoice_id INTEGER NOT NULL,\n"
+                "  amount DECIMAL(12,2) NOT NULL,\n"
+                "  created_at TIMESTAMP\n"
+                ");\n",
+            )
+            write(
+                root,
+                "app/export.py",
+                "def export(invoice):\n    return invoice['amount']\n",
+            )
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "summary fixture")
+            base = git(root, "rev-parse", "HEAD")
+            write(
+                root,
+                "app/export.py",
+                "def export(invoice):\n    return invoice['amount'] * 100\n",
+            )
+            git(root, "add", "--", "app/export.py")
+            git(root, "commit", "-qm", "change invoice amount")
+            head = git(root, "rev-parse", "HEAD")
+            script = ROOT / "tools/pr_export.py"
+            command = [
+                sys.executable,
+                str(script),
+                "summary",
+                "--root",
+                str(root),
+                "--base",
+                base,
+                "--head",
+                head,
+                "--guide",
+                "docs/impl-guides/guide.md",
+            ]
+            result = subprocess.run(
+                command,
+                cwd=parent,
+                env=script_environment(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            reference = (ROOT / "references/change-summary.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(result.stdout.endswith(reference), True)
+            skeleton_text = result.stdout[: -len(reference)].strip()
+            skeleton = json.loads(skeleton_text)
+            self.assertEqual(skeleton["touches"][0]["paths"], ["invoice"])
+            self.assertEqual(
+                skeleton["class_inputs"]["app/export.py"]["column_types"],
+                ["amount: DECIMAL(12,2) (schema.sql:3)"],
+            )
+            self.assertEqual(
+                skeleton["required"][0]["where"],
+                "{{FILL: entry point: php cron/export.php (cron)}}",
+            )
+            self.assertEqual(skeleton["required"][0]["select"], "")
+
+            skeleton_path = parent / "summary.json"
+            skeleton_path.write_text(json.dumps(skeleton), encoding="utf-8")
+            body_path = parent / "body.md"
+            unfilled = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "summary",
+                    "--filled",
+                    str(skeleton_path),
+                    "--body-file",
+                    str(body_path),
+                ],
+                cwd=parent,
+                env=script_environment(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(unfilled.returncode, 2)
+
+            filled = copy.deepcopy(skeleton)
+            filled["qa_depth"].update(
+                {
+                    "class": "C",
+                    "why": "the change alters a money amount",
+                    "usage": "active",
+                    "usage_source": "read-only 90-day operator query",
+                    "depth": "full",
+                }
+            )
+            row = filled["required"][0]
+            row.update(
+                {
+                    "role": "Operations",
+                    "where": "the invoice export cron",
+                    "action": "export confirmed invoice 42",
+                    "expected": "invoice 42 is exported once",
+                    "staging": "invoice 42",
+                    "vault": "the QA invoice account",
+                    "select": "SELECT id FROM invoices WHERE id = 42",
+                }
+            )
+            filled_path = parent / "filled-summary.json"
+            filled_path.write_text(json.dumps(filled), encoding="utf-8")
+            rendered = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "summary",
+                    "--filled",
+                    str(filled_path),
+                    "--body-file",
+                    str(body_path),
+                ],
+                cwd=parent,
+                env=script_environment(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            self.assertEqual(
+                body_path.read_text(encoding="utf-8"), pr_export.render_summary(filled)
+            )

@@ -169,6 +169,9 @@ REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {
         "`## Repository record` section beside the skeleton and includes its role "
         "sections, and G-428-Q15 rules that no SKILL.md cites it."
     ),
+    "change-summary.md": (
+        "Printed by tools/pr_export.py summary beside the operator-filled skeleton."
+    ),
 }
 
 

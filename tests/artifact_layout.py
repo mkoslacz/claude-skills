@@ -228,6 +228,7 @@ NOT_IN_LANE: dict[str, str] = {
     "test_outcome_measurement_recovery": _BUILDS_NEW_ITSELF,
     "test_outcome_measurement_recovery_refusals": _OUTSIDE_THE_LANE,
     "test_protected_codex_flow": _OUTSIDE_THE_LANE,
+    "test_pr_export": _OUTSIDE_THE_LANE,
     "test_protected_codex_guards": _OUTSIDE_THE_LANE,
     "test_protected_gate_evidence": _OUTSIDE_THE_LANE,
     "test_protected_on_demand_e2e": _SEAM_BUILDS_BOTH,
