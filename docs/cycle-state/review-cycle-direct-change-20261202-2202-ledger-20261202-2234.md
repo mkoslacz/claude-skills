@@ -14,3 +14,4 @@
 | docs/impl-guides/operator-findings-20261202-2109-antigravity-delivery-impl-guide-20261202-2202.md | initial | 1 | 0 | planned | 2 | Agent 3 | c30-agy-w2 | launch:f2805339bf6a2fbeb9e98ba49e01ae74c68646a8465ba970f833e1a16662ab32 |
 | docs/impl-guides/operator-findings-20261202-2109-antigravity-delivery-impl-guide-20261202-2202.md | initial | 1 | 0 | planned | 3 | Agent 4 | c30-agy-w3 | launch:0eeef00f4b3f4153fddd946f0a3f8e98bfe2b992ea110a6024f52cd77e2466cc |
 | docs/impl-guides/operator-findings-20261202-2109-antigravity-delivery-impl-guide-20261202-2202.md | initial | 1 | 0 | planned | 4 | Agent 5 | c30-agy-w4 | launch:69d6b83f4c13e06495fac1fe443e4009c99b9cbcbba02dfe5a29a57786f051ea |
+| docs/impl-guides/operator-findings-20261202-2109-antigravity-delivery-impl-guide-20261202-2202.md | initial | 1 | 0 | planned | 5 | Agent 6 | c30-agy-w5 | launch:a1060f9dcdc8b95c3c474c3b7322ed863a4f76a9112c788a4d3a7749256ba798 |
