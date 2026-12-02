@@ -2430,14 +2430,24 @@ def draft_errors(
         errors.extend(remeasurement_declaration_errors(lines, artifact))
         errors.extend(repair_invocation_errors(artifact, artifact_path, root))
     if (
-        role == "verification"
+        role in {"verification", "outcome"}
         and root is not None
         and _guard()._committed_history(root, artifact_path) is not True
     ):
         from tools import critical_paths, round_close
 
-        source_values = standalone_sources(text)
-        members = round_close.source_entries(source_values[0]) if source_values else ()
+        if role == "verification":
+            source_values = standalone_sources(text)
+            members = (
+                round_close.source_entries(source_values[0]) if source_values else ()
+            )
+        else:
+            try:
+                guide_value = round_close._package_field(text, "Guide")
+            except round_close.RoundCloseError as error:
+                errors.append(str(error))
+                guide_value = None
+            members = round_close.source_entries(guide_value)
         if members:
             guide_ref = members[0]
             try:
@@ -2449,7 +2459,10 @@ def draft_errors(
                     f"{guide_ref}: critical-path guide cannot be read ({error})"
                 )
             else:
-                errors.extend(critical_paths.verification_errors(text, guide_text))
+                if role == "verification":
+                    errors.extend(critical_paths.verification_errors(text, guide_text))
+                else:
+                    errors.extend(critical_paths.outcome_errors(text, guide_text))
     if role == "implementation":
         errors.extend(full_gate_run_errors(text, root))
         from tools import implementation_authorship

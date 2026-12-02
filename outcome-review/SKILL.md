@@ -507,6 +507,7 @@ it then names every finding ref it covers.
 The three rows above are the round's real measured cases, kept verbatim so the shape is checkable.
 `OP-03` belongs to a second source report and appears here only so each class is shown once; a real
 run measures one source report and its rows all share that path.
+A measured finding whose guide card's `**Critical business path:**` is not `none` is checked by `tools.critical_paths.outcome_errors`.
 
 ## Reused scoped achievements (closing only)
 

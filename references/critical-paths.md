@@ -110,3 +110,12 @@ stand-in for a production function the real route loads, such as a test's own `e
 narrowing settled by editing the earlier test without the product decision. A lane card is
 `verified` only on an observed CI run of its job on a PR branch, read through the CI system's CLI
 or API, or on a named manual observation.
+
+## Outcome
+
+When a measured finding's covering card names a path, the outcome report carries one row for that
+path in `## Running-app coverage`, with columns `Critical business path`, `Cards`, `Measured in`
+and `Evidence`. `achieved` requires a `running app` row for each named path. Otherwise the finding
+is `not read`, with the reason `running app not exercised — measured on stubs only: {what ran}`.
+Its `EFF-nn` recommendation names the running-app reading that would produce it: the lane case or
+the CI job. This adds no class word.

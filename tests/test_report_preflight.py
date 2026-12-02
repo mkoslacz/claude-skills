@@ -2454,6 +2454,7 @@ class ProbeBatchReferenceTests(unittest.TestCase):
 class CriticalPathReportPreflightTests(unittest.TestCase):
     GUIDE = "docs/impl-guides/guide.md"
     VERIFICATION = "docs/impl-guides/verify.md"
+    OUTCOME = "docs/audits/outcome.md"
 
     def repository(self) -> Path:
         return StagedGateDryRunTests.repository(self)
@@ -2494,6 +2495,21 @@ class CriticalPathReportPreflightTests(unittest.TestCase):
             f"{recommendation}\n\n"
             "## Handoff\n- Source: none\n- Scope: none\n- State: verified\n"
             "- Evidence: independent reading\n- Next: none\n"
+        )
+
+    def outcome(self, measured_in: str = "stubs only") -> str:
+        return (
+            "# Outcome report\n\n## Review moment\n\n"
+            f"**Guide:** `{self.GUIDE}`\n\n"
+            "## Measurements\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            "|---|---|---|---|---|---|\n"
+            "| `docs/audits/source.md#OP-01` | achieved | export status | 400 | 200 | lane S15 |\n\n"
+            "## Running-app coverage\n"
+            "| Critical business path | Cards | Measured in | Evidence |\n"
+            "|---|---|---|---|\n"
+            f"| invoice | IMPL-1 | {measured_in} | tests/test_export.py |\n\n"
+            "## Handoff\n- State: reviewed\n- Evidence: independent reading\n- Next: none\n"
         )
 
     @staticmethod
@@ -2552,6 +2568,36 @@ class CriticalPathReportPreflightTests(unittest.TestCase):
                     report,
                     artifact_path=self.VERIFICATION,
                     role="verification",
+                    root=root,
+                )
+            ),
+            [],
+        )
+
+    def test_outcome_draft_reads_guide_and_refuses_achieved_stubs(self) -> None:
+        root = self.repository()
+        self.write(root, self.GUIDE, self.guide())
+        self.git(root, "add", "--", self.GUIDE)
+        self.git(root, "commit", "-qm", "guide")
+        report = self.outcome()
+        errors = subject.draft_errors(
+            report,
+            artifact_path=self.OUTCOME,
+            role="outcome",
+            root=root,
+        )
+        self.assertEqual(
+            self.critical_path_errors(errors),
+            [
+                "docs/audits/source.md#OP-01: achieved critical business path 'invoice' has no running app coverage"
+            ],
+        )
+        self.assertEqual(
+            self.critical_path_errors(
+                subject.draft_errors(
+                    self.outcome("running app"),
+                    artifact_path=self.OUTCOME,
+                    role="outcome",
                     root=root,
                 )
             ),

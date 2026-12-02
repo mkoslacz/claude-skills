@@ -7978,6 +7978,30 @@ class StagedFindingClassTests(unittest.TestCase):
                 selected["implementation"].append(relative)
         return {role: tuple(paths) for role, paths in selected.items()}
 
+    @classmethod
+    def staged_outcome_reports(cls) -> tuple[str, ...] | None:
+        staged = staged_subject_paths()
+        if staged is None:
+            return None
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        selected: list[str] = []
+        for relative in sorted(staged):
+            if not relative.endswith(".md") or not relative.startswith(cls.AUDIT_ROOTS):
+                continue
+            path = target / relative
+            if not path.is_file():
+                continue
+            headings = {
+                line
+                for line in report_preflight._visible(path.read_text(encoding="utf-8"))
+                if line.startswith("## ")
+            }
+            if "## Review moment" in headings and "## Measurements" in headings:
+                selected.append(relative)
+        return tuple(selected)
+
     @staticmethod
     def read_target_file(target: Path, relative: str) -> tuple[str | None, str | None]:
         """Read a cited artifact at its physical path under either artifact root.
@@ -8598,6 +8622,91 @@ class StagedFindingClassTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.test_staged_implementation_reports_check_writer_sweeps()
+
+    def test_staged_outcome_reports_check_critical_path_coverage(self) -> None:
+        selected = self.staged_outcome_reports()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected:
+            self.skipTest("the staged subject names no outcome report")
+        from tests.test_runtime_execution_contract import artifact_target_root
+        from tools.round_close import (
+            RoundCloseError,
+            _package_field,
+            artifact_file,
+            source_entries,
+        )
+
+        target = artifact_target_root()
+        defects: list[str] = []
+        for relative in selected:
+            text = (target / relative).read_text(encoding="utf-8")
+            try:
+                members = source_entries(_package_field(text, "Guide"))
+                if not members:
+                    defects.append(f"{relative}: Guide field has no path")
+                    continue
+                guide_text = artifact_file(target, members[0]).read_text(
+                    encoding="utf-8"
+                )
+            except (RoundCloseError, OSError, UnicodeDecodeError) as error:
+                defects.append(f"{relative}: guide cannot be read ({error})")
+                continue
+            defects.extend(
+                f"{relative}: {error}"
+                for error in critical_paths.outcome_errors(text, guide_text)
+            )
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_critical_path_outcome_self_test(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        report_path = "docs/audits/outcome.md"
+        guide_text = (
+            "# Guide\n\n## Cards\n\n### IMPL-1: fixture\n\n"
+            "**Source:** `docs/audits/source.md#OP-01`\n\n**Wave:** 1\n\n"
+            "**Critical business path:** invoice; class: A — preserves the export; "
+            "risk: low; callers: app/export.py:88 (form); narrowing: no\n"
+        )
+        report_text = (
+            "## Review moment\n\n"
+            f"**Guide:** `{guide_path}`\n\n"
+            "## Measurements\n\n"
+            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+            "|---|---|---|---|---|---|\n"
+            "| `docs/audits/source.md#OP-01` | achieved | export | 400 | 200 | lane S15 |\n\n"
+            "## Running-app coverage\n\n"
+            "| Critical business path | Cards | Measured in | Evidence |\n"
+            "|---|---|---|---|\n"
+            "| invoice | IMPL-1 | stubs only | tests/test_export.py |\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for relative, content in (
+                (guide_path, guide_text),
+                (report_path, report_text),
+            ):
+                path = target / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({report_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(AssertionError, "no running app coverage"):
+                    self.test_staged_outcome_reports_check_critical_path_coverage()
+                report_path_on_disk = target / report_path
+                report_path_on_disk.write_text(
+                    report_text.replace("stubs only", "running app"),
+                    encoding="utf-8",
+                )
+                self.test_staged_outcome_reports_check_critical_path_coverage()
 
 
 if __name__ == "__main__":  # pragma: no cover

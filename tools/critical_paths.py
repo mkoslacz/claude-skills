@@ -83,6 +83,7 @@ VERIFICATION_COLUMNS = (
     "Exercised by",
     "State",
 )
+OUTCOME_COLUMNS = ("Critical business path", "Cards", "Measured in", "Evidence")
 
 
 @dataclass(frozen=True)
@@ -504,6 +505,76 @@ def verification_errors(report: str, guide: str) -> list[str]:
                 errors.append(
                     f"{field.identifier}: unit-level-only row cannot claim Implementation complete"
                 )
+    return errors
+
+
+def outcome_errors(report: str, guide: str) -> list[str]:
+    """Require running-app coverage before an achieved finding claims its effect."""
+    from tools import report_preflight
+    from tools.lifecycle_paths import canonical_ref
+
+    paths_by_finding: dict[str, set[str]] = {}
+    for (_identifier, block), field in zip(
+        card_blocks(guide), card_fields(guide), strict=True
+    ):
+        if not field.paths:
+            continue
+        refs = report_preflight._guard()._card_source_refs(block, [])
+        for ref in refs:
+            paths_by_finding.setdefault(canonical_ref(ref), set()).update(field.paths)
+
+    measured_paths: dict[str, list[tuple[str, str]]] = {}
+    for row in table_rows(report, "## Measurements"):
+        refs = re.findall(r"docs/[^`\s|]+\.md#[A-Z]+-\d+", row.get("Finding", ""))
+        for ref in refs:
+            for path in paths_by_finding.get(canonical_ref(ref), set()):
+                measured_paths.setdefault(path, []).append(
+                    (ref, row.get("Class", "").strip())
+                )
+    if not measured_paths:
+        return []
+
+    heading = "## Running-app coverage"
+    if heading not in visible_lines(report) or not _table_present(report, heading):
+        return [
+            f"{ref}: {heading} table is missing for critical business path {path!r}"
+            for path, findings in measured_paths.items()
+            for ref, _state in findings
+        ]
+    if _table_columns(report, heading) != OUTCOME_COLUMNS:
+        return [
+            f"critical business path {path!r}: {heading} table columns are invalid"
+            for path in measured_paths
+        ]
+    coverage_rows = table_rows(report, heading)
+    by_path: dict[str, list[dict[str, str]]] = {}
+    errors: list[str] = []
+    for number, row in enumerate(coverage_rows, start=1):
+        path = row.get("Critical business path", "").strip()
+        measured_in = row.get("Measured in", "").strip()
+        if measured_in not in {"running app", "stubs only"}:
+            errors.append(
+                f"coverage row {number}: Measured in {measured_in!r} is not allowed"
+            )
+        if not row.get("Evidence", "").strip():
+            errors.append(f"coverage row {number}: Evidence is empty")
+        by_path.setdefault(path, []).append(row)
+    for path, findings in measured_paths.items():
+        rows = by_path.get(path, [])
+        if not rows:
+            errors.append(
+                f"critical business path {path!r} has no running-app coverage row"
+            )
+            continue
+        running_app = any(
+            row.get("Measured in", "").strip() == "running app" for row in rows
+        )
+        if not running_app:
+            errors.extend(
+                f"{ref}: achieved critical business path {path!r} has no running app coverage"
+                for ref, state in findings
+                if state == "achieved"
+            )
     return errors
 
 

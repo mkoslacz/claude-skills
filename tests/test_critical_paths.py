@@ -770,6 +770,142 @@ class VerificationErrorsTests(unittest.TestCase):
         )
 
 
+def outcome_report(
+    findings: tuple[tuple[str, str], ...] = (("docs/audits/x.md#OP-01", "achieved"),),
+    coverage: tuple[tuple[str, str, str], ...] | None = (
+        ("invoice", "stubs only", "tests/test_export.py"),
+    ),
+    *,
+    include_table: bool = True,
+) -> str:
+    measurements = (
+        "## Measurements\n"
+        "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
+        "|---|---|---|---|---|---|\n"
+        + "\n".join(
+            f"| `{finding}` | {state} | export status | 400 | 200 | lane case S15 |"
+            for finding, state in findings
+        )
+    )
+    if not include_table:
+        return measurements + "\n"
+    rows = "\n".join(
+        f"| {path} | IMPL-1 | {measured_in} | {evidence} |"
+        for path, measured_in, evidence in coverage or ()
+    )
+    return (
+        measurements
+        + "\n\n## Running-app coverage\n"
+        + "| Critical business path | Cards | Measured in | Evidence |\n"
+        + "|---|---|---|---|\n"
+        + rows
+        + "\n"
+    )
+
+
+class OutcomeErrorsTests(unittest.TestCase):
+    GUIDE = guide(guide_card())
+
+    def errors(self, report: str, guide_text: str | None = None) -> list[str]:
+        return critical_paths.outcome_errors(report, guide_text or self.GUIDE)
+
+    def test_achieved_on_stubs_only_is_refused(self) -> None:
+        self.assertEqual(
+            self.errors(outcome_report()),
+            [
+                "docs/audits/x.md#OP-01: achieved critical business path 'invoice' has no running app coverage"
+            ],
+        )
+
+    def test_missing_coverage_table_and_missing_path_row_are_refused(self) -> None:
+        self.assertEqual(
+            self.errors(outcome_report(include_table=False)),
+            [
+                "docs/audits/x.md#OP-01: ## Running-app coverage table is missing for critical business path 'invoice'"
+            ],
+        )
+        self.assertEqual(
+            self.errors(outcome_report(coverage=())),
+            ["critical business path 'invoice' has no running-app coverage row"],
+        )
+        bad_columns = outcome_report().replace(
+            "| Critical business path | Cards | Measured in | Evidence |",
+            "| Path | Cards | Measured in | Evidence |",
+        )
+        self.assertEqual(
+            self.errors(bad_columns),
+            [
+                "critical business path 'invoice': ## Running-app coverage table columns are invalid"
+            ],
+        )
+
+    def test_unknown_measured_in_and_empty_evidence_are_refused(self) -> None:
+        self.assertEqual(
+            self.errors(
+                outcome_report(
+                    findings=(("docs/audits/x.md#OP-01", "not read"),),
+                    coverage=(("invoice", "local", "command"),),
+                )
+            ),
+            ["coverage row 1: Measured in 'local' is not allowed"],
+        )
+        self.assertEqual(
+            self.errors(
+                outcome_report(
+                    findings=(("docs/audits/x.md#OP-01", "not read"),),
+                    coverage=(("invoice", "stubs only", "  "),),
+                )
+            ),
+            ["coverage row 1: Evidence is empty"],
+        )
+
+    def test_not_read_on_stubs_and_achieved_with_running_app_pass(self) -> None:
+        self.assertEqual(
+            self.errors(
+                outcome_report(
+                    findings=(("docs/audits/x.md#OP-01", "not read"),),
+                )
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.errors(
+                outcome_report(
+                    coverage=(
+                        ("invoice", "stubs only", "tests/test_export.py"),
+                        ("invoice", "running app", "lane case S15"),
+                    ),
+                )
+            ),
+            [],
+        )
+
+    def test_finding_refs_compare_across_artifact_roots(self) -> None:
+        guide_text = guide(guide_card(source="docs/plumbrule/audits/x.md#OP-01"))
+        self.assertEqual(
+            self.errors(outcome_report(), guide_text),
+            [
+                "docs/audits/x.md#OP-01: achieved critical business path 'invoice' has no running app coverage"
+            ],
+        )
+
+    def test_grouped_source_refs_each_receive_their_own_error(self) -> None:
+        guide_text = guide(guide_card(source="docs/audits/x.md#{OP-01,OP-02}"))
+        report = outcome_report(
+            findings=(
+                ("docs/audits/x.md#OP-01", "achieved"),
+                ("docs/audits/x.md#OP-02", "achieved"),
+            )
+        )
+        self.assertEqual(
+            self.errors(report, guide_text),
+            [
+                "docs/audits/x.md#OP-01: achieved critical business path 'invoice' has no running app coverage",
+                "docs/audits/x.md#OP-02: achieved critical business path 'invoice' has no running app coverage",
+            ],
+        )
+
+
 class SkeletonTests(unittest.TestCase):
     def skeleton(self, *files: str) -> str:
         with tempfile.TemporaryDirectory() as directory:
