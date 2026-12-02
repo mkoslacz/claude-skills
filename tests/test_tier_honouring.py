@@ -350,7 +350,9 @@ def launcher_return(
 class TierHonouringFixture(unittest.TestCase):
     """A temporary round: one guide, its records, and an optional declaration."""
 
-    RUNTIME = native_runtimes()[0]
+    # The runtime these records are written in: `native_records` writes Claude
+    # transcript lines, and the registry's first sorted name is no such promise.
+    RUNTIME = "claude"
 
     def setUp(self) -> None:
         self._temporary = tempfile.TemporaryDirectory()

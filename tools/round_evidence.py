@@ -3585,6 +3585,20 @@ RUNTIME_REGISTRY: Mapping[str, RuntimeEntry] = {
         thread_client="codex_thread.py",
         pair_resolver=resolve_codex_pair,
     ),
+    # An agy swarm member's pair is the model ID its launch plan pins, proven by
+    # its collection record; its capabilities are the two roles the measured
+    # swarm run proved: a `share` writer and an `inherit` reviewer.
+    "antigravity": RuntimeEntry(
+        name="antigravity",
+        runtime_family="antigravity",
+        label="Antigravity",
+        adapter=ADAPTERS["antigravity"],
+        advisory_section="Under `agy`, read: `references/antigravity-runtime.md`",
+        catalogue_probe="agy models",
+        sandboxes=(),
+        capabilities=frozenset({"implementation", "review"}),
+        pair_source="swarm",
+    ),
 }
 
 
@@ -3704,6 +3718,12 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
     as taking no effort; every other missing effort is refused.
     """
     entry = registered_runtime(call.get("runtime"))
+    if entry.pair_source == "swarm":
+        raise RoundEvidenceError(
+            f"SWARM_PAIR_SOURCE: {entry.label} launches through the agy swarm launch "
+            "plan; its pair is the plan member's model, proven by the member's "
+            "collection record, never a launch call's arguments or argv"
+        )
     if entry.runtime_family == "codex" and call.get("transport") == "native":
         from tools import codex_native
 
@@ -3805,7 +3825,8 @@ def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
     """Read one wrapper flag without letting transported evidence rewrite it."""
 
     entry = registered_runtime(call.get("runtime"))
-    if entry.pair_source != "argv":
+    if entry.pair_source in {"arguments", "swarm"}:
+        # Neither a Claude call nor an agy swarm member has a wrapper argv.
         return None
     argv = call.get("argv", [])
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
@@ -3851,7 +3872,9 @@ def read_calls(
 
             codex_native.validate_call(call)
             continue
-        if entry.pair_source != "argv":
+        if entry.pair_source in {"arguments", "swarm"}:
+            # No launcher argv to admit: a Claude transcript or an agy collection
+            # record proves the pair at admission.
             continue
         recorded = call.get("launcher")
         if not isinstance(recorded, dict) or recorded.get("argv") != call.get("argv"):

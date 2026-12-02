@@ -857,7 +857,13 @@ def recheck_retry(
     from tools.round_evidence import registered_runtime
 
     retry = call.get("routing_retry")
-    if registered_runtime(call.get("runtime")).catalogue_probe is None:
+    entry = registered_runtime(call.get("runtime"))
+    if entry.pair_source == "swarm":
+        raise RoutingRefusal(
+            f"ROUTING_RETRY_UNSUPPORTED: {entry.label} launches through the agy "
+            "swarm launch plan, which has no retry rung"
+        )
+    if entry.catalogue_probe is None:
         proof = validate_request(
             guide=guide,
             cards=cards,

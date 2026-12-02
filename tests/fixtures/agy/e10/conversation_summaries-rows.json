@@ -1,0 +1,24 @@
+[
+ {
+  "conversation_id": "3e2b77c8-1c2a-41ed-aed4-78ea9b8ddc08",
+  "step_count": 87,
+  "status": "CASCADE_RUN_STATUS_IDLE",
+  "agent_name": "",
+  "parent_conversation_id": "",
+  "nesting_depth": 0,
+  "killed": 0,
+  "workspace_uris": "[\"file:///Users/botmateusz/workspaces/claude/claude-skills/.plumbrule/tmp.noindex/agy-sample\"]",
+  "last_modified_time": "2026-12-02 16:01:07.273877+00:00"
+ },
+ {
+  "conversation_id": "8ebae71b-af9d-46c5-8e25-712a2eec8730",
+  "step_count": 28,
+  "status": "CASCADE_RUN_STATUS_IDLE",
+  "agent_name": "reviewer",
+  "parent_conversation_id": "3e2b77c8-1c2a-41ed-aed4-78ea9b8ddc08",
+  "nesting_depth": 1,
+  "killed": 1,
+  "workspace_uris": "[\"file:///Users/botmateusz/workspaces/claude/claude-skills/.plumbrule/tmp.noindex/agy-sample\"]",
+  "last_modified_time": "2026-12-02 15:57:10.904205+00:00"
+ }
+]

@@ -1,0 +1,54 @@
+{
+  "title": "",
+  "members": {
+    "alpha": {
+      "conversation_id": "18de7577-5d22-4cee-b6f5-dad1b0100590",
+      "role": "worker",
+      "desired_state": "KILLED",
+      "desired_model": "gemini-4-neon-low",
+      "applied_model": "gemini-4-neon-low",
+      "workspace_mode": "share",
+      "phase": "KILLED",
+      "workspace": "/Users/botmateusz/.gemini/antigravity-cli/worktrees/c2a58e46-e994-46fe-9b3c-d7a563a2d910/swarm-alpha-ffd43d7e",
+      "wake_mode": "working",
+      "wait_since": 2,
+      "last_read_seq": 2,
+      "last_nudged_seq": 2,
+      "last_park_blocked_seq": 0,
+      "killed": true,
+      "model": "gemini-4-neon-low"
+    },
+    "beta": {
+      "conversation_id": "1839b997-e4e4-41fb-ad0d-419482d0dbc1",
+      "role": "worker",
+      "desired_state": "KILLED",
+      "desired_model": "gemini-4-neon-medium",
+      "applied_model": "gemini-4-neon-medium",
+      "workspace_mode": "inherit",
+      "phase": "KILLED",
+      "wake_mode": "working",
+      "wait_since": 3,
+      "last_read_seq": 3,
+      "last_nudged_seq": 3,
+      "last_park_blocked_seq": 0,
+      "killed": true,
+      "model": "gemini-4-neon-medium"
+    },
+    "coordinator": {
+      "conversation_id": "c2a58e46-e994-46fe-9b3c-d7a563a2d910",
+      "role": "coordinator",
+      "desired_state": "RUNNING",
+      "desired_model": "gemini-4-neon-medium",
+      "applied_model": "gemini-4-neon-medium",
+      "workspace_mode": "inherit",
+      "phase": "RUNNING",
+      "wake_mode": "mentions",
+      "wait_since": 4,
+      "last_read_seq": 4,
+      "last_nudged_seq": 4,
+      "last_park_blocked_seq": 4,
+      "killed": false,
+      "model": "gemini-4-neon-medium"
+    }
+  }
+}

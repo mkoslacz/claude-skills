@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import re
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -2118,7 +2119,513 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
         ]
 
 
+AGY_COLLECTION_SCHEMA = "agy-swarm-collection-v1"
+_AGY_KEYS = {
+    "collection": frozenset(
+        {
+            "schema",
+            "agy_version",
+            "plan",
+            "coordinator",
+            "member",
+            "head",
+            "retained_root",
+            "retained",
+        }
+    ),
+    "plan": frozenset({"path", "sha256"}),
+    "member": frozenset(
+        {
+            "name",
+            "conversation_id",
+            "workspace_mode",
+            "applied_model",
+            "add_brief_sha256",
+        }
+    ),
+    "head": frozenset({"tree", "head"}),
+}
+_AGY_CONVERSATION_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
+_AGY_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_AGY_TERMINAL_STATES = {
+    "@coordinator [done]": "complete",
+    "@coordinator [blocked]": "blocked",
+}
+_AGY_STEP_DONE = 3
+
+
+def _agy_retained_paths(coordinator: str, member: str) -> dict[str, str]:
+    """Each retained file's path relative to ``retained_root``, by its role.
+
+    The layout mirrors agy's own record root (``~/.gemini/antigravity-cli``),
+    one retained root per member, so the summaries export holds that member's
+    row and its coordinator's.
+    """
+
+    swarm = f"brain/{coordinator}/.system_generated"
+    return {
+        "members": f"{swarm}/swarm/members.json",
+        "board": f"{swarm}/swarm/board.jsonl",
+        "swarm": f"{swarm}/swarm/swarm.json",
+        "subagent": f"{swarm}/subagents/{member}.json",
+        "coordinator transcript": f"{swarm}/logs/transcript_full.jsonl",
+        "transcript": f"brain/{member}/.system_generated/logs/transcript_full.jsonl",
+        "database": f"conversations/{member}.db",
+        "summaries": "conversation_summaries-rows.json",
+    }
+
+
+def _agy_collection_error(detail: str) -> ProtectedAdmissionError:
+    return ProtectedAdmissionError(f"Antigravity collection: {detail}")
+
+
+def _agy_exact_keys(value: object, kind: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise _agy_collection_error(f"{kind} is not an object")
+    expected = _AGY_KEYS[kind]
+    missing = sorted(expected - set(value))
+    if missing:
+        raise _agy_collection_error(f"{kind} is missing key {missing[0]!r}")
+    unknown = sorted(set(value) - expected)
+    if unknown:
+        raise _agy_collection_error(f"{kind} carries unknown key {unknown[0]!r}")
+    return value
+
+
+def _agy_json(data: bytes, label: str) -> object:
+    try:
+        return json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_duplicate_free,
+            parse_constant=_reject_constant,
+        )
+    except _DuplicateKey as error:
+        raise _agy_collection_error(f"{label} repeats key {error.args[0]!r}") from error
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise _agy_collection_error(f"{label} is not JSON") from error
+
+
+def _agy_jsonl(data: bytes, label: str) -> list[Mapping[str, Any]]:
+    rows = []
+    for line in data.split(b"\n"):
+        if not line.strip():
+            continue
+        row = _agy_json(line, label)
+        if not isinstance(row, Mapping):
+            raise _agy_collection_error(f"{label} holds a row that is not an object")
+        rows.append(row)
+    return rows
+
+
+def _agy_collection(path: Path) -> tuple[Mapping[str, Any], dict[str, bytes], Path]:
+    """Read one collection record and re-hash every file it retained.
+
+    Returns the record, each retained file's bytes by role, and the retained
+    conversation database path, which SQLite opens after its digest matched.
+    """
+
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise _agy_collection_error(f"cannot read {path}") from error
+    record = _agy_json(raw, "record")
+    if not isinstance(record, Mapping):
+        raise _agy_collection_error("record is not an object")
+    if record.get("schema") != AGY_COLLECTION_SCHEMA:
+        raise _agy_collection_error(f"unknown schema {record.get('schema')!r}")
+    _agy_exact_keys(record, "collection")
+    plan = _agy_exact_keys(record["plan"], "plan")
+    member = _agy_exact_keys(record["member"], "member")
+    if not _text(record["agy_version"]) or not _text(plan["path"]):
+        raise _agy_collection_error("agy_version and plan path must be text")
+    for label, digest in (
+        ("plan sha256", plan["sha256"]),
+        ("member add_brief_sha256", member["add_brief_sha256"]),
+    ):
+        if not isinstance(digest, str) or not _SHA256_RE.match(digest):
+            raise _agy_collection_error(f"{label} is not a SHA-256 hex digest")
+    coordinator, conversation = record["coordinator"], member["conversation_id"]
+    for label, value in (
+        ("coordinator", coordinator),
+        ("member conversation_id", conversation),
+    ):
+        if not isinstance(value, str) or not _AGY_CONVERSATION_RE.match(value):
+            raise _agy_collection_error(f"{label} is not an agy conversation ID")
+    if not isinstance(member["name"], str) or not _AGY_NAME_RE.match(member["name"]):
+        raise _agy_collection_error("member name is not a swarm member name")
+    mode = member["workspace_mode"]
+    if mode not in {"share", "inherit"}:
+        raise _agy_collection_error(f"unknown workspace_mode {mode!r}")
+    if mode == "inherit" and record["head"] is not None:
+        raise _agy_collection_error("an inherit member carries a collected head")
+    if mode == "share":
+        head = _agy_exact_keys(record["head"], "head")
+        if not all(
+            isinstance(head[key], str) and HEAD_RE.match(head[key]) for key in head
+        ):
+            raise _agy_collection_error("head tree and head must be full SHAs")
+    if not _text(member["applied_model"]):
+        raise _agy_collection_error("member applied_model must be text")
+    retained = record["retained"]
+    if not isinstance(retained, Mapping):
+        raise _agy_collection_error("retained is not an object")
+    roles = _agy_retained_paths(coordinator, conversation)
+    unknown = sorted(set(retained) - set(roles.values()))
+    if unknown:
+        raise _agy_collection_error(f"unknown retained file {unknown[0]}")
+    root_text = record["retained_root"]
+    if not _text(root_text):
+        raise _agy_collection_error("retained_root must be text")
+    root = Path(root_text) if Path(root_text).is_absolute() else path.parent / root_text
+    root = root.resolve()
+    files: dict[str, bytes] = {}
+    for role, relative in roles.items():
+        digest = retained.get(relative)
+        if digest is None:
+            raise _agy_collection_error(f"missing file {relative}")
+        # An agy session can write inside its own record tree (E-20): a retained
+        # file is read only where it resolves inside the retained root.
+        target = (root / relative).resolve()
+        if not target.is_relative_to(root):
+            raise _agy_collection_error(f"{relative} resolves outside retained_root")
+        try:
+            data = target.read_bytes()
+        except OSError as error:
+            raise _agy_collection_error(f"missing file {relative}") from error
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise _agy_collection_error(f"digest mismatch for {relative}")
+        files[role] = data
+    return record, files, root / roles["database"]
+
+
+def _length_delimited(data: bytes, number: int) -> list[bytes]:
+    """The bytes of every length-delimited field *number* of one protobuf message.
+
+    A schema-less wire read: every other field is skipped by its wire type, and
+    a malformed or truncated message raises ``ValueError``.
+    """
+
+    def varint(position: int) -> tuple[int, int]:
+        value = shift = 0
+        while True:
+            if position >= len(data):
+                raise ValueError("truncated protobuf varint")
+            byte = data[position]
+            position += 1
+            value |= (byte & 0x7F) << shift
+            shift += 7
+            if not byte & 0x80:
+                return value, position
+
+    found: list[bytes] = []
+    position = 0
+    while position < len(data):
+        key, position = varint(position)
+        field, wire = key >> 3, key & 7
+        if field == 0 or wire not in {0, 1, 2, 5}:
+            raise ValueError("malformed protobuf key")
+        if wire == 0:
+            _, position = varint(position)
+            continue
+        size, position = (
+            varint(position) if wire == 2 else (8 if wire == 1 else 4, position)
+        )
+        if position + size > len(data):
+            raise ValueError("truncated protobuf field")
+        if (field, wire) == (number, 2):
+            found.append(data[position : position + size])
+        position += size
+    return found
+
+
+def _executor_models(database: Path) -> list[str]:
+    """Field 10.1.28 of every ``executor_metadata`` row: one field, no schema."""
+
+    try:
+        connection = sqlite3.connect(
+            f"{database.resolve().as_uri()}?mode=ro&immutable=1", uri=True
+        )
+        try:
+            blobs = [
+                row[0]
+                for row in connection.execute(
+                    "select data from executor_metadata order by idx"
+                )
+            ]
+            statuses = [
+                row[0]
+                for row in connection.execute("select status from steps order by idx")
+            ]
+        finally:
+            connection.close()
+    except sqlite3.Error as error:
+        raise _agy_collection_error(
+            f"conversation database is unreadable: {error}"
+        ) from error
+    if any(status != _AGY_STEP_DONE for status in statuses):
+        raise _agy_collection_error("conversation database holds an unfinished step")
+    models: list[str] = []
+    for blob in blobs:
+        try:
+            found = [
+                value.decode("utf-8")
+                for outer in _length_delimited(bytes(blob), 10)
+                for inner in _length_delimited(outer, 1)
+                for value in _length_delimited(inner, 28)
+            ]
+        except (TypeError, ValueError) as error:
+            raise _agy_collection_error(
+                f"executor_metadata is not a readable message: {error}"
+            ) from error
+        if not found:
+            raise _agy_collection_error("executor_metadata carries no field 10.1.28")
+        models.extend(found)
+    if not models:
+        raise _agy_collection_error("conversation database has no executor_metadata")
+    return models
+
+
+def _agy_effort(member: str, model: str) -> str:
+    """The effort an agy model ID carries in its suffix, within its line's levels."""
+
+    from tools.agy_models import ID_PREFIX, LINE_EFFORTS
+
+    if model.startswith("claude-"):
+        raise ProtectedAdmissionError(
+            f"Antigravity model: member {member!r} ran {model!r}, a Claude ID agy "
+            "lists; only Google models are admitted"
+        )
+    if model.startswith("gemini-pro-orchestrator"):
+        raise ProtectedAdmissionError(
+            f"Antigravity model: member {member!r} ran {model!r}, agy's "
+            "orchestrator ID, which carries no line or effort"
+        )
+    line, _, effort = model.removeprefix(f"{ID_PREFIX}-").partition("-")
+    if not model.startswith(f"{ID_PREFIX}-") or effort not in LINE_EFFORTS.get(
+        line, ()
+    ):
+        raise ProtectedAdmissionError(
+            f"Antigravity model: member {member!r} ran {model!r}, which is not "
+            f"{ID_PREFIX}-<line>-<effort> at an effort its line offers"
+        )
+    return effort
+
+
+def _agy_prove(path: Path) -> dict[str, Any]:
+    """Apply the four proofs to one collection record; refuse each by name."""
+
+    record, files, database = _agy_collection(path)
+    member = record["member"]
+    coordinator, name = record["coordinator"], member["name"]
+    conversation = member["conversation_id"]
+
+    def refuse(proof: str, detail: str) -> ProtectedAdmissionError:
+        return ProtectedAdmissionError(f"Antigravity {proof}: member {name!r} {detail}")
+
+    members = _agy_json(files["members"], "members.json")
+    entry = _nested(members, "members", name)
+    if not isinstance(entry, Mapping):
+        raise refuse("authorship", "is absent from members.json")
+    swarm = _agy_json(files["swarm"], "swarm.json")
+    subagent = _agy_json(files["subagent"], "subagent record")
+    summaries = _agy_json(files["summaries"], "summaries export")
+    if not isinstance(summaries, list) or not all(
+        isinstance(row, Mapping) for row in summaries
+    ):
+        raise _agy_collection_error("summaries export is not a list of rows")
+    if len(summaries) != 2 or {row.get("conversation_id") for row in summaries} != {
+        coordinator,
+        conversation,
+    }:
+        raise _agy_collection_error(
+            f"summaries export holds {len(summaries)} rows; exactly the member's and "
+            "the coordinator's are read"
+        )
+    summary = next(row for row in summaries if row["conversation_id"] == conversation)
+    board = _agy_jsonl(files["board"], "board.jsonl")
+    steps = _agy_jsonl(files["transcript"], "member transcript")
+
+    # Authorship: launched by this coordinator, briefed by its one board row.
+    if _nested(swarm, "swarm_id") != coordinator:
+        raise refuse("authorship", "belongs to a swarm another coordinator runs")
+    if entry.get("conversation_id") != conversation or (
+        _nested(subagent, "conversationId") != conversation
+    ):
+        raise refuse("authorship", "has another conversation in the swarm records")
+    if member["workspace_mode"] != entry.get("workspace_mode"):
+        raise refuse("authorship", "has another workspace_mode in members.json")
+    if (
+        summary.get("parent_conversation_id"),
+        summary.get("nesting_depth"),
+        summary.get("agent_name"),
+    ) != (coordinator, 1, name):
+        raise refuse(
+            "authorship",
+            f"has parent {summary.get('parent_conversation_id')!r} at depth "
+            f"{summary.get('nesting_depth')!r} as {summary.get('agent_name')!r}, "
+            f"not a child of coordinator {coordinator} at depth 1",
+        )
+    prefix = f"@{name} "
+    briefs = [
+        row
+        for row in board
+        if row.get("kind") == "brief" and str(row.get("text", "")).startswith(prefix)
+    ]
+    if len(briefs) != 1:
+        raise refuse("authorship", f"has {len(briefs)} board brief rows, not one")
+    brief = str(briefs[0]["text"])[len(prefix) :]
+    if hashlib.sha256(brief.encode("utf-8")).hexdigest() != member["add_brief_sha256"]:
+        raise refuse(
+            "authorship", "has a board brief whose digest differs from add_brief_sha256"
+        )
+    first = [step for step in steps if step.get("step_index") == 1]
+    content = str(first[0].get("content", "")) if len(first) == 1 else ""
+    if f" sender={coordinator} " not in content:
+        raise refuse("authorship", f"was not started by coordinator {coordinator}")
+    assignment = (
+        f"(recorded on the board as #{briefs[0].get('seq')} for @{name}):\n\n"
+        f"{brief}\n</SYSTEM_MESSAGE>"
+    )
+    if not content.endswith(assignment):
+        raise refuse(
+            "authorship", "has a step-1 assignment that is not its board brief"
+        )
+
+    # Single terminal writer: one terminal post, then only `swarm_wait`, then KILLED.
+    calls = [
+        (step, call)
+        for step in steps
+        if step.get("type") == "PLANNER_RESPONSE"
+        for call in (step.get("tool_calls") or [])
+        if isinstance(call, Mapping)
+    ]
+    posts = [
+        (index, step, str(_nested(call, "args", "text")))
+        for index, (step, call) in enumerate(calls)
+        if call.get("name") == "post_message"
+    ]
+    if not posts:
+        raise refuse("single terminal writer", "has no terminal post")
+    terminal = [
+        post
+        for post in posts
+        if any(post[2].startswith(marker) for marker in _AGY_TERMINAL_STATES)
+    ]
+    if not terminal:
+        raise refuse(
+            "single terminal writer",
+            "posted neither `@coordinator [done]` nor `@coordinator [blocked]`",
+        )
+    if len(terminal) > 1:
+        raise refuse("single terminal writer", f"made {len(terminal)} terminal posts")
+    index, post_step, text = terminal[0]
+    later = [str(call.get("name")) for _, call in calls[index + 1 :]]
+    if any(name_ != "swarm_wait" for name_ in later):
+        raise refuse(
+            "single terminal writer",
+            f"called {', '.join(later)} after its terminal post",
+        )
+    if (
+        entry.get("phase"),
+        entry.get("killed"),
+        _nested(subagent, "state"),
+        summary.get("killed"),
+    ) != ("KILLED", True, "SUBAGENT_STATE_KILLED", 1):
+        raise refuse("single terminal writer", "is not KILLED in every swarm record")
+
+    # Unaltered return: the one post is the one board row, byte for byte.
+    if len(posts) != 1:
+        raise refuse("unaltered return", f"made {len(posts)} posts, not one")
+    returns = [row for row in board if row.get("agent") == name]
+    if len(returns) != 1:
+        raise refuse("unaltered return", f"has {len(returns)} board rows, not one")
+    if returns[0].get("text") != text:
+        raise refuse("unaltered return", "has a board row that differs from its post")
+
+    # Model and effort: one ID across every record, its effort read from its suffix.
+    applied = entry.get("applied_model")
+    if not _text(applied):
+        raise refuse("model", "has no applied_model in members.json")
+    effort = _agy_effort(name, str(applied))
+    readings = [
+        ("members.json desired_model", entry.get("desired_model")),
+        ("the collection's applied_model", member["applied_model"]),
+        *(
+            (f"PLANNER_RESPONSE step {step.get('step_index')}", step.get("model"))
+            for step in steps
+            if step.get("type") == "PLANNER_RESPONSE"
+        ),
+        *(("executor_metadata 10.1.28", model) for model in _executor_models(database)),
+    ]
+    for source, value in readings:
+        if value != applied:
+            raise refuse(
+                "model",
+                f"reads {value!r} in {source}, not members.json applied_model "
+                f"{applied!r}",
+            )
+    first_step = min(steps, key=lambda step: step.get("step_index", math.inf))
+    issued_at, joined_at = first_step.get("created_at"), post_step.get("created_at")
+    if _instant(issued_at) is None or _instant(joined_at) is None:
+        raise refuse("single terminal writer", "has a step with no created_at instant")
+    writer = {
+        "joined_at": str(joined_at),
+        "owner": conversation,
+        "terminal_state": next(
+            state
+            for marker, state in _AGY_TERMINAL_STATES.items()
+            if text.startswith(marker)
+        ),
+    }
+    return {
+        "launch": {
+            "accepted_model": str(applied),
+            "accepted_effort": effort,
+            "no_history_run_id": conversation,
+            "issued_at": str(issued_at),
+        },
+        "writers": [writer] if member["workspace_mode"] == "share" else [],
+        "member": name,
+        "workspace_mode": member["workspace_mode"],
+    }
+
+
+class AntigravityNativeRecordAdapter(_NativeRecordAdapter):
+    """Read one agy swarm member through its ``agy-swarm-collection-v1`` record.
+
+    The native path is the collection record, never agy's live record root: the
+    record re-hashes every file it retained, then proves authorship, model and
+    effort, an unaltered return and a single terminal writer. Only a ``share``
+    member is a writer; an ``inherit`` member proves the launch half alone.
+    """
+
+    runtime = "antigravity"
+    label = "Antigravity"
+
+    def _record_groups(self, path: Path) -> list[list[Mapping[str, Any]]]:
+        return [[_agy_prove(path)]]
+
+    def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
+        return dict(records[0]["launch"])
+
+    def _writers(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+        proven = records[0]
+        if proven["workspace_mode"] != "share":
+            raise ProtectedAdmissionError(
+                f"Antigravity member {proven['member']!r} ran with workspace "
+                "inherit: a writer row needs a share member"
+            )
+        return [dict(row) for row in proven["writers"]]
+
+    def read(self, path: Path) -> Mapping[str, Any]:
+        if self._record_groups(path)[0][0]["workspace_mode"] == "inherit":
+            return {**self.read_verifier(path), "writers": []}
+        return super().read(path)
+
+
 ADAPTERS: Mapping[str, NativeAdapter] = {
+    "antigravity": AntigravityNativeRecordAdapter(),
     "claude": ClaudeNativeRecordAdapter(),
     "claude-code": ClaudeNativeRecordAdapter(),
     "codex": CodexNativeRecordAdapter(),
@@ -2597,7 +3104,7 @@ def _cli(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--runtime",
-        choices=sorted((*ADAPTERS, "antigravity")),
+        choices=sorted(ADAPTERS),
         help="native runtime; antigravity refuses by name",
     )
     parser.add_argument(

@@ -9856,14 +9856,32 @@ class RuntimeRegistryTests(unittest.TestCase):
         for name, entry in evidence.RUNTIME_REGISTRY.items():
             with self.subTest(runtime=name):
                 self.assertEqual(entry.name, name)
-                self.assertIn(entry.runtime_family, {"claude", "codex"})
+                self.assertIn(entry.runtime_family, {"antigravity", "claude", "codex"})
                 self.assertIn(entry.advisory_section, contract)
-                self.assertIn(entry.pair_source, ("arguments", "argv"))
+                self.assertIn(entry.pair_source, ("arguments", "argv", "swarm"))
                 self.assertTrue(entry.capabilities <= set(evidence.CAPABILITIES))
                 self.assertTrue(entry.capabilities)
                 self.assertTrue(hasattr(entry.adapter, "read_writers"))
                 for sandbox in entry.sandboxes:
                     self.assertIn(sandbox, ("read-only", "workspace-write"))
+
+    def test_an_antigravity_writer_call_is_refused_before_the_family_branches(
+        self,
+    ) -> None:
+        # `declare` admits implementation on agy, then reads the pair: the swarm
+        # refusal lands before the `runtime_family == "claude"` and
+        # `catalogue_probe is not None` branches, neither of which is agy's.
+        with tempfile.TemporaryDirectory() as directory:
+            plan = Path(directory) / "guide.md"
+            plan.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
+            call = {
+                "agent": "Agent 1",
+                "runtime": "antigravity",
+                "arguments": {"model": "gemini-4-neon-high"},
+            }
+            with self.assertRaises(evidence.RoundEvidenceError) as caught:
+                evidence.declare(plan, 1, [call], Path(directory) / "d.json")
+        self.assertEqual(str(caught.exception).split(":", 1)[0], "SWARM_PAIR_SOURCE")
 
     def test_resolve_delegated_pair_refuses_an_unregistered_runtime(self) -> None:
         catalogue = model_catalogue_fixture()

@@ -1,0 +1,38 @@
+{
+ "executor_metadata": [
+  {
+   "idx": 0,
+   "data": "CAkQAhgGUhwKGgj9C+IBFGdlbWluaS00LW5lb24tbWVkaXVt"
+  }
+ ],
+ "steps": [
+  {
+   "idx": 0,
+   "status": 3
+  },
+  {
+   "idx": 1,
+   "status": 3
+  },
+  {
+   "idx": 2,
+   "status": 3
+  },
+  {
+   "idx": 3,
+   "status": 3
+  },
+  {
+   "idx": 4,
+   "status": 3
+  },
+  {
+   "idx": 5,
+   "status": 3
+  },
+  {
+   "idx": 6,
+   "status": 3
+  }
+ ]
+}

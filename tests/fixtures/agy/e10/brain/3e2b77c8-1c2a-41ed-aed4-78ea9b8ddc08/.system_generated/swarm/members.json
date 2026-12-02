@@ -1,0 +1,37 @@
+{
+  "title": "",
+  "members": {
+    "coordinator": {
+      "conversation_id": "3e2b77c8-1c2a-41ed-aed4-78ea9b8ddc08",
+      "role": "coordinator",
+      "desired_state": "RUNNING",
+      "desired_model": "gemini-4-neon-medium",
+      "applied_model": "gemini-4-neon-medium",
+      "workspace_mode": "inherit",
+      "phase": "RUNNING",
+      "wake_mode": "mentions",
+      "wait_since": 2,
+      "last_read_seq": 2,
+      "last_nudged_seq": 2,
+      "last_park_blocked_seq": 0,
+      "killed": false,
+      "model": "gemini-4-neon-medium"
+    },
+    "reviewer": {
+      "conversation_id": "8ebae71b-af9d-46c5-8e25-712a2eec8730",
+      "role": "worker",
+      "desired_state": "KILLED",
+      "desired_model": "gemini-4-neon-high",
+      "applied_model": "gemini-4-neon-high",
+      "workspace_mode": "inherit",
+      "phase": "KILLED",
+      "wake_mode": "working",
+      "wait_since": 2,
+      "last_read_seq": 2,
+      "last_nudged_seq": 2,
+      "last_park_blocked_seq": 0,
+      "killed": true,
+      "model": "gemini-4-neon-high"
+    }
+  }
+}

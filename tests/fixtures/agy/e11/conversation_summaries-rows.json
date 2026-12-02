@@ -1,0 +1,35 @@
+[
+ {
+  "conversation_id": "1839b997-e4e4-41fb-ad0d-419482d0dbc1",
+  "step_count": 7,
+  "status": "CASCADE_RUN_STATUS_IDLE",
+  "agent_name": "beta",
+  "parent_conversation_id": "c2a58e46-e994-46fe-9b3c-d7a563a2d910",
+  "nesting_depth": 1,
+  "killed": 1,
+  "workspace_uris": "[\"file:///Users/botmateusz/workspaces/claude/claude-skills/.plumbrule/tmp.noindex/evidence/c30-next-20261116/agyfull/probe/repo\"]",
+  "last_modified_time": "2026-12-02 20:05:45.11422+00:00"
+ },
+ {
+  "conversation_id": "18de7577-5d22-4cee-b6f5-dad1b0100590",
+  "step_count": 9,
+  "status": "CASCADE_RUN_STATUS_IDLE",
+  "agent_name": "alpha",
+  "parent_conversation_id": "c2a58e46-e994-46fe-9b3c-d7a563a2d910",
+  "nesting_depth": 1,
+  "killed": 1,
+  "workspace_uris": "[\"file:///Users/botmateusz/.gemini/antigravity-cli/worktrees/c2a58e46-e994-46fe-9b3c-d7a563a2d910/swarm-alpha-ffd43d7e\"]",
+  "last_modified_time": "2026-12-02 20:05:50.066667+00:00"
+ },
+ {
+  "conversation_id": "c2a58e46-e994-46fe-9b3c-d7a563a2d910",
+  "step_count": 21,
+  "status": "CASCADE_RUN_STATUS_IDLE",
+  "agent_name": "",
+  "parent_conversation_id": "",
+  "nesting_depth": 0,
+  "killed": 0,
+  "workspace_uris": "[\"file:///Users/botmateusz/workspaces/claude/claude-skills/.plumbrule/tmp.noindex/evidence/c30-next-20261116/agyfull/probe/repo\"]",
+  "last_modified_time": "2026-12-02 20:06:27.900952+00:00"
+ }
+]
