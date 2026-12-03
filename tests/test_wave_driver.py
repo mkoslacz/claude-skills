@@ -54,8 +54,58 @@ from tools import round_close, tier_honouring
 from tools import evidence_retention
 from tools.lifecycle_paths import physical_path, toolkit_root_spelling
 from tools import wave_driver as subject
+from tools.refusal_route import next_step
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def tailed(message: str, route: str | None = None) -> str:
+    """*message* as the driver raises it, ending with its `Next:` tail.
+
+    *route* is the command the refusal names; none is the `none at <version>`
+    form (`tools/refusal_route.py`, OP-03).
+    """
+
+    return f"{message}; {next_step(route)}"
+
+
+#: The prepare routes an argument refusal names before it knows the run.
+UNBOUND_PREPARE = ("prepare", "<guide>", "<wave>", "<base>")
+OPERATOR_PAIR_ROUTE = (
+    "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>"
+)
+EFFORT_BELOW_ROUTE = "env -u CLAUDE_CODE_EFFORT_LEVEL " + subject._driver(
+    *UNBOUND_PREPARE
+)
+EFFORT_UNPROVEN_ROUTE = subject._driver(
+    *UNBOUND_PREPARE, "--claude-catalogue <catalogue>"
+)
+#: `_unspent_reservation`'s route: the run that reserved the dispatch is closed.
+RESERVED_DISPATCH_ROUTE = subject._driver(
+    "close-round",
+    1,
+    "<the run id that reserved it>",
+    "--workflow-dir <its Workflow directory>",
+)
+
+
+def one_transcript_route(run_id: str, owner: str) -> str:
+    """`retain`'s route when a stage holds no single completed transcript."""
+
+    return subject._driver(
+        "retain",
+        run_id,
+        f"--workflow-dir <the Workflow directory holding {owner}'s one completed "
+        "transcript>",
+    )
+
+
+#: `validate_writer_call`'s route: the wave is prepared again, as a new run.
+REPREPARE_ROUTE = subject._driver(*UNBOUND_PREPARE, "--run-id <new run id>")
+LISTED_PAIR_ROUTE = (
+    "--operator-pair <a MODEL:EFFORT the advisory Claude column lists>=REASON "
+    "--routing-override <path#decision-id>"
+)
 
 #: One guide's own minute stamp, terminal in the filename: a report rendered
 #: from a guide carries the guide's stamp plus its own, so anchoring at the
@@ -557,8 +607,13 @@ class ZeroPaddedCardIdentifierTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                f"wave driver: WAVE_DRIVER_HEADINGS: wave 1 cards share a heading: "
-                f"IMPL-1, IMPL-2 carry {' '.join(first.split())!r}\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_HEADINGS: wave 1 cards share a heading: "
+                    f"IMPL-1, IMPL-2 carry {' '.join(first.split())!r}",
+                    subject.REPLAN_ROUTE,
+                )
+                + "\n",
             ),
             (code, err),
         )
@@ -617,24 +672,50 @@ class MixedTierWaveTests(GitFixture):
         )
 
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
-        for flags, expected in (
+        prepare = (GUIDE_PATH, 1, self.base)
+        tiers = "|".join(tier_honouring.TIER_WORDS)
+        for flags, expected, route in (
             (
                 ("--operator-pair", "claude-haiku-5-5:low=cheaper"),
                 "--operator-pair claude-haiku-5-5:low would launch Agent 1 — "
                 "Workstream A: alpha below its standard/default rung",
+                subject._driver(
+                    "prepare",
+                    *prepare,
+                    "--operator-pair <a MODEL:EFFORT at or above standard/default>"
+                    "=REASON --routing-override <path#decision-id>",
+                ),
             ),
             (
                 ("--alternative", "high=x"),
                 "--alternative names high, which no agent of wave 1 is assigned",
+                subject._driver(
+                    "prepare",
+                    *prepare,
+                    "--alternative <a tier this wave assigns>=REASON",
+                ),
             ),
             (
                 ("--alternative", "bogus=x"),
                 "--alternative names 'bogus', not a plan tier",
+                subject._driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    f"--alternative <one of {tiers}>=REASON",
+                ),
             ),
         ):
             with self.subTest(flags=flags):
                 self.assertEqual(
-                    (2, "", f"wave driver: WAVE_DRIVER_TIER: {expected}\n"),
+                    (
+                        2,
+                        "",
+                        "wave driver: "
+                        + tailed(f"WAVE_DRIVER_TIER: {expected}", route)
+                        + "\n",
+                    ),
                     drive(
                         "prepare",
                         GUIDE_PATH,
@@ -659,8 +740,11 @@ class MixedTierWaveTests(GitFixture):
         with self.assertRaises(subject.WaveDriverError) as refusal:
             subject.card_blocks(doubled)
         self.assertEqual(
-            "WAVE_DRIVER_CARDS: the guide carries IMPL-01 and another heading that "
-            "is also IMPL-1",
+            tailed(
+                "WAVE_DRIVER_CARDS: the guide carries IMPL-01 and another heading "
+                "that is also IMPL-1",
+                subject.REPLAN_ROUTE,
+            ),
             str(refusal.exception),
         )
 
@@ -879,15 +963,17 @@ class EconomyCardWaveTests(GitFixture):
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
             self.honoured(prepared, "claude-opus-5-5", "high"),
         )
-        for flags, expected in (
+        for flags, expected, route in (
             (
                 ("--operator-pair", "claude-opus-5-5:low=cheaper"),
                 "claude-opus-5-5:low is no combination the advisory Claude column "
                 "lists",
+                subject._driver(*UNBOUND_PREPARE, LISTED_PAIR_ROUTE),
             ),
             (
                 ("--operator-pair", "claude-opus-5-5:max"),
                 "--operator-pair takes MODEL:EFFORT=REASON, not 'claude-opus-5-5:max'",
+                subject._driver(*UNBOUND_PREPARE, OPERATOR_PAIR_ROUTE),
             ),
             (
                 (
@@ -897,11 +983,20 @@ class EconomyCardWaveTests(GitFixture):
                     "economy=cheaper",
                 ),
                 "--operator-pair and --alternative are one choice",
+                subject._driver(
+                    "prepare", GUIDE_PATH, 1, self.base, OPERATOR_PAIR_ROUTE
+                ),
             ),
         ):
             with self.subTest(flags=flags):
                 self.assertEqual(
-                    (2, "", f"wave driver: WAVE_DRIVER_TIER: {expected}\n"),
+                    (
+                        2,
+                        "",
+                        "wave driver: "
+                        + tailed(f"WAVE_DRIVER_TIER: {expected}", route)
+                        + "\n",
+                    ),
                     self.prepare_economy(
                         f"refused-{len(flags)}-{len(expected)}", *flags
                     ),
@@ -942,13 +1037,22 @@ class EconomyCardWaveTests(GitFixture):
         for flag, expected in (
             (
                 "standard=cheaper",
-                "wave driver: WAVE_DRIVER_TIER: the advisory table lists no second "
-                "combination at standard/default\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_TIER: the advisory table lists no second "
+                    "combination at standard/default",
+                    subject._driver(*UNBOUND_PREPARE),
+                )
+                + "\n",
             ),
             (
                 "economy=",
-                "wave driver: WAVE_DRIVER_TIER: --alternative takes TIER=REASON, not "
-                "'economy='\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_TIER: --alternative takes TIER=REASON, not 'economy='",
+                    subject._driver(*UNBOUND_PREPARE, "--alternative TIER=REASON"),
+                )
+                + "\n",
             ),
         ):
             with self.subTest(flag=flag):
@@ -993,8 +1097,11 @@ class FamilyMinimumPairTests(GitFixture):
                     subject._operator_pair(f"{pair}=named", ROOT)
                 self.assertEqual(
                     str(refusal.exception),
-                    f"WAVE_DRIVER_TIER: {pair} is no combination the advisory "
-                    "Claude column lists",
+                    tailed(
+                        f"WAVE_DRIVER_TIER: {pair} is no combination the advisory "
+                        "Claude column lists",
+                        subject._driver(*UNBOUND_PREPARE, LISTED_PAIR_ROUTE),
+                    ),
                 )
 
     def test_prepare_declares_and_launches_an_enumerated_newer_canonical_release(
@@ -1303,8 +1410,19 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                "wave driver: WAVE_DRIVER_WORKTREE_DISK_SPACE: 2 worktree(s) at "
-                f"{tracked} B each need {2 * tracked} B; {short} B are free\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_WORKTREE_DISK_SPACE: 2 worktree(s) at "
+                    f"{tracked} B each need {2 * tracked} B; {short} B are free",
+                    subject._driver(
+                        "prepare",
+                        GUIDE_PATH,
+                        1,
+                        self.base,
+                        f"--cards <a subset whose worktrees fit in {short} B>",
+                    ),
+                )
+                + "\n",
             ),
             (code, err),
         )
@@ -1370,9 +1488,14 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
-                "effort override 'low' is below requested effort 'high' for "
-                "claude-sonnet-5-5\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
+                    "override 'low' is below requested effort 'high' for "
+                    "claude-sonnet-5-5",
+                    EFFORT_BELOW_ROUTE,
+                )
+                + "\n",
             ),
             (code, err),
         )
@@ -1419,9 +1542,14 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
-                "effort override 'low' is below requested effort 'high' for "
-                "claude-opus-5-5\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
+                    "override 'low' is below requested effort 'high' for "
+                    "claude-opus-5-5",
+                    EFFORT_BELOW_ROUTE,
+                )
+                + "\n",
             ),
             (code, err),
         )
@@ -1475,15 +1603,22 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             (
                 cache,
                 "low",
-                "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort override "
-                "'low' is below requested effort 'xhigh' for claude-opus-5-5",
+                tailed(
+                    "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
+                    "override 'low' is below requested effort 'xhigh' for "
+                    "claude-opus-5-5",
+                    EFFORT_BELOW_ROUTE,
+                ),
             ),
             (
                 recorded,
                 "max",
-                "WAVE_DRIVER_SESSION_EFFORT_UNPROVEN: the model evidence does not "
-                "order session effort override 'max' against requested effort "
-                "'xhigh' for claude-opus-5-5",
+                tailed(
+                    "WAVE_DRIVER_SESSION_EFFORT_UNPROVEN: the model evidence does "
+                    "not order session effort override 'max' against requested "
+                    "effort 'xhigh' for claude-opus-5-5",
+                    EFFORT_UNPROVEN_ROUTE,
+                ),
             ),
         ):
             with self.subTest(kind=evidence["kind"], override=override):
@@ -1556,9 +1691,14 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                "wave driver: WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session "
-                "effort override 'low' is below requested effort 'high' for "
-                "claude-sonnet-5-5\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort "
+                    "override 'low' is below requested effort 'high' for "
+                    "claude-sonnet-5-5",
+                    EFFORT_BELOW_ROUTE,
+                )
+                + "\n",
             ),
             (launched.returncode, launched.stderr),
         )
@@ -1886,6 +2026,7 @@ class RoutingRetryPreparationTests(GitFixture):
 
         launch["agents"][0]["cards"] = ["IMPL-2"]
         prior_input.write_text(json.dumps(launch), encoding="utf-8")
+        outside_base = git(self.root, "rev-parse", "HEAD")
         code, _out, err = prepare_native(
             "retry-outside",
             "--cards",
@@ -1896,7 +2037,16 @@ class RoutingRetryPreparationTests(GitFixture):
         )
         self.assertEqual(2, code)
         self.assertEqual(
-            "cards outside the predecessor scope: IMPL-1",
+            tailed(
+                "cards outside the predecessor scope: IMPL-1",
+                subject._driver(
+                    "prepare",
+                    GUIDE_PATH,
+                    1,
+                    outside_base,
+                    "--cards <the predecessor's cards> --routing-retries <retries>",
+                ),
+            ),
             err.strip().rsplit("retry names ", 1)[-1],
         )
 
@@ -1925,7 +2075,17 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             )
 
         self.assertEqual(
-            "INNER_REDISPATCH: card writers require planned or repair scope",
+            tailed(
+                "INNER_REDISPATCH: card writers require planned or repair scope",
+                subject._driver(
+                    "prepare",
+                    GUIDE_PATH,
+                    1,
+                    self.base,
+                    "--execution-budget <launch request> "
+                    "--verification <verification report>",
+                ),
+            ),
             str(refused.exception),
         )
         self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
@@ -2034,12 +2194,13 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         git(self.root, "add", "--all", "--")
         git(self.root, "commit", "--quiet", "--message", "mixed-tier wave and act")
         before = git(self.root, "worktree", "list", "--porcelain")
+        base = git(self.root, "rev-parse", "HEAD")
         with self.assertRaises(subject.WaveDriverError) as refused:
             subject.prepare(
                 root=self.root,
                 guide=Path(GUIDE_PATH),
                 wave=1,
-                base=git(self.root, "rev-parse", "HEAD"),
+                base=base,
                 records_root=self.records_root,
                 run_id="run-mixed",
                 execution_budget=self.budget,
@@ -2048,10 +2209,22 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                 cycle_invocation=CYCLE_A,
                 orchestrator_runtime="claude",
             )
+        native_run = subject._driver(
+            "prepare", GUIDE_PATH, 1, base, "--cards <the native cards>"
+        )
+        delegated_run = subject._driver(
+            "prepare",
+            GUIDE_PATH,
+            1,
+            base,
+            "--cards <the delegated cards> --executor-choice <choice> "
+            "--cycle-invocation <invocation> --orchestrator-runtime <runtime>",
+        )
         self.assertEqual(
             "WAVE_DRIVER_MIXED_WAVE: a delegated pipeline launch cannot hand a native "
             "Claude writer its provisioned worktree: Agent 2 — Workstream B: beta; "
-            "prepare the native and the delegated cards as separate --cards runs",
+            "prepare the native and the delegated cards as separate --cards runs; "
+            f"Next: {native_run}, then {delegated_run}",
             str(refused.exception),
         )
         self.assertEqual(before, git(self.root, "worktree", "list", "--porcelain"))
@@ -2075,11 +2248,18 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
                 "--run-id",
                 "run-refused",
             )
+        reservation = git(self.root, "rev-parse", "HEAD")
         self.assertEqual(
             (
                 2,
-                "wave driver: WAVE_DRIVER_DECLARE: round_evidence.py declare "
-                f"exited 1: {refusal}\n",
+                "wave driver: "
+                + tailed(
+                    f"WAVE_DRIVER_DECLARE: round_evidence.py declare exited 1: {refusal}",
+                    subject._driver(
+                        "prepare", GUIDE_PATH, 1, reservation, "--run-id <new run id>"
+                    ),
+                )
+                + "\n",
             ),
             (code, err),
         )
@@ -2095,7 +2275,6 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         self.assertFalse((self.records_root / "run-refused").exists())
         # The reservation committed before the refusal stays spent, and the
         # retry from the same base starts at that commit without a second one.
-        reservation = git(self.root, "rev-parse", "HEAD")
         self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD~1"))
         self.assertEqual("", git(self.root, "status", "--porcelain"))
         retried = self.prepare(run_id="run-refused")
@@ -2124,8 +2303,13 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
-                "existing execution, do not relaunch\n",
+                "wave driver: "
+                + tailed(
+                    "INNER_REDISPATCH: dispatch already reserved; use its existing "
+                    "execution, do not relaunch",
+                    RESERVED_DISPATCH_ROUTE,
+                )
+                + "\n",
             ),
             (code, err),
         )
@@ -2191,8 +2375,13 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         self.assertEqual(
             (
                 2,
-                "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
-                "existing execution, do not relaunch\n",
+                "wave driver: "
+                + tailed(
+                    "INNER_REDISPATCH: dispatch already reserved; use its existing "
+                    "execution, do not relaunch",
+                    RESERVED_DISPATCH_ROUTE,
+                )
+                + "\n",
             ),
             prepare_repair(renewed)[::2],
         )
@@ -2349,7 +2538,7 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
         with self.assertRaisesRegex(
             subject.WaveDriverError,
             "native launch must name its provisioned worktree "
-            + re.escape(provisioned)
+            + re.escape(tailed(provisioned, REPREPARE_ROUTE))
             + r"\Z",
         ):
             subject.validate_writer_call(
@@ -2999,8 +3188,11 @@ class NativeRecordRetentionTests(GitFixture):
         with self.assertRaises(subject.WaveDriverError) as refused:
             subject.retain_workflow_records(self.run_dir, self.workflow)
         self.assertEqual(
-            "WAVE_DRIVER_RETAIN: Agent 2/writer needs exactly one completed "
-            f"transcript for brief {digest.hexdigest()}; found 0",
+            tailed(
+                "WAVE_DRIVER_RETAIN: Agent 2/writer needs exactly one completed "
+                f"transcript for brief {digest.hexdigest()}; found 0",
+                one_transcript_route(self.run_dir.resolve().name, "Agent 2/writer"),
+            ),
             str(refused.exception),
         )
         self.assertEqual(
@@ -3441,8 +3633,11 @@ class NativeRecordRetentionTests(GitFixture):
             subject.retain_workflow_records(self.run_dir, self.workflow)
         digest = hashlib.sha256(Path(first["writer_dispatch"]["brief"]).read_bytes())
         self.assertEqual(
-            "WAVE_DRIVER_RETAIN: Agent 1/writer needs exactly one completed "
-            f"transcript for brief {digest.hexdigest()}; found 0",
+            tailed(
+                "WAVE_DRIVER_RETAIN: Agent 1/writer needs exactly one completed "
+                f"transcript for brief {digest.hexdigest()}; found 0",
+                one_transcript_route(self.run_dir.resolve().name, "Agent 1/writer"),
+            ),
             str(refused.exception),
         )
         self.assertFalse(Path(second["record"]).exists())
@@ -3803,8 +3998,12 @@ class LauncherEndRetentionTests(unittest.TestCase):
                         (
                             2,
                             "",
-                            f"wave driver: WAVE_DRIVER_RETAIN: Agent 1/{role} has a "
-                            f"transcript after its launcher returned {end}\n",
+                            "wave driver: "
+                            + tailed(
+                                f"WAVE_DRIVER_RETAIN: Agent 1/{role} has a "
+                                f"transcript after its launcher returned {end}"
+                            )
+                            + "\n",
                         ),
                         self.retain(run),
                     )
@@ -3825,9 +4024,14 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     (
                         2,
                         "",
-                        "wave driver: WAVE_DRIVER_RETAIN: Agent 1/integrator needs "
-                        f"exactly one completed transcript for brief {brief}; "
-                        f"found {found}\n",
+                        "wave driver: "
+                        + tailed(
+                            "WAVE_DRIVER_RETAIN: Agent 1/integrator needs exactly "
+                            f"one completed transcript for brief {brief}; "
+                            f"found {found}",
+                            one_transcript_route(run.run.name, "Agent 1/integrator"),
+                        )
+                        + "\n",
                     ),
                     self.retain(run),
                 )
@@ -3838,8 +4042,12 @@ class LauncherEndRetentionTests(unittest.TestCase):
             (
                 2,
                 "",
-                "wave driver: WAVE_DRIVER_RETAIN: Agent 1 launcher has no parsable "
-                "receipt or wrapper return\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_RETAIN: Agent 1 launcher has no parsable receipt "
+                    "or wrapper return"
+                )
+                + "\n",
             ),
             self.retain(run),
         )
@@ -3900,14 +4108,22 @@ class LauncherEndRetentionTests(unittest.TestCase):
                     (
                         2,
                         "",
-                        (
-                            f"wave driver: WAVE_DRIVER_RETAIN: Agent 1/{owner} needs "
-                            "exactly one completed transcript for brief "
-                            f"{hashlib.sha256(owner.encode()).hexdigest()}; found {found}\n"
+                        "wave driver: "
+                        + (
+                            tailed(
+                                f"WAVE_DRIVER_RETAIN: Agent 1/{owner} needs exactly "
+                                "one completed transcript for brief "
+                                f"{hashlib.sha256(owner.encode()).hexdigest()}; "
+                                f"found {found}",
+                                one_transcript_route(run.run.name, f"Agent 1/{owner}"),
+                            )
                             if copied == "launcher-1"
-                            else "wave driver: WAVE_DRIVER_RETAIN: Agent 1 launcher has "
-                            "no parsable receipt or wrapper return\n"
-                        ),
+                            else tailed(
+                                "WAVE_DRIVER_RETAIN: Agent 1 launcher has no parsable "
+                                "receipt or wrapper return"
+                            )
+                        )
+                        + "\n",
                     ),
                     self.retain(run),
                 )
@@ -4029,11 +4245,14 @@ class LauncherEndRetentionTests(unittest.TestCase):
             (
                 2,
                 "",
-                "wave driver: WAVE_DRIVER_RETAIN: Agent 1/integrator has no "
-                "transcript, and nothing shows whether it was due after its launcher "
-                "returned DELEGATED_EXECUTOR_FAILED: the wrapper receipt codex-A.out "
-                "is unreadable: DELEGATED_RETURN_INCOMPLETE: completion digest "
-                "differs\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_RETAIN: Agent 1/integrator has no transcript, and "
+                    "nothing shows whether it was due after its launcher returned "
+                    "DELEGATED_EXECUTOR_FAILED: the wrapper receipt codex-A.out is "
+                    "unreadable: DELEGATED_RETURN_INCOMPLETE: completion digest differs"
+                )
+                + "\n",
             ),
             self.retain(run),
         )
@@ -6296,16 +6515,25 @@ class DecisionsSlotTests(GitFixture):
 
         self.assertEqual(
             refused(lambda dispatch: dispatch.pop("decisions")),
-            "WRITER_TEST_SCOPE: brief differs from generated instructions (prefix, "
-            "cards or suffix)",
+            tailed(
+                "WRITER_TEST_SCOPE: brief differs from generated instructions "
+                "(prefix, cards or suffix)",
+                REPREPARE_ROUTE,
+            ),
         )
         self.assertEqual(
             refused(lambda dispatch: dispatch.update(notes="x")),
-            "WRITER_TEST_SCOPE: missing or malformed writer_dispatch",
+            tailed(
+                "WRITER_TEST_SCOPE: missing or malformed writer_dispatch",
+                REPREPARE_ROUTE,
+            ),
         )
         self.assertEqual(
             refused(lambda dispatch: dispatch["decisions"].update(extra="x")),
-            "WRITER_TEST_SCOPE: malformed writer_dispatch decisions",
+            tailed(
+                "WRITER_TEST_SCOPE: malformed writer_dispatch decisions",
+                REPREPARE_ROUTE,
+            ),
         )
         copy = Path(call["writer_dispatch"]["decisions"]["path"])
         copy.write_text(json.dumps({"IMPL-1": ["a changed answer"]}), encoding="utf-8")
@@ -6330,8 +6558,11 @@ class DecisionsSlotTests(GitFixture):
             self.validate(call)
         self.assertEqual(
             str(refusal.exception),
-            "WRITER_TEST_SCOPE: brief differs from generated instructions (prefix, "
-            "cards or suffix)",
+            tailed(
+                "WRITER_TEST_SCOPE: brief differs from generated instructions "
+                "(prefix, cards or suffix)",
+                REPREPARE_ROUTE,
+            ),
         )
 
     def test_one_guide_level_decisions_file_serves_two_waves(self) -> None:
@@ -6656,8 +6887,19 @@ class IgnoredWorktreeBytesTests(GitFixture):
             )
         self.assertEqual(2, code)
         self.assertEqual(
-            "wave driver: WAVE_DRIVER_WORKTREE_DISK_SPACE: 2 worktree(s) at "
-            f"{tracked} B each need {2 * tracked} B; {free} B are free\n",
+            "wave driver: "
+            + tailed(
+                "WAVE_DRIVER_WORKTREE_DISK_SPACE: 2 worktree(s) at "
+                f"{tracked} B each need {2 * tracked} B; {free} B are free",
+                subject._driver(
+                    "prepare",
+                    GUIDE_PATH,
+                    1,
+                    self.base,
+                    f"--cards <a subset whose worktrees fit in {free} B>",
+                ),
+            )
+            + "\n",
             err,
         )
 

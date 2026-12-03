@@ -74,8 +74,65 @@ from tools.lifecycle_paths import (
     physical_path,
     read_artifact,
 )
+from tools.refusal_route import next_step
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _tool(name: str) -> str:
+    """The command line that runs one toolkit tool from any working directory."""
+
+    return f"python3 {shlex.quote(str(TOOLKIT_ROOT / 'tools' / name))}"
+
+
+#: The commands a refusal's `Next:` tail names (`tools/refusal_route.py`). Each
+#: spells the resolved toolkit path, never a target-relative `tools/…`, because a
+#: consumer runs it from its own repository (OP-07's `claude_models` refusal).
+DRIVER = _tool("wave_driver.py")
+ROUND_EVIDENCE_CLI = _tool("round_evidence.py")
+ROUND_CLOSE_CLI = _tool("round_close.py")
+#: A committed guide is immutable: its plan or card defect is corrected by a
+#: successor guide, whose `plan-admission` runs before that guide is committed.
+REPLAN_ROUTE = "/impl-guide <the guide's source report>"
+LAUNCH_VERIFY_ROUTE = (
+    f"{DRIVER} launch-verify --guide <guide> --report <implementation report> "
+    "--head <full head SHA> --wave <wave> --required-readings <readings> "
+    "--model <family alias> --effort <effort> --run-nonce <nonce> --out <directory>"
+)
+LAUNCH_OUTCOME_ROUTE = (
+    f"{DRIVER} launch-outcome --source <source report> --verification "
+    "<verification report> --guide <guide> --head <full head SHA> --model "
+    "<family alias> --effort <effort> --run-nonce <nonce> --target <target> "
+    "--out <directory>"
+)
+COMMIT_ROUTE = (
+    f"{_tool('lifecycle_gate_dispatch.py')} --root <repository> "
+    "--path <lifecycle artifact> --execute --then-commit"
+)
+
+
+def _driver(*words: object) -> str:
+    """One wave_driver command line a refusal names: the driver, then *words*."""
+
+    return " ".join([DRIVER, *(str(word) for word in words)])
+
+
+def _preflight_route(tools: Path, inventory: Path) -> str:
+    """A protected launch's lawful check of its missing capability, never a lower model."""
+
+    record = shlex.quote(str(tools / "protected_runtime_record.py"))
+    return f"python3 {record} --preflight {shlex.quote(str(inventory))}"
+
+
+def _mixed_wave_route(guide: object, wave: int, base: str) -> str:
+    """The two `--cards` runs a wave mixing native and delegated writers needs."""
+
+    return (
+        f"{_driver('prepare', guide, wave, base, '--cards <the native cards>')}, "
+        f"then {_driver('prepare', guide, wave, base, '--cards <the delegated cards> --executor-choice <choice> --cycle-invocation <invocation> --orchestrator-runtime <runtime>')}"
+    )
+
+
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 #: The plan-section heading, matched at a line start and taken **last**: a card
 #: that quotes the heading sits earlier in the guide, and an unanchored or
@@ -233,6 +290,8 @@ def _git(root: Path, *arguments: str) -> str:
     if result.returncode:
         raise WaveDriverError(
             f"WAVE_DRIVER_GIT: git {arguments[0]} refused: {result.stderr.strip()}"
+            + "; "
+            + next_step()
         )
     return result.stdout.strip()
 
@@ -265,7 +324,7 @@ def _committed_artifact_text(root: Path, commit: str, path: PhysicalPath) -> str
             return stream.read().strip()
     except GitReadFailed as error:
         raise WaveDriverError(
-            f"WAVE_DRIVER_GIT: git show refused: {error.detail}"
+            f"WAVE_DRIVER_GIT: git show refused: {error.detail}" + "; " + next_step()
         ) from error
 
 
@@ -281,7 +340,10 @@ def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
     )
     if result.returncode not in (0, 1):
         raise WaveDriverError(
-            "WAVE_DRIVER_ANCESTOR: git merge-base refused: " + result.stderr.strip()
+            "WAVE_DRIVER_ANCESTOR: git merge-base refused: "
+            + result.stderr.strip()
+            + "; "
+            + next_step()
         )
     return result.returncode == 0
 
@@ -347,6 +409,8 @@ def _tree_bytes(root: Path, commit: str) -> int:
         raise WaveDriverError(
             "WAVE_DRIVER_GIT: git ls-tree refused: "
             + listing.stderr.decode("utf-8", "replace").strip()
+            + "; "
+            + next_step()
         )
     sizes = (
         entry.split(b"\t", 1)[0].split()[3]
@@ -370,6 +434,8 @@ def _ignored_bytes(root: Path) -> int:
         raise WaveDriverError(
             "WAVE_DRIVER_GIT: git ls-files ignored paths refused: "
             + listing.stderr.decode("utf-8", "replace").strip()
+            + "; "
+            + next_step()
         )
     skipped_roots = [
         Path(entry["worktree"]).resolve()
@@ -379,7 +445,9 @@ def _ignored_bytes(root: Path) -> int:
     try:
         skipped_roots.append(evidence_retention.work_root(root))
     except RuntimeError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_GIT: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_GIT: {error}" + "; " + next_step()
+        ) from error
     total = 0
     for raw_path in listing.stdout.split(b"\0"):
         if not raw_path or raw_path.endswith(b"/"):
@@ -437,6 +505,12 @@ def _provision_worktree(
             return
         raise WaveDriverError(
             f"WAVE_DRIVER_WORKTREE_EXISTS: {destination} already exists"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         )
     destination.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
@@ -449,6 +523,12 @@ def _provision_worktree(
     if result.returncode:
         raise WaveDriverError(
             f"WAVE_DRIVER_WORKTREE: git worktree add refused: {result.stderr.strip()}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         )
     created.append(destination)
     head = _git(destination, "rev-parse", "HEAD")
@@ -456,6 +536,12 @@ def _provision_worktree(
     if head != base or status:
         raise WaveDriverError(
             f"WAVE_DRIVER_WORKTREE: {destination} is not clean at {base}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         )
 
 
@@ -545,6 +631,15 @@ def _unspent_reservation(
             raise inner_redispatch.InnerRedispatchError(
                 "INNER_REDISPATCH: dispatch already reserved; use its existing "
                 "execution, do not relaunch"
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        wave,
+                        "<the run id that reserved it>",
+                        "--workflow-dir <its Workflow directory>",
+                    )
+                )
             )
         renewed = True
     return head, renewed
@@ -580,11 +675,25 @@ def _admit_session_effort(
             raise WaveDriverError(
                 "WAVE_DRIVER_SESSION_EFFORT_BELOW_REQUEST: session effort override "
                 f"{override!r} is below requested effort {requested!r} for {model}"
+                + "; "
+                + next_step(
+                    f"env -u CLAUDE_CODE_EFFORT_LEVEL {_driver('prepare', '<guide>', '<wave>', '<base>')}"
+                )
             )
         raise WaveDriverError(
             "WAVE_DRIVER_SESSION_EFFORT_UNPROVEN: the model evidence does not order "
             f"session effort override {override!r} against requested effort "
             f"{requested!r} for {model}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--claude-catalogue <catalogue>",
+                )
+            )
         )
 
 
@@ -602,7 +711,11 @@ def plan_section(guide: str) -> str:
     body = "\n" + guide
     marker = "\n" + PLAN_HEADING
     if marker not in body:
-        raise WaveDriverError("WAVE_DRIVER_PLAN: guide carries no execution plan")
+        raise WaveDriverError(
+            "WAVE_DRIVER_PLAN: guide carries no execution plan"
+            + "; "
+            + next_step(REPLAN_ROUTE)
+        )
     start = body.rindex(marker) + 1
     section = body[start:]
     end = section.find("\n## ", len(PLAN_HEADING))
@@ -655,7 +768,13 @@ def read_wave_agents(
     """Every agent the plan launches in *wave*, in plan order."""
 
     if wave < 1:
-        raise WaveDriverError("WAVE_DRIVER_WAVE: wave must be positive")
+        raise WaveDriverError(
+            "WAVE_DRIVER_WAVE: wave must be positive"
+            + "; "
+            + next_step(
+                f"{ROUND_EVIDENCE_CLI} plan-admission --guide <guide> --wave <a wave the plan names>"
+            )
+        )
     section = plan_section(guide)
     entries = [
         entry
@@ -663,7 +782,13 @@ def read_wave_agents(
         if number == wave
     ]
     if not entries:
-        raise WaveDriverError(f"WAVE_DRIVER_WAVE: guide has no wave {wave}")
+        raise WaveDriverError(
+            f"WAVE_DRIVER_WAVE: guide has no wave {wave}"
+            + "; "
+            + next_step(
+                f"{ROUND_EVIDENCE_CLI} plan-admission --guide <guide> --wave <a wave the plan names>"
+            )
+        )
     planned = {
         agent.name: agent
         for agent in tier.read_plan(plan_reading_text(guide))
@@ -675,12 +800,16 @@ def read_wave_agents(
         if name is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_AGENT: wave {wave} has an unnamed agent"
+                + "; "
+                + next_step(REPLAN_ROUTE)
             )
         normalized = " ".join(name.group(1).split())
         agent = planned.get(normalized)
         if agent is None or agent.assigned_tier is None or not agent.cards:
             raise WaveDriverError(
                 f"WAVE_DRIVER_AGENT: {normalized} has no tier or cards in the plan"
+                + "; "
+                + next_step(REPLAN_ROUTE)
             )
         files_field = AGENT_FILES_FIELD.search(entry)
         files = tuple(BACKTICKED.findall(files_field.group(1))) if files_field else ()
@@ -717,7 +846,7 @@ def _card_key(identifier: str, seen: Mapping[str, str]) -> str:
     if key in seen:
         raise WaveDriverError(
             f"WAVE_DRIVER_CARDS: the guide carries {identifier} and another "
-            f"heading that is also {key}"
+            f"heading that is also {key}" + "; " + next_step(REPLAN_ROUTE)
         )
     return key
 
@@ -790,7 +919,9 @@ def advisory_claude_routes(
     try:
         column = advisory_claude_column(contract)
     except AdvisoryTableError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+        ) from error
     routes: dict[str, tuple[tuple[str, str | None], ...]] = {}
     for name, rungs in column.items():
         arms: list[tuple[str, str | None]] = []
@@ -816,12 +947,16 @@ def resolve_launch_pair(
     try:
         text = contract.read_text(encoding="utf-8")
     except OSError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+        ) from error
     if alternative:
         try:
             rungs = advisory_claude_column(text).get(assigned_tier, ())
         except AdvisoryTableError as error:
-            raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+            ) from error
         position = LAUNCH_PROFILE_ARMS.get(profile)
         if (
             position is None
@@ -832,6 +967,8 @@ def resolve_launch_pair(
             raise WaveDriverError(
                 f"WAVE_DRIVER_TIER: the advisory table lists no second combination "
                 f"at {assigned_tier}/{profile}"
+                + "; "
+                + next_step(_driver("prepare", "<guide>", "<wave>", "<base>"))
             )
         second = rungs[position][1]
         assert second is not None
@@ -841,7 +978,7 @@ def resolve_launch_pair(
     if index is None or len(arms) <= index:
         raise WaveDriverError(
             f"WAVE_DRIVER_TIER: the advisory table names no {profile!r} arm for "
-            f"tier {assigned_tier!r}"
+            f"tier {assigned_tier!r}" + "; " + next_step()
         )
     return arms[index]
 
@@ -1020,21 +1157,45 @@ def validate_writer_call(
         "brief",
         "test_scope",
     }:
-        raise WaveDriverError("WRITER_TEST_SCOPE: missing or malformed writer_dispatch")
+        raise WaveDriverError(
+            "WRITER_TEST_SCOPE: missing or malformed writer_dispatch"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
+        )
     member = dispatch.get("decisions")
     if "decisions" in dispatch and (
         not isinstance(member, dict)
         or set(member) != {"path", "sha256"}
         or not all(isinstance(value, str) for value in member.values())
     ):
-        raise WaveDriverError("WRITER_TEST_SCOPE: malformed writer_dispatch decisions")
+        raise WaveDriverError(
+            "WRITER_TEST_SCOPE: malformed writer_dispatch decisions"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
+        )
     base, brief = dispatch["base"], dispatch["brief"]
     if (
         not isinstance(base, str)
         or FULL_SHA.fullmatch(base) is None
         or not isinstance(brief, str)
     ):
-        raise WaveDriverError("WRITER_TEST_SCOPE: invalid base or brief")
+        raise WaveDriverError(
+            "WRITER_TEST_SCOPE: invalid base or brief"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
+        )
     agent = next(
         (
             item
@@ -1046,6 +1207,12 @@ def validate_writer_call(
     if agent is None or dispatch["test_scope"] != writer_test_scope(agent, Path(brief)):
         raise WaveDriverError(
             "WRITER_TEST_SCOPE: conflicting role, cards, files or test selection"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         )
     expected = render_brief(
         guide_path=guide_path.resolve(),
@@ -1080,10 +1247,22 @@ def validate_writer_call(
     except (OSError, UnicodeError) as error:
         raise WaveDriverError(
             f"WRITER_TEST_SCOPE: unreadable brief: {error}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         ) from error
     if actual != expected:
         raise WaveDriverError(
             "WRITER_TEST_SCOPE: brief differs from generated instructions (prefix, cards or suffix)"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         )
     argv = call.get("argv")
     if call.get("workflow_executor"):
@@ -1095,6 +1274,16 @@ def validate_writer_call(
         if split is None or split[0] != actual:
             raise WaveDriverError(
                 "WRITER_TEST_SCOPE: executor stdin differs from the generated brief"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
             )
     elif isinstance(argv, list):
         # App-server uses --prompt; the delegated exec route has a final positional prompt.
@@ -1106,6 +1295,16 @@ def validate_writer_call(
         if selectors and selectors != ["--prompt"]:
             raise WaveDriverError(
                 "WRITER_TEST_SCOPE: require one exact --prompt selector, no aliases or duplicate"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
             )
         if "--prompt" in argv:
             index = argv.index("--prompt")
@@ -1115,6 +1314,16 @@ def validate_writer_call(
         if prompt != actual:
             raise WaveDriverError(
                 "WRITER_TEST_SCOPE: executed prompt differs from admitted brief"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
             )
     else:
         arguments = call.get("arguments")
@@ -1130,6 +1339,16 @@ def validate_writer_call(
             if call["arguments"]["message"] != wrapper:
                 raise WaveDriverError(
                     "WRITER_TEST_SCOPE: native message differs from generated brief"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            "<guide>",
+                            "<wave>",
+                            "<base>",
+                            "--run-id <new run id>",
+                        )
+                    )
                 )
             return
         swarm = call.get("swarm")
@@ -1141,6 +1360,16 @@ def validate_writer_call(
         ):
             raise WaveDriverError(
                 "WRITER_TEST_SCOPE: the swarm add brief differs from the generated brief"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
             )
         worktree = call.get("worktree")
         # prepare provisions it at <run>/worktrees/<workstream>; the brief is <run>/briefs/.
@@ -1148,6 +1377,16 @@ def validate_writer_call(
         if not isinstance(worktree, str) or Path(worktree) != provisioned:
             raise WaveDriverError(
                 f"WRITER_TEST_SCOPE: native launch must name its provisioned worktree {provisioned}"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
             )
         if agy:
             return
@@ -1159,6 +1398,16 @@ def validate_writer_call(
         ):
             raise WaveDriverError(
                 "WRITER_TEST_SCOPE: native launch must use the exact generated prompt, without a suffix"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
             )
 
 
@@ -1195,11 +1444,17 @@ def render_brief(
         raise WaveDriverError(
             f"WAVE_DRIVER_CARDS: {agent.label} names cards absent from the guide: "
             + ", ".join(missing)
+            + "; "
+            + next_step(REPLAN_ROUTE)
         )
     startup = ""
     if workspace_mode == "shared":
         if native_declaration is None:
-            raise WaveDriverError("CODEX_NATIVE_EVIDENCE: missing startup declaration")
+            raise WaveDriverError(
+                "CODEX_NATIVE_EVIDENCE: missing startup declaration"
+                + "; "
+                + next_step()
+            )
         command = shlex.join(
             [
                 "python3",
@@ -1454,6 +1709,8 @@ def render_launch_script(
             raise WaveDriverError(
                 "WAVE_DRIVER_MIXED_WAVE: a delegated pipeline launch cannot hand "
                 "a native Claude writer its provisioned worktree"
+                + "; "
+                + next_step(_mixed_wave_route(guide, wave, "<base>"))
             )
         from tools.workflow_codex import render_workflow
 
@@ -1577,6 +1834,16 @@ def _agy_writer_listing(
             raise WaveDriverError(
                 "WAVE_DRIVER_AGY_ROUTE: --agy-models belongs to "
                 "--orchestrator-runtime antigravity"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--orchestrator-runtime antigravity --agy-models <saved agy models listing>",
+                    )
+                )
             )
         return None
     mixed = [flag for flag, value in codex_flags.items() if value is not None]
@@ -1585,16 +1852,40 @@ def _agy_writer_listing(
             "WAVE_DRIVER_AGY_ROUTE: --orchestrator-runtime antigravity is the agy "
             f"writer route; {', '.join(mixed)} choose the delegated Codex pipeline, "
             "another route"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--orchestrator-runtime antigravity --agy-models <saved agy models listing>",
+                )
+            )
         )
     if listing is None:
         raise WaveDriverError(
             "WAVE_DRIVER_AGY_ROUTE: --orchestrator-runtime antigravity needs "
             "--agy-models, a saved `agy models` listing"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--orchestrator-runtime antigravity --agy-models <saved agy models listing>",
+                )
+            )
         )
     try:
         return agy_models.listing_text(listing)
     except (OSError, agy_models.AgyModelRefusal) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_AGY_MODEL: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_MODEL: {error}"
+            + "; "
+            + next_step("agy models > <saved agy models listing>")
+        ) from error
 
 
 def _agy_writer_model(
@@ -1607,6 +1898,8 @@ def _agy_writer_model(
     except agy_models.AgyModelRefusal as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_AGY_MODEL: {agent.label}: {error}"
+            + "; "
+            + next_step("agy models > <saved agy models listing>")
         ) from error
 
 
@@ -1661,7 +1954,9 @@ def _agy_writer_plan(
     try:
         plan = agy_models.render_plan("writer", run_id, base, listing, members)
     except agy_models.AgyModelRefusal as error:
-        raise WaveDriverError(f"WAVE_DRIVER_AGY_PLAN: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_PLAN: {error}" + "; " + next_step()
+        ) from error
     return json.dumps(plan, indent=2) + "\n"
 
 
@@ -1717,16 +2012,42 @@ def prepare(
     """
 
     if FULL_SHA.fullmatch(base) is None:
-        raise WaveDriverError("WAVE_DRIVER_BASE: base must be a full lowercase SHA")
+        raise WaveDriverError(
+            "WAVE_DRIVER_BASE: base must be a full lowercase SHA"
+            + "; "
+            + next_step(_driver("prepare", guide, wave, "<full lowercase SHA>"))
+        )
     if operator_pair is not None and alternatives:
         raise WaveDriverError(
             "WAVE_DRIVER_TIER: --operator-pair and --alternative are one choice"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    guide,
+                    wave,
+                    base,
+                    "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
+                )
+            )
         )
     guide_path = guide if guide.is_absolute() else root / guide
     try:
         text = guide_path.read_text(encoding="utf-8")
     except OSError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_GUIDE: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_GUIDE: {error}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    "<guide path under --root>",
+                    wave,
+                    base,
+                    "--root <repository holding the guide>",
+                )
+            )
+        ) from error
     from tools import inner_redispatch, round_evidence
 
     if round_evidence.effect_first_pass_admission(
@@ -1754,6 +2075,12 @@ def prepare(
     ):
         raise WaveDriverError(
             "WAVE_DRIVER_REPAIR: reader supplement needs verification feedback"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", guide, wave, base, "--verification <verification report>"
+                )
+            )
         )
     if verification is not None:
         round_evidence.repair_dispatch_context(
@@ -1802,6 +2129,16 @@ def prepare(
         ):
             raise WaveDriverError(
                 "EXECUTOR_CHOICE_REQUIRED: use one cycle act and Claude Workflow route"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        "--executor-choice <choice> --cycle-invocation <invocation> --orchestrator-runtime <runtime>",
+                    )
+                )
             )
         assert (
             executor_choice is not None
@@ -1822,16 +2159,30 @@ def prepare(
                 "a native Claude writer its provisioned worktree: "
                 + ", ".join(native_writers)
                 + "; prepare the native and the delegated cards as separate "
-                "--cards runs"
+                "--cards runs" + "; " + next_step(_mixed_wave_route(guide, wave, base))
             )
         workflow_codex.durable(records_root / run_id)
         if (records_root / run_id).exists():
             raise WaveDriverError(
                 "DELEGATED_RUN_EXISTS: retain the existing run; choose a new run ID"
+                + "; "
+                + next_step(
+                    _driver("prepare", guide, wave, base, "--run-id <new run id>")
+                )
             )
     elif listing is None and (codex_network_access or codex_writable_roots):
         raise WaveDriverError(
             "EXECUTOR_CHOICE_REQUIRED: executor settings require the cycle act"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    guide,
+                    wave,
+                    base,
+                    "--executor-choice <choice> --cycle-invocation <invocation> --orchestrator-runtime <runtime>",
+                )
+            )
         )
     retries = dict(routing_retries or {})
     native_names = (
@@ -1845,12 +2196,32 @@ def prepare(
             "WAVE_DRIVER_RETRY: --routing-retries names "
             f"{', '.join(sorted(invalid_retry_agents))}, no delegated or native Codex "
             "agent of this wave"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    guide,
+                    wave,
+                    base,
+                    "--routing-retries <JSON naming only this wave's delegated or native Codex agents>",
+                )
+            )
         )
     for retry_agent, retry in retries.items():
         retry_record = retry.get("record")
         if not isinstance(retry_record, str) or not retry_record:
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETRY: {retry_agent} needs a predecessor record"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        f"--routing-retries <JSON mapping {retry_agent} to its failed record and reason>",
+                    )
+                )
             )
         record_path = Path(retry_record).resolve()
         prior_agent = None
@@ -1863,6 +2234,8 @@ def prepare(
             except (OSError, json.JSONDecodeError) as error:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETRY: {launch_input}: {error}"
+                    + "; "
+                    + next_step(_driver("prepare", guide, wave, base))
                 ) from error
             if (
                 not isinstance(prior, Mapping)
@@ -1885,6 +2258,16 @@ def prepare(
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETRY: {retry_agent} predecessor record is not bound "
                 "by its run's launch-input.json"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        f"--routing-retries <JSON naming {retry_agent}'s record from its own run's launch input>",
+                    )
+                )
             )
         prior_cards = prior_agent.get("cards")
         if not isinstance(prior_cards, list) or not all(
@@ -1893,6 +2276,8 @@ def prepare(
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETRY: {retry_agent} predecessor launch input has no "
                 "valid card scope"
+                + "; "
+                + next_step(_driver("prepare", guide, wave, base))
             )
         current_agent = next(
             agent for agent in agents if agent.plan.name == retry_agent
@@ -1902,6 +2287,16 @@ def prepare(
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETRY: {retry_agent} retry names cards outside the "
                 f"predecessor scope: {', '.join(unknown_cards)}"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        "--cards <the predecessor's cards> --routing-retries <retries>",
+                    )
+                )
             )
     decided = (
         read_decisions(decisions, text, wave, cards) if decisions is not None else None
@@ -1912,6 +2307,16 @@ def prepare(
         raise WaveDriverError(
             f"WAVE_DRIVER_TIER: --alternative names {', '.join(unused)}, which no "
             f"agent of wave {wave} is assigned"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    guide,
+                    wave,
+                    base,
+                    "--alternative <a tier this wave assigns>=REASON",
+                )
+            )
         )
     if operator_pair is not None:
         placed = _pair_rungs(toolkit, operator_pair[0], operator_pair[1])
@@ -1925,12 +2330,32 @@ def prepare(
                     f"WAVE_DRIVER_TIER: --operator-pair {operator_pair[0]}:"
                     f"{operator_pair[1] or ''} would launch {agent.label} below its "
                     f"{agent.plan.assigned_tier}/{agent.plan.start_profile} rung"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            guide,
+                            wave,
+                            base,
+                            f"--operator-pair <a MODEL:EFFORT at or above {agent.plan.assigned_tier}/{agent.plan.start_profile}>=REASON --routing-override <path#decision-id>",
+                        )
+                    )
                 )
         from tools.delegated_routing import RoutingRefusal, validate_request
 
         if routing_override is None:
             raise WaveDriverError(
                 "ROUTING_OVERRIDE_REQUIRED: --operator-pair needs --routing-override path#decision-id"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
+                    )
+                )
             )
         for agent in agents:
             try:
@@ -1945,10 +2370,32 @@ def prepare(
                     contract=(toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(),
                 )
             except RoutingRefusal as error:
-                raise WaveDriverError(str(error)) from error
+                raise WaveDriverError(
+                    str(error)
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            guide,
+                            wave,
+                            base,
+                            "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
+                        )
+                    )
+                ) from error
     elif routing_override is not None:
         raise WaveDriverError(
             "ROUTING_OVERRIDE_INVALID: --routing-override requires --operator-pair"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    guide,
+                    wave,
+                    base,
+                    "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
+                )
+            )
         )
 
     native = None
@@ -1984,7 +2431,19 @@ def prepare(
                         contract=contract,
                     )
                 except RoutingRefusal as error:
-                    raise WaveDriverError(str(error)) from error
+                    raise WaveDriverError(
+                        str(error)
+                        + "; "
+                        + next_step(
+                            _driver(
+                                "prepare",
+                                guide,
+                                wave,
+                                base,
+                                "--native-capabilities <capabilities>",
+                            )
+                        )
+                    ) from error
                 native_pairs[agent.plan.name] = (retry_model, retry_effort)
             else:
                 native_pairs[agent.plan.name] = initial
@@ -1998,7 +2457,19 @@ def prepare(
             verification,
         )
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        raise WaveDriverError(
+            str(error)
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    guide,
+                    wave,
+                    base,
+                    "--execution-budget <launch request> --verification <verification report>",
+                )
+            )
+        ) from error
 
     reserved = _unspent_reservation(
         root,
@@ -2032,6 +2503,8 @@ def prepare(
                 f"{', '.join(sharing)} carry {heading!r}"
                 for heading, sharing in sorted(repeated.items())
             )
+            + "; "
+            + next_step(REPLAN_ROUTE)
         )
     prefix = context_packet.full_worker_prefix(toolkit).decode("utf-8")
     from tools import claude_models
@@ -2051,7 +2524,11 @@ def prepare(
     for agent in agents:
         assigned_tier = agent.plan.assigned_tier
         if assigned_tier is None:  # pragma: no cover - read_wave_agents refuses first
-            raise WaveDriverError(f"WAVE_DRIVER_TIER: {agent.label} has no tier")
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: {agent.label} has no tier"
+                + "; "
+                + next_step(REPLAN_ROUTE)
+            )
         chosen = (alternatives or {}).get(assigned_tier)
         model, effort = (
             native_pairs[agent.plan.name]
@@ -2115,11 +2592,31 @@ def prepare(
                     f"{worktree_count} worktree(s) at {repository_bytes} B tracked "
                     f"+ {ignored_bytes} B ignored each need {required_bytes} B; "
                     f"{free_bytes} B are free"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            guide,
+                            wave,
+                            base,
+                            f"--cards <a subset whose worktrees fit in {free_bytes} B>",
+                        )
+                    )
                 )
             raise WaveDriverError(
                 "WAVE_DRIVER_WORKTREE_DISK_SPACE: "
                 f"{worktree_count} worktree(s) at {repository_bytes} B each need "
                 f"{required_bytes} B; {free_bytes} B are free"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        f"--cards <a subset whose worktrees fit in {free_bytes} B>",
+                    )
+                )
             )
 
     renewed = False
@@ -2132,6 +2629,8 @@ def prepare(
         if head != base:
             raise WaveDriverError(
                 f"WAVE_DRIVER_BASE: a reserved wave starts at HEAD {head}, not {base}"
+                + "; "
+                + next_step(_driver("prepare", guide, wave, head))
             )
         base = inner_redispatch.admit(
             root=root,
@@ -2180,6 +2679,8 @@ def prepare(
                 if worktree in seen_worktrees:
                     raise WaveDriverError(
                         f"WAVE_DRIVER_WORKTREE: duplicate workstream {agent.workstream!r}"
+                        + "; "
+                        + next_step(REPLAN_ROUTE)
                     )
                 seen_worktrees.add(worktree)
                 _provision_worktree(root, worktree, base, provisioned)
@@ -2218,6 +2719,16 @@ def prepare(
                 raise WaveDriverError(
                     "WAVE_DRIVER_TIER: a native Codex pair resolves through its catalogue; "
                     "--alternative and --operator-pair select a Claude combination"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            guide,
+                            wave,
+                            base,
+                            "--native-capabilities <capabilities>",
+                        )
+                    )
                 )
             model, effort = selected_pairs[agent.plan.name]
             stated = (
@@ -2401,6 +2912,16 @@ def prepare(
             raise WaveDriverError(
                 f"WAVE_DRIVER_SCRIPT_SIZE: the composed launch script is {emitted} B "
                 f"against the harness limit of {LAUNCH_SCRIPT_LIMIT_BYTES} B"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        "--cards <a smaller subset of this wave's cards>",
+                    )
+                )
             )
         script_path = (
             plan_path
@@ -2446,6 +2967,10 @@ def prepare(
             raise WaveDriverError(
                 f"WAVE_DRIVER_DECLARE: round_evidence.py declare exited {declared}: "
                 f"{detail}"
+                + "; "
+                + next_step(
+                    _driver("prepare", guide, wave, base, "--run-id <new run id>")
+                )
             )
 
         launch_input = run_dir / LAUNCH_INPUT_NAME
@@ -2534,6 +3059,14 @@ def _jsonl_rows(path: Path) -> list[dict[str, Any]]:
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_RETAIN: unreadable {path}: {error}"
+            + "; "
+            + next_step(
+                _driver(
+                    "retain",
+                    "<run-id>",
+                    "--workflow-dir <the run's Workflow directory>",
+                )
+            )
         ) from error
 
 
@@ -2686,7 +3219,17 @@ def _workflow_final_text(rows: Sequence[Mapping[str, Any]]) -> str:
     final = _workflow_final_reply(rows)
     message = final.get("message") if final is not None else None
     if not isinstance(message, Mapping):
-        raise ValueError("the transcript holds no final reply")
+        raise ValueError(
+            "the transcript holds no final reply"
+            + "; "
+            + next_step(
+                _driver(
+                    "retain",
+                    "<run-id>",
+                    "--workflow-dir <the Workflow directory once its launcher returned>",
+                )
+            )
+        )
     return _workflow_text(message.get("content"))
 
 
@@ -2711,24 +3254,60 @@ def retain_workflow_records(
     if not workflow_dirs:
         raise WaveDriverError(
             "WAVE_DRIVER_RETAIN: at least one --workflow-dir is required"
+            + "; "
+            + next_step(
+                _driver(
+                    "retain",
+                    run_dir.name,
+                    "--workflow-dir <the run's Workflow directory>",
+                )
+            )
         )
     try:
         launch = json.loads((run_dir / LAUNCH_INPUT_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_RETAIN: launch artifacts are unreadable: {error}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         ) from error
     if not isinstance(launch, Mapping):
-        raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
+        raise WaveDriverError(
+            "WAVE_DRIVER_RETAIN: malformed launch artifacts"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
+        )
     calls_path = Path(str(launch.get("calls", run_dir / CALLS_NAME)))
     try:
         calls = json.loads(calls_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_RETAIN: launch artifacts are unreadable: {error}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         ) from error
     if not isinstance(calls, list):
-        raise WaveDriverError("WAVE_DRIVER_RETAIN: malformed launch artifacts")
+        raise WaveDriverError(
+            "WAVE_DRIVER_RETAIN: malformed launch artifacts"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
+        )
 
     from tools.delegated_routing import (
         _launcher_all_measure_only,
@@ -2744,7 +3323,19 @@ def retain_workflow_records(
     expected_by_call: list[tuple[str, Path, object, list[tuple[str, Path, str]]]] = []
     for call in calls:
         if not isinstance(call, Mapping):
-            raise WaveDriverError("WAVE_DRIVER_RETAIN: a declared call is malformed")
+            raise WaveDriverError(
+                "WAVE_DRIVER_RETAIN: a declared call is malformed"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--run-id <new run id>",
+                    )
+                )
+            )
         executor = call.get("workflow_executor")
         record = Path(str(call["record"]))
         agent = str(call["agent"])
@@ -2754,6 +3345,16 @@ def retain_workflow_records(
             if not isinstance(stages, list):
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: delegated call {call.get('agent')} has no stages"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            "<guide>",
+                            "<wave>",
+                            "<base>",
+                            "--run-id <new run id>",
+                        )
+                    )
                 )
             if (
                 not stages
@@ -2762,6 +3363,16 @@ def retain_workflow_records(
             ):
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: delegated call {call.get('agent')} has no launcher stage"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            "<guide>",
+                            "<wave>",
+                            "<base>",
+                            "--run-id <new run id>",
+                        )
+                    )
                 )
             for stage in stages:
                 if not isinstance(stage, Mapping) or not all(
@@ -2769,6 +3380,16 @@ def retain_workflow_records(
                 ):
                     raise WaveDriverError(
                         "WAVE_DRIVER_RETAIN: malformed delegated stage"
+                        + "; "
+                        + next_step(
+                            _driver(
+                                "prepare",
+                                "<guide>",
+                                "<wave>",
+                                "<base>",
+                                "--run-id <new run id>",
+                            )
+                        )
                     )
                 role = str(stage["role"])
                 target = stage_record(record, role)
@@ -2779,6 +3400,16 @@ def retain_workflow_records(
             if not isinstance(prompt, str):
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: {call.get('agent')} has no generated Workflow prompt"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare",
+                            "<guide>",
+                            "<wave>",
+                            "<base>",
+                            "--run-id <new run id>",
+                        )
+                    )
                 )
             expected.append(("writer", record, prompt))
         expected_by_call.append((agent, record, executor, expected))
@@ -2867,6 +3498,14 @@ def retain_workflow_records(
                 return
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: different transcripts claim {target}"
+                + "; "
+                + next_step(
+                    _driver(
+                        "retain",
+                        run_dir.name,
+                        "--workflow-dir <only this run's Workflow directory>",
+                    )
+                )
             )
         selected.append(item)
 
@@ -2879,6 +3518,8 @@ def retain_workflow_records(
         if not target.is_file() or not sidecar.is_file():
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: kept record pair is incomplete: {target}"
+                + "; "
+                + next_step()
             )
         return target, target.read_bytes(), sidecar.read_bytes(), target, owner
 
@@ -2951,11 +3592,21 @@ def retain_workflow_records(
             if digest_match is None:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: generated prompt for {agent}/{role} has no brief digest"
+                    + "; "
+                    + next_step()
                 )
             digest = digest_match.group(1)
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: {agent}/{role} needs exactly one completed "
                 f"transcript for brief {digest}; found {len(matches)}"
+                + "; "
+                + next_step(
+                    _driver(
+                        "retain",
+                        run_dir.name,
+                        f"--workflow-dir <the Workflow directory holding {agent}/{role}'s one completed transcript>",
+                    )
+                )
             )
         source, raw, meta_bytes, _rows, _launched, _directory, _results = matches[0]
         claim_digest(agent, role, prompt)
@@ -2966,6 +3617,8 @@ def retain_workflow_records(
         if digest_match is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: generated prompt for {agent}/{role} has no brief digest"
+                + "; "
+                + next_step()
             )
         digest = digest_match.group(1)
         prior = matched_digests.get(digest)
@@ -2973,6 +3626,8 @@ def retain_workflow_records(
         if prior is not None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_RETAIN: brief digest {digest} matches both {prior} and {owner}"
+                + "; "
+                + next_step()
             )
         matched_digests[digest] = owner
 
@@ -2990,7 +3645,7 @@ def retain_workflow_records(
             if any(copy[1:3] != first[1:3] for copy in copies[1:]):
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: {agent}/{role} has conflicting transcripts "
-                    f"for stage attempt {attempt}"
+                    f"for stage attempt {attempt}" + "; " + next_step()
                 )
             unique.append((attempt, first))
         return unique
@@ -3161,6 +3816,8 @@ def retain_workflow_records(
             if reattached is None:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: {agent} launcher has no parsable receipt or wrapper return"
+                    + "; "
+                    + next_step()
                 ) from None
             return_source, returned = reattached
             try:
@@ -3168,6 +3825,8 @@ def retain_workflow_records(
             except ValueError as error:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {error}"
+                    + "; "
+                    + next_step()
                 ) from error
         if (
             ended == "DELEGATED_NO_DELIVERY"
@@ -3196,6 +3855,8 @@ def retain_workflow_records(
                         raise WaveDriverError(
                             f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
                             f"the integrator's return cannot show whether it was due: {error}"
+                            + "; "
+                            + next_step()
                         ) from error
                     if not fix_due:
                         not_run.append(
@@ -3214,7 +3875,7 @@ def retain_workflow_records(
                 else:
                     raise WaveDriverError(
                         f"WAVE_DRIVER_RETAIN: {agent}/{role} has a transcript after its "
-                        f"launcher returned {ended}"
+                        f"launcher returned {ended}" + "; " + next_step()
                     )
             elif target.exists():
                 kept = existing_record(target, f"{agent}/{role}")
@@ -3230,7 +3891,7 @@ def retain_workflow_records(
                     raise WaveDriverError(
                         f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
                         "nothing shows whether it was due after its launcher returned "
-                        f"{ended}: {error}"
+                        f"{ended}: {error}" + "; " + next_step()
                     ) from error
                 if due is None:
                     not_run.append({"owner": f"{agent}/{role}", "reason": ended})
@@ -3245,6 +3906,8 @@ def retain_workflow_records(
     if len(destinations) != len(set(destinations)):
         raise WaveDriverError(
             "WAVE_DRIVER_RETAIN: two retained transcripts share a record path"
+            + "; "
+            + next_step()
         )
     expected_bytes = {
         destination: content
@@ -3270,6 +3933,8 @@ def retain_workflow_records(
         raise WaveDriverError(
             "WAVE_DRIVER_RETAIN: refusing to overwrite declared records: "
             + ", ".join(conflicts)
+            + "; "
+            + next_step()
         )
     for _source, raw, meta_bytes, target, _owner in sorted(
         selected, key=lambda item: item[3] in overwrite_targets
@@ -3774,6 +4439,8 @@ def close(
             "WAVE_DRIVER_CLOSE: "
             + ", ".join(invalid_shared_flags)
             + " requires --workspace-mode shared"
+            + "; "
+            + next_step(_driver("close", wave, run_id, "--workspace-mode shared"))
         )
 
     try:
@@ -3781,7 +4448,15 @@ def close(
             inputs.skip_declarations, allowed_steps=CLOSE_STEPS
         )
     except ValueError as error:
-        raise WaveDriverError(str(error)) from error
+        raise WaveDriverError(
+            str(error)
+            + "; "
+            + next_step(
+                _driver(
+                    "close", wave, run_id, f"--skip <{'|'.join(CLOSE_STEPS)}>=REASON"
+                )
+            )
+        ) from error
 
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
@@ -4008,7 +4683,9 @@ def close(
             if not isinstance(manifest, Mapping) or not isinstance(
                 terminal_records, list
             ):
-                raise ValueError("collection lacks manifest or terminal records")
+                raise ValueError(
+                    "collection lacks manifest or terminal records" + "; " + next_step()
+                )
             collected_manifest.write_text(
                 json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
@@ -4038,6 +4715,8 @@ def close(
                 raise ValueError(
                     "git diff refused: "
                     + inventory.stderr.decode("utf-8", "replace").strip()
+                    + "; "
+                    + next_step()
                 )
             changed_inventory.write_bytes(inventory.stdout)
             _publish_text_artifact(collection_result, result.stdout)
@@ -4459,7 +5138,11 @@ GATE_ENVIRONMENT_SCHEMA = "full-gate-environment-v1"
 
 def integration_final_owner_for_commit(commit: str) -> str:
     if FULL_SHA.fullmatch(commit) is None:
-        raise WaveDriverError("integration-final owner needs a full commit SHA")
+        raise WaveDriverError(
+            "integration-final owner needs a full commit SHA"
+            + "; "
+            + next_step(f"{LAUNCH_VERIFY_ROUTE} --head <full head SHA>")
+        )
     return f"{FINAL_INTEGRATION_OWNER}-{commit[:12]}"
 
 
@@ -4489,6 +5172,10 @@ def _integration_receipt_heads(root: Path, collections: Sequence[Path]) -> list[
         except (OSError, json.JSONDecodeError) as error:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
             ) from error
         manifest = (
             collection.get("manifest") if isinstance(collection, Mapping) else None
@@ -4516,6 +5203,8 @@ def _integration_receipt_heads(root: Path, collections: Sequence[Path]) -> list[
             if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: --collection {path} has no integration receipt for {owner}"
+                    + "; "
+                    + next_step()
                 )
             heads.append(head)
     unique = list(dict.fromkeys(heads))
@@ -4529,6 +5218,8 @@ def _integration_receipt_heads(root: Path, collections: Sequence[Path]) -> list[
     if len(latest) != 1:
         raise WaveDriverError(
             "WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain"
+            + "; "
+            + next_step()
         )
     return latest
 
@@ -4548,6 +5239,10 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
         except (OSError, json.JSONDecodeError) as error:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
             ) from error
         manifest = (
             collection.get("manifest") if isinstance(collection, Mapping) else None
@@ -4576,6 +5271,8 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
         if owners - by_owner.keys():
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {path} is missing writer receipts"
+                + "; "
+                + next_step()
             )
         writer_receipts = [
             by_owner[owner] for owner in sorted(o for o in owners if isinstance(o, str))
@@ -4585,10 +5282,18 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
             if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer head"
+                    + "; "
+                    + next_step()
                 )
             if head != reached and not _is_ancestor(root, reached, head):
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: --collection writer head {head} does not descend from {reached}"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "prepare", "<guide>", "<the wave of that writer>", reached
+                        )
+                    )
                 )
 
         def precedes(earlier: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
@@ -4612,6 +5317,8 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
         if len(latest) != 1:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection writer receipts do not form one sequential reach from {reached}"
+                + "; "
+                + next_step()
             )
         reached = str(latest[0]["final_head"])
     return reached
@@ -4632,6 +5339,10 @@ def _collection_expected_base(root: Path, path: Path) -> str | None:
     except (OSError, json.JSONDecodeError) as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+            )
         ) from error
     records = (
         collection.get("terminal_records") if isinstance(collection, Mapping) else None
@@ -4667,10 +5378,14 @@ def _collection_expected_base(root: Path, path: Path) -> str | None:
         if base is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
+                + "; "
+                + next_step()
             )
     if base is not None and FULL_SHA.fullmatch(base) is None:
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer base"
+            + "; "
+            + next_step()
         )
     return base
 
@@ -4732,10 +5447,20 @@ def _collect_between_collections(
                     raise WaveDriverError(
                         "WAVE_DRIVER_VERIFY: first collection does not descend from "
                         f"attempt base {previous}"
+                        + "; "
+                        + next_step(
+                            _driver(
+                                "prepare", "<guide>", f"<the wave of {path}>", previous
+                            )
+                        )
                     )
                 raise WaveDriverError(
                     "WAVE_DRIVER_VERIFY: collections have no sequential base "
                     f"between {previous} and {next_base}"
+                    + "; "
+                    + next_step(
+                        _driver("prepare", "<guide>", f"<the wave of {path}>", previous)
+                    )
                 )
             changed = _git(
                 root,
@@ -4779,6 +5504,15 @@ def _collect_between_collections(
                     + ", ".join(product)
                     + "; adopt each at the close with --integration-path P "
                     "--integration-repair 'P=REASON naming the commit'"
+                    + "; "
+                    + next_step(
+                        _driver(
+                            "close-round",
+                            "<wave>",
+                            "<run-id>",
+                            "--integration-path P --integration-repair 'P=REASON naming the commit'",
+                        )
+                    )
                 )
             if changed_paths:
                 if index == 0:
@@ -4810,6 +5544,8 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
     if target == root or target.is_relative_to(root):
         raise WaveDriverError(
             "WAVE_DRIVER_VERIFY: --target must be outside the source repository"
+            + "; "
+            + next_step(f"{LAUNCH_VERIFY_ROUTE} --target <a path outside {root}>")
         )
     if target.exists():
         if target.is_dir() and not any(target.iterdir()):
@@ -4825,13 +5561,21 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
             except WaveDriverError as error:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: --target exists but is not a Git checkout: {target}"
+                    + "; "
+                    + next_step(f"{LAUNCH_VERIFY_ROUTE} --target <a new path>")
                 ) from error
             if current_root != target or current_head != head:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: --target is at {current_head}, not {head}"
+                    + "; "
+                    + next_step(f"git -C {target} checkout --detach {head}")
                 )
             if _git(target, "status", "--porcelain"):
-                raise WaveDriverError("WAVE_DRIVER_VERIFY: --target is not clean")
+                raise WaveDriverError(
+                    "WAVE_DRIVER_VERIFY: --target is not clean"
+                    + "; "
+                    + next_step(f"{LAUNCH_VERIFY_ROUTE} --target <a new path>")
+                )
             return
     target.parent.mkdir(parents=True, exist_ok=True)
     cloned = subprocess.run(
@@ -4842,7 +5586,9 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
     )
     if cloned.returncode:
         detail = (cloned.stderr or cloned.stdout).strip()
-        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --target clone failed: {detail}")
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --target clone failed: {detail}" + "; " + next_step()
+        )
     checkout = subprocess.run(
         ["git", "-C", str(target), "checkout", "--detach", head],
         capture_output=True,
@@ -4851,7 +5597,11 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
     )
     if checkout.returncode:
         detail = (checkout.stderr or checkout.stdout).strip()
-        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --target checkout failed: {detail}")
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --target checkout failed: {detail}"
+            + "; "
+            + next_step()
+        )
 
 
 def _ensure_agy_outcome_target(root: Path, target: Path, head: str) -> None:
@@ -4880,6 +5630,8 @@ def operator_act_commits(
     except WaveDriverError as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_OPERATOR_ACT: previous head {previous_head} is not an ancestor of {base}"
+            + "; "
+            + next_step(_driver("prepare", "<guide>", "<wave>", previous_head))
         ) from error
     commits = _git(
         root, "rev-list", "--reverse", "--first-parent", f"{previous_head}..{base}"
@@ -4890,10 +5642,14 @@ def operator_act_commits(
         if len(parents) > 2:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OPERATOR_ACT: merge commit {commit} appears between collections"
+                + "; "
+                + next_step()
             )
         if len(parents) != 2:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OPERATOR_ACT: commit {commit} has no first parent"
+                + "; "
+                + next_step()
             )
         paths = _git(
             root,
@@ -4930,6 +5686,8 @@ def collect_operator_acts(
         if result_path.exists():
             raise WaveDriverError(
                 f"WAVE_DRIVER_OPERATOR_ACT: existing collection has no current operator acts: {result_path}"
+                + "; "
+                + next_step()
             )
         return None
 
@@ -4970,6 +5728,8 @@ def collect_operator_acts(
                     detail = (done.stderr or done.stdout).strip()
                     raise WaveDriverError(
                         f"WAVE_DRIVER_OPERATOR_ACT: capture {act['commit']} exited {done.returncode}: {detail}"
+                        + "; "
+                        + next_step()
                     )
                 capture = json.loads(done.stdout)
                 capture_path = directory / f"capture-{index}.json"
@@ -5015,6 +5775,8 @@ def collect_operator_acts(
         ):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OPERATOR_ACT: refusing to replace existing collection {result_path}"
+                + "; "
+                + next_step()
             ) from error
     return result_path
 
@@ -5123,6 +5885,15 @@ def final_readings(
     if missing:
         raise WaveDriverError(
             f"{sorted(missing)[0]}: selected card has no command or manual reading"
+            + "; "
+            + next_step(
+                _driver(
+                    "close-round",
+                    "<wave>",
+                    "<run-id>",
+                    "--final --skip readings=REASON",
+                )
+            )
         )
     rows: list[dict[str, str]] = []
     transcript: list[str] = []
@@ -5143,6 +5914,15 @@ def final_readings(
     if not rows:
         raise WaveDriverError(
             f"{guide} holds no `#### Reading at guide time` command for the selected cards"
+            + "; "
+            + next_step(
+                _driver(
+                    "close-round",
+                    "<wave>",
+                    "<run-id>",
+                    "--final --skip readings=REASON",
+                )
+            )
         )
     return rows, transcript
 
@@ -5175,16 +5955,43 @@ def validate_gate_overlays(root: Path, overlays: Sequence[str]) -> tuple[str, ..
         if path.is_absolute() or ".." in path.parts or not value:
             raise WaveDriverError(
                 f"WAVE_DRIVER_GATE_OVERLAY: invalid repository-relative path {value!r}"
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        "<wave>",
+                        "<run-id>",
+                        "--final --gate-overlay <repository-relative path>",
+                    )
+                )
             )
         relative = path.as_posix()
         source = root / relative
         if not source.exists():
             raise WaveDriverError(
                 f"WAVE_DRIVER_GATE_OVERLAY: {relative} does not exist in the root"
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        "<wave>",
+                        "<run-id>",
+                        "--final --gate-overlay <an existing path>",
+                    )
+                )
             )
         if _git(root, "ls-files", "-z", "--", relative):
             raise WaveDriverError(
                 f"WAVE_DRIVER_GATE_OVERLAY: {relative} is tracked in the root"
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        "<wave>",
+                        "<run-id>",
+                        "--final --gate-overlay <an ignored path>",
+                    )
+                )
             )
         if relative not in admitted:
             admitted.append(relative)
@@ -5204,6 +6011,8 @@ def apply_gate_overlays(root: Path, clone: Path, overlays: Sequence[str]) -> Non
         if destination.exists() or destination.is_symlink():
             raise WaveDriverError(
                 f"WAVE_DRIVER_GATE_OVERLAY: clone already contains {relative}"
+                + "; "
+                + next_step()
             )
         destination.symlink_to(source, target_is_directory=source.is_dir())
         rule = f"/{relative}"
@@ -5244,10 +6053,14 @@ def judgment_tier_fields(guide_text: str, cards: Sequence[str]) -> dict[str, str
     sections = card_sections(guide_text)
     selected = [tier.normalise_card(card) for card in cards]
     if not selected:
-        raise WaveDriverError("WAVE_DRIVER_JUDGMENT: no attempted cards")
+        raise WaveDriverError(
+            "WAVE_DRIVER_JUDGMENT: no attempted cards" + "; " + next_step()
+        )
     for card in selected:
         if card not in sections:
-            raise WaveDriverError(f"WAVE_DRIVER_JUDGMENT: unknown card {card}")
+            raise WaveDriverError(
+                f"WAVE_DRIVER_JUDGMENT: unknown card {card}" + "; " + next_step()
+            )
     agents = tier.read_plan(plan_reading_text(guide_text))
     tiers: list[str] = []
     for card in selected:
@@ -5255,6 +6068,8 @@ def judgment_tier_fields(guide_text: str, cards: Sequence[str]) -> dict[str, str
         if len(matches) != 1 or matches[0].assigned_tier is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_JUDGMENT: {card} needs exactly one reasoning tier"
+                + "; "
+                + next_step(REPLAN_ROUTE)
             )
         value = matches[0].assigned_tier
         tiers.append("standard" if value == "economy" else value)
@@ -5267,10 +6082,23 @@ def _launch_declaration(run_dir: Path, wave: int) -> dict[str, Any]:
     try:
         declared = json.loads(launch_input.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_RUN: {launch_input}: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RUN: {launch_input}: {error}"
+            + "; "
+            + next_step(
+                _driver(
+                    "close-round",
+                    wave,
+                    "<the run id prepare printed>",
+                    "--records-root <its records root>",
+                )
+            )
+        ) from error
     if declared.get("wave") != wave:
         raise WaveDriverError(
             f"WAVE_DRIVER_RUN: {run_dir.name} declares wave {declared.get('wave')}, not {wave}"
+            + "; "
+            + next_step(_driver("close-round", declared.get("wave"), run_dir.name))
         )
     return dict(declared)
 
@@ -5437,6 +6265,12 @@ def _validate_sibling_runs(
     if len(set(sibling_runs)) != len(sibling_runs) or run_id in sibling_runs:
         raise WaveDriverError(
             "WAVE_DRIVER_SIBLING_RUN: --with-run must name each sibling once"
+            + "; "
+            + next_step(
+                _driver(
+                    "close-round", wave, run_id, "--with-run <each sibling run once>"
+                )
+            )
         )
     result = [(run_id, dict(declared))]
     known_agents: set[str] = set()
@@ -5460,6 +6294,8 @@ def _validate_sibling_runs(
         ):
             raise WaveDriverError(
                 f"WAVE_DRIVER_SIBLING_RUN: {sibling_id} must declare the same guide, wave and base as {run_id}"
+                + "; "
+                + next_step(_driver("close-round", wave, sibling_id))
             )
         sibling_agents: set[str] = set()
         for agent in sibling.get("agents") or ():
@@ -5471,6 +6307,8 @@ def _validate_sibling_runs(
         if repeated:
             raise WaveDriverError(
                 f"WAVE_DRIVER_SIBLING_RUN: repeated agent(s): {', '.join(repeated)}"
+                + "; "
+                + next_step(_driver("close-round", wave, sibling_id))
             )
         known_agents.update(sibling_agents)
         result.append((sibling_id, sibling))
@@ -5501,7 +6339,11 @@ def _oldest_and_newest_bases(root: Path, bases: Sequence[str]) -> tuple[str, str
         None,
     )
     if oldest is None or newest is None:
-        raise WaveDriverError("WAVE_DRIVER_SIBLING_RUN: bases are not lifecycle-apart")
+        raise WaveDriverError(
+            "WAVE_DRIVER_SIBLING_RUN: bases are not lifecycle-apart"
+            + "; "
+            + next_step(_driver("close-round", "<wave>", "<each run on its own>"))
+        )
     return oldest, newest
 
 
@@ -5635,12 +6477,14 @@ def _delegated_worktree(agent: Mapping[str, Any]) -> Path:
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise WaveDriverError(
-            f"WAVE_DRIVER_DELEGATED_SPEC: {spec_path}: {error}"
+            f"WAVE_DRIVER_DELEGATED_SPEC: {spec_path}: {error}" + "; " + next_step()
         ) from error
     worktree = spec.get("worktree") if isinstance(spec, Mapping) else None
     if not isinstance(worktree, str) or not worktree:
         raise WaveDriverError(
             f"WAVE_DRIVER_DELEGATED_SPEC: {spec_path} has no worktree"
+            + "; "
+            + next_step()
         )
     return Path(worktree)
 
@@ -5716,7 +6560,7 @@ class StepLog:
             try:
                 value = json.loads(done.stdout)
                 if not isinstance(value, dict):
-                    raise ValueError("expected a JSON object")
+                    raise ValueError("expected a JSON object" + "; " + next_step())
                 payload = value
             except ValueError as error:
                 self.reject(step, f"WAVE_DRIVER_OUTPUT: {name}: {error}")
@@ -5757,6 +6601,12 @@ def agy_writer_records(declared: Mapping[str, Any]) -> list[dict[str, Any]]:
     if plan_sha != agy.get("plan_sha256"):
         raise WaveDriverError(
             f"WAVE_DRIVER_AGY_PLAN: {agy['plan']} changed since prepare wrote it"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            )
         )
     members = {
         member["name"]: member
@@ -5771,12 +6621,18 @@ def agy_writer_records(declared: Mapping[str, Any]) -> list[dict[str, Any]]:
         if member is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_AGY_PLAN: writer {label} has no member in {agy['plan']}"
+                + "; "
+                + next_step()
             )
         path = Path(str(agy["records_dir"])) / str(name) / "collection.json"
         if not path.is_file():
             raise WaveDriverError(
                 f"WAVE_DRIVER_AGY_COLLECTION: writer {label} (member {name}) has no "
                 f"collection record {path}; run `agy_models.py retain` after kill"
+                + "; "
+                + next_step(
+                    f"{_tool('agy_models.py')} retain --plan {agy['plan']} --coordinator <conversation ID> --records-dir {agy['records_dir']}"
+                )
             )
         record = json.loads(path.read_text(encoding="utf-8"))
         bound = record.get("member") if isinstance(record, Mapping) else None
@@ -5788,13 +6644,13 @@ def agy_writer_records(declared: Mapping[str, Any]) -> list[dict[str, Any]]:
         ):
             raise WaveDriverError(
                 f"WAVE_DRIVER_AGY_COLLECTION: writer {label}: {path} is bound to "
-                "another plan or member"
+                "another plan or member" + "; " + next_step()
             )
         if bound.get("applied_model") != member.get("model"):
             raise WaveDriverError(
                 f"WAVE_DRIVER_AGY_MODEL: writer {label} ran "
                 f"{bound.get('applied_model')!r}; its plan member names "
-                f"{member.get('model')!r}"
+                f"{member.get('model')!r}" + "; " + next_step()
             )
         writers = adapter.read_writers(path)["writers"]
         retained = Path(str(record["retained_root"]))
@@ -5821,6 +6677,8 @@ def agy_writer_records(declared: Mapping[str, Any]) -> list[dict[str, Any]]:
                     f"WAVE_DRIVER_AGY_HEAD: writer {label} collected tree "
                     f"{head.get('tree')} at {head.get('head')}; its provisioned "
                     f"worktree {worktree} holds tree {held[0]} at {held[1]}"
+                    + "; "
+                    + next_step()
                 )
             target.write_text(text, encoding="utf-8")
         admitted.append(
@@ -5972,12 +6830,29 @@ def close_round(
         if gate_overlays and not inputs.final:
             raise WaveDriverError(
                 "WAVE_DRIVER_GATE_OVERLAY: --gate-overlay requires --final"
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round", wave, run_id, "--final --gate-overlay <path>"
+                    )
+                )
             )
         skips = parse_skip_declarations(
             inputs.skip_declarations, allowed_steps=("retain", *CLOSE_STEPS, "readings")
         )
     except ValueError as error:
-        raise WaveDriverError(str(error)) from error
+        raise WaveDriverError(
+            str(error)
+            + "; "
+            + next_step(
+                _driver(
+                    "close-round",
+                    wave,
+                    run_id,
+                    f"--skip <{'|'.join(('retain', *CLOSE_STEPS, 'readings'))}>=REASON",
+                )
+            )
+        ) from error
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
     got = {json.loads(p.read_text("utf-8")).get("agent") for p in inputs.captures}
@@ -6027,7 +6902,9 @@ def close_round(
             attempt_cards,
         )
         if refused:
-            raise WaveDriverError("WAVE_DRIVER_ATTEMPT: " + "; ".join(refused))
+            raise WaveDriverError(
+                "WAVE_DRIVER_ATTEMPT: " + "; ".join(refused) + "; " + next_step()
+            )
     log = StepLog(run_dir / CLOSE_ROUND_DIRNAME)
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
@@ -6083,6 +6960,8 @@ def close_round(
                     raise WaveDriverError(
                         "WAVE_DRIVER_AGY_ROUTE: an agy run retains collection records, "
                         "never Workflow transcripts or a sibling run's"
+                        + "; "
+                        + next_step(_driver("close-round", wave, run_id))
                     )
                 log.keep(
                     StepResult(name, "ok", 0, "agy writer collections admitted"),
@@ -6137,6 +7016,8 @@ def close_round(
             if reached_head is None:
                 raise WaveDriverError(
                     "WAVE_DRIVER_OPERATOR_ACT: earlier collections need an integration receipt"
+                    + "; "
+                    + next_step()
                 )
             collection_path = collect_operator_acts(root, run_dir, reached_head, base)
             if collection_path is None:
@@ -6180,6 +7061,15 @@ def close_round(
                 if inputs.no_context_budget and "context" in operator_skips:
                     raise WaveDriverError(
                         "WAVE_DRIVER_CLOSE: --no-context-budget conflicts with --skip context"
+                        + "; "
+                        + next_step(
+                            _driver(
+                                "close-round",
+                                wave,
+                                run_id,
+                                "--final --no-context-budget",
+                            )
+                        )
                     )
                 if "context" not in operator_skips:
                     close_skips += ("context=the target declares no context budget",)
@@ -6888,10 +7778,16 @@ def _require_later_observation(
             f"WAVE_DRIVER_OUTCOME: O({iteration - 1}) still holds {refs}, which a committed decision closed; "
             f"resume admits no closing outcome before an observation omits it: commit O({iteration}) "
             "with round_close.py observe, then pass that commit as --observation"
+            + "; "
+            + next_step(
+                f"{ROUND_CLOSE_CLI} observe --ledger {ledger} --iter {iteration} --delivery-round <round> --phase <phase> --guide <guide> --round-cost <cost>"
+            )
         )
     if not FULL_SHA.fullmatch(observation):
         raise WaveDriverError(
             "WAVE_DRIVER_OUTCOME: --observation must be a full commit SHA"
+            + "; "
+            + next_step(f"{LAUNCH_OUTCOME_ROUTE} --observation <full commit SHA>")
         )
     try:
         round_close._require_history_order(
@@ -6899,7 +7795,13 @@ def _require_later_observation(
         )
         round_close._row_commit(root, observation, ledger=ledger, iteration=iteration)
     except round_close.RoundCloseError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --observation: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: --observation: {error}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --observation <the commit that wrote O(n)>"
+            )
+        ) from error
 
 
 def _validate_outcome_observation(
@@ -6927,26 +7829,52 @@ def _validate_outcome_observation(
             lines, round_close.LEDGER_HEADER, step="launch-outcome/ledger"
         )
     except (OSError, ValueError, round_close.RoundCloseError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: --ledger: {error}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+            )
+        ) from error
     if len(set(columns)) != len(columns) or not {
         "Iter",
         "exact target subset",
         "O(n) digest + cardinality",
     } <= set(columns):
-        raise WaveDriverError("WAVE_DRIVER_OUTCOME: --ledger has no valid O(n) columns")
+        raise WaveDriverError(
+            "WAVE_DRIVER_OUTCOME: --ledger has no valid O(n) columns"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+            )
+        )
     records: list[dict[str, str]] = []
     try:
         for _line, cells in rows:
             if len(cells) != len(columns):
-                raise ValueError("an observation row differs from the ledger schema")
+                raise ValueError(
+                    "an observation row differs from the ledger schema"
+                    + "; "
+                    + next_step(
+                        f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+                    )
+                )
             records.append(dict(zip(columns, cells, strict=True)))
         records.sort(key=lambda row: int(row["Iter"]))
     except (KeyError, TypeError, ValueError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: --ledger: {error}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+            )
+        ) from error
     iterations = [int(row["Iter"]) for row in records]
     if not iterations or iterations != list(range(iterations[-1] + 1)):
         raise WaveDriverError(
             "WAVE_DRIVER_OUTCOME: ledger observations must be continuous O(0)..O(n)"
+            + "; "
+            + next_step()
         )
     latest = records[-1]
     iteration = iterations[-1]
@@ -6963,7 +7891,9 @@ def _validate_outcome_observation(
                     root, boundary="launch-outcome: a decision-closed target ref"
                 )
             except round_close.RoundCloseError as error:
-                raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+                raise WaveDriverError(
+                    f"WAVE_DRIVER_OUTCOME: {error}" + "; " + next_step(COMMIT_ROUTE)
+                ) from error
             _require_later_observation(
                 root,
                 head,
@@ -6984,13 +7914,23 @@ def _validate_outcome_observation(
             where=f"O({iteration}) first commit and --head",
         )
     except round_close.RoundCloseError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: --ledger: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_OUTCOME: --ledger: {error}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+            )
+        ) from error
     if latest_refs and (
         not outcome_accounting_supplied
         or any(re.fullmatch(r".+\.md#EFF-\d+", ref) is None for ref in latest_refs)
     ):
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
+            )
         )
     if outcome_accounting_supplied:
         source_ref = round_close.canonical_ref(source)
@@ -7024,10 +7964,20 @@ def _validate_outcome_observation(
             KeyError,
             TypeError,
         ) as error:
-            raise WaveDriverError(f"round close blocked: {error}") from error
+            raise WaveDriverError(
+                f"round close blocked: {error}"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
+                )
+            ) from error
         if latest_refs and not latest_refs <= effect_refs:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: latest O({iteration}) has a non-empty exact target subset"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
+                )
             )
     return {
         "iteration": iteration,
@@ -7047,6 +7997,8 @@ def validate_verify_call(
     if "agent" in call:
         raise WaveDriverError(
             "WAVE_DRIVER_DISPATCH: a verification call carries no `agent` key"
+            + "; "
+            + next_step()
         )
     if call.get("runtime") == agy_models.ANTIGRAVITY_RUNTIME:
         swarm = call.get("swarm")
@@ -7057,7 +8009,7 @@ def validate_verify_call(
         ):
             raise WaveDriverError(
                 "WAVE_DRIVER_DISPATCH: the Antigravity call needs its plan member's "
-                "judgment floor model and effort"
+                "judgment floor model and effort" + "; " + next_step()
             )
         if (
             "arguments" in call
@@ -7067,11 +8019,15 @@ def validate_verify_call(
         ):
             raise WaveDriverError(
                 "WAVE_DRIVER_DISPATCH: the Antigravity verification call is incomplete"
+                + "; "
+                + next_step()
             )
         return
     arguments = call.get("arguments")
     if not isinstance(arguments, Mapping):
-        raise WaveDriverError("WAVE_DRIVER_DISPATCH: the call needs its arguments")
+        raise WaveDriverError(
+            "WAVE_DRIVER_DISPATCH: the call needs its arguments" + "; " + next_step()
+        )
     model, effort = arguments.get("model"), arguments.get("effort")
     if call.get("runtime") == "codex":
         argv = call.get("argv")
@@ -7082,6 +8038,8 @@ def validate_verify_call(
         ):
             raise WaveDriverError(
                 "WAVE_DRIVER_DISPATCH: the Codex call needs its admitted model and effort"
+                + "; "
+                + next_step()
             )
         if (
             call.get("transport") != "app-server"
@@ -7093,16 +8051,22 @@ def validate_verify_call(
         ):
             raise WaveDriverError(
                 "WAVE_DRIVER_DISPATCH: the Codex verification call is incomplete"
+                + "; "
+                + next_step()
             )
         return
     resolved = claude_model(resolved_model)
     if resolved is None or model != resolved.family:
         raise WaveDriverError(
             f"WAVE_DRIVER_DISPATCH: arguments.model must be the family alias {resolved.family if resolved else '?'}, not {model!r}"
+            + "; "
+            + next_step()
         )
     if not isinstance(effort, str) or effort not in efforts:
         raise WaveDriverError(
             f"WAVE_DRIVER_DISPATCH: arguments.effort must be an explicit {resolved_model} effort ({', '.join(efforts)}), not {effort!r}"
+            + "; "
+            + next_step()
         )
     if (
         call.get("provenance") != "verification"
@@ -7110,12 +8074,16 @@ def validate_verify_call(
     ):
         raise WaveDriverError(
             "WAVE_DRIVER_DISPATCH: the call needs verification provenance on claude-code"
+            + "; "
+            + next_step()
         )
     if not isinstance(call.get("dispatch_payload_binding"), Mapping) or not call.get(
         "dispatch_payload_binding"
     ):
         raise WaveDriverError(
             "WAVE_DRIVER_DISPATCH: the call needs its dispatch_payload_binding"
+            + "; "
+            + next_step()
         )
 
 
@@ -7148,7 +8116,9 @@ def build_protected_launch_bundle(
     """
 
     if role not in {"verify", "outcome"}:
-        raise WaveDriverError(f"WAVE_DRIVER_DISPATCH: unknown launch role {role!r}")
+        raise WaveDriverError(
+            f"WAVE_DRIVER_DISPATCH: unknown launch role {role!r}" + "; " + next_step()
+        )
     inventory_root = inventory_root or root
     request = {
         # v156 CR-01: a Claude owner reads its bound originals on demand, as the
@@ -7280,12 +8250,18 @@ def _agy_judgment_route(listing: Path | None) -> tuple[Path, str, str, str]:
         raise WaveDriverError(
             "WAVE_DRIVER_AGY_ROUTE: an antigravity judgment launch needs "
             "--agy-models, a saved `agy models` listing"
+            + "; "
+            + next_step("agy models > <saved agy models listing>")
         )
     try:
         text = agy_models.listing_text(listing)
         model = agy_models.judgment_model(text)
     except (OSError, agy_models.AgyModelRefusal) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_AGY_MODEL: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_MODEL: {error}"
+            + "; "
+            + next_step("agy models > <saved agy models listing>")
+        ) from error
     return listing.resolve(), text, model, model.rsplit("-", 1)[1]
 
 
@@ -7331,7 +8307,9 @@ def publish_agy_dispatch(
             role, run, base, listing, prompt, tier_name, plan
         )
     except (OSError, agy_models.AgyModelRefusal) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_AGY_PLAN: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_PLAN: {error}" + "; " + next_step()
+        ) from error
     bound = {**call, **fields, "dispatch_payload_binding": binding}
     validate_verify_call(bound, resolved_model, efforts)
     paths["dispatch-calls"].write_text(
@@ -7375,6 +8353,8 @@ def bind_agy_admission(draft: str, record: str, *, root: Path, role: str) -> str
         raise WaveDriverError(
             "WAVE_DRIVER_AGY_ADMISSION: the draft does not hold the admission "
             f"placeholder exactly once: {AGY_ADMISSION_PLACEHOLDER!r}"
+            + "; "
+            + next_step()
         )
     text = draft.replace(
         AGY_ADMISSION_PLACEHOLDER,
@@ -7385,7 +8365,9 @@ def bind_agy_admission(draft: str, record: str, *, root: Path, role: str) -> str
             text, record=parse_canonical_json(record), root=root, role=role
         )
     except (report_preflight.DraftError, ValueError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_AGY_ADMISSION: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_AGY_ADMISSION: {error}" + "; " + next_step()
+        ) from error
 
 
 def collect_judgment(out: Path, *, toolkit: Path = TOOLKIT_ROOT) -> dict[str, Any]:
@@ -7493,7 +8475,9 @@ def collect_judgment(out: Path, *, toolkit: Path = TOOLKIT_ROOT) -> dict[str, An
             check=False,
         )
         if produced.returncode != 0:
-            raise ValueError(produced.stderr.strip().removeprefix("BLOCKED: "))
+            raise ValueError(
+                produced.stderr.strip().removeprefix("BLOCKED: ") + "; " + next_step()
+            )
         record = produced.stdout
     except WaveDriverError:
         raise
@@ -7528,15 +8512,25 @@ def launch_verify(
     from tools.launch_preconditions import claude_model
 
     if not FULL_SHA.match(inputs.head):
-        raise WaveDriverError("WAVE_DRIVER_VERIFY: --head must be a full commit SHA")
+        raise WaveDriverError(
+            "WAVE_DRIVER_VERIFY: --head must be a full commit SHA"
+            + "; "
+            + next_step(f"{LAUNCH_VERIFY_ROUTE} --head <full head SHA>")
+        )
     if claude_model(inputs.model) is not None or not re.fullmatch(
         r"[a-z]+", inputs.model
     ):
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --model must be the family alias, not {inputs.model!r}"
+            + "; "
+            + next_step(f"{LAUNCH_VERIFY_ROUTE} --model <family alias>")
         )
     if not inputs.effort.strip():
-        raise WaveDriverError("WAVE_DRIVER_VERIFY: --effort must be explicit")
+        raise WaveDriverError(
+            "WAVE_DRIVER_VERIFY: --effort must be explicit"
+            + "; "
+            + next_step(f"{LAUNCH_VERIFY_ROUTE} --effort <effort>")
+        )
     from tools.round_evidence import (
         FULL_GATE_RUNS_HEADING,
         RoundEvidenceError,
@@ -7549,11 +8543,21 @@ def launch_verify(
     try:
         repaired = set(parse_integration_repairs(inputs.integration_repairs))
     except RoundEvidenceError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: {error}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'"
+            )
+        ) from error
     if repaired != set(inputs.integration_paths):
         raise WaveDriverError(
             "WAVE_DRIVER_VERIFY: every --integration-repair needs its matching "
             "--integration-path and every path its repair"
+            + "; "
+            + next_step(
+                f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'"
+            )
         )
     host_facts = None
     if inputs.host_facts is not None:
@@ -7562,15 +8566,23 @@ def launch_verify(
         except (OSError, ValueError) as error:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --host-facts: {error}"
+                + "; "
+                + next_step(f"{LAUNCH_VERIFY_ROUTE} --host-facts <a JSON object file>")
             ) from error
         if not isinstance(host_facts, dict):
             raise WaveDriverError(
                 "WAVE_DRIVER_VERIFY: --host-facts holds no JSON object"
+                + "; "
+                + next_step(f"{LAUNCH_VERIFY_ROUTE} --host-facts <a JSON object file>")
             )
     for declaration in inputs.tier_declarations:
         if not declaration.is_file():
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --tier-declaration {declaration} is no file"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --tier-declaration <a passed run's tier-resolution.json>"
+                )
             )
     from tools import report_preflight
     from tools.outcome_measurement_recovery import _physical
@@ -7589,6 +8601,10 @@ def launch_verify(
         except (OSError, ValueError) as error:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --gate-environment: {error}"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --gate-environment <the full-gate-environment-v1 file gate-run wrote>"
+                )
             ) from error
         if not (
             isinstance(recorded, dict)
@@ -7605,6 +8621,10 @@ def launch_verify(
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --gate-environment holds no {GATE_ENVIRONMENT_SCHEMA} "
                 "object of exactly schema, measured and environment"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --gate-environment <the full-gate-environment-v1 file gate-run wrote>"
+                )
             )
         runs, _ = full_gate_records(
             _committed_artifact_text(root, inputs.head, physical_report)
@@ -7615,6 +8635,10 @@ def launch_verify(
                 f"WAVE_DRIVER_VERIFY: --gate-environment measured {recorded['measured']}, "
                 f"not a commit the {FULL_GATE_RUNS_HEADING} records of {canonical_report} "
                 f"name ({', '.join(named) or 'none'})"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --gate-environment <the file of a run the report records>"
+                )
             )
     collection_head = _collection_reached_head(root, inputs.collections)
     integration_base = inputs.integration_base
@@ -7628,6 +8652,10 @@ def launch_verify(
             except (OSError, json.JSONDecodeError) as error:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: --capture {inputs.captures[0]}: {error}"
+                    + "; "
+                    + next_step(
+                        f"{LAUNCH_VERIFY_ROUTE} --capture <a writer capture JSON>"
+                    )
                 ) from error
             candidate = (
                 first_capture.get("expected_base")
@@ -7644,6 +8672,8 @@ def launch_verify(
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --integration-base {inputs.integration_base} is not "
             f"{collection_head}, the head the last --collection reaches"
+            + "; "
+            + next_step(f"{LAUNCH_VERIFY_ROUTE} --integration-base {collection_head}")
         )
     out = inputs.out
     tools = toolkit / "tools"
@@ -7665,6 +8695,10 @@ def launch_verify(
         except (OSError, json.JSONDecodeError) as error:
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {collection_path}: {error}"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
             ) from error
         receipts = (
             collection.get("receipts") if isinstance(collection, Mapping) else None
@@ -7672,10 +8706,18 @@ def launch_verify(
         if not isinstance(receipts, list):
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {collection_path} has no receipt list"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
             )
         if any(not isinstance(receipt, Mapping) for receipt in receipts):
             raise WaveDriverError(
                 f"WAVE_DRIVER_VERIFY: --collection {collection_path} has a malformed receipt list"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
             )
         collection_receipts.extend(receipts)
     try:
@@ -7683,7 +8725,9 @@ def launch_verify(
             report_artifact.results, collection_receipts
         )
     except RoundEvidenceError as error:
-        raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: {error}" + "; " + next_step()
+        ) from error
     leading_attempt_base: str | None = None
     if receiptless:
         try:
@@ -7714,7 +8758,13 @@ def launch_verify(
         ("--attempt-context", inputs.attempt_context),
     ):
         if repair_input and not verification:
-            raise WaveDriverError(f"WAVE_DRIVER_VERIFY: {flag} needs --verification")
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: {flag} needs --verification"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --verification <verification report> {flag} <value>"
+                )
+            )
     if verification is not None:
         verification = canonical_ref(verification)
     physical_verification = (
@@ -7738,6 +8788,10 @@ def launch_verify(
             raise WaveDriverError(
                 "WAVE_DRIVER_AGY_ROUTE: --agy-models belongs to "
                 "--orchestrator-runtime antigravity"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_VERIFY_ROUTE} --orchestrator-runtime antigravity --agy-models <saved agy models listing>"
+                )
             )
         model_evidence = claude_models.capture(
             inputs.claude_catalogue, inputs.claude_probes
@@ -7857,6 +8911,8 @@ def launch_verify(
             if current != inputs.head:
                 raise WaveDriverError(
                     f"WAVE_DRIVER_VERIFY: {root} is at {current}, not --head {inputs.head}"
+                    + "; "
+                    + next_step(f"{LAUNCH_VERIFY_ROUTE} --head {current}")
                 )
             log.command(
                 name,
@@ -8180,7 +9236,9 @@ def launch_verify(
                 != "ready"
             ):
                 log.reject(
-                    step, "WAVE_DRIVER_PREFLIGHT: the launch preflight is not ready"
+                    step,
+                    "WAVE_DRIVER_PREFLIGHT: the launch preflight is not ready; "
+                    + next_step(_preflight_route(tools, paths["inventory"])),
                 )
         elif name == "launch-context":
             assert bundle is not None
@@ -8311,6 +9369,8 @@ def _outcome_wave_captures(
         except (OSError, ValueError) as error:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: --capture {path}: {error}"
+                + "; "
+                + next_step(f"{LAUNCH_OUTCOME_ROUTE} --capture <a writer capture JSON>")
             ) from error
         name = snapshot.get("agent") if isinstance(snapshot, Mapping) else None
         if not isinstance(name, str) or name not in selected:
@@ -8318,6 +9378,8 @@ def _outcome_wave_captures(
         if name in captured:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: wave {wave} has duplicate captures for {name}"
+                + "; "
+                + next_step()
             )
         captured[name] = (path, snapshot)
     missing = sorted(set(selected) - set(captured))
@@ -8328,11 +9390,15 @@ def _outcome_wave_captures(
     if len(bases) != 1:
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: wave {wave} captures do not share one expected base"
+            + "; "
+            + next_step()
         )
     base = next(iter(bases))
     if not isinstance(base, str) or FULL_SHA.fullmatch(base) is None:
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: wave {wave} capture has no full expected base"
+            + "; "
+            + next_step()
         )
     entries: dict[str, str | None] = {}
     for snapshot in snapshots:
@@ -8340,11 +9406,15 @@ def _outcome_wave_captures(
         if not isinstance(produced, Mapping):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: wave {wave} capture has no produced-entry map"
+                + "; "
+                + next_step()
             )
         overlap = set(entries) & set(produced)
         if overlap:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: wave {wave} captures overlap on {sorted(overlap)}"
+                + "; "
+                + next_step()
             )
         entries.update(produced)
     from tools import round_evidence
@@ -8358,6 +9428,8 @@ def _outcome_wave_captures(
     except WaveDriverError as error:
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: wave {wave} base is not in the outcome head's history: {error}"
+            + "; "
+            + next_step()
         ) from error
     allowed_other_entries = other_capture_entries or {}
     for candidate in (base, *commits):
@@ -8384,6 +9456,8 @@ def _outcome_wave_captures(
             return [path for path, _snapshot in captured.values()], candidate
     raise WaveDriverError(
         f"WAVE_DRIVER_OUTCOME: wave {wave} has no producing head matching its captures"
+        + "; "
+        + next_step()
     )
 
 
@@ -8531,7 +9605,9 @@ def _gap_commits_admitted(
                 root, boundary="launch-outcome: a landed gap commit"
             )
         except round_close.RoundCloseError as error:
-            raise WaveDriverError(f"{error_prefix}: {error}") from error
+            raise WaveDriverError(
+                f"{error_prefix}: {error}" + "; " + next_step(COMMIT_ROUTE)
+            ) from error
         non_lifecycle_commits = [
             commit for commit in non_lifecycle_commits if commit not in landed_commits
         ]
@@ -8542,7 +9618,9 @@ def _gap_commits_admitted(
                 root, boundary="launch-outcome: a declared gate commit"
             )
         except round_close.RoundCloseError as error:
-            raise WaveDriverError(f"{error_prefix}: {error}") from error
+            raise WaveDriverError(
+                f"{error_prefix}: {error}" + "; " + next_step(COMMIT_ROUTE)
+            ) from error
         non_lifecycle_commits = [
             commit for commit in non_lifecycle_commits if commit not in declared
         ]
@@ -8598,10 +9676,14 @@ def _outcome_collections_with_gaps(
         if base is None or reached is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: --collection {path} has no readable base or head"
+                + "; "
+                + next_step()
             )
         if not _is_ancestor(root, base, reached):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: --collection {path} does not reach its base"
+                + "; "
+                + next_step()
             )
         records.append((index, path, base, reached))
     records.sort(
@@ -8623,15 +9705,25 @@ def _outcome_collections_with_gaps(
         if not _is_ancestor(root, reach, current[3]):
             raise WaveDriverError(
                 "WAVE_DRIVER_OUTCOME: collections overlap or are not in one ancestry line"
+                + "; "
+                + next_step()
             )
         if not overlap and not _is_ancestor(root, reach, current[2]):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {reach}"
+                + "; "
+                + next_step(
+                    _driver("prepare", "<guide>", f"<the wave of {current[1]}>", reach)
+                )
             )
         reach = current[3]
     if not _is_ancestor(root, reach, head):
         raise WaveDriverError(
             f"WAVE_DRIVER_OUTCOME: last collection head {reach} is not an ancestor of --head {head}"
+            + "; "
+            + next_step(
+                f"{LAUNCH_OUTCOME_ROUTE} --head <a commit descending from {reach}>"
+            )
         )
 
     output.mkdir(parents=True, exist_ok=True)
@@ -8656,6 +9748,15 @@ def _outcome_collections_with_gaps(
             raise WaveDriverError(
                 "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
                 + ", ".join(sorted(non_lifecycle))
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        "<wave>",
+                        "<run-id>",
+                        "--integration-path P --integration-repair 'P=REASON naming the commit'",
+                    )
+                )
             )
         gap_path = output / f"collection-outcome-gap-{index}.json"
         owner = f"orchestrator:outcome-gap-{index}-{end[:12]}"
@@ -8666,7 +9767,9 @@ def _outcome_collections_with_gaps(
                 )
             )
         except round_evidence.RoundEvidenceError as error:
-            raise WaveDriverError(f"WAVE_DRIVER_OUTCOME: {error}") from error
+            raise WaveDriverError(
+                f"WAVE_DRIVER_OUTCOME: {error}" + "; " + next_step()
+            ) from error
 
     for index, (_original, path, base, _reached) in enumerate(records):
         start = starts[index]
@@ -8909,7 +10012,13 @@ def launch_outcome(
                 inputs.codex_catalogue.read_text(encoding="utf-8")
             )
             if not isinstance(loaded_catalogue, dict):
-                raise ValueError("Codex catalogue must be a JSON object")
+                raise ValueError(
+                    "Codex catalogue must be a JSON object"
+                    + "; "
+                    + next_step(
+                        f"{LAUNCH_OUTCOME_ROUTE} --runtime codex --codex-catalogue <a catalogue JSON object>"
+                    )
+                )
             codex_catalogue = loaded_catalogue
             from tools import protected_codex
 
@@ -8930,7 +10039,13 @@ def launch_outcome(
             )
             codex_runtime = codex_catalogue.get("runtime")
             if not isinstance(codex_runtime, Mapping):
-                raise ValueError("Codex catalogue has no runtime version")
+                raise ValueError(
+                    "Codex catalogue has no runtime version"
+                    + "; "
+                    + next_step(
+                        f"{LAUNCH_OUTCOME_ROUTE} --runtime codex --codex-catalogue <a catalogue with its runtime version>"
+                    )
+                )
             codex_preflight_catalogue = out / "codex-preflight-catalogue.json"
             codex_preflight_document = {
                 "status": "ready",
@@ -8985,7 +10100,13 @@ def launch_outcome(
                 inputs.outcome_accounting.read_text(encoding="utf-8")
             )
         except (OSError, ValueError) as error:
-            raise WaveDriverError(f"round close blocked: {error}") from error
+            raise WaveDriverError(
+                f"round close blocked: {error}"
+                + "; "
+                + next_step(
+                    f"{LAUNCH_OUTCOME_ROUTE} --outcome-accounting <EFF accounting JSON>"
+                )
+            ) from error
     observation = (
         _validate_outcome_observation(
             root,
@@ -9530,7 +10651,11 @@ def launch_outcome(
                 ).get("status")
                 != "ready"
             ):
-                log.reject(step, "WAVE_DRIVER_OUTCOME: protected launch is not ready")
+                log.reject(
+                    step,
+                    "WAVE_DRIVER_OUTCOME: protected launch is not ready; "
+                    + next_step(_preflight_route(tools, paths["inventory"])),
+                )
         elif name == "launch-context":
             assert bundle is not None
             paths["launch-context"].write_text(
@@ -9655,7 +10780,11 @@ def _records_root(args: argparse.Namespace) -> Path:
             getattr(args, "root", Path.cwd()).resolve(), "waves"
         )
     except (OSError, RuntimeError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_RECORDS_ROOT: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_RECORDS_ROOT: {error}"
+            + "; "
+            + next_step(_driver(args.command, "--records-root <a writable directory>"))
+        ) from error
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -9939,14 +11068,44 @@ def _alternatives(declared: Sequence[str]) -> dict[str, str]:
         if not separator or not tier_name or not reason.strip():
             raise WaveDriverError(
                 f"WAVE_DRIVER_TIER: --alternative takes TIER=REASON, not {item!r}"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--alternative TIER=REASON",
+                    )
+                )
             )
         if tier_name in chosen:
             raise WaveDriverError(
                 f"WAVE_DRIVER_TIER: --alternative names {tier_name!r} twice"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        "--alternative <each tier once>=REASON",
+                    )
+                )
             )
         if tier_name not in tier.TIER_WORDS:
             raise WaveDriverError(
                 f"WAVE_DRIVER_TIER: --alternative names {tier_name!r}, not a plan tier"
+                + "; "
+                + next_step(
+                    _driver(
+                        "prepare",
+                        "<guide>",
+                        "<wave>",
+                        "<base>",
+                        f"--alternative <one of {'|'.join(tier.TIER_WORDS)}>=REASON",
+                    )
+                )
             )
         chosen[tier_name] = reason.strip()
     return chosen
@@ -9963,7 +11122,9 @@ def _pair_rungs(toolkit: Path, model: str, effort: str | None) -> list[tuple[int
             (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
         )
     except (OSError, AdvisoryTableError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+        ) from error
     return [
         (tier.TIER_WORDS.index(name), position)
         for name, rungs in column.items()
@@ -9995,13 +11156,25 @@ def _operator_pair(
     if not separator or not colon or not model or not reason.strip():
         raise WaveDriverError(
             f"WAVE_DRIVER_TIER: --operator-pair takes MODEL:EFFORT=REASON, not {declared!r}"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
+                )
+            )
         )
     try:
         column = advisory_claude_column(
             (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
         )
     except (OSError, AdvisoryTableError) as error:
-        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+        ) from error
     if not any(
         model_at_or_above(model, arm.model) and effort in (arm.efforts or ("",))
         for rungs in column.values()
@@ -10012,6 +11185,16 @@ def _operator_pair(
         raise WaveDriverError(
             f"WAVE_DRIVER_TIER: {model}:{effort} is no combination the advisory "
             "Claude column lists"
+            + "; "
+            + next_step(
+                _driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--operator-pair <a MODEL:EFFORT the advisory Claude column lists>=REASON --routing-override <path#decision-id>",
+                )
+            )
         )
     return model, effort or None, reason.strip()
 

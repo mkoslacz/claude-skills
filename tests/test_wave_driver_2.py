@@ -46,6 +46,13 @@ from tests.test_wave_driver import (
     STUB,
     drive,
     git,
+    tailed,
+)
+
+#: `launch-verify`'s route for a declared integration repair without its path.
+ADOPT_ROUTE = (
+    f"{subject.LAUNCH_VERIFY_ROUTE} --integration-path P "
+    "--integration-repair 'P=REASON naming the commit'"
 )
 
 
@@ -3069,7 +3076,11 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         self.assertEqual(
             1,
             err.splitlines().count(
-                "wave driver: WAVE_DRIVER_JUDGMENT: IMPL-1 needs exactly one reasoning tier"
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_JUDGMENT: IMPL-1 needs exactly one reasoning tier",
+                    subject.REPLAN_ROUTE,
+                )
             ),
         )
 
@@ -3164,6 +3175,13 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         code, result, _ = self.launch_verify()
         self.assertEqual(1, code)
         self.assertEqual("preflight", result["failed_step"])
+        # A missing protected capability names its lawful check, never a lower model.
+        record = self.toolkit / "tools" / "protected_runtime_record.py"
+        self.assertEqual(
+            "WAVE_DRIVER_PREFLIGHT: the launch preflight is not ready; Next: "
+            f"python3 {record} --preflight {self.out.resolve() / 'inventory.json'}",
+            result["steps"][-1]["detail"],
+        )
 
     def test_a_dispatch_call_with_an_agent_key_an_inherited_effort_or_a_canonical_model_is_refused(
         self,
@@ -3245,9 +3263,13 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                     (
                         2,
                         {},
-                        "wave driver: WAVE_DRIVER_VERIFY: every --integration-repair "
-                        "needs its matching --integration-path and every path its "
-                        "repair\n",
+                        "wave driver: "
+                        + tailed(
+                            "WAVE_DRIVER_VERIFY: every --integration-repair needs its "
+                            "matching --integration-path and every path its repair",
+                            ADOPT_ROUTE,
+                        )
+                        + "\n",
                     ),
                     self.launch_verify(*unmatched),
                 )
@@ -3270,7 +3292,13 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                     (
                         2,
                         {},
-                        f"wave driver: WAVE_DRIVER_VERIFY: {flag} needs --verification\n",
+                        "wave driver: "
+                        + tailed(
+                            f"WAVE_DRIVER_VERIFY: {flag} needs --verification",
+                            f"{subject.LAUNCH_VERIFY_ROUTE} --verification "
+                            f"<verification report> {flag} <value>",
+                        )
+                        + "\n",
                     ),
                     self.launch_verify(flag, value),
                 )
@@ -3543,17 +3571,31 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         # Host facts that are no JSON object, and a missing declaration, refuse before any step.
         host.write_text("[1]")
         absent = self.directory / "absent.json"
-        for flags, refusal in (
-            (("--host-facts", str(host)), "--host-facts holds no JSON object"),
+        for flags, refusal, route in (
+            (
+                ("--host-facts", str(host)),
+                "--host-facts holds no JSON object",
+                "--host-facts <a JSON object file>",
+            ),
             (
                 ("--tier-declaration", str(absent)),
                 f"--tier-declaration {absent} is no file",
+                "--tier-declaration <a passed run's tier-resolution.json>",
             ),
         ):
             with self.subTest(refusal=refusal):
                 self.log.unlink(missing_ok=True)
                 self.assertEqual(
-                    (2, {}, f"wave driver: WAVE_DRIVER_VERIFY: {refusal}\n"),
+                    (
+                        2,
+                        {},
+                        "wave driver: "
+                        + tailed(
+                            f"WAVE_DRIVER_VERIFY: {refusal}",
+                            f"{subject.LAUNCH_VERIFY_ROUTE} {route}",
+                        )
+                        + "\n",
+                    ),
                     self.launch_verify(*flags),
                 )
                 self.assertEqual([], self.calls())
@@ -3659,13 +3701,23 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             "and environment"
         )
 
-        def refused(path: Path, refusal: str) -> None:
+        written = (
+            "--gate-environment <the full-gate-environment-v1 file gate-run wrote>"
+        )
+        recorded = "--gate-environment <the file of a run the report records>"
+
+        def refused(path: Path, refusal: str, route: str = written) -> None:
             self.log.unlink(missing_ok=True)
             self.assertEqual(
                 (
                     2,
                     {},
-                    f"wave driver: WAVE_DRIVER_VERIFY: --gate-environment{refusal}\n",
+                    "wave driver: "
+                    + tailed(
+                        f"WAVE_DRIVER_VERIFY: --gate-environment{refusal}",
+                        f"{subject.LAUNCH_VERIFY_ROUTE} {route}",
+                    )
+                    + "\n",
                 ),
                 self.launch_verify("--gate-environment", str(path)),
             )
@@ -3673,24 +3725,40 @@ class LaunchVerifyTests(base.StubToolkitFixture):
 
         # A report that records no run names no commit the file could be measured at.
         environment.write_text(json.dumps(valid), encoding="utf-8")
-        refused(environment, f" measured {measured}, {runs} (none)")
+        refused(environment, f" measured {measured}, {runs} (none)", recorded)
         self.commit_full_gate_run(measured)
-        for label, content, refusal in (
+        for label, content, refusal, route in (
             (
                 "another measured commit",
                 {**valid, "measured": self.base},
                 f" measured {self.base}, {runs} ({measured})",
+                recorded,
             ),
-            ("an extra key", {**valid, "values": {}}, shape),
-            ("a missing key", {"schema": valid["schema"], "measured": measured}, shape),
-            ("another schema", {**valid, "schema": "full-gate-environment-v2"}, shape),
-            ("a short commit", {**valid, "measured": measured[:7]}, shape),
-            ("a value no string", {**valid, "environment": {"PATH": 1}}, shape),
-            ("no JSON object", [valid], shape),
+            ("an extra key", {**valid, "values": {}}, shape, written),
+            (
+                "a missing key",
+                {"schema": valid["schema"], "measured": measured},
+                shape,
+                written,
+            ),
+            (
+                "another schema",
+                {**valid, "schema": "full-gate-environment-v2"},
+                shape,
+                written,
+            ),
+            ("a short commit", {**valid, "measured": measured[:7]}, shape, written),
+            (
+                "a value no string",
+                {**valid, "environment": {"PATH": 1}},
+                shape,
+                written,
+            ),
+            ("no JSON object", [valid], shape, written),
         ):
             with self.subTest(case=label):
                 environment.write_text(json.dumps(content), encoding="utf-8")
-                refused(environment, refusal)
+                refused(environment, refusal, route)
         absent = self.directory / "absent.environment.json"
         refused(absent, f": [Errno 2] No such file or directory: {str(absent)!r}")
 
@@ -3710,8 +3778,13 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             (
                 2,
                 {},
-                f"wave driver: WAVE_DRIVER_VERIFY: --integration-base {self.base} "
-                f"is not {self.head}, the head the last --collection reaches\n",
+                "wave driver: "
+                + tailed(
+                    f"WAVE_DRIVER_VERIFY: --integration-base {self.base} "
+                    f"is not {self.head}, the head the last --collection reaches",
+                    f"{subject.LAUNCH_VERIFY_ROUTE} --integration-base {self.head}",
+                )
+                + "\n",
             ),
             (code, result, err),
         )
@@ -3933,7 +4006,12 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             (
                 2,
                 {},
-                "wave driver: WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain\n",
+                "wave driver: "
+                + tailed(
+                    "WAVE_DRIVER_VERIFY: --collection integration receipts do not "
+                    "form one ancestry chain"
+                )
+                + "\n",
             ),
             (code, result, err),
         )
@@ -4442,8 +4520,21 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             with self.subTest(control=label):
                 with self.assertRaisesRegex(
                     subject.WaveDriverError,
-                    "^WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle "
-                    "paths: src/between.py$",
+                    "^"
+                    + re.escape(
+                        tailed(
+                            "WAVE_DRIVER_OUTCOME: lifecycle gap contains "
+                            "non-lifecycle paths: src/between.py",
+                            subject._driver(
+                                "close-round",
+                                "<wave>",
+                                "<run-id>",
+                                "--integration-path P --integration-repair "
+                                "'P=REASON naming the commit'",
+                            ),
+                        )
+                    )
+                    + "$",
                 ):
                     subject._outcome_collections_with_gaps(
                         self.root,

@@ -1157,5 +1157,82 @@ class WaveDriverRouteTests(unittest.TestCase):
             )
 
 
+class WaveDriverRefusalRouteTests(unittest.TestCase):
+    """`IMPL-16` (OP-03): every refusal of the driver ends with its `Next:` tail."""
+
+    PATH = "tools/wave_driver.py"
+
+    def test_the_driver_holds_no_unswept_refusal_and_its_table_is_complete(
+        self,
+    ) -> None:
+        from tests.test_refusal_route_census import (
+            load_route_tables,
+            refusal_route_census,
+        )
+
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(
+            ([], True),
+            (
+                [
+                    site
+                    for site in refusal_route_census(root)
+                    if site.startswith(f"{self.PATH}:")
+                ],
+                load_route_tables()[self.PATH][1],
+            ),
+        )
+
+    def test_a_reserved_dispatch_and_an_existing_run_name_their_exact_routes(
+        self,
+    ) -> None:
+        """The `InnerRedispatchError` raised here is counted in this file, and
+        `DELEGATED_RUN_EXISTS` names a new run ID as `--run-id`'s argument."""
+
+        from tests.test_refusal_route_census import raise_sites
+
+        root = Path(__file__).resolve().parents[1]
+        sites = {
+            (site.function, site.message, site.tailed)
+            for site in raise_sites(root)[self.PATH]
+            if site.message.startswith(("INNER_REDISPATCH:", "DELEGATED_RUN_EXISTS:"))
+        }
+        self.assertEqual(
+            {
+                (
+                    "_unspent_reservation",
+                    "INNER_REDISPATCH: dispatch already reserved; use its existing "
+                    "execution, do not relaunch; {next_step(_driver('close-round', "
+                    "wave, '<the run id that reserved it>', '--workflow-dir <its "
+                    "Workflow directory>'))}",
+                    True,
+                ),
+                (
+                    "prepare",
+                    "DELEGATED_RUN_EXISTS: retain the existing run; choose a new run "
+                    "ID; {next_step(_driver('prepare', guide, wave, base, '--run-id "
+                    "<new run id>'))}",
+                    True,
+                ),
+            },
+            sites,
+        )
+
+    def test_a_route_spells_the_resolved_toolkit_path(self) -> None:
+        driver = subject.TOOLKIT_ROOT / "tools" / "wave_driver.py"
+        self.assertEqual(
+            (
+                f"Next: python3 {driver} prepare g 1 b --run-id <new run id>",
+                f"python3 {subject.TOOLKIT_ROOT / 'tools' / 'round_close.py'}",
+            ),
+            (
+                subject.next_step(
+                    subject._driver("prepare", "g", 1, "b", "--run-id <new run id>")
+                ),
+                subject.ROUND_CLOSE_CLI,
+            ),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
