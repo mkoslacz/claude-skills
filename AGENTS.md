@@ -24,7 +24,7 @@ second state store.
 |---|---|
 | unassigned | kickstart, learn-project, toolkit-help, session-learnings, pr-export |
 | review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, tests-review, merge-reviews, open-threads |
-| delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, add-to-cycle, guide-me, progress-status, ingest-learnings |
+| delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, add-to-cycle, guide-me, progress-status, ingest-learnings, toolkit-repair |
 | experience | product-review, ux-review, conversion-review, legal-review |
 | memory | brain-memory, session-wrap-up, vault-review, handover, memory-curate |
 

@@ -411,13 +411,14 @@ a missing dependency, an unreadable index state, a host constraint that
 refusal has four clauses, each readable on its own:
 
 - **Routed around.** The defect is neither repaired in place nor silently ignored: the run takes the
-  refusal's own safe route where one is named, or skips the step it blocks, rather than the whole
-  conversation stopping on it.
+  refusal's own safe route where one is named; otherwise that branch stops and is reported under
+  `toolkit-repair` (consumer side); work that does not depend on it continues, rather than the
+  whole conversation stopping on it.
 - **Reported.** The refusal is reported against the skill or tool that produced it, by name, so the
   operator sees which surface failed rather than a bare error with no owner.
 - **Carded.** The defect is carded in the current round as an ordinary finding, through the same
   source-report route every other finding takes — never a side channel and never a note that only
-  lives in a transcript.
+  lives in a transcript. `toolkit-repair` owns the procedure from that report to the release.
 - **Continues.** The run continues past the refusal: work that does not depend on the failed step
   proceeds in the same round, the way `R5` already continues past an unanswered operator question.
 

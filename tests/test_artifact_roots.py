@@ -89,6 +89,7 @@ NON_WRITER_SKILLS = {
     "session-learnings/SKILL.md",
     "session-wrap-up/SKILL.md",
     "toolkit-help/SKILL.md",
+    "toolkit-repair/SKILL.md",
 }
 # Exact fingerprints of the reviewed examples, schemas, compatibility templates, and
 # dated history that intentionally retain legacy-form paths. Count plus digest makes
@@ -139,8 +140,8 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
         "c138ab4c0b1e71f760e2ce7cc459a7f92cecc2efee8864f5a9bd55c7dbbc7107",
     ),
     "pragmatic-review/SKILL.md": (
-        4,
-        "a477adc58d190f6ba8a082038f917be451f9983b73db396209be60acec52ad62",
+        5,
+        "bc02c52dc056e91e644201a2a74e74f3cb4c812f8217d061e713ab2027cd7869",
     ),
     "product-review/SKILL.md": (
         3,
@@ -165,6 +166,10 @@ EXPECTED_LEGACY_EXAMPLE_FINGERPRINTS = {
     "tests-review/SKILL.md": (
         4,
         "7244a855bf338f07b49e8d4f384d51c439b714eac5b73b4698ce031de0748317",
+    ),
+    "toolkit-repair/SKILL.md": (
+        8,
+        "3cdc6874cb1e35eeee22d4839027e92992be05b5667065ef237848a4ca993cdb",
     ),
     "ux-review/SKILL.md": (
         2,

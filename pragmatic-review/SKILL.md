@@ -154,7 +154,7 @@ subtraction would be.
 | ID | Area | Severity | Location | Price | Breaks if removed | Recorded justification | Proposed subtraction |
 |----|------|----------|----------|-------|-------------------|------------------------|----------------------|
 | CR-01 | 1 | ❌ crit. | `src/legacy/exporter.ts` | 812 LOC, `wc -l` | nothing — no importer. First found by: review. Class: retired exports go unused; sweep: `git ls-files 'src/legacy/*exporter*'`; instances: 3 | none found; `git log -S exporter` returns the 2023 import only | delete module and its exclusive tests |
-| CR-02 | 5 | ⚠️ med. | `src/api/retry.ts:44` | a branch, 11 LOC | the `null` region path — but `Region` is non-optional at every callsite. First found by: review. Class: null-region branch redundant; sweep: `grep -rn "region === null" src/api`; instances: 3 | none found; searched `CLAUDE.md` and the declared audit roots | remove branch |
+| CR-02 | 5 | ⚠️ med. | `src/api/retry.ts:44` | a branch, 11 LOC | the `null` region path — but `Region` is non-optional at every callsite. First found by: consumer — a consumer session's refusal report. Class: null-region branch redundant; sweep: `grep -rn "region === null" src/api`; instances: 3 | none found; searched `CLAUDE.md` and the declared audit roots. Prior fix: `docs/audits/pragmatic-review-report-v4.md#CR-01` — c: "removed the null-region branch from the client only" | remove branch |
 | CR-03 | 8 | 💡 low | `src/index.ts` | 340 KB bundled on every start, `du -b dist/index.js` | nothing — the parser is used by one CLI flag. First found by: review. Class: parsers load lazily; sweep: `grep -Hn "import .*parser" src/index.ts`; instances: 3 | none found | load it lazily behind flag |
 
 ## Expected effects
@@ -185,6 +185,10 @@ A finding with no admissible expected effect is a defect of the finding, per
 - Evidence: `{reviewed commit SHA}` or `uncommitted`
 - Next: `/impl-guide docs/audits/pragmatic-review-report-v{N}.md`
 ```
+
+When a row's `First found by` word is `consumer`, it also carries at least one `Prior fix:` clause, as
+`CR-02` does: the earlier finding's ref, the relation letter and the quote that shows it, or
+`Prior fix: none found —` with the census command that found none (`references/finding-class.md`).
 
 `## Priced and kept` and `## Additive recommendations found and dropped` mint no identity and are
 never empty by omission — write `none` rather than deleting the section. They are what stops the

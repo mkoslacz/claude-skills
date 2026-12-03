@@ -161,6 +161,7 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | delivery | outcome-review | verify that a closed finding's expected effect actually landed |
 | delivery | review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
 | delivery | add-to-cycle | admit, queue or refuse new scope for a running cycle, by a stated condition per outcome |
+| delivery | toolkit-repair | route a toolkit defect from report to release in ten steps, and hand the consumer its resume commands |
 | delivery | progress-status | one read-only derived table locating a guide: wave, rounds, cards done of total |
 | unassigned | toolkit-help / session-learnings | answer toolkit questions or capture an evidence-only session retrospective; neither starts delivery |
 | delivery | guide-me | walk the operator through pending decisions and operator-side work, with consequences |

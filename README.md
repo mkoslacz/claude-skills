@@ -51,6 +51,7 @@ newcomer does not have to open that file first.
 | delivery | `outcome-review` | verify that a closed finding's expected effect actually landed |
 | delivery | `review-cycle` | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
 | delivery | `add-to-cycle` | admit, queue or refuse new scope for a running cycle, by a stated condition per outcome |
+| delivery | `toolkit-repair` | route a toolkit defect from report to release in ten steps, and hand the consumer its resume commands |
 | delivery | `progress-status` | one read-only table locating a guide: wave, rounds, cards done of total |
 | unassigned | `toolkit-help` | answer questions about the toolkit itself — which skill fits, what a lifecycle word means |
 | unassigned | `session-learnings` | measure one session's repeated work and write one evidence-only retrospective into the toolkit corpus |

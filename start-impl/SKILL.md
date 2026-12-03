@@ -611,6 +611,7 @@ Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not
 A guide `What to do` step naming an artifact this report must carry is reportable: either that
 artifact is in the report, or one `## Deviations from plan` entry names the card and the step. A
 card whose named artifact is neither present nor deviated may not be recorded `implemented`.
+A toolkit defect met in this round names its `toolkit-repair` intake or finding ref.
 
 ## Failed / skipped cards
 [cards not implemented, and why]

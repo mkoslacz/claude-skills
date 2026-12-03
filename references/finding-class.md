@@ -12,7 +12,10 @@ Each row also carries exactly one reader-visible `First found by: {word}` clause
 covers a reviewer, verifier, the toolkit's own cycle and a release gate. If a row names two origins,
 use the first its report states. In an `IV-` row this clause sits in the Problem cell before `Reach:`.
 HTML comments and strikethrough text are invisible and declare neither clause. Other finding
-prefixes declare neither class nor origin.
+prefixes declare neither class nor origin. A `CR-`, `LCR-` or `IV-` row whose `First found by`
+word is `consumer` also carries the `Prior fix:` clause — one per related earlier finding, as
+`Prior fix: {ref} — {a, b or c}: {quote}`, or exactly one `Prior fix: none found —` followed
+by the census command in backticks — and the reader refuses it without one, prospectively.
 
 The clause names the broken invariant. Its bounded sweep runs against the target repository and
 prints one instance per line as `path` or `path:line`. `Read how` contains that command verbatim,

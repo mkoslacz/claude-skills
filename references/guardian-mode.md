@@ -179,14 +179,14 @@ With no recorded round trip it prints `0`. `docs/audits/operator-findings-202611
 
 ### 8. Reports and the fix route
 
-1. **The cycle reports.** It sends a toolkit defect with exact evidence: a refusal that blocks a legal step, a crash, or a contract contradiction. It then routes around the defect wherever its own rules allow (`references/continuous-mode.md` `## A toolkit refusal in a foreign repository`), and otherwise stops as it does today.
-2. **The guardian follows the measured precedent** (G-162, G-175):
+1. **The cycle reports.** It sends a toolkit defect with exact evidence: a refusal that blocks a legal step, a crash, or a contract contradiction. It then routes around the defect wherever its own rules allow (`references/continuous-mode.md` `## A toolkit refusal in a foreign repository`), and otherwise stops as it does today. `toolkit-repair`'s `## Consumer side` is the procedure.
+2. **The guardian follows the measured precedent** (G-162, G-175); `toolkit-repair`'s `## Toolkit side` is the procedure:
    - it answers or acknowledges first;
    - a scoped `/pragmatic-review` by the resolved judgment owner follows, quoting the message with its source and time, for every peer message (P8);
    - `/add-to-cycle` admits, queues or refuses;
    - delivery goes through `references/inline-repair.md` within its bound, or through a toolkit `review-cycle` with guardian mode off for itself (P1);
    - edits happen in an isolated worktree under `python3 {root}/tools/evidence_retention.py root worktrees`, never in `{root}` itself. CLAUDE.md: "Edit the toolkit in an isolated worktree and integrate after its required local gate passes".
-3. **Release or pull request.** The guardian releases in the owner case (§9) and opens a pull request otherwise (§10). It then sends the release notice (P3).
+3. **Release or pull request.** The guardian releases in the owner case (§9) and opens a pull request otherwise (§10). It then sends the release notice (P3), which is `toolkit-repair`'s hand-back.
 4. **Reconciliation with the continuous-mode contract.** In guardian mode, the four clauses of `## A toolkit refusal in a foreign repository` read as follows. `references/continuous-mode.md` gains one sentence pointing here; with the opt-out, nothing changes.
    - **Reported** means sent to the guardian.
    - **Carded** is satisfied by the guardian's toolkit-side `path#ID`, recorded in the cycle's own terminator report or failure register.
