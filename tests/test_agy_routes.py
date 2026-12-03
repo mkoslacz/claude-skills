@@ -680,6 +680,71 @@ class AgyCloseRoundTests(AgyWriterFixture):
             (result["status"], self.retain_step(result)["detail"]),
         )
 
+    def recollect_first(self, steps: dict[int, tuple[int, bytes]]) -> Path:
+        """Agent 1's collection again, its database *steps* replaced."""
+
+        agent = self.declared["agents"][0]
+        member = self.members[agent["agy_member"]]
+        return agy_collection(
+            Path(self.declared["agy"]["records_dir"]) / agent["agy_member"],
+            "alpha",
+            name=agent["agy_member"],
+            conversation=WRITER_CONVERSATIONS[0],
+            model=member["model"],
+            brief=member["add_brief"],
+            plan_sha256=self.plan_sha,
+            head={
+                "tree": agy_models.worktree_tree(Path(agent["worktree"])),
+                "head": self.base,
+            },
+            steps=steps,
+        )
+
+    def test_a_writer_that_recorded_tool_errors_is_integrated(self) -> None:
+        # IV-03: steps 3 and 5 are alpha's `write_file` and `run_command` results;
+        # agy recorded both as errors, as live writer 424f867f… did for two reads.
+        collection = self.recollect_first(
+            {3: (7, RECORDED_ERROR), 5: (7, RECORDED_ERROR)}
+        )
+        result = self.close_round()
+        retained = json.loads(
+            Path(f"{self.retain_step(result)['log']}.out").read_text(encoding="utf-8")
+        )
+        writers = [
+            {
+                "joined_at": "2026-12-02T20:05:41Z",
+                "owner": WRITER_CONVERSATIONS[0],
+                "terminal_state": "complete",
+            }
+        ]
+        self.assertEqual(
+            ("ok", writers, writers),
+            (
+                result["status"],
+                retained[0]["writers"],
+                ADAPTER.read_writers(collection)["writers"],
+            ),
+        )
+
+    def test_an_unfinished_writer_step_still_refuses_at_close_round(self) -> None:
+        for steps in ({5: (2, RECORDED_ERROR)}, {5: (7, b"")}):
+            with self.subTest(steps=steps):
+                self.recollect_first(steps)
+                result = self.close_round()
+                self.assertEqual(
+                    (
+                        "failed",
+                        "retain",
+                        "ProtectedAdmissionError: Antigravity collection: "
+                        "conversation database holds an unfinished step",
+                    ),
+                    (
+                        result["status"],
+                        result["failed_step"],
+                        self.retain_step(result)["detail"],
+                    ),
+                )
+
     def test_a_blocked_member_captures_as_a_blocked_writer(self) -> None:
         agent = self.declared["agents"][0]
         member = self.members[agent["agy_member"]]
