@@ -138,12 +138,6 @@ class RefusalRouteChainCell(attempt.AttemptIdentityChainCell):
 class LegacyRefusalRouteChainTests(RefusalRouteChainCell):
     artifact_root = base.LEGACY_ROOT
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        if new_layout_selected():
-            raise unittest.SkipTest("legacy cell runs in the legacy layout")
-        super().setUpClass()
-
     def test_refusal_route(self) -> None:
         cell = next(
             cell
@@ -160,8 +154,10 @@ class NewRefusalRouteChainTests(RefusalRouteChainCell):
 
     @classmethod
     def setUpClass(cls) -> None:
-        if not new_layout_selected():
-            raise unittest.SkipTest("new cell runs in the new layout")
+        if new_layout_selected():
+            # The import hook already moves every legacy spelling under the new
+            # root, so a second, explicit new root would be moved twice.
+            raise unittest.SkipTest("the new cell names its root; the hook moves none")
         super().setUpClass()
 
     def test_refusal_route(self) -> None:
