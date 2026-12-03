@@ -3911,15 +3911,19 @@ class AttemptIdentityRoutingTests(unittest.TestCase):
         )
 
     def test_the_attempt_feed_is_the_sources_one_previous_head(self) -> None:
+        # `_attempt_feed` returns the folded identity, so the expected heads are
+        # folded too; the new layout's physical spelling is one identity.
         cases = {
-            f"**Source:** `{self.guide}`, `{self.v1}`\n": self.v1,
-            f"**Source:** `{self.guide}`, `{self.ALIAS}-verify-report-20260101-1200.md`\n": self.v1,
+            f"**Source:** `{self.guide}`, `{self.v1}`\n": identity(self.v1),
+            f"**Source:** `{self.guide}`, `{self.ALIAS}-verify-report-20260101-1200.md`\n": identity(
+                self.v1
+            ),
             f"**Source:** `{self.guide}`, `none`\n": "none",
             f"**Source:** `{self.guide}`, `{self.first}`, `none`\n": None,
             (
                 f"**Source:** `{self.guide}`\n\n## Summary\n"
                 f"- **Previous verification-chain head:** `{self.v2}`\n"
-            ): self.v2,
+            ): identity(self.v2),
         }
         self.assertEqual(
             list(cases.values()), [subject._attempt_feed(text) for text in cases]
