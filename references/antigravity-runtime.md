@@ -90,8 +90,8 @@ floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path an
 |---|---|---|
 | writer wave | `wave_driver.py prepare --orchestrator-runtime antigravity --agy-models <listing>` | `close-round`, through `read_writers` |
 | report signing | `round_close.py report-route`/`report-kit --runtime antigravity --agy-models <listing>` | `report-author` |
-| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | `protected_runtime_record.py --runtime antigravity --native <collection> --dispatch-calls <calls>`; `--preflight` reads the `swarm add` call at the floor |
-| the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | the same producer |
+| `launch-verify` and the protected verifier | `wave_driver.py launch-verify --orchestrator-runtime antigravity --agy-models <listing>` | the same `launch-verify` with `--collect`, after `retain --records-dir <launch out>/agy`; it runs `protected_runtime_record.py --runtime antigravity` on the collection; `--preflight` reads the `swarm add` call at the floor |
+| the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | the same `launch-outcome` with `--collect` |
 | the terminal owner | `round_close.py terminal --context <context>` whose runtime is `antigravity`, whose `catalogue` is the listing and whose `record` is `<records-dir>/terminal-owner/collection.json` | `round_close.py terminal --context <context> --collect`, after `retain --records-dir <records-dir>` |
 
 A writer member is named by its brief's agent slug in agy's lowercase grammar
@@ -101,6 +101,19 @@ the provisioned worktree before `kill`.
 
 A judgment member's collection must name the plan bytes its launch wrote and that member's
 `add_brief_sha256`; a later plan, another brief, or a model below the floor refuses by name.
+
+A judgment member's admission record exists only once `retain` has run after `kill`, so the
+member never admits itself before reading. The verifier's and the outcome owner's payload
+envelope says so in `native_admission`: the member reads, judges and drafts, leaves its
+`## Protected independent admission` fence as `{}` and its `Protected admission` field for the
+host, and posts the draft's path, byte count and SHA-256. The host then kills the member, runs
+`retain`, and runs the launch's `collect` command: the same invocation with `--collect`. It
+checks that the post names the draft's SHA-256, derives the admitted state from the launch's own
+collections, and produces the record floored against the launch context. It writes the record
+into the fence and the field of `report-admitted.md` beside the draft. That bound report is what
+publication stages and gates.
+A blocked post, an altered draft, or a record that does not admit refuses publication by name. The
+terminal owner already works this way: `terminal --collect` admits after `retain`.
 
 ## Install
 

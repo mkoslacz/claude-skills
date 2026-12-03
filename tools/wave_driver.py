@@ -157,6 +157,42 @@ OUTCOME_PUBLICATION = (
 #: The draft each protected report owner leaves in its scratch directory.
 REPORT_DRAFT_NAME = "report.md"
 
+#: IV-01: an agy judgment member's admission record exists only once `retain`
+#: has copied its records after `kill`, so the member cannot admit itself before
+#: reading. As the terminal owner does, it reads, judges and drafts; the host's
+#: `--collect` rerun of its launch admits the collection and binds the record.
+AGY_ADMISSION_PENDING = "bound by the host after kill"
+AGY_ADMISSION_PLACEHOLDER = "## Protected independent admission\n\n```json\n{}\n```\n"
+AGY_NATIVE_ADMISSION = (
+    "host-bound after kill: under antigravity your swarm add at the judgment floor "
+    "is your native admission, and its record exists only after the coordinator "
+    "kills you. Do not establish, produce, preflight or wait for an admission "
+    "record, and never return pre-admission-blocked-v1 for a missing admission "
+    "coordinate: read, judge and draft now. After kill the host retains your "
+    "collection, admits it with protected_runtime_record.py --runtime antigravity "
+    "and binds that record into your draft; it refuses publication by name when "
+    "the record does not admit."
+)
+
+
+def _agy_publication(role: str, scratch: str) -> str:
+    return (
+        "host-owned: write the complete report through your shell to the file "
+        "report_draft names, its `## Protected independent admission` section "
+        "holding only a json fence whose content is {} and its "
+        f"`Protected admission` field reading `{AGY_ADMISSION_PENDING}`; run "
+        f"round_close.py preflight --role {role} --staged-gate on it with TMPDIR set "
+        f"to {scratch}, where only the errors naming the admission record or that "
+        "field are the host's to clear, and post only that path, its byte count and "
+        "its SHA-256, never the report text. The host binds the admission, then "
+        "writes, stages, gates and commits. Do not stage, commit or modify the "
+        "target checkout."
+    )
+
+
+AGY_VERIFY_PUBLICATION = _agy_publication("verification", "verifier_scratch")
+AGY_OUTCOME_PUBLICATION = _agy_publication("outcome", "outcome_scratch")
+
 #: The dated advisory calibration table in the runtime contract is the one place
 #: naming a vendor model, and this driver reads its Claude column rather than
 #: carrying a second matrix that would age separately;
@@ -7297,6 +7333,185 @@ def publish_agy_dispatch(
     return bound
 
 
+#: What `--collect` writes beside an agy judgment launch's other inputs.
+AGY_ADMITTED_STATE_NAME = "agy-admitted-state.json"
+AGY_ADMISSION_NAME = "agy-admission.json"
+AGY_BOUND_REPORT_NAME = "report-admitted.md"
+AGY_COLLECT_HELP = (
+    "antigravity, after kill and `agy_models.py retain --records-dir <out>/agy`: "
+    "admit the judgment member's collection and bind the record into its draft, "
+    "or refuse publication by name; every other launch step is skipped"
+)
+
+
+def _agy_collect_command(result: Mapping[str, Any], argv: Sequence[str] | None) -> None:
+    """Name an agy judgment launch's collect step: the same invocation plus --collect."""
+
+    launch = result.get("launch")
+    if (
+        isinstance(launch, dict)
+        and launch.get("runtime") == agy_models.ANTIGRAVITY_RUNTIME
+    ):
+        invocation = list(argv if argv is not None else sys.argv[1:])
+        launch["collect"] = shlex.join(
+            ["python3", str(Path(__file__).resolve()), *invocation, "--collect"]
+        )
+
+
+def bind_agy_admission(draft: str, record: str, *, root: Path, role: str) -> str:
+    """*draft* with the host's admission *record* in its fence and its field."""
+
+    from tools import report_preflight
+    from tools.protected_runtime_record import parse_canonical_json
+
+    if draft.count(AGY_ADMISSION_PLACEHOLDER) != 1:
+        raise WaveDriverError(
+            "WAVE_DRIVER_AGY_ADMISSION: the draft does not hold the admission "
+            f"placeholder exactly once: {AGY_ADMISSION_PLACEHOLDER!r}"
+        )
+    text = draft.replace(
+        AGY_ADMISSION_PLACEHOLDER,
+        AGY_ADMISSION_PLACEHOLDER.replace("{}", record.rstrip("\n")),
+    )
+    try:
+        return report_preflight.bind_admission_envelope(
+            text, record=parse_canonical_json(record), root=root, role=role
+        )
+    except (report_preflight.DraftError, ValueError) as error:
+        raise WaveDriverError(f"WAVE_DRIVER_AGY_ADMISSION: {error}") from error
+
+
+def collect_judgment(out: Path, *, toolkit: Path = TOOLKIT_ROOT) -> dict[str, Any]:
+    """Admit an agy verifier's or outcome owner's collection; bind it into its draft.
+
+    Run after the coordinator has killed the member and `agy_models.py retain`
+    has written `<out>/agy/<member>/collection.json`. The member's own post
+    must name the draft's SHA-256; the admitted state is derived from the
+    launch's own collections and the record is `protected_runtime_record.py`'s,
+    floored against the launch context. Any refusal refuses publication by name.
+    """
+
+    from tools import round_evidence
+    from tools.protected_runtime_record import agy_member_return
+
+    def refuse(detail: str) -> WaveDriverError:
+        return WaveDriverError(
+            f"WAVE_DRIVER_AGY_ADMISSION: {detail}; publication refused"
+        )
+
+    context_path, calls_path = out / "launch-context.json", out / "dispatch-calls.json"
+    try:
+        context = json.loads(context_path.read_text(encoding="utf-8"))
+        calls = json.loads(calls_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise refuse(f"unreadable launch input: {error}") from error
+    envelope = context.get("protected_dispatch", {}).get("envelope", {})
+    call = calls[0] if isinstance(calls, list) and len(calls) == 1 else {}
+    swarm = call.get("swarm")
+    member = swarm.get("member") if isinstance(swarm, Mapping) else None
+    roles = {"verifier": "verification", "outcome-owner": "outcome"}
+    if call.get("runtime") != agy_models.ANTIGRAVITY_RUNTIME or member not in roles:
+        raise refuse(f"{calls_path} is not one antigravity verifier or outcome launch")
+    records = out / AGY_RECORDS_DIRNAME
+    collection = records / str(member) / "collection.json"
+    if not collection.is_file():
+        raise refuse(
+            f"no collection record at {collection}; kill the member, run "
+            f"`agy_models.py retain --records-dir {records}`, then collect"
+        )
+    draft = Path(str(envelope.get("report_draft")))
+    root = Path(str(envelope.get("canonical_cwd")))
+    probe = shlex.split(str(envelope.get("admitted_state_probe", {}).get("command")))
+    cards = probe[probe.index("--cards") + 1] if "--cards" in probe else None
+    try:
+        returned = agy_member_return(collection)
+        if returned["terminal_state"] != "complete":
+            raise refuse(
+                f"member {member!r} posted [blocked]: "
+                + json.dumps(returned["text"][:4000], ensure_ascii=False)
+            )
+        data = draft.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in returned["text"]:
+            raise refuse(
+                f"member {member!r} posted no SHA-256 of {draft} ({digest}): the "
+                "draft is not the one it returned"
+            )
+        state = round_evidence.admitted_state(
+            root,
+            [
+                json.loads(Path(path).read_text(encoding="utf-8"))
+                for path in envelope.get("collections", ())
+            ],
+            agy_models.ANTIGRAVITY_RUNTIME,
+            collection,
+            str(envelope.get("execution_owner")),
+            str(envelope.get("verdict_owner")),
+            agy_models.ANTIGRAVITY_RUNTIME,
+            required_cards=cards.split(",") if cards else None,
+        )
+        if state["expected_base"] != envelope.get("expected_base"):
+            raise refuse(
+                f"{root} is at {state['expected_base']}, not the launch's "
+                f"{envelope.get('expected_base')}"
+            )
+        ran = (state["verifier_resolved_model"], state["verifier_resolved_effort"])
+        floor = (envelope.get("resolved_model"), envelope.get("resolved_effort"))
+        if ran != floor:
+            raise refuse(
+                f"member {member!r} ran {'/'.join(ran)}, not the judgment floor "
+                f"{floor[0]}/{floor[1]} its plan named"
+            )
+        state_path = out / AGY_ADMITTED_STATE_NAME
+        state_path.write_text(
+            json.dumps(state, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        produced = subprocess.run(
+            [
+                sys.executable,
+                str(toolkit / "tools" / "protected_runtime_record.py"),
+                "--runtime",
+                agy_models.ANTIGRAVITY_RUNTIME,
+                "--native",
+                str(collection),
+                "--state",
+                str(state_path),
+                "--dispatch-calls",
+                str(calls_path),
+                "--launch-context",
+                str(context_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if produced.returncode != 0:
+            raise ValueError(produced.stderr.strip().removeprefix("BLOCKED: "))
+        record = produced.stdout
+    except WaveDriverError:
+        raise
+    except (OSError, ValueError) as error:  # RoundEvidenceError among them
+        raise refuse(f"member {member!r} collection {collection}: {error}") from error
+    bound = bind_agy_admission(
+        data.decode("utf-8"), record, root=root, role=roles[str(member)]
+    )
+    (out / AGY_ADMISSION_NAME).write_text(record, encoding="utf-8")
+    report = draft.with_name(AGY_BOUND_REPORT_NAME)
+    report.write_text(bound, encoding="utf-8")
+    encoded = bound.encode("utf-8")
+    return {
+        "command": "collect",
+        "status": "ok",
+        "member": member,
+        "collection": str(collection),
+        "admission": str(out / AGY_ADMISSION_NAME),
+        "draft": str(draft),
+        "report": str(report),
+        "bytes": len(encoded),
+        "sha256": hashlib.sha256(encoded).hexdigest(),
+    }
+
+
 def launch_verify(
     *, root: Path, inputs: LaunchVerifyInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -7842,7 +8057,8 @@ def launch_verify(
                     "status": "ready",
                 },
                 "payload_binding": str(paths["binding"]),
-                "publication": VERIFY_PUBLICATION,
+                "publication": AGY_VERIFY_PUBLICATION if agy else VERIFY_PUBLICATION,
+                **({"native_admission": AGY_NATIVE_ADMISSION} if agy else {}),
                 "resolved_effort": effort,
                 "resolved_model": resolved["model"],
                 "run_nonce": inputs.run_nonce,
@@ -8005,7 +8221,9 @@ def launch_verify(
                     efforts=resolved["efforts"],
                 )
                 launch.update(
-                    runtime=agy_models.ANTIGRAVITY_RUNTIME, **call["launcher"]
+                    runtime=agy_models.ANTIGRAVITY_RUNTIME,
+                    **call["launcher"],
+                    records_dir=str(out / AGY_RECORDS_DIRNAME),
                 )
             else:
                 message = (
@@ -9219,7 +9437,14 @@ def launch_outcome(
                 "collections": collected,
                 "dispatch_calls": str(paths["dispatch-calls"]),
                 "outcome_scratch": str(scratch),
-                "publication": OUTCOME_PUBLICATION,
+                "publication": OUTCOME_PUBLICATION
+                if agy_route is None
+                else AGY_OUTCOME_PUBLICATION,
+                **(
+                    {"native_admission": AGY_NATIVE_ADMISSION}
+                    if agy_route is not None
+                    else {}
+                ),
                 "report_draft": str(scratch / REPORT_DRAFT_NAME),
                 **(
                     {
@@ -9338,6 +9563,7 @@ def launch_outcome(
                 launch.update(
                     runtime=agy_models.ANTIGRAVITY_RUNTIME,
                     **call["launcher"],
+                    records_dir=str(out / AGY_RECORDS_DIRNAME),
                     dispatch_calls=str(paths["dispatch-calls"]),
                     report_draft=str(out / "outcome" / REPORT_DRAFT_NAME),
                 )
@@ -9631,6 +9857,8 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--claude-catalogue", type=Path)
     outcome.add_argument("--claude-probes", type=Path)
     outcome.add_argument("--codex-catalogue", type=Path)
+    for judging in (verifying, outcome):
+        judging.add_argument("--collect", action="store_true", help=AGY_COLLECT_HELP)
     retention = commands.add_parser("retain")
     retention.add_argument("run_id")
     retention.add_argument("--records-root", type=Path)
@@ -9836,6 +10064,11 @@ def main(
             else:
                 print(result["launch_input"])
             return 0
+        if getattr(args, "collect", False):
+            result = collect_judgment(args.out.resolve(), toolkit=args.toolkit)
+            json.dump(result, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0
         if args.command == "retain":
             result = retain_workflow_records(
                 args.records_root / args.run_id, args.workflow_dir
@@ -9884,6 +10117,7 @@ def main(
                 ),
                 toolkit=args.toolkit,
             )
+            _agy_collect_command(result, argv)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)
             sys.stdout.write("\n")
             return 0 if result["status"] == "ok" else 1
@@ -9915,6 +10149,7 @@ def main(
                 ),
                 toolkit=args.toolkit,
             )
+            _agy_collect_command(result, argv)
             if result.get("refusal"):
                 print(result["refusal"], file=sys.stderr)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)

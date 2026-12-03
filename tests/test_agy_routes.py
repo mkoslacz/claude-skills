@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import tempfile
@@ -46,6 +47,7 @@ from tools import (
     context_packet,
     implementation_authorship,
     protected_runtime_record,
+    report_preflight,
     round_close,
     round_evidence,
     terminal_owner,
@@ -980,8 +982,8 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verifier_launch(directory: Path) -> dict[str, Any]:
-    """A committed target, its verifier payload and the dispatch calls bound to its plan.
+def verifier_launch(directory: Path, role: str = "verifier") -> dict[str, Any]:
+    """A committed target, its *role* payload and the dispatch calls bound to its plan.
 
     The payload and binding are `context_packet`'s own; the call is written by the
     route `launch-verify` writes it through, `publish_agy_dispatch`.
@@ -1023,7 +1025,7 @@ def verifier_launch(directory: Path) -> dict[str, Any]:
             "swarm": {"model": FLOOR_ID, "effort": "xhigh"},
         },
         binding,
-        role="verifier",
+        role=role,
         run="nonce-1",
         base=head,
         listing=LIVE_LISTING,
@@ -1137,6 +1139,7 @@ class AgyLaunchVerifyTests(unittest.TestCase):
         ]["envelope"]
         inventory = json.loads((out / "inventory.json").read_text())
         prompt = out / "prompt.txt"
+        collect = shlex.split(result["launch"]["collect"])
         self.assertEqual(
             (
                 "verifier",
@@ -1174,7 +1177,15 @@ class AgyLaunchVerifyTests(unittest.TestCase):
                     "report_draft": str(
                         out / "verifier" / wave_driver.REPORT_DRAFT_NAME
                     ),
+                    "records_dir": str(out / "agy"),
+                    "collect": result["launch"]["collect"],
                 },
+                (
+                    ["python3", str(Path(wave_driver.__file__).resolve())],
+                    ["launch-verify", "--collect"],
+                    str(self.fixture.out),
+                ),
+                (wave_driver.AGY_VERIFY_PUBLICATION, wave_driver.AGY_NATIVE_ADMISSION),
             ),
             (
                 plan["role"],
@@ -1194,6 +1205,27 @@ class AgyLaunchVerifyTests(unittest.TestCase):
                 [entry["id"] for entry in inventory["launch_calls"]],
                 (out / "args.json").exists(),
                 result["launch"],
+                (
+                    collect[:2],
+                    [collect[2], collect[-1]],
+                    collect[collect.index("--out") + 1],
+                ),
+                (envelope["publication"], envelope["native_admission"]),
+            ),
+        )
+
+    def test_the_claude_route_s_envelope_is_unchanged(self) -> None:
+        code, result, err = self.fixture.launch_verify()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        envelope = json.loads((self.fixture.out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]["envelope"]
+        self.assertEqual(
+            (wave_driver.VERIFY_PUBLICATION, None, None),
+            (
+                envelope["publication"],
+                envelope.get("native_admission"),
+                result["launch"].get("collect"),
             ),
         )
 
@@ -1236,6 +1268,9 @@ class AgyLaunchOutcomeTests(unittest.TestCase):
         plan, digest = agy_models.load_plan(out / "agy-outcome-owner-plan.json")
         [member] = plan["members"]
         [call] = json.loads((out / "dispatch-calls.json").read_text())
+        envelope = json.loads((out / "launch-context.json").read_text())[
+            "protected_dispatch"
+        ]["envelope"]
         prompt = out / "prompt.txt"
         self.assertEqual(
             (
@@ -1244,6 +1279,11 @@ class AgyLaunchOutcomeTests(unittest.TestCase):
                 {"path": str(prompt), "sha256": sha256(prompt)},
                 (digest, FLOOR_ID, "xhigh"),
                 False,
+                (
+                    wave_driver.AGY_OUTCOME_PUBLICATION,
+                    wave_driver.AGY_NATIVE_ADMISSION,
+                    str(out / "agy"),
+                ),
             ),
             (
                 plan["role"],
@@ -1255,6 +1295,11 @@ class AgyLaunchOutcomeTests(unittest.TestCase):
                     call["swarm"]["effort"],
                 ),
                 "arguments" in call,
+                (
+                    envelope["publication"],
+                    envelope["native_admission"],
+                    result["launch"]["records_dir"],
+                ),
             ),
         )
 
@@ -1292,6 +1337,310 @@ class AgyVerifierAdmissionTests(unittest.TestCase):
                 "wrote it\n",
             ),
             (code, err),
+        )
+
+
+def captured_writer(head: str) -> dict[str, Any]:
+    """The integration writer `admitted-state` projects from a captured receipt."""
+
+    owner = "orchestrator:integration-final-fixture"
+    return {
+        "owner": owner,
+        "final_head": head,
+        "workspace_closeout": "clean",
+        "joined_at": "2026-12-02T15:00:00Z",
+        "terminal_receipt": {
+            "actual_changed_paths": [],
+            "cards": [],
+            "collector_status": "no-op",
+            "expected_base": head,
+            "final_head": head,
+            "owner": owner,
+            "schema": "worker-terminal-receipt-v1",
+            "terminal_state": "complete",
+            "workspace_closeout": "clean",
+        },
+    }
+
+
+class AgyJudgmentCollectTests(unittest.TestCase):
+    """IV-01: a launch's `--collect` admits a killed judgment member, then binds its draft.
+
+    The member read, judged and drafted with no admission of its own; the host
+    admits its retained collection and writes the record into the draft, or
+    refuses publication by name.
+    """
+
+    MOMENT = {"verifier": "Verification moment", "outcome-owner": "Review moment"}
+
+    def launch(self, role: str = "verifier") -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.out = Path(scratch.name).resolve()
+        self.role = role
+        self.started = verifier_launch(self.out, role)
+        self.draft = self.out / "scratch" / wave_driver.REPORT_DRAFT_NAME
+        self.draft.parent.mkdir()
+        self.draft.write_text(
+            f"# Report\n\n## {self.MOMENT[role]}\n"
+            f"- **Protected admission:** {wave_driver.AGY_ADMISSION_PENDING}\n\n"
+            + wave_driver.AGY_ADMISSION_PLACEHOLDER
+            + "\n## Handoff\n- State: `verified`\n",
+            encoding="utf-8",
+        )
+        envelope = {
+            "resolved_model": FLOOR_ID,
+            "resolved_effort": "xhigh",
+            "expected_base": self.started["head"],
+            "canonical_cwd": str(self.started["root"]),
+            "collections": [],
+            "execution_owner": f"{role}:nonce-1",
+            "verdict_owner": "verdict:nonce-1",
+            "report_draft": str(self.draft),
+            "admitted_state_probe": {
+                "command": "python3 tools/round_evidence.py admitted-state --probe "
+                "--cards IMPL-5,IMPL-6 --head " + self.started["head"]
+            },
+        }
+        (self.out / "launch-context.json").write_text(
+            json.dumps(
+                {
+                    "execution_runtime": "antigravity",
+                    "protected_dispatch": {"envelope": envelope},
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.collection = self.out / "agy" / role / "collection.json"
+        self.states: list[tuple[Any, ...]] = []
+
+    def retain(
+        self, model: str = FLOOR_ID, post: str | None = None, marker: str = "done"
+    ) -> None:
+        """Stand in for `agy_models.py retain` after the member posted *post*."""
+
+        swarm = self.started["call"]["swarm"]
+        digest = sha256(self.draft)
+        text = post or f"{self.draft} {self.draft.stat().st_size} B SHA-256 {digest}"
+        agy_collection(
+            self.collection.parent,
+            "reviewer",
+            name=self.role,
+            conversation=JUDGE_CONVERSATION,
+            model=model,
+            brief=swarm["add_brief"],
+            plan_sha256=swarm["plan_sha256"],
+            returned=text,
+            extra_swaps=((f"[done] {text}", f"[{marker}] {text}"),),
+        )
+
+    def admitted_state(
+        self,
+        root: Path,
+        collected: list[Any],
+        runtime: str,
+        native: Path,
+        execution_owner: str,
+        verdict_owner: str,
+        orchestrator_runtime: str,
+        *,
+        required_cards: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """`round_evidence.admitted_state`'s projection over the fixture's writer."""
+
+        self.states.append(
+            (root, collected, runtime, native, orchestrator_runtime, required_cards)
+        )
+        launched = ADAPTER.read_verifier(native)
+        return {
+            "canonical_cwd": str(root),
+            "execution_runtime": runtime,
+            "orchestrator_runtime": orchestrator_runtime,
+            "expected_base": self.started["head"],
+            "admission_started_at": launched["issued_at"],
+            "no_history_run_id": launched["no_history_run_id"],
+            "verifier_resolved_model": launched["accepted_model"],
+            "verifier_resolved_effort": launched["accepted_effort"],
+            "execution_owner": execution_owner,
+            "verdict_owner": verdict_owner,
+            "writers": [captured_writer(self.started["head"])],
+        }
+
+    def collect(self) -> dict[str, Any]:
+        with patch.object(
+            round_evidence, "admitted_state", side_effect=self.admitted_state
+        ):
+            return wave_driver.collect_judgment(self.out)
+
+    def refusal(self) -> str:
+        with self.assertRaises(wave_driver.WaveDriverError) as raised:
+            self.collect()
+        return str(raised.exception)
+
+    def bound(self) -> tuple[str, str]:
+        """The record collect wrote, and the draft it must turn into."""
+
+        record = (self.out / wave_driver.AGY_ADMISSION_NAME).read_text()
+        fence = wave_driver.AGY_ADMISSION_PLACEHOLDER.replace("{}", record.rstrip())
+        field = report_preflight.protected_envelope_value(
+            json.loads(record), root=self.started["root"]
+        )
+        return record, (
+            self.draft.read_text()
+            .replace(wave_driver.AGY_ADMISSION_PLACEHOLDER, fence)
+            .replace(wave_driver.AGY_ADMISSION_PENDING, field)
+        )
+
+    def test_the_verifier_s_record_is_bound_into_its_draft(self) -> None:
+        self.launch()
+        self.retain()
+        result = self.collect()
+        record, expected = self.bound()
+        report = self.draft.with_name(wave_driver.AGY_BOUND_REPORT_NAME)
+        receipt = json.loads(record)["direct_launch_receipt"]
+        self.assertEqual(
+            (
+                {
+                    "command": "collect",
+                    "status": "ok",
+                    "member": "verifier",
+                    "collection": str(self.collection),
+                    "admission": str(self.out / wave_driver.AGY_ADMISSION_NAME),
+                    "draft": str(self.draft),
+                    "report": str(report),
+                    "bytes": len(expected.encode()),
+                    "sha256": hashlib.sha256(expected.encode()).hexdigest(),
+                },
+                expected,
+                (FLOOR_ID, "xhigh", JUDGE_CONVERSATION, "verifier:nonce-1"),
+                [
+                    (
+                        self.started["root"],
+                        [],
+                        "antigravity",
+                        self.collection,
+                        "antigravity",
+                        ["IMPL-5", "IMPL-6"],
+                    )
+                ],
+            ),
+            (
+                result,
+                report.read_text(),
+                (
+                    receipt["accepted_model"],
+                    receipt["accepted_effort"],
+                    receipt["no_history_run_id"],
+                    receipt["execution_owner"],
+                ),
+                self.states,
+            ),
+        )
+
+    def test_the_outcome_owner_s_record_is_bound_into_its_review_moment(self) -> None:
+        self.launch("outcome-owner")
+        self.retain()
+        result = self.collect()
+        _record, expected = self.bound()
+        self.assertEqual(
+            ("outcome-owner", expected),
+            (result["member"], Path(result["report"]).read_text()),
+        )
+
+    def test_collect_before_retain_refuses_naming_retain(self) -> None:
+        self.launch()
+        launch = ["--guide", "g.md", "--report", "r.md", "--head", "h", "--wave", "1"]
+        code, out, err = run_quietly(
+            wave_driver.main,
+            [
+                "launch-verify",
+                *launch,
+                *("--required-readings", "x.json", "--model", "opus"),
+                *("--effort", "high", "--run-nonce", "n", "--out", str(self.out)),
+                "--collect",
+            ],
+        )
+        self.assertEqual(
+            (
+                2,
+                "",
+                "wave driver: WAVE_DRIVER_AGY_ADMISSION: no collection record at "
+                f"{self.collection}; kill the member, run `agy_models.py retain "
+                f"--records-dir {self.out / 'agy'}`, then collect; publication "
+                "refused\n",
+            ),
+            (code, out, err),
+        )
+
+    def test_a_blocked_post_refuses_publication_naming_the_post(self) -> None:
+        self.launch()
+        self.retain(post="Pre-admission deadlock", marker="blocked")
+        self.assertEqual(
+            "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' posted [blocked]: "
+            '"Pre-admission deadlock"; publication refused',
+            self.refusal(),
+        )
+
+    def test_a_draft_changed_after_the_post_refuses_publication(self) -> None:
+        self.launch()
+        self.retain()
+        self.draft.write_text(self.draft.read_text() + "edited\n", encoding="utf-8")
+        self.assertEqual(
+            "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' posted no SHA-256 of "
+            f"{self.draft} ({sha256(self.draft)}): the draft is not the one it "
+            "returned; publication refused",
+            self.refusal(),
+        )
+
+    def test_a_collection_below_the_floor_refuses_naming_the_floor(self) -> None:
+        self.launch()
+        self.retain("gemini-4-neon-high")
+        self.assertEqual(
+            (
+                "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' ran "
+                f"gemini-4-neon-high/high, not the judgment floor {FLOOR_ID}/xhigh "
+                "its plan named; publication refused",
+                False,
+            ),
+            (
+                self.refusal(),
+                self.draft.with_name(wave_driver.AGY_BOUND_REPORT_NAME).exists(),
+            ),
+        )
+
+    def test_a_collection_briefed_with_another_payload_refuses_by_name(self) -> None:
+        self.launch()
+        self.retain()
+        swarm = self.started["call"]["swarm"]
+        agy_collection(
+            self.collection.parent,
+            "reviewer",
+            name="verifier",
+            conversation=JUDGE_CONVERSATION,
+            model=FLOOR_ID,
+            brief="Another payload.",
+            plan_sha256=swarm["plan_sha256"],
+            returned=f"{self.draft} SHA-256 {sha256(self.draft)}",
+        )
+        self.assertEqual(
+            "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' collection "
+            f"{self.collection}: Antigravity authorship: member 'verifier' "
+            "add_brief_sha256 binds another dispatch payload than the plan the "
+            "launch wrote; publication refused",
+            self.refusal(),
+        )
+
+    def test_a_draft_without_the_placeholder_refuses(self) -> None:
+        self.launch()
+        self.draft.write_text(
+            self.draft.read_text().replace("{}", '{"pasted": true}'),
+            encoding="utf-8",
+        )
+        self.retain()
+        self.assertEqual(
+            "WAVE_DRIVER_AGY_ADMISSION: the draft does not hold the admission "
+            f"placeholder exactly once: {wave_driver.AGY_ADMISSION_PLACEHOLDER!r}",
+            self.refusal(),
         )
 
 
