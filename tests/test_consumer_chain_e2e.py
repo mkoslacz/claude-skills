@@ -22,6 +22,7 @@ from typing import Any, NamedTuple
 from unittest.mock import patch
 
 from tests import test_delivery_flow_e2e as base
+from tests.artifact_layout import identity
 from tools import inner_redispatch
 
 CHAIN_STEPS = (
@@ -256,6 +257,30 @@ CHAIN_MATRIX = (
         "NewAgyChainTests.test_agy",
         ("docs/audits/operator-findings-20261202-2109-antigravity-delivery.md#OP-04",),
     ),
+    ChainCell(
+        "legacy",
+        "attempt-context",
+        THROUGH_TERMINAL,
+        "tests.test_attempt_identity_chain_e2e",
+        "LegacyAttemptIdentityChainTests.test_attempt_context",
+        (
+            identity(
+                "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-01"
+            ),
+        ),
+    ),
+    ChainCell(
+        "new",
+        "attempt-context",
+        THROUGH_TERMINAL,
+        "tests.test_attempt_identity_chain_e2e_2",
+        "NewAttemptIdentityChainTests.test_attempt_context",
+        (
+            identity(
+                "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-01"
+            ),
+        ),
+    ),
 )
 
 
@@ -479,7 +504,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_twelve_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_sixteen_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -493,6 +518,7 @@ class ChainCensusTests(unittest.TestCase):
                 "decision-supplement",
                 "scoped-outcome",
                 "agy",
+                "attempt-context",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})

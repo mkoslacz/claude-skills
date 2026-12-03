@@ -204,6 +204,8 @@ NOT_IN_LANE: dict[str, str] = {
     "test_agy_delivery_e2e": _SEAM_BUILDS_BOTH,
     "test_agy_routes": _OUTSIDE_THE_LANE,
     "test_attempt_context_identity_e2e": _SEAM_BUILDS_BOTH,
+    "test_attempt_identity_chain_e2e": _OUTSIDE_THE_LANE,
+    "test_attempt_identity_chain_e2e_2": _OUTSIDE_THE_LANE,
     "test_codex_native_flow": _OUTSIDE_THE_LANE,
     "test_codex_thread": _OUTSIDE_THE_LANE,
     "test_codex_wave": _OUTSIDE_THE_LANE,
