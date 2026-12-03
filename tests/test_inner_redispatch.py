@@ -3321,3 +3321,104 @@ class RepairAttemptGrantTests(RedispatchFixture):
             budget.InnerRedispatchError, "continues the pending attempt"
         ):
             self.admit(self.repair(2), reserve=False)
+
+
+class AttemptOwnerRoutingTests(RedispatchFixture):
+    """Reservation rows are read as attempts through `tools/attempt_identity.py`."""
+
+    THREE_WAVES = (
+        "**Parent cycle:** `cycle.md`\n**Start profile:** default\n\n"
+        "## Execution plan\n**Internal redispatch limit:** 3\n\n"
+        "### Guide execution wave 1 (parallel)\n"
+        "- **Agent 1 — Workstream X: first** — IMPL-1 — files: `a.py` — complexity: M — reasoning: high\n"
+        "### Guide execution wave 2 (parallel)\n"
+        "- **Agent 2 — Workstream Y: second** — IMPL-2 — files: `b.py` — complexity: M — reasoning: high\n"
+        "### Guide execution wave 3 (parallel)\n"
+        "- **Agent 3 — Workstream Z: third** — IMPL-3 — files: `c.py` — complexity: M — reasoning: high\n"
+    )
+
+    def refused(self, request: object, expected: str) -> None:
+        """*request* is refused with *expected*, compared up to any appended route."""
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            self.admit(request)
+        self.assertEqual(str(caught.exception)[: len(expected)], expected)
+
+    def cost_row(self, guide: str, cycle: int, dispatch: str) -> str:
+        values = (guide, "initial", "2", str(cycle), "repair", "1", "Agent 1", dispatch)
+        digest = hashlib.sha256(json.dumps(values, separators=(",", ":")).encode())
+        return "| " + " | ".join((*values, "launch:" + digest.hexdigest())) + " |\n"
+
+    def test_every_wave_of_one_repair_attempt_reserves_its_cycle(self) -> None:
+        self.guide.write_text(self.THREE_WAVES)
+        self.commit()
+        self.admit(self.request("repair", 1))
+        used = [
+            self.admit(self.request("repair", 2), wave=wave, agents=(agent,))["used"]
+            for wave, agent in ((1, "Agent 1"), (2, "Agent 2"), (3, "Agent 3"))
+        ]
+        rows = budget._rows(self.ledger.read_text())
+        self.assertEqual(used, [2, 2, 2])
+        self.assertEqual(
+            [(row[3], row[4], row[5]) for row in rows],
+            [
+                ("1", "repair", "1"),
+                ("2", "repair", "1"),
+                ("2", "repair", "2"),
+                ("2", "repair", "3"),
+            ],
+        )
+        self.assertEqual(
+            budget.replay_cycle_identities(
+                self.ledger.read_text(), "guide.md", "initial", 3
+            ),
+            None,
+        )
+        # The next pass of the same pair takes the next integer, never a skip.
+        self.refused(
+            self.request("repair", 4),
+            "INNER_REDISPATCH: extra passes must retain consecutive cycle identities",
+        )
+        self.assertEqual(self.admit(self.request("repair", 3))["used"], 3)
+
+    def test_a_row_spelled_at_the_guides_other_path_is_the_same_attempt(self) -> None:
+        guide = self.root / "docs/plumbrule/impl-guides/g.md"
+        guide.parent.mkdir(parents=True)
+        guide.write_text(
+            self.guide.read_text().replace(
+                "## Execution plan",
+                "## Execution plan\n**Internal redispatch limit:** 2",
+            )
+        )
+        self.guide = guide
+        self.ledger.write_text(
+            self.ledger.read_text()
+            + "\n"
+            + budget.HEADING
+            + "\n\n"
+            + budget.HEADER
+            + "\n| "
+            + " | ".join("---" for _ in budget.COLUMNS)
+            + " |\n"
+            + self.cost_row("docs/impl-guides/g.md", 1, "spelled-1")
+        )
+        self.commit()
+        self.refused(
+            self.request("repair", 1),
+            "INNER_REDISPATCH: repeated hunt/repair needs the next cycle",
+        )
+        self.assertEqual(self.admit(self.request("repair", 2))["used"], 2)
+        self.assertEqual(
+            budget.replay_cycle_identities(
+                self.ledger.read_text(),
+                "docs/plumbrule/impl-guides/g.md",
+                "initial",
+                2,
+            ),
+            None,
+        )
+        self.assertEqual(
+            budget._effective_limit(
+                self.ledger.read_text(), "docs/plumbrule/impl-guides/g.md", "initial", 2
+            ),
+            2,
+        )

@@ -4824,3 +4824,34 @@ class SessionWorkRootTests(unittest.TestCase):
         self.assertEqual(execute.call_args.kwargs["records"], directory / "records")
         self.assertEqual(execute.call_args.kwargs["worktrees"], directory / "worktrees")
         self.assertFalse((root / ".plumbrule").exists())
+
+
+class CodexReservationCheckTests(unittest.TestCase):
+    def test_the_reservation_check_reads_the_launch_budgets_attempt(self) -> None:
+        from tools import inner_redispatch
+
+        fixture = WaveFixture(self)
+        request = fixture.budget()
+        agents = wave_driver.read_wave_agents(fixture.guide.read_text(), 1)
+        reserved = inner_redispatch._rows(
+            (fixture.root / "docs/cycle-state/execution.md").read_text()
+        )
+        self.assertEqual(
+            [(row[0], row[1], row[7]) for row in reserved],
+            [("docs/impl-guides/guide.md", "initial", request["dispatch"])],
+        )
+        self.assertEqual(
+            subject._require_reservation(
+                fixture.root, fixture.guide, 1, agents, fixture.base, request
+            ),
+            None,
+        )
+        # The committed row reserves the (guide, feedback) pair `initial`; a
+        # budget naming another feedback is another attempt and never launches.
+        other = {**request, "feedback": "docs/audits/other-verify-report.md"}
+        with self.assertRaises(inner_redispatch.InnerRedispatchError) as caught:
+            subject._require_reservation(
+                fixture.root, fixture.guide, 1, agents, fixture.base, other
+            )
+        expected = "INNER_REDISPATCH: feedback is not committed"
+        self.assertEqual(str(caught.exception)[: len(expected)], expected)

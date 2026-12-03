@@ -619,13 +619,18 @@ def _effective_limit_as_of(
     row_count: int,
 ) -> int:
     effective = bound
+    attempt = _pair_identity(guide, feedback)
     for amendment in amendments:
-        if amendment[:2] != (guide, feedback):
+        if attempt_identity.compare(_pair_identity(*amendment[:2]), attempt):
             continue
         previous, extra, resulting, count = map(int, amendment[2:6])
         if count > row_count:
             continue
-        spent = [row for row in rows[:count] if row[:2] == (guide, feedback)]
+        spent = [
+            row
+            for row in rows[:count]
+            if not attempt_identity.compare(_pair_identity(*row[:2]), attempt)
+        ]
         if (
             previous != effective
             or not 1 <= extra <= 9
@@ -671,6 +676,23 @@ def _repeated_batch(
     ]
 
 
+def _pair_identity(guide: str, feedback: object) -> attempt_identity.AttemptIdentity:
+    """A cost row's attempt: its guide and execution feedback, by artifact identity.
+
+    A row names no supplement, context or cards, so the owner compares the pair
+    alone, and either spelling of one artifact is one attempt (`canonical_ref`).
+    """
+    from tools.lifecycle_paths import canonical_ref
+
+    return attempt_identity.AttemptIdentity(
+        guide=canonical_ref(guide),
+        feedback=canonical_ref(str(feedback)),
+        supplement=None,
+        context=None,
+        cards=(),
+    )
+
+
 def cycle_identity_error(
     kind: str, cycle: int, used: int, effective: int
 ) -> str | None:
@@ -684,8 +706,17 @@ def replay_cycle_identities(
     """Check one attempt's reservations in ledger order at each row's grant limit."""
     rows = _rows(text)
     amendments = _amendments(text)
+    attempt = _pair_identity(guide, feedback)
+    # The owner reads a row's pair as written; a row of this attempt spelled at
+    # its artifacts' other path is read under the caller's spelling.
+    spelled = [
+        row
+        if attempt_identity.compare(_pair_identity(*row[:2]), attempt)
+        else (guide, feedback, *row[2:])
+        for row in rows
+    ]
     return attempt_identity.replay_cycle_identities(
-        rows,
+        spelled,
         guide,
         feedback,
         bound,
@@ -750,14 +781,19 @@ def _pending_attempt(
     def ref(value: str) -> str:
         return "none" if value.lower() == "none" else round_close.canonical_ref(value)
 
-    attempt = (ref(guide), ref(feedback) if own_head else "none")
+    attempt = attempt_identity.report_identity(
+        (ref(guide), ref(feedback) if own_head else "none"), None, ()
+    )
     for path, report in sorted(
         round_close._head_texts(
             root, round_close.IMPLEMENTATION_REPORT_PATTERNS
         ).items()
     ):
         sources = round_close.source_field(report)
-        if len(sources) == 2 and (ref(sources[0]), ref(sources[1])) == attempt:
+        if len(sources) == 2 and not attempt_identity.compare(
+            attempt_identity.report_identity([ref(s) for s in sources], None, ()),
+            attempt,
+        ):
             return (
                 f"INNER_REDISPATCH: {path} already reports the attempt fed by "
                 f"{feedback}; an operator grant ends at its implementation report. "
@@ -789,8 +825,12 @@ def _attempt_feedback(
 
     feedback_text = _committed_lifecycle_text(root, "HEAD", feedback)
     source = round_close.source_field(feedback_text)
+    # The verification is this guide's own head when it verified this guide.
+    own_head = len(source) == 3 and "guide" not in attempt_identity.compare(
+        _pair_identity(source[0], feedback), _pair_identity(guide_path, feedback)
+    )
     if len(source) != 3 or (
-        round_close.canonical_ref(source[0]) != round_close.canonical_ref(guide_path)
+        not own_head
         and not _feedback_source(round_close.source_field(guide_text), feedback)
     ):
         raise InnerRedispatchError(
@@ -805,9 +845,6 @@ def _attempt_feedback(
         round_close._refuse_verification_successor(root, feedback)
     except ValueError as error:
         raise InnerRedispatchError(str(error)) from error
-    own_head = round_close.canonical_ref(source[0]) == round_close.canonical_ref(
-        guide_path
-    )
     return feedback, own_head, not own_head
 
 
@@ -864,7 +901,12 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     bound = limit_from_plan(guide_text)
     prior = _rows(committed)
     effective = _effective_limit(committed, guide_path, feedback, bound)
-    same = [row for row in prior if row[:2] == (guide_path, feedback)]
+    attempt = _pair_identity(guide_path, feedback)
+    same = [
+        row
+        for row in prior
+        if not attempt_identity.compare(_pair_identity(*row[:2]), attempt)
+    ]
     used = max((int(row[3]) for row in same), default=0)
     if not same or used != effective:
         raise InnerRedispatchError(
@@ -1049,10 +1091,10 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
 
 
 def _feedback_source(sources: Sequence[str], feedback: object) -> bool:
-    from tools.round_close import canonical_ref
-
-    return len(sources) == 1 and canonical_ref(sources[0]) == canonical_ref(
-        str(feedback)
+    """Whether a guide's sole Source is *feedback*, the report feeding its first pass."""
+    # One guide on both sides: only the feedback component is compared.
+    return len(sources) == 1 and not attempt_identity.compare(
+        _pair_identity("", sources[0]), _pair_identity("", feedback)
     )
 
 
@@ -1393,6 +1435,12 @@ def admit(
         rows = _rows(committed)
         abandonments = _abandonments(committed)
         _validate_abandonments(rows, abandonments)
+        attempt = _pair_identity(guide_path, feedback)
+        # Each row's components that differ from this attempt's (guide, feedback).
+        differs = [
+            attempt_identity.compare(_pair_identity(*row[:2]), attempt) for row in rows
+        ]
+        same = [row for row, delta in zip(rows, differs, strict=True) if not delta]
         effective = _effective_limit(committed, guide_path, str(feedback), bound)
         continued = (
             effective > bound
@@ -1404,17 +1452,16 @@ def admit(
                 "INNER_REDISPATCH: operator recovery continues the pending attempt; it cannot restart planned work"
             )
         planned_after_repair = kind == "planned" and any(
-            row[0] == guide_path and row[1] == feedback and row[4] == "repair"
-            for row in rows
+            row[4] == "repair" for row in same
         )
-        if parent is not None and rows and guide_path not in {row[0] for row in rows}:
+        if parent is not None and rows and all("guide" in delta for delta in differs):
             sources = round_close.source_field(guide_text)
             if feedback == "initial" or not _feedback_source(sources, feedback):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
                 )
         if feedback == "initial":
-            if any(row[0] == guide_path and row[1] != "initial" for row in rows):
+            if any(set(delta) == {"feedback"} for delta in differs):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: cannot return to initial after a repair attempt"
                 )
@@ -1469,7 +1516,6 @@ def admit(
                                 raise InnerRedispatchError(
                                     "INNER_REDISPATCH: ledger already spent this guide's initial attempt; supply its exact verification"
                                 )
-        same = [row for row in rows if row[:2] == (guide_path, feedback)]
         if any(int(row[2]) != bound for row in same):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: attempt limit changed; budget cannot be raised mid-attempt"
@@ -1708,7 +1754,6 @@ def reserved_at(
             "every writer at the commit it makes"
         )
     expected = (
-        _relative(root, guide),
         str(request["cycle"]),
         str(request["kind"]),
         str(wave),
@@ -1716,7 +1761,13 @@ def reserved_at(
         str(request["dispatch"]),
     )
     row = after[-1]
-    if (row[0], row[3], row[4], row[5], row[6], row[7]) != expected:
+    if (
+        attempt_identity.compare(
+            _pair_identity(*row[:2]),
+            _pair_identity(_relative(root, guide), request["feedback"]),
+        )
+        or (row[3], row[4], row[5], row[6], row[7]) != expected
+    ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: the wave base reserved another dispatch"
         )
