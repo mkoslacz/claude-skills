@@ -48,6 +48,7 @@ import sys
 import tempfile
 import unittest
 import warnings
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
@@ -76,10 +77,15 @@ from tests.gate_scope import (
     sweeping_the_whole_corpus,
 )
 from tests.test_report_content_contract_2 import (
+    canonical_pre_admission_report,
     probe_naming_dod_bullets,
     restated_verification,
 )
 from tools import critical_paths, probe_runner, report_preflight
+from tools.pre_admission_report import (
+    pre_admission_blocked_report_errors,
+    selects_pre_admission_blocked_form,
+)
 
 # OP-01 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
 # this reader's 107 tests ran whole for every staged artifact, including the 745
@@ -8108,6 +8114,10 @@ class StagedFindingClassTests(unittest.TestCase):
                 # prospective, so it is judged as the original, as the admission
                 # reader judges its commit.
                 continue
+            if selects_pre_admission_blocked_form(
+                text
+            ) and not pre_admission_blocked_report_errors(text):
+                continue
             defects.extend(
                 f"{relative}: {defect}"
                 for defect in report_preflight.finding_class_errors(text)
@@ -8232,6 +8242,10 @@ class StagedFindingClassTests(unittest.TestCase):
             text = (target / relative).read_text(encoding="utf-8")
             if restated_verification(relative, text, root=target) is not None:
                 continue
+            if selects_pre_admission_blocked_form(
+                text
+            ) and not pre_admission_blocked_report_errors(text):
+                continue
             guide_text, _sources, binding_errors = self.report_guide(
                 target, text, "verification"
             )
@@ -8293,6 +8307,123 @@ class StagedFindingClassTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.test_staged_verification_reports_check_critical_path_exercises()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_pre_admission_verification_readers_self_test(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        source_path = "docs/audits/source.md"
+        guide_text = (
+            "# Guide\n\n## Cards\n\n"
+            "### IMPL-01: invoice export\n\n"
+            f"**Source:** `{source_path}#OP-01`\n\n**Wave:** 1\n\n"
+            "**Critical business path:** invoice; class: A — preserves the export; "
+            "risk: low; callers: app/export.py:88 (form); narrowing: no\n\n"
+            "#### Definition of Done\n- [ ] exercised in the running app: case S15\n\n"
+            "### IMPL-02: checkout\n\n"
+            f"**Source:** `{source_path}#OP-02`\n\n**Wave:** 1\n\n"
+            "**Critical business path:** checkout; class: A — preserves order placement; "
+            "risk: low; callers: app/checkout.py:12 (form); narrowing: no\n\n"
+            "#### Definition of Done\n- [ ] exercised in the running app: case S16\n"
+        )
+        canonical = canonical_pre_admission_report()
+        source_preamble = canonical.replace(
+            "# Implementation Verification Report\n\n",
+            "# Implementation Verification Report\n\n"
+            f"**Source:** `{guide_path}`, `docs/impl-guides/implementation.md`, `none`\n\n",
+            1,
+        )
+        variants = (
+            (
+                "canonical",
+                "docs/impl-guides/canonical.md",
+                canonical,
+                ("passed", "passed"),
+            ),
+            (
+                "without-marker",
+                "docs/impl-guides/without-marker.md",
+                canonical.replace(
+                    "- **Protected admission:** `pre-admission-blocked-v1`\n", "", 1
+                ),
+                ("refused", "refused"),
+            ),
+            (
+                "with-iv",
+                "docs/impl-guides/with-iv.md",
+                canonical.replace(
+                    "| not checked | Admission facts unavailable. |",
+                    "| not checked | Admission facts unavailable. IV-01 |",
+                    1,
+                ),
+                ("refused", "refused"),
+            ),
+            (
+                "source-preamble",
+                "docs/impl-guides/source-preamble.md",
+                source_preamble,
+                ("passed", "refused"),
+            ),
+        )
+
+        def outcome(run_reader: Callable[[], None]) -> str:
+            try:
+                run_reader()
+            except AssertionError:
+                return "refused"
+            return "passed"
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            for relative, content in (
+                (guide_path, guide_text),
+                (source_path, "# Source\n"),
+            ):
+                path = target / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            for name, relative, text, expected in variants:
+                report_path = target / relative
+                report_path.parent.mkdir(parents=True, exist_ok=True)
+                report_path.write_text(text, encoding="utf-8")
+                with (
+                    mock.patch(
+                        f"{__name__}.staged_subject_paths",
+                        return_value=frozenset({relative}),
+                    ),
+                    mock.patch(
+                        "tests.test_runtime_execution_contract.artifact_target_root",
+                        return_value=target,
+                    ),
+                ):
+                    self.assertEqual(
+                        (
+                            outcome(
+                                self.test_staged_verification_reports_have_class_and_control_readings
+                            ),
+                            outcome(
+                                self.test_staged_verification_reports_check_critical_path_exercises
+                            ),
+                        ),
+                        expected,
+                        name,
+                    )
+                if name == "without-marker":
+                    self.assertEqual(
+                        self.report_guide(target, text, "verification")[2],
+                        ["verification report has no readable Source tuple"],
+                    )
+                if name == "source-preamble":
+                    guide, _sources, binding_errors = self.report_guide(
+                        target, text, "verification"
+                    )
+                    self.assertEqual(binding_errors, [])
+                    self.assertEqual(
+                        critical_paths.verification_errors(text, guide or ""),
+                        [
+                            "IMPL-01: ## Critical path exercise table is missing",
+                            "IMPL-02: ## Critical path exercise table is missing",
+                        ],
+                    )
 
     def test_staged_implementation_reports_check_writer_sweeps(self) -> None:
         selected = self.staged_artifacts()
