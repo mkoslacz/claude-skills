@@ -2147,7 +2147,14 @@ _AGY_TERMINAL_STATES = {
     "@coordinator [done]": "complete",
     "@coordinator [blocked]": "blocked",
 }
+# A `steps.status` read from agy 1.5.22's own record: its transcript marks a step
+# `"status": "DONE"` where the database holds 3, and `"status": "ERROR"` with the
+# step's `error` text where it holds 7 and `steps.error_details` carries that same
+# text (live writer 424f867f-fb01-41e9-8087-f303a8e83141, steps 8 and 9: a
+# `read_file` agy rejected for a relative path, retried with an absolute one).
+# A 7 is a finished step that recorded its error; any other value is unfinished.
 _AGY_STEP_DONE = 3
+_AGY_STEP_ERROR = 7
 
 
 def _agy_retained_paths(coordinator: str, member: str) -> dict[str, str]:
@@ -2348,17 +2355,32 @@ def _executor_models(database: Path) -> list[str]:
                     "select data from executor_metadata order by idx"
                 )
             ]
-            statuses = [
-                row[0]
-                for row in connection.execute("select status from steps order by idx")
-            ]
+            statuses = connection.execute(
+                "select idx, status from steps order by idx"
+            ).fetchall()
+            # Read only when an error step exists: `error_details` is the column
+            # that tells a recorded error from a step that never finished.
+            recorded = (
+                {
+                    row[0]
+                    for row in connection.execute(
+                        "select idx from steps where status = ? "
+                        "and length(error_details) > 0",
+                        (_AGY_STEP_ERROR,),
+                    )
+                }
+                if any(status == _AGY_STEP_ERROR for _, status in statuses)
+                else set()
+            )
         finally:
             connection.close()
     except sqlite3.Error as error:
         raise _agy_collection_error(
             f"conversation database is unreadable: {error}"
         ) from error
-    if any(status != _AGY_STEP_DONE for status in statuses):
+    if any(
+        status != _AGY_STEP_DONE and idx not in recorded for idx, status in statuses
+    ):
         raise _agy_collection_error("conversation database holds an unfinished step")
     models: list[str] = []
     for blob in blobs:

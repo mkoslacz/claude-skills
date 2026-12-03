@@ -69,6 +69,13 @@ WRITER_CONVERSATIONS = (
 SIGNER_CONVERSATION = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 JUDGE_CONVERSATION = "cccccccc-dddd-4eee-8fff-000000000000"
 FLOOR_ID = "gemini-4-neon-xhigh"
+#: The `error_details` agy recorded for a rejected `read_file` (live writer
+#: 424f867f-fb01-41e9-8087-f303a8e83141, step 8): its message twice, fields 2 and 3.
+_ERROR_TEXT = (
+    b"declaring permissions: failed to parse path: calc.py must be an absolute "
+    b"path: path is not absolute"
+)
+RECORDED_ERROR = b"\x12c" + _ERROR_TEXT + b"\x1ac" + _ERROR_TEXT
 
 
 def _swapped(value: Any, swaps: list[tuple[str, str]]) -> Any:
@@ -99,14 +106,16 @@ def agy_collection(
     head: dict[str, str] | None = None,
     returned: str | None = None,
     extra_swaps: tuple[tuple[str, str], ...] = (),
+    steps: dict[int, tuple[int, bytes]] | None = None,
 ) -> Path:
     """One `agy-swarm-collection-v1` built from IMPL-2's *fixture* member.
 
     The member is renamed *name*, runs *model* under *conversation* and was briefed
     with *brief* (its plan's `add_brief`); *returned*, when given, replaces the
     text of its one terminal post after its marker, and *extra_swaps* rewrite any
-    other string last. Every retained file is rewritten to agree, so the adapter's
-    four proofs hold for the new identity.
+    other string last; *steps* replaces the `status` and `error_details` of the
+    database steps it names. Every retained file is rewritten to agree, so the
+    adapter's four proofs hold for the new identity.
     """
 
     case, coordinator, old_conversation = MEMBERS[fixture]
@@ -164,14 +173,19 @@ def agy_collection(
     )
     connection = sqlite3.connect(root / new_paths["database"])
     connection.execute("create table executor_metadata (idx integer, data blob)")
-    connection.execute("create table steps (idx integer, status integer)")
+    connection.execute(
+        "create table steps (idx integer, status integer, error_details blob)"
+    )
     connection.executemany(
         "insert into executor_metadata values (?, ?)",
         [(row["idx"], executor_metadata(model)) for row in stored["executor_metadata"]],
     )
     connection.executemany(
-        "insert into steps values (?, ?)",
-        [(row["idx"], row["status"]) for row in stored["steps"]],
+        "insert into steps values (?, ?, ?)",
+        [
+            (row["idx"], *(steps or {}).get(row["idx"], (row["status"], None)))
+            for row in stored["steps"]
+        ],
     )
     connection.commit()
     connection.close()
@@ -1415,7 +1429,11 @@ class AgyJudgmentCollectTests(unittest.TestCase):
         self.states: list[tuple[Any, ...]] = []
 
     def retain(
-        self, model: str = FLOOR_ID, post: str | None = None, marker: str = "done"
+        self,
+        model: str = FLOOR_ID,
+        post: str | None = None,
+        marker: str = "done",
+        steps: dict[int, tuple[int, bytes]] | None = None,
     ) -> None:
         """Stand in for `agy_models.py retain` after the member posted *post*."""
 
@@ -1432,6 +1450,7 @@ class AgyJudgmentCollectTests(unittest.TestCase):
             plan_sha256=swarm["plan_sha256"],
             returned=text,
             extra_swaps=((f"[done] {text}", f"[{marker}] {text}"),),
+            steps=steps,
         )
 
     def admitted_state(
@@ -1629,6 +1648,28 @@ class AgyJudgmentCollectTests(unittest.TestCase):
             "launch wrote; publication refused",
             self.refusal(),
         )
+
+    def test_a_member_that_recorded_tool_errors_is_admitted(self) -> None:
+        # IV-04: steps 3 and 4 are `read_file` results; agy recorded both as errors.
+        self.launch()
+        self.retain(steps={3: (7, RECORDED_ERROR), 4: (7, RECORDED_ERROR)})
+        result = self.collect()
+        self.assertEqual(
+            ("ok", "verifier", True),
+            (result["status"], result["member"], Path(result["report"]).is_file()),
+        )
+
+    def test_an_unfinished_step_still_refuses_publication(self) -> None:
+        self.launch()
+        for steps in ({4: (2, RECORDED_ERROR)}, {4: (7, b"")}):
+            with self.subTest(steps=steps):
+                self.retain(steps=steps)
+                self.assertEqual(
+                    "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' collection "
+                    f"{self.collection}: Antigravity collection: conversation "
+                    "database holds an unfinished step; publication refused",
+                    self.refusal(),
+                )
 
     def test_a_draft_without_the_placeholder_refuses(self) -> None:
         self.launch()
