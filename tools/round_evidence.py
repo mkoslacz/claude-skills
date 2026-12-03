@@ -40,7 +40,7 @@ from markdown_it import MarkdownIt
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import host_gate_lock
+from tools import attempt_identity, host_gate_lock
 from tools import tier_honouring as tier
 from tools.launch_preconditions import (
     codex_launch_calibration,
@@ -3349,13 +3349,7 @@ def attempt_context_digest(context: object) -> str | None:
     Two paths holding one result are one context
     (`pragmatic-review-report-v163.md#CR-01`). None when absent or unreadable.
     """
-    if not isinstance(context, (str, Path)) or not str(context):
-        return None
-    try:
-        value = json.loads(Path(context).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return attempt_identity.attempt_context_digest(context)
 
 
 def repair_dispatch_context(

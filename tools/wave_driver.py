@@ -52,7 +52,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import agy_models
+from tools import agy_models, attempt_identity
 from tools import context_packet, inner_redispatch, tier_honouring as tier
 from tools import evidence_retention
 from tools import worker_terminal_record
@@ -5313,20 +5313,11 @@ def same_attempt(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
     """Whether two launch inputs declare one attempt's guide, feedback and context.
 
     The feedback is the verification and its reader supplement. The context is
-    its content (`round_evidence.attempt_context_digest`), never its path: a fresh
+    its content (`attempt_identity.attempt_context_digest`), never its path: a fresh
     `repair-preflight` result written beside the first is the same context
     (`pragmatic-review-report-v163.md#CR-01`). An unreadable one keeps its path.
     """
-    from tools.round_evidence import attempt_context_digest
-
-    def context(launch: Mapping[str, Any]) -> object:
-        value = launch.get("attempt_context")
-        return attempt_context_digest(value) or value
-
-    return all(
-        other.get(key) == declared.get(key)
-        for key in ("guide", "verification", "measurement_repairs")
-    ) and context(other) == context(declared)
+    return attempt_identity.same_dispatch(other, declared)
 
 
 def _attempt_collections(

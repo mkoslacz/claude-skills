@@ -419,11 +419,11 @@ Every shipped tool needs a step.
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/agy_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | worker packets | `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
-| render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare` and `tools/inner_redispatch.py` |
+| render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare`, `tools/inner_redispatch.py`, `tools/attempt_identity.py` |
 | launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
 | check launch tier vs. plan | `tools/tier_honouring.py` |
 | worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
-| close wave | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
+| close wave | `<resolved-toolkit>/tools/wave_driver.py close`, `tools/codex_wave.py close` |
 | close evidence run at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
 | run suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
 | gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
@@ -440,7 +440,7 @@ Every shipped tool needs a step.
 | terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py`; global-gate resumption `<resolved-toolkit>/tools/global_gate_resumption.py` |
 | bind four round behavioural judgments and comment decisions to reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |
 | commit writer/integrator/final-wave verbatim bytes past the source hook | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --commit-index` |
-| retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
+| retain/replay round records | `<resolved-toolkit>/tools/round_close.py retain`/`replay` |
 | render eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
 | read a run's per-role Claude and Codex token usage | `<resolved-toolkit>/tools/delegation_usage.py` |
 | re-record integration context measurements | `<resolved-toolkit>/tools/context_budget_rerecord.py` |

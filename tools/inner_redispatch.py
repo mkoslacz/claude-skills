@@ -27,6 +27,8 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import attempt_identity
+
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
 AMENDMENT_HEADING = "## Operator budget amendments"
@@ -673,24 +675,7 @@ def cycle_identity_error(
     kind: str, cycle: int, used: int, effective: int
 ) -> str | None:
     """The per-row cycle identity rules shared by admission and replay."""
-    if kind == "planned" and cycle != 0:
-        return (
-            "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle"
-        )
-    if kind == "integration" and cycle != used:
-        return "INNER_REDISPATCH: integration must retain the current cycle"
-    if kind in {"hunt", "repair"}:
-        if cycle < 1 or cycle not in {used, used + 1}:
-            return "INNER_REDISPATCH: extra passes must retain consecutive cycle identities"
-        if cycle > effective:
-            return (
-                "INNER_REDISPATCH BLOCKED: extra cycle "
-                f"{cycle} exceeds {used}/{effective} spent; extra launch denied. "
-                "Formal-verifier readiness is not established by this launch input. "
-                "Next: existing draft report preflight and before-verifier readiness; "
-                "only a passing result admits formal impl-verify"
-            )
-    return None
+    return attempt_identity.cycle_identity_error(kind, cycle, used, effective)
 
 
 def replay_cycle_identities(
@@ -699,20 +684,15 @@ def replay_cycle_identities(
     """Check one attempt's reservations in ledger order at each row's grant limit."""
     rows = _rows(text)
     amendments = _amendments(text)
-    used = 0
-    for index, row in enumerate(rows):
-        if row[:2] != (guide, feedback):
-            continue
-        if int(row[2]) != bound:
-            return "INNER_REDISPATCH: attempt limit changed; budget cannot be raised mid-attempt"
-        effective = _effective_limit_as_of(
+    return attempt_identity.replay_cycle_identities(
+        rows,
+        guide,
+        feedback,
+        bound,
+        lambda index: _effective_limit_as_of(
             rows, amendments, guide, feedback, bound, index
-        )
-        error = cycle_identity_error(row[4], int(row[3]), used, effective)
-        if error is not None:
-            return error
-        used = max(used, int(row[3]))
-    return None
+        ),
+    )
 
 
 def _pending_implementation(text: str, guide: str) -> bool:

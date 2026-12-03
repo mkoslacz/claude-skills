@@ -45,6 +45,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import (
+    attempt_identity,
     context_packet,
     implementation_authorship,
     lifecycle_paths,
@@ -6156,16 +6157,7 @@ def attempt_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
     a repair report that copied its predecessor's label must not cost the
     cycle its ledger (pragmatic v155 CR-01).
     """
-    rounds: list[int] = []
-    previous: str | None = None
-    for implementation in implementations:
-        identity = canonical_ref(implementation)
-        if not rounds:
-            rounds.append(first)
-        else:
-            rounds.append(rounds[-1] + (identity != previous))
-        previous = identity
-    return rounds
+    return attempt_identity.delivery_rounds(implementations, first=first)
 
 
 def source_report_tuples(
@@ -8585,35 +8577,29 @@ def _same_attempt(
                 f"progress/supersession: {path} corrects the previous head of "
                 f"{old} to another than its guide's own, `{expected or 'none'}`"
             )
-    if (
-        cards(old) != cards(path)
-        or not cards(old)
-        or (not result(old) and (rounds[0] is None or rounds[1] is None))
-        or (
-            source(old) != source(path) and not head_correction(texts[old], texts[path])
+    old_identity, new_identity = (
+        attempt_identity.report_identity(
+            source(report),
+            _visible_fields(texts[report], "Measurement repair supplement"),
+            cards(report),
         )
-        or (
-            _visible_fields(texts[old], "Measurement repair supplement")
-            != _visible_fields(texts[path], "Measurement repair supplement")
-            and not measurement_supplement_correction(
-                texts[old], texts[path], old_path=old
-            )
-        )
-        or (
-            rounds[0] is not None
-            and rounds[1] is not None
-            and rounds[0].groups() != rounds[1].groups()
-        )
-    ):
-        raise RoundCloseError(
-            f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"
-        )
-    if result(old) != result(path) and not (
-        root is not None
-        and rounds[0] is not None
-        and rounds[1] is not None
-        and source(old) == source(path)
-        and _continued_initial_attempt(root, old, path, texts)
+        for report in (old, path)
+    )
+    if not attempt_identity.same_report_revision(
+        old_identity,
+        new_identity,
+        results=(result(old), result(path)),
+        rounds=(
+            None if rounds[0] is None else rounds[0].groups(),
+            None if rounds[1] is None else rounds[1].groups(),
+        ),
+        head_corrected=lambda: head_correction(texts[old], texts[path]),
+        supplement_corrected=lambda: measurement_supplement_correction(
+            texts[old], texts[path], old_path=old
+        ),
+        continued=None
+        if root is None
+        else lambda: _continued_initial_attempt(root, old, path, texts),
     ):
         raise RoundCloseError(
             f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"

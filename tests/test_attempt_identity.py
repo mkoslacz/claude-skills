@@ -1,0 +1,495 @@
+"""The attempt-identity owner and its thin callers (OP-01, IMPL-1).
+
+Every expected value is the planning base's behaviour of the function the owner
+lifted; each thin caller is shown to return the owner's value for the same inputs.
+Refusals are compared by their code (`INNER_REDISPATCH`, `INNER_REDISPATCH
+BLOCKED`), never by their whole text, which later cards extend.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools import attempt_identity, inner_redispatch, round_close, round_evidence
+from tools import wave_driver
+from tools.attempt_identity import AttemptIdentity
+
+ROOT = Path(__file__).resolve().parents[1]
+CALLERS = (
+    "tools.round_close",
+    "tools.wave_driver",
+    "tools.inner_redispatch",
+    "tools.round_evidence",
+)
+
+
+def refusal_code(error: str | None) -> str | None:
+    """`None`, or the code before a refusal's first colon."""
+    return None if error is None else error.partition(":")[0]
+
+
+#: (kind, cycle, used, effective) -> refusal code at the planning base.
+CYCLE_CASES = (
+    (("repair", 2, 1, 9), None),
+    (("repair", 1, 1, 9), None),
+    (("hunt", 1, 0, 9), None),
+    (("planned", 0, 0, 9), None),
+    (("integration", 1, 1, 9), None),
+    (("repair", 3, 1, 9), "INNER_REDISPATCH"),
+    (("repair", 0, 0, 9), "INNER_REDISPATCH"),
+    (("repair", 8, 5, 9), "INNER_REDISPATCH"),
+    (("planned", 1, 0, 9), "INNER_REDISPATCH"),
+    (("integration", 2, 1, 9), "INNER_REDISPATCH"),
+    (("repair", 2, 1, 1), "INNER_REDISPATCH BLOCKED"),
+)
+
+
+def ledger(rows: list[tuple[str, ...]]) -> str:
+    """An `## Internal dispatch cost` section holding ``rows`` with their cost events."""
+    lines = [
+        inner_redispatch.HEADING,
+        "",
+        inner_redispatch.HEADER,
+        "| " + " | ".join("---" for _ in inner_redispatch.COLUMNS) + " |",
+    ]
+    for row in rows:
+        event = hashlib.sha256(
+            json.dumps(list(row), separators=(",", ":")).encode()
+        ).hexdigest()
+        lines.append("| " + " | ".join((*row, "launch:" + event)) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def reservation(cycle: int, dispatch: str, *, guide: str = "g.md") -> tuple[str, ...]:
+    return (guide, "initial", "9", str(cycle), "repair", "1", "agent-1", dispatch)
+
+
+def report(
+    *, cards: tuple[str, ...], result: str | None, round_: int | None, head: str
+) -> str:
+    lines = [f"**Source:** `docs/impl-guides/g.md`, `{head}`"]
+    if result is not None:
+        lines.append(f"**Result commit:** `{result}`")
+    if round_ is not None:
+        lines.append(f"**Delivery round:** {round_} of 3")
+    lines.append("")
+    lines.extend(f"| `docs/impl-guides/g.md#{card}` | ✅ |" for card in cards)
+    return "\n".join(lines) + "\n"
+
+
+class ContextDigestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.directory / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_json_equal_contexts_at_two_paths_are_one_context(self) -> None:
+        first = self.write("a.json", '{"cards": ["IMPL-1"], "head": "x"}\n')
+        second = self.write("b.json", '{\n  "head": "x",\n  "cards": ["IMPL-1"]\n}')
+        self.assertEqual(
+            attempt_identity.attempt_context_digest(first),
+            attempt_identity.attempt_context_digest(str(second)),
+        )
+
+    def test_contexts_of_different_content_differ_and_compare_names_both(self) -> None:
+        first = self.write("a.json", '{"head": "x"}')
+        second = self.write("b.json", '{"head": "y"}')
+        digests = (
+            attempt_identity.attempt_context_digest(first),
+            attempt_identity.attempt_context_digest(second),
+        )
+        launches = [
+            {"guide": "g.md", "attempt_context": str(p)} for p in (first, second)
+        ]
+        self.assertEqual(
+            attempt_identity.compare(
+                *(attempt_identity.dispatch_identity(launch) for launch in launches)
+            ),
+            {"context": digests},
+        )
+
+    def test_absent_or_unreadable_context_has_no_digest(self) -> None:
+        unreadable = self.write("bad.json", "{not json")
+        for value in (None, "", 7, self.directory / "missing.json", unreadable):
+            self.assertEqual(attempt_identity.attempt_context_digest(value), None)
+
+    def test_round_evidence_returns_the_owners_digest(self) -> None:
+        context = self.write("a.json", '{"head": "x"}')
+        for value in (context, str(context), None, self.directory / "missing.json"):
+            self.assertEqual(
+                round_evidence.attempt_context_digest(value),
+                attempt_identity.attempt_context_digest(value),
+            )
+
+    def test_the_digest_is_the_canonical_json_sha256(self) -> None:
+        context = self.write("a.json", '{"b": 1, "a": "é"}')
+        self.assertEqual(
+            attempt_identity.attempt_context_digest(context),
+            hashlib.sha256('{"a":"é","b":1}\n'.encode()).hexdigest(),
+        )
+
+
+class BudgetCycleTests(unittest.TestCase):
+    def test_cycle_rule_cases(self) -> None:
+        for arguments, code in CYCLE_CASES:
+            with self.subTest(arguments=arguments):
+                self.assertEqual(
+                    refusal_code(attempt_identity.cycle_identity_error(*arguments)),
+                    code,
+                )
+
+    def test_inner_redispatch_returns_the_owners_value(self) -> None:
+        for arguments, _code in CYCLE_CASES:
+            with self.subTest(arguments=arguments):
+                self.assertEqual(
+                    inner_redispatch.cycle_identity_error(*arguments),
+                    attempt_identity.cycle_identity_error(*arguments),
+                )
+
+    def test_consecutive_cycles_replay_and_a_skipped_cycle_refuses(self) -> None:
+        admitted = [reservation(c, f"d{i}") for i, c in enumerate((1, 1, 2))]
+        skipped = [reservation(1, "d0"), reservation(3, "d1")]
+        self.assertEqual(
+            attempt_identity.replay_cycle_identities(
+                admitted, "g.md", "initial", 9, lambda _index: 9
+            ),
+            None,
+        )
+        self.assertEqual(
+            refusal_code(
+                attempt_identity.replay_cycle_identities(
+                    skipped, "g.md", "initial", 9, lambda _index: 9
+                )
+            ),
+            "INNER_REDISPATCH",
+        )
+
+    def test_replay_reads_only_this_attempt_and_refuses_a_changed_limit(self) -> None:
+        rows = [reservation(5, "other", guide="h.md"), reservation(1, "d1")]
+        self.assertEqual(
+            attempt_identity.replay_cycle_identities(
+                rows, "g.md", "initial", 9, lambda _index: 9
+            ),
+            None,
+        )
+        self.assertEqual(
+            refusal_code(
+                attempt_identity.replay_cycle_identities(
+                    rows, "g.md", "initial", 4, lambda _index: 9
+                )
+            ),
+            "INNER_REDISPATCH",
+        )
+
+    def test_replay_reads_each_rows_own_effective_limit(self) -> None:
+        rows = [reservation(1, "d0"), reservation(2, "d1")]
+        seen: list[int] = []
+
+        def effective(index: int) -> int:
+            seen.append(index)
+            return 1
+
+        self.assertEqual(
+            refusal_code(
+                attempt_identity.replay_cycle_identities(
+                    rows, "g.md", "initial", 9, effective
+                )
+            ),
+            "INNER_REDISPATCH BLOCKED",
+        )
+        self.assertEqual(seen, [0, 1])
+
+    def test_inner_redispatch_replay_returns_the_owners_value(self) -> None:
+        for cycles in ((1, 1, 2), (1, 3), (0,), (2,)):
+            rows = [reservation(c, f"d{i}") for i, c in enumerate(cycles)]
+            with self.subTest(cycles=cycles):
+                self.assertEqual(
+                    inner_redispatch.replay_cycle_identities(
+                        ledger(rows), "g.md", "initial", 9
+                    ),
+                    attempt_identity.replay_cycle_identities(
+                        rows, "g.md", "initial", 9, lambda _index: 9
+                    ),
+                )
+
+
+class DeliveryRoundTests(unittest.TestCase):
+    CASES = (
+        ((), 1, []),
+        (("docs/impl-guides/a.md",), 2, [2]),
+        (("docs/impl-guides/a.md", "docs/impl-guides/a.md"), 1, [1, 1]),
+        (
+            ("docs/impl-guides/a.md", "docs/impl-guides/b.md", "docs/impl-guides/b.md"),
+            3,
+            [3, 4, 4],
+        ),
+        (
+            ("docs/impl-guides/a.md", "docs/impl-guides/b.md", "docs/impl-guides/a.md"),
+            1,
+            [1, 2, 3],
+        ),
+    )
+
+    def test_delivery_round_cases(self) -> None:
+        for implementations, first, rounds in self.CASES:
+            with self.subTest(implementations=implementations):
+                self.assertEqual(
+                    attempt_identity.delivery_rounds(implementations, first=first),
+                    rounds,
+                )
+
+    def test_round_close_returns_the_owners_value(self) -> None:
+        for implementations, first, _rounds in self.CASES:
+            with self.subTest(implementations=implementations):
+                self.assertEqual(
+                    round_close.attempt_rounds(implementations, first=first),
+                    attempt_identity.delivery_rounds(implementations, first=first),
+                )
+
+
+class DispatchTests(unittest.TestCase):
+    BASE = {
+        "guide": "docs/impl-guides/g.md",
+        "verification": "docs/impl-guides/v.md",
+        "measurement_repairs": ["docs/impl-guides/s.md"],
+        "attempt_context": None,
+    }
+
+    def test_launch_numbers_run_ids_and_stamps_name_no_attempt(self) -> None:
+        later = {
+            **self.BASE,
+            "run_id": "c30-tr-w2",
+            "launch": 7,
+            "stamp": "20261203-1500",
+            "base": "f" * 40,
+        }
+        self.assertEqual(
+            attempt_identity.dispatch_identity(later),
+            attempt_identity.dispatch_identity(self.BASE),
+        )
+        self.assertEqual(attempt_identity.same_dispatch(later, self.BASE), True)
+
+    def test_each_declared_component_separates_two_dispatches(self) -> None:
+        for key, value in (
+            ("guide", "docs/impl-guides/h.md"),
+            ("verification", "docs/impl-guides/w.md"),
+            ("measurement_repairs", []),
+            ("attempt_context", "missing.json"),
+        ):
+            with self.subTest(key=key):
+                other = {**self.BASE, key: value}
+                self.assertEqual(
+                    attempt_identity.same_dispatch(other, self.BASE), False
+                )
+
+    def test_wave_driver_returns_the_owners_value(self) -> None:
+        pairs = [
+            (self.BASE, self.BASE),
+            ({**self.BASE, "run_id": "x"}, self.BASE),
+            ({**self.BASE, "guide": "docs/impl-guides/h.md"}, self.BASE),
+            ({}, {}),
+            ({"attempt_context": "a.json"}, {"attempt_context": "b.json"}),
+        ]
+        for other, declared in pairs:
+            with self.subTest(other=other):
+                self.assertEqual(
+                    wave_driver.same_attempt(other, declared),
+                    attempt_identity.same_dispatch(other, declared),
+                )
+
+
+class ReportRevisionTests(unittest.TestCase):
+    OLD = AttemptIdentity("g", ("h",), [], None, ("IMPL-1",))
+
+    def revision(
+        self,
+        new: AttemptIdentity,
+        *,
+        results: tuple[str | None, str | None] = ("abc1234", "abc1234"),
+        rounds: tuple[tuple[str, ...] | None, tuple[str, ...] | None] = (
+            ("1", "3"),
+            ("1", "3"),
+        ),
+        head: bool = False,
+        supplement: bool = False,
+        continued: bool | None = None,
+        old: AttemptIdentity | None = None,
+    ) -> bool:
+        return attempt_identity.same_report_revision(
+            old or self.OLD,
+            new,
+            results=results,
+            rounds=rounds,
+            head_corrected=lambda: head,
+            supplement_corrected=lambda: supplement,
+            continued=None if continued is None else lambda: continued,
+        )
+
+    def test_report_identity_sorts_and_dedupes_cards_and_splits_the_source(
+        self,
+    ) -> None:
+        self.assertEqual(
+            attempt_identity.report_identity(
+                ["g", "h"], [], ["IMPL-2", "IMPL-1", "IMPL-2"]
+            ),
+            AttemptIdentity("g", ("h",), [], None, ("IMPL-1", "IMPL-2")),
+        )
+        self.assertEqual(
+            attempt_identity.report_identity([], [], []),
+            AttemptIdentity(None, (), [], None, ()),
+        )
+
+    def test_revision_verdicts(self) -> None:
+        moved_head = AttemptIdentity("g", ("h2",), [], None, ("IMPL-1",))
+        supplemented = AttemptIdentity("g", ("h",), ["s.md"], None, ("IMPL-1",))
+        cases = {
+            "same": (self.revision(self.OLD), True),
+            "cards": (
+                self.revision(AttemptIdentity("g", ("h",), [], None, ("IMPL-2",))),
+                False,
+            ),
+            "no cards": (
+                self.revision(
+                    AttemptIdentity("g", ("h",), [], None, ()),
+                    old=AttemptIdentity("g", ("h",), [], None, ()),
+                ),
+                False,
+            ),
+            "head": (self.revision(moved_head), False),
+            "head corrected": (self.revision(moved_head, head=True), True),
+            "supplement": (self.revision(supplemented), False),
+            "supplement corrected": (
+                self.revision(supplemented, supplement=True),
+                True,
+            ),
+            "round": (self.revision(self.OLD, rounds=(("1", "3"), ("2", "3"))), False),
+            "no result, no round": (
+                self.revision(
+                    self.OLD, results=(None, None), rounds=(None, ("1", "3"))
+                ),
+                False,
+            ),
+            "result": (self.revision(self.OLD, results=("abc1234", "def5678")), False),
+            "result continued": (
+                self.revision(self.OLD, results=("abc1234", "def5678"), continued=True),
+                True,
+            ),
+            "result continued, head corrected": (
+                self.revision(
+                    moved_head,
+                    results=("abc1234", "def5678"),
+                    head=True,
+                    continued=True,
+                ),
+                False,
+            ),
+        }
+        self.assertEqual(
+            {name: verdict for name, (verdict, _) in cases.items()},
+            {name: expected for name, (_, expected) in cases.items()},
+        )
+
+    def test_proofs_run_only_when_reached(self) -> None:
+        called: list[str] = []
+
+        def proof(name: str) -> bool:
+            called.append(name)
+            return True
+
+        attempt_identity.same_report_revision(
+            self.OLD,
+            self.OLD,
+            results=("abc1234", "abc1234"),
+            rounds=(("1", "3"), ("1", "3")),
+            head_corrected=lambda: proof("head"),
+            supplement_corrected=lambda: proof("supplement"),
+            continued=lambda: proof("continued"),
+        )
+        self.assertEqual(called, [])
+
+    def test_round_close_refuses_exactly_where_the_owner_does(self) -> None:
+        old = report(cards=("IMPL-1",), result="abc1234", round_=1, head="none")
+        cases = {
+            "same": (old, True),
+            "cards": (
+                report(cards=("IMPL-2",), result="abc1234", round_=1, head="none"),
+                False,
+            ),
+            "round": (
+                report(cards=("IMPL-1",), result="abc1234", round_=2, head="none"),
+                False,
+            ),
+            "result": (
+                report(cards=("IMPL-1",), result="def5678", round_=1, head="none"),
+                False,
+            ),
+        }
+        verdicts = {}
+        for name, (new, _expected) in cases.items():
+            texts = {"old.md": old, "new.md": new}
+            try:
+                round_close._same_attempt("old.md", "new.md", texts)
+            except round_close.RoundCloseError:
+                verdicts[name] = False
+            else:
+                verdicts[name] = True
+        self.assertEqual(
+            verdicts, {name: expected for name, (_, expected) in cases.items()}
+        )
+
+
+class OwnerBoundaryTests(unittest.TestCase):
+    def test_the_owner_imports_none_of_its_callers(self) -> None:
+        tree = ast.parse((ROOT / "tools" / "attempt_identity.py").read_text("utf-8"))
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported.add(node.module)
+                imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+        self.assertEqual(sorted(imported & set(CALLERS)), [])
+
+    def test_importing_the_owner_loads_none_of_its_callers(self) -> None:
+        environment = {
+            key: value for key, value in os.environ.items() if key != "PYTHONPATH"
+        }
+        probe = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import tools.attempt_identity; "
+            f"print(sorted(m for m in {CALLERS!r} if m in sys.modules))"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", probe, str(ROOT)],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=tempfile.gettempdir(),
+            env=environment,
+        )
+        self.assertEqual((completed.returncode, completed.stdout), (0, "[]\n"))
+
+    def test_the_identity_is_frozen_with_five_components(self) -> None:
+        identity = AttemptIdentity("g", "v", None, None, ())
+        self.assertEqual(
+            list(identity.__dataclass_fields__),
+            ["guide", "feedback", "supplement", "context", "cards"],
+        )
+        with self.assertRaises(AttributeError):
+            identity.guide = "h"
+
+
+if __name__ == "__main__":
+    unittest.main()
