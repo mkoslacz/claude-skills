@@ -52,23 +52,26 @@ from tools.refusal_route import next_step, untail
 SCHEMA = "mechanical-report-v1"
 #: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
 DRAFT_COMMAND = (
-    "python3 tools/round_close.py draft --facts <facts> --artifact-path <artifact-path>"
+    "python3 <resolved-toolkit>/tools/round_close.py draft "
+    "--facts <facts> --artifact-path <artifact-path>"
 )
 PREFLIGHT_COMMAND = (
-    "python3 tools/round_close.py preflight --draft <draft> "
+    "python3 <resolved-toolkit>/tools/round_close.py preflight --draft <draft> "
     "--artifact-path <artifact-path> --role <role>"
 )
 BEFORE_VERIFIER_COMMAND = (
-    "python3 tools/round_close.py preflight --draft <implementation report> "
+    "python3 <resolved-toolkit>/tools/round_close.py preflight "
+    "--draft <implementation report> "
     "--artifact-path <implementation report> --role implementation "
     "--before-verifier <before-verifier>"
 )
 COST_RECEIPT_COMMAND = (
-    "python3 tools/round_close.py cost-receipt --draft <draft> "
+    "python3 <resolved-toolkit>/tools/round_close.py cost-receipt --draft <draft> "
     "--artifact-path <artifact-path> --cost <cost>"
 )
 ADMISSION_ENVELOPE_COMMAND = (
-    "python3 tools/round_close.py admission-envelope --draft <draft> "
+    "python3 <resolved-toolkit>/tools/round_close.py admission-envelope "
+    "--draft <draft> "
     "--admission <admission>"
 )
 ROLES = ("implementation", "verification", "outcome", "source", "decision")

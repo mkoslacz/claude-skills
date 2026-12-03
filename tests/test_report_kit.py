@@ -592,7 +592,7 @@ class ReportKitTests(unittest.TestCase):
                     for path in (first, second)
                 )
             )
-            + "; Next: python3 tools/round_evidence.py repair-preflight --root <root> "
+            + "; Next: python3 <resolved-toolkit>/tools/round_evidence.py repair-preflight --root <root> "
             "--guide <guide> --verification <verification report> --ledger <ledger> "
             "--cards <cards>",
             str(refused.exception),
@@ -760,6 +760,26 @@ if __name__ == "__main__":
 class ReportKitRefusalRouteTests(unittest.TestCase):
     """OP-03 (IMPL-17): a report-kit refusal ends with its lawful next step."""
 
+    def test_every_toolkit_route_names_the_resolved_toolkit(self) -> None:
+        # v164 CR-01: a consumer cannot run a target-relative `python3 tools/…`.
+        routes = {
+            name: value
+            for name, value in vars(report_kit).items()
+            if name.endswith("_COMMAND") and isinstance(value, str)
+        }
+        self.assertEqual(
+            sorted(routes),
+            ["KIT_AGY_COMMAND", "KIT_COMMAND", "REPAIR_PREFLIGHT_COMMAND"],
+        )
+        self.assertEqual(
+            [
+                name
+                for name, value in sorted(routes.items())
+                if not value.startswith("python3 <resolved-toolkit>/tools/")
+            ],
+            [],
+        )
+
     def test_a_missing_run_directory_names_the_report_kit_command(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -768,7 +788,7 @@ class ReportKitRefusalRouteTests(unittest.TestCase):
         self.assertEqual(
             str(caught.exception),
             f"report-kit: run directory is missing: {root / 'absent'}; Next: "
-            "python3 tools/round_close.py report-kit --guide <guide> --run-dir "
+            "python3 <resolved-toolkit>/tools/round_close.py report-kit --guide <guide> --run-dir "
             "<run-dir> --collection <collection> --output-dir <output-dir> "
             "--runtime <runtime>",
         )

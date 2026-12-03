@@ -27,17 +27,20 @@ AGY_PLAN_SUFFIX = ".agy-plan.json"
 WORKFLOW_SUFFIX = ".workflow.js"
 #: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
 KIT_COMMAND = (
-    "python3 tools/round_close.py report-kit --guide <guide> --run-dir <run-dir> "
+    "python3 <resolved-toolkit>/tools/round_close.py report-kit "
+    "--guide <guide> --run-dir <run-dir> "
     "--collection <collection> --output-dir <output-dir> --runtime <runtime>"
 )
 KIT_AGY_COMMAND = (
-    "python3 tools/round_close.py report-kit --guide <guide> --run-dir <run-dir> "
+    "python3 <resolved-toolkit>/tools/round_close.py report-kit "
+    "--guide <guide> --run-dir <run-dir> "
     "--collection <collection> --output-dir <output-dir> --runtime antigravity "
     "--agy-models <agy-models>"
 )
 #: One attempt's context, which every wave of the attempt is prepared from.
 REPAIR_PREFLIGHT_COMMAND = (
-    "python3 tools/round_evidence.py repair-preflight --root <root> --guide <guide> "
+    "python3 <resolved-toolkit>/tools/round_evidence.py repair-preflight "
+    "--root <root> --guide <guide> "
     "--verification <verification report> --ledger <ledger> --cards <cards>"
 )
 

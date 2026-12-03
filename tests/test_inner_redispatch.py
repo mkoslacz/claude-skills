@@ -3450,6 +3450,35 @@ class AttemptOwnerRoutingTests(RedispatchFixture):
 class RefusalRouteTests(unittest.TestCase):
     """OP-03 (IMPL-17): each refusal of this file ends with its lawful next step."""
 
+    def test_every_toolkit_route_names_the_resolved_toolkit(self) -> None:
+        # v164 CR-01: a consumer cannot run a target-relative `python3 tools/…`.
+        routes = {
+            name: value
+            for name, value in vars(budget).items()
+            if name.endswith("_COMMAND")
+            and isinstance(value, str)
+            and value.startswith("python3 ")
+        }
+        self.assertEqual(
+            sorted(routes),
+            [
+                "AMEND_COMMAND",
+                "HUNT_COMMAND",
+                "LEDGER_INIT_COMMAND",
+                "OBSERVE_COMMAND",
+                "REPLAN_COMMAND",
+                "RESERVE_COMMAND",
+            ],
+        )
+        self.assertEqual(
+            [
+                name
+                for name, value in sorted(routes.items())
+                if not value.startswith("python3 <resolved-toolkit>/tools/")
+            ],
+            [],
+        )
+
     def test_a_cycle_refusal_names_the_used_and_the_lawful_cycles(self) -> None:
         refusal = (
             "INNER_REDISPATCH: extra passes must retain consecutive cycle "

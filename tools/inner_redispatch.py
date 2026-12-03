@@ -96,28 +96,34 @@ EXECUTION_BUDGET_ERROR_SUFFIX = (
 )
 #: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
 RESERVE_COMMAND = (
-    "python3 tools/inner_redispatch.py --guide <guide> --wave <wave> "
+    "python3 <resolved-toolkit>/tools/inner_redispatch.py --guide "
+    "<guide> --wave <wave> "
     "--agent <agent> --request <request> --reserve"
 )
 AMEND_COMMAND = (
-    "python3 tools/inner_redispatch.py --guide <guide> --amend-request <amend-request>"
+    "python3 <resolved-toolkit>/tools/inner_redispatch.py --guide "
+    "<guide> --amend-request <amend-request>"
 )
 HUNT_COMMAND = (
-    "python3 tools/inner_redispatch.py --guide <guide> --wave 1 --agent "
+    "python3 <resolved-toolkit>/tools/inner_redispatch.py --guide "
+    "<guide> --wave 1 --agent "
     f"{HUNT_OWNER} --request <request> --hunt-brief <hunt-brief> --reserve"
 )
 #: A replan's first pass is fed by its Source verification (v144, v153).
 REPLAN_COMMAND = (
-    "python3 tools/wave_driver.py prepare <replan guide> <wave> <base> "
+    "python3 <resolved-toolkit>/tools/wave_driver.py prepare "
+    "<replan guide> <wave> <base> "
     "--execution-budget <request> --verification <verification report> "
     "--cards <cards>"
 )
 LEDGER_INIT_COMMAND = (
-    "python3 tools/round_close.py ledger-init --root <root> --facts <facts>"
+    "python3 <resolved-toolkit>/tools/round_close.py ledger-init "
+    "--root <root> --facts <facts>"
 )
 #: Persists an in-flight initial attempt as the ledger's pending implementation.
 OBSERVE_COMMAND = (
-    "python3 tools/round_close.py observe --ledger <ledger> --iter <iter> "
+    "python3 <resolved-toolkit>/tools/round_close.py observe "
+    "--ledger <ledger> --iter <iter> "
     "--delivery-round <delivery-round> --phase implement --guide <guide> "
     "--round-cost <round-cost> --gate <gate> --terminator <terminator>"
 )

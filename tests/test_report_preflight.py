@@ -2709,6 +2709,34 @@ class CriticalPathReportPreflightTests(unittest.TestCase):
 class RefusalRouteTests(unittest.TestCase):
     """OP-03 (IMPL-17): a draft refusal ends with its lawful next step."""
 
+    def test_every_toolkit_route_names_the_resolved_toolkit(self) -> None:
+        # v164 CR-01: a consumer cannot run a target-relative `python3 tools/…`.
+        routes = {
+            name: value
+            for name, value in vars(subject).items()
+            if name.endswith("_COMMAND") and isinstance(value, str)
+        }
+        self.assertEqual(
+            sorted(routes),
+            [
+                "ADMISSION_ENVELOPE_COMMAND",
+                "BEFORE_VERIFIER_COMMAND",
+                "COST_RECEIPT_COMMAND",
+                "DRAFT_COMMAND",
+                "PREFLIGHT_COMMAND",
+            ],
+        )
+        self.assertEqual(
+            [
+                name
+                for name, value in sorted(routes.items())
+                if not value.startswith(
+                    "python3 <resolved-toolkit>/tools/round_close.py "
+                )
+            ],
+            [],
+        )
+
     def test_a_bare_source_names_the_one_form_the_reader_accepts(self) -> None:
         with self.assertRaises(subject.DraftError) as caught:
             subject._tuple("docs/impl-guides/g.md, none")
@@ -2716,7 +2744,7 @@ class RefusalRouteTests(unittest.TestCase):
             str(caught.exception),
             "Source must be an exact comma-separated tuple of code spans; the "
             "reader accepts one line, `**Source:** `<path>`, `<path>``; Next: "
-            "python3 tools/round_close.py preflight --draft <draft> "
+            "python3 <resolved-toolkit>/tools/round_close.py preflight --draft <draft> "
             "--artifact-path <artifact-path> --role <role>",
         )
 
