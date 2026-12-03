@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261203-1439-toolkit-repair-impl-guide-20261203-1447.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-tr-w1 | launch:a748a0ceb716485ea3decfda9e6a7db1cc15f82fb619ae5667e8fe009d719610 |
 | docs/impl-guides/operator-findings-20261203-1439-toolkit-repair-impl-guide-20261203-1447.md | initial | 1 | 0 | planned | 2 | Agent 2,Agent 3,Agent 4,Agent 5 | c30-tr-w2 | launch:8ca4d84df0afe2060b3f32fb56462c9e912cbb1dd06c4b0afa5578991632e689 |
+| docs/impl-guides/operator-findings-20261203-1439-toolkit-repair-impl-guide-20261203-1447.md | initial | 1 | 0 | planned | 3 | Agent 6,Agent 7 | c30-tr-w3 | launch:d916b0e1010ca54a0941636755f53849ef2719fd51dbbca29918e4c17d541cc4 |
