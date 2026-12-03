@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.67] - 2026-12-03
+
+Full plumbrule delivery under Antigravity (`docs/audits/operator-findings-20261202-2109-antigravity-delivery.md` OP-01..OP-04; guide `…-impl-guide-20261202-2202.md`, four rounds, then the target-IV replan `…-impl-guide-20261203-0937.md`, round 5). Every card was verified, the four carried IVs closed, the closing outcome measured OP-01..OP-04 achieved, and the cycle reached `cycle_complete`. The verifier's live acceptance (G-441) ran a sample `/review-cycle` under agy to `cycle_complete` twice, with every protected role admitted at its plan's Google model.
+
+### Added
+- **Protected delivery under agy** (OP-01..OP-04). Every protected role gets an `agy-swarm-launch-plan-v1`: writers, the report signer, the verifier, the outcome owner and the terminal owner. A `share` writer's work is carried into its provisioned worktree before `kill`. The `antigravity` native record adapter proves authorship, model/effort, an unaltered return and a single terminal writer from the retained `agy-swarm-collection-v1`. Judgment roles are floored at `gemini-4-neon-xhigh` (G-440). The `ANTIGRAVITY_PROTECTED_STEP` refusals are gone.
+- **The agy verifier and outcome owner draft first, and the host binds admission** (IV-01, G-442). Under agy, `launch-verify` and `launch-outcome` tell the member to read, judge and draft. The host then reruns the launch with `--collect`, which admits the retained collection and binds the record into the report before publication. The Claude and Codex payloads are unchanged.
+- An end-to-end cell drives the agy delivery route to `cycle_complete` in both layouts. It replays agy-shaped records, including members that recovered from tool errors, and its negative controls reproduce each live refusal.
+
+### Fixed
+- agy member names follow agy's lowercase grammar. The agy writer brief no longer pins the provisioned worktree.
+- The agy member proof admits a recorded tool error (step status 7 with `error_details`) and still refuses an unfinished step (IV-03, IV-04).
+- `launch-outcome` under agy provisions `--target` as a clean checkout of `--head`.
+- The staged verification readers accept the canonical `pre-admission-blocked-v1` report (IV-02).
+
+### Decisions
+- G-442 and G-443 are coordinator defaults recorded for Mateusz's review. G-442 is the host-bound judgment admission. G-443: an agy 429 quota stop is an external stop, and the live acceptance resumes from committed state.
+
 ## [16.12.66] - 2026-12-02
 
 The one-card OP-05 package (`docs/impl-guides/operator-findings-20261201-2131-critical-paths-pr-summary-ci-lane-impl-guide-20261202-2035.md`, Mateusz's G-438-Q1): verified on its first attempt, outcome achieved, `cycle_complete`.
