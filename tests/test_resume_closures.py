@@ -35,6 +35,7 @@ from typing import Any
 from unittest import mock
 
 from tools import round_close as subject
+from tools.refusal_route import next_step
 
 CONTRACT = subject._phase_contract()
 
@@ -1270,7 +1271,9 @@ class EffectDecisionResumeTests(CycleTestCase):
                     1,
                     "round close blocked: resume/outcome: replay does not reconcile "
                     "the current canonical open set; the open set changed since O(2); "
-                    "write O(3) with round_close.py observe first\n",
+                    "write O(3) with round_close.py observe first; "
+                    + next_step(subject.NEXT_OBSERVE.replace("<n>", "3"))
+                    + "\n",
                 ),
                 (0, ""),
                 (0, ""),
@@ -1294,7 +1297,9 @@ class EffectDecisionResumeTests(CycleTestCase):
                 (
                     1,
                     "round close blocked: resume: O(4) follows the terminal stall "
-                    "stop; history after a stop is contradictory\n",
+                    "stop; history after a stop is contradictory; "
+                    + next_step(subject.NEXT_TERMINAL)
+                    + "\n",
                 ),
             ],
             [resumed, observed],

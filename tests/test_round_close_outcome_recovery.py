@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tests.outcome_recovery_fixture import RecoveryFixture
 from tools import report_preflight, round_close
+from tools.refusal_route import next_step
 
 
 class OutcomeRecoverySupport:
@@ -139,6 +140,8 @@ class OutcomeRecoveryConsumersTests(OutcomeRecoverySupport, unittest.TestCase):
             error,
             "round close blocked: resume/outcome: committed recovery omitted from explicit replay: "
             + fixture.recovered_report
+            + "; "
+            + next_step(round_close.NEXT_RESUME_OUTCOME)
             + "\n",
         )
         self.assert_history()
@@ -166,7 +169,9 @@ class OutcomeRecoveryConsumersTests(OutcomeRecoverySupport, unittest.TestCase):
         self.assertEqual((status, output), (1, ""))
         self.assertEqual(
             error,
-            "round close blocked: resume/outcome: invalid subject/cycle/cost accounting\n",
+            "round close blocked: resume/outcome: invalid subject/cycle/cost accounting; "
+            + next_step(round_close.NEXT_RESUME_OUTCOME)
+            + "\n",
         )
 
     def test_later_genuine_observation_retains_stall_instead_of_erasing_history(self):

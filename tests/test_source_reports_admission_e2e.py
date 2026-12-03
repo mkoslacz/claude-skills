@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
+from tools.refusal_route import next_step
 
 #: The replan's cards, each re-reading the IV of the head that its own row names.
 REPLAN_CARDS = {"IMPL-1": ("src/b.py", "IV-01"), "IMPL-2": ("src/c.py", "IV-02")}
@@ -278,7 +279,11 @@ class SourceReportsAdmissionCell(ReplanVerificationFixture):
             report,
         )
         self.assertEqual(
-            (1, f"round close blocked: {refusal}"),
+            (
+                1,
+                f"round close blocked: {refusal}; "
+                + next_step(base.report_preflight.DRAFT_COMMAND),
+            ),
             (drafted.returncode, drafted.stderr.strip().splitlines()[-1]),
         )
         # The verifier's raw draft: the payload's value replaced by the consumer's.

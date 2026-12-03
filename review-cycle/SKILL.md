@@ -424,8 +424,8 @@ Every shipped tool needs a step.
 | check launch tier vs. plan | `tools/tier_honouring.py` |
 | worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
 | close wave | `<resolved-toolkit>/tools/wave_driver.py close`, `tools/codex_wave.py close` |
-| close evidence run at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
-| run suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
+| close evidence at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
+| test suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
 | gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py`; `Next:` tail `tools/refusal_route.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
 | count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |

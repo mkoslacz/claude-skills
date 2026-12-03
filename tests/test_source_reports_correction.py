@@ -20,8 +20,19 @@ from tests import test_round_close as base
 from tests.test_round_close import build_replan_history, drive
 from tools import report_preflight
 from tools import round_close as subject
+from tools.refusal_route import next_step
 
-REFUSAL = "round close blocked: resume: report Source reports differ from Goal roots\n"
+
+def refusal(report: str) -> str:
+    """resume's refusal of *report*'s Source reports, routed to `correct-source`."""
+
+    return (
+        "round close blocked: resume: report Source reports differ from Goal roots; "
+        + next_step(
+            subject.NEXT_CORRECT_SOURCE.replace("<verification report>", report)
+        )
+        + "\n"
+    )
 
 
 class SourceReportsCorrectionTests(unittest.TestCase):
@@ -90,7 +101,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
         expected = self.public(control, control_paths, control_paths["v6"])
         self.assertEqual(
             (
-                (1, "", REFUSAL),
+                (1, "", refusal(v6)),
                 {
                     "schema": "round-close-source-correction-v1",
                     "supersedes": v6,
@@ -98,13 +109,18 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                     "source_reports": [v5],
                     "committed": False,
                 },
-                f"correct-source: {correction} already supersedes {v6}",
+                f"correct-source: {correction} already supersedes {v6}; "
+                + next_step(subject.NEXT_RESUME),
                 (0, ""),
                 json.loads(expected[1]),
                 (
                     1,
                     f"round close blocked: resume: {correction} corrects the Source "
-                    f"reports of {v6}; resume from {v6}\n",
+                    f"reports of {v6}; resume from {v6}; "
+                    + next_step(
+                        subject.NEXT_RESUME.replace("<verification report>", v6)
+                    )
+                    + "\n",
                 ),
                 [],
                 v6,
@@ -146,14 +162,14 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                 refusals.append(str(error))
         same_guide = (
             "correct-source: the successor is the same guide's verification report "
-            "with a later stamp"
+            "with a later stamp; " + next_step(subject.NEXT_CORRECT_SOURCE)
         )
         self.assertEqual(
             [
                 f"correct-source: resume already accepts the Source reports of "
-                f"{accepted_paths['v6']}",
+                f"{accepted_paths['v6']}; " + next_step(subject.NEXT_RESUME),
                 "correct-source: needs one committed verification report that "
-                "supersedes none",
+                f"supersedes none; {next_step()}",
                 same_guide,
                 same_guide,
             ],
@@ -185,7 +201,7 @@ class SourceReportsCorrectionTests(unittest.TestCase):
                     f"{correction}: supersedes `{v6}` but is not its restatement "
                     "with only `Source reports` corrected"
                 ],
-                (1, "", REFUSAL),
+                (1, "", refusal(v6)),
             ),
             (
                 [

@@ -42,6 +42,7 @@ from tools import (
     wave_driver,
 )
 from tools.protected_runtime_record import ADAPTERS
+from tools.refusal_route import next_step
 
 
 def setUpModule() -> None:
@@ -3856,7 +3857,7 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
             (
                 "LAUNCH_CALIBRATION_UNBOUND: the launched prompt binds calibration "
                 f"sha256:{calibration_digest(calibration)[:12]}, not the calibration "
-                "this declaration records",
+                "this declaration records; " + next_step(round_evidence.ROUTE_DECLARE),
                 False,
             ),
         )

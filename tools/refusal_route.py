@@ -6,14 +6,20 @@ when the toolkit has none, `Next: none at <version> — report it (toolkit-repai
 Only that "none" form sends the consumer to report it. This module imports
 nothing from the lifecycle files that raise, so each of them can import it;
 `tests.test_refusal_route_census` reads every raise site of those files for it.
+A wrapper that embeds another refusal's text reads it through `untail`, so its
+message still carries one tail, at its end.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 REPAIR_SKILL = "toolkit-repair"
+NONE_ROUTE_PREFIX = "none at "
+#: A message's own `Next:` tail: the last one not inside a word, ending the message.
+TAIL = re.compile(r"(?:; )?(?<!\w)Next: (?P<route>(?:(?!Next: )[^\n])+)\Z")
 
 
 def next_step(command: str | None = None, *, root: Path = TOOLKIT_ROOT) -> str:
@@ -23,3 +29,26 @@ def next_step(command: str | None = None, *, root: Path = TOOLKIT_ROOT) -> str:
         return f"Next: {command}"
     version = (root / "version.txt").read_text(encoding="utf-8").strip()
     return f"Next: none at {version} — report it ({REPAIR_SKILL})"
+
+
+def untail(message: object, command: str | None = None) -> tuple[str, str | None]:
+    """``message`` without its `Next:` tails, and the route its wrapper's tail names.
+
+    A wrapper embedding another refusal ends with one tail: its own ``command``
+    wins when it names one; otherwise the embedded refusal's own command is kept;
+    with neither, the route is ``None`` and `next_step` writes the "none" form.
+    A list or tuple of refusals is read part by part and joined with ``"; "``,
+    keeping the first command any part names.
+    """
+
+    parts = message if isinstance(message, (list, tuple)) else [message]
+    details, inner = [], None
+    for part in parts:
+        detail = str(part)
+        while (match := TAIL.search(detail)) is not None:
+            route = match["route"]
+            if inner is None and not route.startswith(NONE_ROUTE_PREFIX):
+                inner = route
+            detail = detail[: match.start()]
+        details.append(detail)
+    return "; ".join(details), inner if command is None else command

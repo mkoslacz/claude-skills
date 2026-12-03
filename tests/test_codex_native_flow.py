@@ -29,6 +29,7 @@ from tools import (
 )
 from tools.launch_preconditions import resolve_codex_pair
 from tools.protected_runtime_record import produce_record
+from tools.refusal_route import next_step
 
 
 def instant() -> str:
@@ -700,7 +701,8 @@ class NativeFlowTests(unittest.TestCase):
         )
         self.assertEqual(
             self.capture(self.calls[0], 1)["error"].strip(),
-            "round evidence blocked: CODEX_NATIVE_HEAD: capture must precede commits; retain the original native capture",
+            "round evidence blocked: CODEX_NATIVE_HEAD: capture must precede commits; retain the original native capture; "
+            + next_step(round_evidence.ROUTE_COLLECT),
         )
         integration = self.cli(
             round_evidence.main,
@@ -1022,7 +1024,8 @@ class NativeFlowTests(unittest.TestCase):
                 ],
                 1,
             )["error"].strip(),
-            "round evidence blocked: native collection cards differ from declared writer scope",
+            "round evidence blocked: native collection cards differ from declared writer scope; "
+            + next_step(round_evidence.ROUTE_COLLECT_CARDS),
         )
 
     def test_native_prepare_renders_decisions_that_start_native_admits(self) -> None:
@@ -1126,7 +1129,8 @@ class NativeFlowTests(unittest.TestCase):
         self.assertEqual(
             self.start_writer(self.calls[0], 1)["error"].strip(),
             "round evidence blocked: CODEX_NATIVE_EVIDENCE: this declaration "
-            "already has a first admission; use --continue",
+            "already has a first admission; use --continue; "
+            + next_step(round_evidence.ROUTE_START_NATIVE_CONTINUE),
         )
 
     def test_shared_start_refuses_foreign_self_ledger_and_head_changes(self) -> None:
@@ -1213,7 +1217,8 @@ class NativeFlowTests(unittest.TestCase):
             )
             self.assertEqual(
                 (
-                    "round evidence blocked: CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission"
+                    "round evidence blocked: CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission; "
+                    + next_step(round_evidence.ROUTE_START_NATIVE)
                 ),
                 missing["error"].strip(),
             )
@@ -1250,7 +1255,8 @@ class NativeFlowTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     (
-                        "round evidence blocked: CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission"
+                        "round evidence blocked: CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission; "
+                        + next_step(round_evidence.ROUTE_START_NATIVE)
                     ),
                     refused["error"].strip(),
                 )
@@ -1262,7 +1268,7 @@ class NativeFlowTests(unittest.TestCase):
             moved = self.start_native(moved_call, continue_admission=True, expected=1)
             self.assertEqual(
                 "round evidence blocked: CODEX_NATIVE_HEAD: shared checkout differs "
-                "from expected base",
+                f"from expected base; {next_step()}",
                 moved["error"].strip(),
             )
 
@@ -1593,7 +1599,8 @@ class NativeFlowTests(unittest.TestCase):
         )
         self.assertEqual(
             result["error"].strip(),
-            "round evidence blocked: native writer needs its own byte-verbatim producing commit",
+            "round evidence blocked: native writer needs its own byte-verbatim producing commit; "
+            + next_step(round_evidence.ROUTE_COLLECT),
         )
 
     def test_missing_lineage_resumed_turn_and_descendants_refuse(self) -> None:

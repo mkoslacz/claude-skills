@@ -36,6 +36,7 @@ from tools.protected_runtime_record import (  # noqa: E402
     native_runtimes,
     read_launch_coordinates,
 )
+from tools.refusal_route import next_step  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "agy"
 E11 = "c2a58e46-e994-46fe-9b3c-d7a563a2d910"
@@ -681,7 +682,7 @@ class RegistryBranchTests(unittest.TestCase):
                     "SWARM_PAIR_SOURCE: Antigravity launches through the agy swarm "
                     "launch plan; its pair is the plan member's model, proven by the "
                     "member's collection record, never a launch call's arguments or "
-                    "argv",
+                    "argv; " + next_step(round_evidence.ROUTE_DECLARE),
                 )
 
     def test_a_swarm_call_carries_no_degradation_reason(self) -> None:

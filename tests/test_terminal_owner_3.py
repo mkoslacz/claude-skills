@@ -40,6 +40,7 @@ from tests import test_round_close_2 as replan_tests
 from tests import test_terminal_bootstrap_sandbox as sandbox
 from tests import test_terminal_owner as base
 from tests.test_terminal_owner import BOUND_NEXT
+from tools.refusal_route import next_step
 
 
 class TerminalOwnerStallTests(unittest.TestCase):
@@ -301,7 +302,9 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual((1, []), (status, lines))
         self.assertEqual(
             "round close blocked: resume: O(4) follows the terminal stall stop; "
-            "history after a stop is contradictory\n",
+            "history after a stop is contradictory; "
+            + next_step(round_close.NEXT_TERMINAL)
+            + "\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())
@@ -336,7 +339,9 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual((1, []), (status, lines))
         self.assertEqual(
             f"round close blocked: resume: implementation report {later} follows the "
-            "terminal stall stop; history after a stop is contradictory\n",
+            "terminal stall stop; history after a stop is contradictory; "
+            + next_step(round_close.NEXT_TERMINAL)
+            + "\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())
@@ -371,7 +376,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(
             f"round close blocked: resume: implementation report {later} records "
             "cards of the stopped guide under no reader-visible Source; after the "
-            "terminal stall stop its place in the history cannot be read\n",
+            f"terminal stall stop its place in the history cannot be read; {next_step()}\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())
@@ -412,7 +417,9 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(3) cardinality/digest does not bind the "
             "reconstructed canonical set; the open set changed "
-            "since O(3); write O(4) with round_close.py observe first\n",
+            "since O(3); write O(4) with round_close.py observe first; "
+            + next_step(round_close.NEXT_OBSERVE.replace("<n>", "4"))
+            + "\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())
@@ -476,7 +483,9 @@ class TerminalOwnerStallTests(unittest.TestCase):
                 1,
                 "",
                 "round close blocked: resume: O(4) follows the terminal stall stop; "
-                "history after a stop is contradictory\n",
+                "history after a stop is contradictory; "
+                + next_step(round_close.NEXT_TERMINAL)
+                + "\n",
             ),
             round_tests.drive(
                 "observe",
@@ -516,7 +525,7 @@ class TerminalOwnerStallTests(unittest.TestCase):
             "resume: this cycle's open set moved after the terminal stall stop at "
             f"O(3): {', '.join(sorted(refs))}; only a held target ref closed by a "
             "decision first written after O(3) may leave, and no observation may "
-            "follow a stop"
+            f"follow a stop; {next_step()}"
         )
 
     UNRELATED = "docs/audits/code-review-report-v5.md"
@@ -650,7 +659,8 @@ class TerminalOwnerStallTests(unittest.TestCase):
         self.assert_terminal_refuses(
             "resume: the open set after the terminal stall stop omits held target "
             f"ref {iv}, but its decision ({self.DECISION}) was not first written "
-            f"after {stop}, the commit that first wrote O(3), which still holds it"
+            f"after {stop}, the commit that first wrote O(3), which still holds it; "
+            f"{next_step()}"
         )
 
 
@@ -744,7 +754,9 @@ class TerminalOwnerLandedDecisionTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(2) cardinality/digest does not bind the "
             "reconstructed canonical set; the open set changed "
-            "since O(2); write O(3) with round_close.py observe first\n",
+            "since O(2); write O(3) with round_close.py observe first; "
+            + next_step(round_close.NEXT_OBSERVE.replace("<n>", "3"))
+            + "\n",
             errors,
         )
         self.assertFalse((self.records / "calls.json").exists())

@@ -6013,7 +6013,10 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
             step for step in unowned["steps"] if step["step"] == "collect"
         )
         self.assertEqual("failed", unowned_collect["status"], unowned_collect)
-        prefix, owner, middle, path, close = unowned_collect["detail"].split("'")
+        detail = unowned_collect["detail"]
+        tail = tailed("", round_evidence.ROUTE_COLLECT_INTEGRATION)
+        self.assertEqual(tail, detail[-len(tail) :])
+        prefix, owner, middle, path, close = detail[: -len(tail)].split("'")
         self.assertEqual(
             (
                 "round evidence blocked: writer ",

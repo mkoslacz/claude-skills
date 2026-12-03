@@ -22,9 +22,10 @@ from tests import test_round_close as round_tests
 from tests import test_terminal_owner as base
 from tests.test_launch_preconditions import launch_fixture
 from tests.test_round_close import git
-from tests.test_terminal_owner import BOUND_NEXT
+from tests.test_terminal_owner import BOUND_NEXT, PRODUCT_GAP_NEXT
 from tools import round_close, round_evidence, terminal_owner as subject
 from tools.worker_terminal_record import collect_receipts
+from tools.refusal_route import next_step
 
 
 class TerminalOwnerReplanTests(unittest.TestCase):
@@ -449,7 +450,7 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
         self.assertEqual(
             (
                 "WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
-                "app/r1_integration.txt",
+                f"app/r1_integration.txt; {PRODUCT_GAP_NEXT}",
                 None,
             ),
             (self.launch_to_capability(), self.residue()),
@@ -490,7 +491,7 @@ class MultiRoundTerminalCollectionTests(unittest.TestCase):
         ):
             refusal = self.launch_to_capability()
         self.assertEqual(
-            ("WAVE_DRIVER_OUTCOME: fixture: refused range", None),
+            (f"WAVE_DRIVER_OUTCOME: fixture: refused range; {next_step()}", None),
             (refusal, self.residue()),
         )
 

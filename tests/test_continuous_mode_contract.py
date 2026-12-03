@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from tools.refusal_route import next_step
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_PATH = ROOT / "references" / "continuous-mode.md"
@@ -1368,7 +1369,9 @@ class ProgressStatusDisplayTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 ProgressStatusEmissionError,
-                r"read-progress: the last Progress cell is not the rendered `\*\*ELI5:\*\*` status line$",
+                r"read-progress: the last Progress cell is not the rendered `\*\*ELI5:\*\*` status line"
+                + re.escape(f"; {next_step()}")
+                + "$",
             ):
                 progress_status_emission_contract(
                     self.review_cycle, self.progress_status, narrative_path
@@ -1406,7 +1409,9 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             ledger_path.write_text(ledger, encoding="utf-8")
             with self.assertRaisesRegex(
                 round_close.RoundCloseError,
-                r"read-progress: the last iteration-ledger row does not match its header$",
+                r"read-progress: the last iteration-ledger row does not match its header"
+                + re.escape(f"; {next_step()}")
+                + "$",
             ):
                 round_close.read_progress_cell(ledger_path)
 
@@ -1428,7 +1433,9 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             ledger_path.write_text(ledger, encoding="utf-8")
             with self.assertRaisesRegex(
                 round_close.RoundCloseError,
-                r"read-progress: the last iteration-ledger row does not match its header$",
+                r"read-progress: the last iteration-ledger row does not match its header"
+                + re.escape(f"; {next_step()}")
+                + "$",
             ):
                 round_close.read_progress_cell(ledger_path)
 

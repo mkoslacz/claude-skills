@@ -37,6 +37,7 @@ from tools.launch_preconditions import (
 )
 
 from tests.claude_model_fixture import write_cache
+from tools.refusal_route import next_step
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_PATH = ROOT / "tools" / "launch_preconditions.py"
@@ -2162,7 +2163,9 @@ class CardlessRungTests(unittest.TestCase):
                 self.assertEqual(str(fault.exception), expected)
                 with self.assertRaises(wave_driver.WaveDriverError) as card:
                     wave_driver.advisory_claude_routes(text)
-                self.assertEqual(str(card.exception), f"WAVE_DRIVER_TIER: {expected}")
+                self.assertEqual(
+                    str(card.exception), f"WAVE_DRIVER_TIER: {expected}; {next_step()}"
+                )
 
     def test_a_rung_outside_the_plan_tier_words_is_never_ranked(self) -> None:
         contract = (
@@ -2215,7 +2218,7 @@ class CardlessRungTests(unittest.TestCase):
         self.assertEqual(
             str(missing.exception),
             "WAVE_DRIVER_TIER: the runtime contract has no unique advisory "
-            "calibration section",
+            f"calibration section; {next_step()}",
         )
 
     def test_the_live_standard_rungs_launch_sonnet_high_then_opus_xhigh(self) -> None:

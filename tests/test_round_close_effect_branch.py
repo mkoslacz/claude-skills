@@ -15,11 +15,16 @@ from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 from tools import observation_correction, round_close as subject
 from tools import round_evidence
 from tools.protected_runtime_record import canonical_json
+from tools.refusal_route import next_step
 
 
 SOURCE_REPORTS_REFUSAL = (
-    "round close blocked: resume: report Source reports differ from Goal roots\n"
+    "round close blocked: resume: report Source reports differ from Goal roots; "
+    f"{next_step()}\n"
 )
+#: The `Next:` tail of a refused `resume --outcome` replay.
+OUTCOME_NEXT = "; " + next_step(subject.NEXT_RESUME_OUTCOME)
+NONE_NEXT = f"; {next_step()}"
 
 
 class EffectBranchFixture(OutcomeResumeFixture):
@@ -903,7 +908,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                "round close blocked: resume/outcome: accounting provenance digest differs\n",
+                "round close blocked: resume/outcome: accounting provenance digest differs"
+                + OUTCOME_NEXT
+                + "\n",
             ),
         )
 
@@ -916,7 +923,9 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((status, out), (1, ""))
         self.assertEqual(
             err,
-            "round close blocked: resume/outcome: invalid subject/cycle/cost accounting at emission\n",
+            "round close blocked: resume/outcome: invalid subject/cycle/cost accounting at emission"
+            + OUTCOME_NEXT
+            + "\n",
         )
         fixture.accounting = original
         path = fixture.lineage[-1]
@@ -928,7 +937,9 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((status, out), (1, ""))
         self.assertEqual(
             err,
-            "round close blocked: resume/outcome: accounting provenance digest differs\n",
+            "round close blocked: resume/outcome: accounting provenance digest differs"
+            + OUTCOME_NEXT
+            + "\n",
         )
 
     def test_closing_outcome_without_accounting_names_option_and_schema(self) -> None:
@@ -942,7 +953,9 @@ class EffectBranchResumeTests(unittest.TestCase):
                 "",
                 "round close blocked: resume/outcome: omitted EFF or missing entering-ref accounting; "
                 "pass --outcome-accounting <file> holding an "
-                "outcome-entering-ref-accounting-v1 row for every entering ref\n",
+                "outcome-entering-ref-accounting-v1 row for every entering ref"
+                + OUTCOME_NEXT
+                + "\n",
             ),
         )
 
@@ -960,7 +973,9 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((status, out), (1, ""))
         self.assertEqual(
             err,
-            "round close blocked: resume/outcome: outcome needs a fresh independent owner\n",
+            "round close blocked: resume/outcome: outcome needs a fresh independent owner"
+            + NONE_NEXT
+            + "\n",
         )
 
     def test_cross_branch_verifier_owner_reuse_refuses(self) -> None:
@@ -975,7 +990,9 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual((status, out), (1, ""))
         self.assertEqual(
             err,
-            "round close blocked: resume: effect verification needs a fresh independent owner\n",
+            "round close blocked: resume: effect verification needs a fresh independent owner"
+            + NONE_NEXT
+            + "\n",
         )
 
     def test_public_observe_accepts_authentic_effect_attempt_history(self) -> None:
@@ -1036,7 +1053,13 @@ class EffectBranchResumeTests(unittest.TestCase):
         )
         self.assertEqual(
             (status, out, err),
-            (1, "", "round close blocked: resume/outcome: duplicate outcome report\n"),
+            (
+                1,
+                "",
+                "round close blocked: resume/outcome: duplicate outcome report"
+                + OUTCOME_NEXT
+                + "\n",
+            ),
         )
         status, out, err = fixture.cli(
             guide=fixture.guide, verification=fixture.verification
@@ -1046,7 +1069,11 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                f"round close blocked: resume: {fixture.outcome} already starts the replan guide {fixture.effect_guide}; resume from that guide\n",
+                f"round close blocked: resume: {fixture.outcome} already starts the replan guide {fixture.effect_guide}; resume from that guide; "
+                + next_step(
+                    subject.NEXT_RESUME.replace("<guide>", fixture.effect_guide)
+                )
+                + "\n",
             ),
         )
 
@@ -1066,7 +1093,9 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (
                         1,
                         "",
-                        f"round close blocked: resume: replan source {fixture.verification} starts more than one guide: {path}\n",
+                        f"round close blocked: resume: replan source {fixture.verification} starts more than one guide: {path}"
+                        + NONE_NEXT
+                        + "\n",
                     ),
                 )
                 (fixture.root / path).unlink()
@@ -1090,7 +1119,9 @@ class EffectBranchResumeTests(unittest.TestCase):
                 original.replace(
                     "**Start profile:** default", "**Start profile:** economy"
                 ),
-                "round close blocked: resume: guide and Goal package identity differ\n",
+                "round close blocked: resume: guide and Goal package identity differ"
+                + NONE_NEXT
+                + "\n",
             ),
             (
                 original.replace(fixture.effect, fixture.refs[0]),
@@ -1119,7 +1150,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                f"round close blocked: artifact path {fixture.effect_impl!r} resolves to 0 files\n",
+                f"round close blocked: artifact path {fixture.effect_impl!r} resolves to 0 files"
+                + NONE_NEXT
+                + "\n",
             ),
         )
 
@@ -1155,7 +1188,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                "round close blocked: resume: verification needs a Delivery round within its recorded bound and the current package bound\n",
+                "round close blocked: resume: verification needs a Delivery round within its recorded bound and the current package bound"
+                + NONE_NEXT
+                + "\n",
             ),
         )
 
@@ -1188,7 +1223,9 @@ class EffectBranchResumeTests(unittest.TestCase):
                     (
                         1,
                         "",
-                        "round close blocked: resume/outcome: report precedes its observation or prior outcome\n",
+                        "round close blocked: resume/outcome: report precedes its observation or prior outcome"
+                        + NONE_NEXT
+                        + "\n",
                     ),
                 )
 
@@ -1204,7 +1241,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                f"round close blocked: resume: effect chain omits an unsuperseded implementation report: {extra}\n",
+                f"round close blocked: resume: effect chain omits an unsuperseded implementation report: {extra}"
+                + NONE_NEXT
+                + "\n",
             ),
         )
 
@@ -1225,7 +1264,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             (
                 1,
                 "",
-                f"round close blocked: resume: effect verification chain omits a committed report: {extra}\n",
+                f"round close blocked: resume: effect verification chain omits a committed report: {extra}"
+                + NONE_NEXT
+                + "\n",
             ),
         )
 

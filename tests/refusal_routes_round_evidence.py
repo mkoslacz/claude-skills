@@ -105,8 +105,8 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
     "plan_admission": ("mirrored", _PLAN_ADMISSION_MIRROR),
     ("declare", "agent has no single"): ("mirrored", _PLAN_ADMISSION_MIRROR),
     ("declare", "{message}"): ("mirrored", _PLAN_ADMISSION_MIRROR),
-    ("declare", "{'; '.join(defects)}"): ("mirrored", _MEASUREMENT_CORRECTIONS_MIRROR),
-    ("main", "{'; '.join(correction_errors)}"): (
+    ("declare", "{corrections}"): ("mirrored", _MEASUREMENT_CORRECTIONS_MIRROR),
+    ("main", "{corrections}"): (
         "mirrored",
         _MEASUREMENT_CORRECTIONS_MIRROR,
     ),

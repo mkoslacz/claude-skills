@@ -10,7 +10,8 @@ from tests import test_admission_parity_e2e as cells
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
-from tools import attempt_identity, inner_redispatch
+from tools import attempt_identity, inner_redispatch, report_kit
+from tools.refusal_route import next_step
 from tools.worker_terminal_record import canonical_json
 
 OP_01 = identity("docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-01")
@@ -114,6 +115,8 @@ class AttemptIdentityChainCell(cells.AdmissionParityFixture):
                         )
                     )
                 )
+                # Integration repair (wave 5): report-kit's IMPL-17 tail.
+                + f"; {next_step(report_kit.REPAIR_PREFLIGHT_COMMAND)}"
             )
             self.assertEqual(1, refused.returncode)
             self.assertEqual(

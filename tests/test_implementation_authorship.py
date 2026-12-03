@@ -16,6 +16,7 @@ from unittest.mock import patch
 from tests.claude_model_fixture import write_cache
 from tests.report_authorship_fixture import signed_authorship as _signed_authorship
 from tools import implementation_authorship as subject, report_preflight, round_close
+from tools.refusal_route import next_step
 
 
 CARD = "docs/impl-guides/guide.md#IMPL-1"
@@ -1624,7 +1625,9 @@ class SingleAuthorReportTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: report/preflight: {facts_path}: "
-                "REPORT_SIGNER_DECISIONS: report needs valid, nonempty card outcomes\n",
+                "REPORT_SIGNER_DECISIONS: report needs valid, nonempty card outcomes; "
+                + next_step(round_close.NEXT_REPORT_SIGNER)
+                + "\n",
             ),
         )
 

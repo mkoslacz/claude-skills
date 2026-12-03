@@ -20,6 +20,8 @@ from tools import codex_runtime, codex_thread, round_close, terminal_recovery
 from tools.durable_projection import ProjectionRefused, project_artifact
 from tools.protected_workspace import ProtectedWorkspace
 from tools.worker_terminal_record import collect_receipts
+from tools.refusal_route import next_step
+from tools import round_evidence
 
 
 def abort_runtime_fixture(directory: Path) -> Path:
@@ -684,7 +686,8 @@ class TerminalAbortRecoveryTests(unittest.TestCase):
             ),
             (
                 "foreign-launch-context",
-                "Codex calls require the launcher's own recorded argv",
+                "Codex calls require the launcher's own recorded argv; "
+                + next_step(round_evidence.ROUTE_DECLARE),
             ),
             (
                 "changed-original-instruction",

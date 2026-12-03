@@ -28,7 +28,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import attempt_identity
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
@@ -129,12 +129,8 @@ RESTORE_RECORD_COMMAND = "git restore --source=HEAD --staged --worktree -- <reco
 RESTORE_GUIDE_COMMAND = "git restore --source=HEAD --staged --worktree -- <guide>"
 
 
-def prepare_command(request: str = "<request>") -> str:
-    """`wave_driver.py prepare`, the route that reserves a writer batch, for *request*."""
-    return (
-        "python3 tools/wave_driver.py prepare <guide> <wave> <base> "
-        f"--execution-budget {request}"
-    )
+#: `wave_driver.py prepare`, the route that reserves a writer batch, for a request.
+prepare_command = attempt_identity.prepare_command
 
 
 #: `Parent cycle` values (casefolded) that mean a standalone Goal: no cycle ledger.
@@ -770,30 +766,11 @@ def cycle_identity_error(
 ) -> str | None:
     """The per-row cycle identity rules shared by admission and replay.
 
-    A refusal names the requested cycle, the used one and the lawful ones, and
-    ends with the reservation command at the lawful cycle; the BLOCKED refusal
-    keeps the `Next:` the owner gives it.
+    Exactly the owner's value (`attempt_identity.cycle_identity_error`): a refusal
+    names the requested, used and lawful cycles and ends with the reservation
+    command at the lawful cycle; the BLOCKED refusal keeps its own `Next:`.
     """
-    error = attempt_identity.cycle_identity_error(kind, cycle, used, effective)
-    if error is None or "Next: " in error:
-        return error
-    if kind == "planned":
-        lawful, cycles = "cycle 0", "0"
-    elif kind == "integration":
-        lawful, cycles = f"cycle {used}, the current one", str(used)
-    elif used:
-        lawful = (
-            f"cycle {used} for another wave of this attempt, or cycle {used + 1} "
-            "for the next attempt of this (guide, feedback) pair"
-        )
-        cycles = f"{used} or {used + 1}"
-    else:
-        lawful, cycles = "cycle 1, this pair's first", "1"
-    spent = f"cycle {used} used" if used else "no cycle used yet"
-    return (
-        f"{error}: cycle {cycle} requested, {spent}; the lawful cycle is {lawful}"
-        f"; {next_step(prepare_command(f'<request with cycle {cycles}>'))}"
-    )
+    return attempt_identity.cycle_identity_error(kind, cycle, used, effective)
 
 
 def replay_cycle_identities(
@@ -1870,9 +1847,10 @@ def _commit_reservation(root: Path, record: str, updated: str, message: str) -> 
             root, Path(handle.name), declared_paths=(record,)
         )
     except lifecycle_gate_dispatch.DispatchRefused as error:
+        detail, route = untail(error)
         raise InnerRedispatchError(
-            f"INNER_REDISPATCH: the reservation commit was refused: {error}"
-            f"; {next_step()}"
+            f"INNER_REDISPATCH: the reservation commit was refused: {detail}"
+            f"; {next_step(route)}"
         ) from error
     finally:
         Path(handle.name).unlink(missing_ok=True)

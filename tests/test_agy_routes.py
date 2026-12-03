@@ -58,6 +58,7 @@ from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _agy_retained_paths,
 )
+from tools.refusal_route import next_step
 
 ADAPTER = ADAPTERS["antigravity"]
 #: The model each fixture member ran, replaced by the model its plan names.
@@ -388,7 +389,12 @@ class AgyWriterPlanTests(AgyWriterFixture):
             wave_driver.validate_writer_call(guide, text, 1, pinned)
         self.assertEqual(
             "WRITER_TEST_SCOPE: brief differs from generated instructions "
-            "(prefix, cards or suffix)",
+            "(prefix, cards or suffix); "
+            + next_step(
+                wave_driver._driver(
+                    "prepare", "<guide>", "<wave>", "<base>", "--run-id <new run id>"
+                )
+            ),
             str(raised.exception),
         )
 
@@ -430,7 +436,18 @@ class AgyWriterPlanTests(AgyWriterFixture):
         self.assertEqual(
             "wave driver: WAVE_DRIVER_AGY_ROUTE: --orchestrator-runtime antigravity "
             "is the agy writer route; --executor-choice choose the delegated Codex "
-            "pipeline, another route\n",
+            "pipeline, another route; "
+            + next_step(
+                wave_driver._driver(
+                    "prepare",
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--orchestrator-runtime antigravity "
+                    "--agy-models <saved agy models listing>",
+                )
+            )
+            + "\n",
             err,
         )
 
@@ -447,7 +464,9 @@ class AgyWriterPlanTests(AgyWriterFixture):
                 2,
                 "wave driver: WAVE_DRIVER_AGY_MODEL: Agent 1 — Workstream A: alpha: "
                 "AGY_MODEL_ABSENT: line 'neon' at effort 'medium' "
-                "(gemini-4-neon-medium) is not in the live `agy models` listing\n",
+                "(gemini-4-neon-medium) is not in the live `agy models` listing; "
+                + next_step("agy models > <saved agy models listing>")
+                + "\n",
                 False,
                 worktrees_before,
             ),
@@ -622,7 +641,13 @@ class AgyCloseRoundTests(AgyWriterFixture):
                 "retain",
                 "WaveDriverError: WAVE_DRIVER_AGY_COLLECTION: writer Agent 2 — "
                 "Workstream B: beta (member agent2-workstream-b) has no collection "
-                f"record {missing}; run `agy_models.py retain` after kill",
+                f"record {missing}; run `agy_models.py retain` after kill; "
+                + next_step(
+                    f"{wave_driver._tool('agy_models.py')} retain "
+                    f"--plan {self.declared['agy']['plan']} "
+                    "--coordinator <conversation ID> "
+                    f"--records-dir {self.declared['agy']['records_dir']}"
+                ),
             ),
             (
                 result["status"],
@@ -646,7 +671,7 @@ class AgyCloseRoundTests(AgyWriterFixture):
                 "WaveDriverError: WAVE_DRIVER_AGY_HEAD: writer Agent 1 — Workstream "
                 f"A: alpha collected tree {collected['tree']} at {collected['head']}; "
                 f"its provisioned worktree {worktree} holds tree "
-                f"{agy_models.worktree_tree(worktree)} at {self.base}",
+                f"{agy_models.worktree_tree(worktree)} at {self.base}; {next_step()}",
             ),
             (
                 result["status"],
@@ -675,7 +700,7 @@ class AgyCloseRoundTests(AgyWriterFixture):
                 "failed",
                 "WaveDriverError: WAVE_DRIVER_AGY_MODEL: writer Agent 1 — Workstream "
                 "A: alpha ran 'gemini-4-neon-high'; its plan member names "
-                "'gemini-4-neon-medium'",
+                f"'gemini-4-neon-medium'; {next_step()}",
             ),
             (result["status"], self.retain_step(result)["detail"]),
         )
@@ -1320,7 +1345,9 @@ class AgyLaunchVerifyTests(unittest.TestCase):
                 2,
                 {},
                 "wave driver: WAVE_DRIVER_AGY_MODEL: AGY_MODEL_ABSENT: line 'neon' at "
-                f"effort 'xhigh' ({FLOOR_ID}) is not in the live `agy models` listing\n",
+                f"effort 'xhigh' ({FLOOR_ID}) is not in the live `agy models` listing; "
+                + next_step("agy models > <saved agy models listing>")
+                + "\n",
                 False,
             ),
             (code, result, err, self.fixture.out.exists()),
@@ -1710,7 +1737,8 @@ class AgyJudgmentCollectTests(unittest.TestCase):
             "WAVE_DRIVER_AGY_ADMISSION: member 'verifier' collection "
             f"{self.collection}: Antigravity authorship: member 'verifier' "
             "add_brief_sha256 binds another dispatch payload than the plan the "
-            "launch wrote; publication refused",
+            # The embedded refusal's own tail ends the message (OP-03).
+            f"launch wrote; publication refused; {next_step()}",
             self.refusal(),
         )
 
@@ -1745,7 +1773,8 @@ class AgyJudgmentCollectTests(unittest.TestCase):
         self.retain()
         self.assertEqual(
             "WAVE_DRIVER_AGY_ADMISSION: the draft does not hold the admission "
-            f"placeholder exactly once: {wave_driver.AGY_ADMISSION_PLACEHOLDER!r}",
+            f"placeholder exactly once: {wave_driver.AGY_ADMISSION_PLACEHOLDER!r}; "
+            + next_step(),
             self.refusal(),
         )
 

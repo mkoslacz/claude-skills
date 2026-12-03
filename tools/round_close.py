@@ -64,7 +64,7 @@ from tools.pre_admission_report import (
 )
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -248,10 +248,6 @@ def canonical_json(value: object) -> str:
     )
 
 
-#: A failed step's own `Next:` tail, at the end of its stderr.
-STEP_TAIL = re.compile(r"(?:; )?(?<!\w)Next: (?P<route>(?:(?!Next: )[^\n])+)\Z")
-
-
 def step_route(detail: str, rerun: str | None) -> tuple[str, str | None]:
     """A refusal's detail without its own tail, and the route that refusal names.
 
@@ -259,11 +255,8 @@ def step_route(detail: str, rerun: str | None) -> tuple[str, str | None]:
     names none takes ``rerun``, for a step the step itself run alone (`OP-03`).
     """
 
-    match = STEP_TAIL.search(detail)
-    if match is None:
-        return detail, rerun
-    route = match["route"]
-    return detail[: match.start()], None if route.startswith("none at ") else route
+    untailed, route = untail(detail)
+    return (detail, rerun) if untailed == detail else (untailed, route)
 
 
 def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
@@ -1173,9 +1166,8 @@ def report(
             rendered, artifact_path=relative, role="implementation", root=root
         )
         if errors:
-            raise RoundCloseError(
-                "report/preflight: " + "; ".join(errors) + f"; {next_step(NEXT_REPORT)}"
-            )
+            detail, route = untail(errors, NEXT_REPORT)
+            raise RoundCloseError(f"report/preflight: {detail}; {next_step(route)}")
     forwarded = (
         [DISPATCH_CAPTURE_OWNER_FLAG, capture_owner]
         if dispatcher_forwards_capture_owner()
@@ -1270,8 +1262,9 @@ def report_author(
         try:
             implementation_authorship.card_outcomes(floor_report)
         except implementation_authorship.AuthorshipError as error:
+            detail, route = untail(error, NEXT_REPORT_SIGNER)
             raise RoundCloseError(
-                f"report/preflight: {draft}: {error}; {next_step(NEXT_REPORT_SIGNER)}"
+                f"report/preflight: {draft}: {detail}; {next_step(route)}"
             ) from error
     resolution_data = json.loads(resolution.read_text())
     if (
@@ -1325,11 +1318,8 @@ def report_author(
         )
     )
     if errors:
-        raise RoundCloseError(
-            "report/preflight: "
-            + "; ".join(errors)
-            + f"; {next_step(NEXT_REPORT_SIGNER)}"
-        )
+        detail, route = untail(errors, NEXT_REPORT_SIGNER)
+        raise RoundCloseError(f"report/preflight: {detail}; {next_step(route)}")
     try:
         lifecycle_paths.committed_physical_path(root, "HEAD", artifact_path)
     except lifecycle_paths.AbsentArtifact:
@@ -2394,7 +2384,8 @@ def _package_tuple(path: str, text: str) -> dict[str, str]:
             context_packet._document(path, text.encode("utf-8"))
         )
     except context_packet.PacketRefused as error:
-        raise RoundCloseError(f"package: {error}; {next_step()}") from error
+        detail, route = untail(error)
+        raise RoundCloseError(f"package: {detail}; {next_step(route)}") from error
     if found is None:
         raise RoundCloseError(f"package: missing Goal tuple in {path}; {next_step()}")
     fields = {key: value.strip("`") for key, value in found[0].items()}
@@ -2535,9 +2526,8 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
         root, guide_path, guide_text
     )
     if correction_errors:
-        raise RoundCloseError(
-            "package: " + "; ".join(correction_errors) + f"; {next_step(NEXT_PACKAGE)}"
-        )
+        detail, route = untail(correction_errors, NEXT_PACKAGE)
+        raise RoundCloseError(f"package: {detail}; {next_step(route)}")
     for wave in sorted({agent.wave for agent in tier_honouring.read_plan(guide_text)}):
         if round_evidence.plan_admission(guide_text, wave)["refusals"]:
             raise RoundCloseError(
@@ -3238,8 +3228,9 @@ def _verification_global_checks(contract: Any, text: str) -> Any:
     try:
         checks = report_preflight.verification_global_checks(text)
     except report_preflight.DraftError as error:
+        detail, route = untail(error)
         raise RoundCloseError(
-            f"resume/report-format: {error}; {next_step()}"
+            f"resume/report-format: {detail}; {next_step(route)}"
         ) from error
     return contract.GlobalChecks(*checks)
 
@@ -4540,8 +4531,9 @@ def _replay_scoped_outcome(
             entering_ref_accounting=tuple(history.typed[ref] for ref in emitted),
         )
     except contract.ContractViolation as error:
+        detail, route = untail(error)
         raise RoundCloseError(
-            f"resume/scoped outcome: {error}; {next_step()}"
+            f"resume/scoped outcome: {detail}; {next_step(route)}"
         ) from error
     history.used_owners.update(identities.values())
     history.previous_commit = added
@@ -7249,8 +7241,9 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
             ref.rpartition("#")[2]
         )
     except ReaderAdjudicationError as error:
+        detail, route = untail(error)
         raise RoundCloseError(
-            f"resume: historical target IV {ref}: {error}; {next_step()}"
+            f"resume: historical target IV {ref}: {detail}; {next_step(route)}"
         ) from error
     closures = [
         cells[2].strip("` ")
@@ -8143,9 +8136,10 @@ def resume_machine(
                         invocation_interface_cards=frozenset(),
                     )
                 except contract.ContractViolation as error:
+                    detail, next_route = untail(error)
                     raise RoundCloseError(
-                        f"resume: effect replan {segment.physical}: {error}"
-                        f"; {next_step()}"
+                        f"resume: effect replan {segment.physical}: {detail}"
+                        f"; {next_step(next_route)}"
                     ) from error
             else:
                 evidence, replan_cards = _target_iv_replan(
@@ -8169,9 +8163,10 @@ def resume_machine(
                         decision_closures=closures,
                     )
                 except contract.ContractViolation as error:
+                    detail, next_route = untail(error)
                     raise RoundCloseError(
-                        f"resume: target-IV replan {segment.physical} from {segment.source_head_physical}: {error}"
-                        f"; {next_step()}"
+                        f"resume: target-IV replan {segment.physical} from {segment.source_head_physical}: {detail}"
+                        f"; {next_step(next_route)}"
                     ) from error
         replay_observations(where, spent_before)
         previous_link: tuple[str, int, int] | None = None
@@ -9153,8 +9148,9 @@ def _continued_initial_attempt(
             )
         return True
     except budget.InnerRedispatchError as error:
+        detail, route = untail(error)
         raise RoundCloseError(
-            f"progress/supersession: {error}; {next_step()}"
+            f"progress/supersession: {detail}; {next_step(route)}"
         ) from error
 
 

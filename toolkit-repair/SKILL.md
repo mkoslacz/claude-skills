@@ -98,7 +98,7 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    (`G-435-Q1`). Stops when: the change leaves the inline bound, which moves it to the full route,
    or a fix has no such cell, which is not done.
 7. **The whole suite.** Owner: whoever integrates the fix, running
-   `python3 tools/concurrent_test_run.py` on the integrated tree. Stops when: it is red — the
+   `python3 <resolved-toolkit>/tools/concurrent_test_run.py` on the integrated tree. Stops when: it is red — the
    release waits, and the failing records are named.
 8. **Pre-release replay.** Owner: the release owner. Replay from a scratch clone of the patched
    toolkit, with `claude`, `codex`, `agy` and `tmux` shims that log their argv and `exit 97`.

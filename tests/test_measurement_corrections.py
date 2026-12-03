@@ -13,6 +13,7 @@ from tools import round_evidence as evidence
 from tools import round_close
 from tools import report_preflight
 from tools.protected_runtime_record import produce_record
+from tools.refusal_route import next_step
 
 
 class MeasurementCorrectionTests(unittest.TestCase):
@@ -642,7 +643,8 @@ class VerificationDraftMeasurementCheckTests(unittest.TestCase):
             self.assertEqual(
                 [
                     "resume: Repair measurement verification needs "
-                    "Adjudication / Outcome / Evidence columns"
+                    "Adjudication / Outcome / Evidence columns; "
+                    + next_step(round_close.NEXT_PREFLIGHT_VERIFICATION)
                 ],
                 malformed,
             )

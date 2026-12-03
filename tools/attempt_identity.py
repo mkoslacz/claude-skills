@@ -26,6 +26,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.lifecycle_paths import canonical_ref
+from tools.refusal_route import next_step
 from tools.worker_terminal_record import canonical_json
 
 
@@ -168,14 +169,51 @@ def delivery_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
     return rounds
 
 
+def prepare_command(request: str = "<request>") -> str:
+    """`wave_driver.py prepare`, the route that reserves a writer batch, for *request*."""
+    return (
+        "python3 tools/wave_driver.py prepare <guide> <wave> <base> "
+        f"--execution-budget {request}"
+    )
+
+
 def cycle_identity_error(
     kind: str, cycle: int, used: int, effective: int
 ) -> str | None:
-    """The budget cycle one reservation row may read, or its refusal.
+    """The per-row cycle identity rules shared by admission and replay, or a refusal.
+
+    A refusal names the requested cycle, the used one and the lawful ones, and
+    ends with the reservation command at the lawful cycle; the BLOCKED refusal
+    keeps the `Next:` `_cycle_rule` gives it.
+    """
+    error = _cycle_rule(kind, cycle, used, effective)
+    if error is None or "Next: " in error:
+        return error
+    if kind == "planned":
+        lawful, cycles = "cycle 0", "0"
+    elif kind == "integration":
+        lawful, cycles = f"cycle {used}, the current one", str(used)
+    elif used:
+        lawful = (
+            f"cycle {used} for another wave of this attempt, or cycle {used + 1} "
+            "for the next attempt of this (guide, feedback) pair"
+        )
+        cycles = f"{used} or {used + 1}"
+    else:
+        lawful, cycles = "cycle 1, this pair's first", "1"
+    spent = f"cycle {used} used" if used else "no cycle used yet"
+    return (
+        f"{error}: cycle {cycle} requested, {spent}; the lawful cycle is {lawful}"
+        f"; {next_step(prepare_command(f'<request with cycle {cycles}>'))}"
+    )
+
+
+def _cycle_rule(kind: str, cycle: int, used: int, effective: int) -> str | None:
+    """The budget cycle one reservation row may read, or its bare refusal.
 
     A `planned` row reads cycle 0, an `integration` row the current cycle, and a
     `hunt` or `repair` row a cycle in {used, used + 1} and at least 1, never above
-    the effective limit.
+    the effective limit. Replay of committed rows reads this bare form.
     """
     if kind == "planned" and cycle != 0:
         return (
@@ -215,7 +253,7 @@ def replay_cycle_identities(
             continue
         if int(row[2]) != bound:
             return "INNER_REDISPATCH: attempt limit changed; budget cannot be raised mid-attempt"
-        error = cycle_identity_error(row[4], int(row[3]), used, effective_at(index))
+        error = _cycle_rule(row[4], int(row[3]), used, effective_at(index))
         if error is not None:
             return error
         used = max(used, int(row[3]))

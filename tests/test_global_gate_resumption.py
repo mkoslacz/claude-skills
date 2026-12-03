@@ -19,6 +19,7 @@ from unittest.mock import patch
 from tests import test_review_cycle_phase_contract as phase
 from tests.test_round_close import LEDGER, git
 from tools import global_gate_resumption, round_close, round_evidence
+from tools.refusal_route import next_step
 
 CONTRACT = phase.CONTRACT
 GUIDE = "docs/impl-guides/dix-guide.md"
@@ -907,13 +908,23 @@ class KeptVerdictOutcomeGapTests(TestCase):
         uncommitted = (
             "WAVE_DRIVER_OUTCOME: launch-outcome: a declared gate commit is read only "
             "from a lifecycle corpus identical to HEAD; uncommitted: docs/audits/draft.md"
+            # One tail (OP-03): the wrapper's commit route replaces resume's own.
+            f"; {next_step(wave_driver.COMMIT_ROUTE)}"
+        )
+        gap_next = "; " + next_step(
+            wave_driver._driver(
+                "close-round",
+                "<wave>",
+                "<run-id>",
+                "--integration-path P --integration-repair 'P=REASON naming the commit'",
+            )
         )
         for shape, refusal in (
-            ("no covering verification", GAP_REFUSAL),
-            ("wipe act", GAP_REFUSAL),
-            ("second commit", GAP_REFUSAL + ", src/card-2.py"),
-            ("gate edited again", GAP_REFUSAL),
-            ("verification written by the gate commit", GAP_REFUSAL),
+            ("no covering verification", GAP_REFUSAL + gap_next),
+            ("wipe act", GAP_REFUSAL + gap_next),
+            ("second commit", GAP_REFUSAL + ", src/card-2.py" + gap_next),
+            ("gate edited again", GAP_REFUSAL + gap_next),
+            ("verification written by the gate commit", GAP_REFUSAL + gap_next),
             ("uncommitted corpus", uncommitted),
         ):
             with (

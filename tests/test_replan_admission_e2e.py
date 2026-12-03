@@ -25,6 +25,7 @@ from typing import Any
 
 from tests import test_delivery_flow_e2e as base
 from tools.round_evidence import ORACLE_DISPATCH_REFUSAL
+from tools.refusal_route import next_step
 
 #: Two first-round cards, both left `partial` by the re-card cell.
 PACKAGE_CARDS = (
@@ -347,7 +348,7 @@ class RecardReplanCell(ReplanAdmissionFixture):
             [
                 f"resume: target-IV replan {direct} from {head}: repair the dirty "
                 "cards on the current guide before this target IV replan; still "
-                f"dirty: {dirty}"
+                f"dirty: {dirty}; {next_step()}"
             ],
             round_close.prospective_replan_errors(self.root, direct),
         )

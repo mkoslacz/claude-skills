@@ -20,7 +20,7 @@ from tools import (
     implementation_authorship,
     round_close,
 )
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 #: The launch artifact each runtime's author starts from, beside its route.
 AGY_PLAN_SUFFIX = ".agy-plan.json"
@@ -253,8 +253,9 @@ def _route(
             )
         )
     except ValueError as error:
+        detail, route = untail(error, KIT_COMMAND)
         raise round_close.RoundCloseError(
-            f"report-kit/report-route: {role}: {error}; {next_step(KIT_COMMAND)}"
+            f"report-kit/report-route: {role}: {detail}; {next_step(route)}"
         ) from error
     arguments = result.get("arguments")
     resolved = result.get("resolved")
@@ -317,8 +318,9 @@ def _agy_plan(
             ],
         )
     except agy_models.AgyModelRefusal as error:
+        detail, next_route = untail(error, KIT_AGY_COMMAND)
         raise round_close.RoundCloseError(
-            f"report-kit: {error}; {next_step(KIT_AGY_COMMAND)}"
+            f"report-kit: {detail}; {next_step(next_route)}"
         ) from error
     if plan["members"][0]["model"] != resolved:
         raise round_close.RoundCloseError(
@@ -364,8 +366,9 @@ def generate(
                 _input_path(root, agy_models_file, directory=False)
             )
         except agy_models.AgyModelRefusal as error:
+            detail, next_route = untail(error, KIT_AGY_COMMAND)
             raise round_close.RoundCloseError(
-                f"report-kit: {error}; {next_step(KIT_AGY_COMMAND)}"
+                f"report-kit: {detail}; {next_step(next_route)}"
             ) from error
     guide_path = _input_path(root, guide, directory=False)
     guide_text = guide_path.read_text(encoding="utf-8")

@@ -15,6 +15,7 @@ from tests.artifact_layout import identity
 from tools import context_packet, lifecycle_paths, report_preflight, round_close
 from tools import outcome_measurement_recovery as recovery
 from tools import reader_adjudications
+from tools.refusal_route import next_step
 
 ROOT = Path(__file__).resolve().parents[1]
 BARE = identity("docs/audits/x.md")
@@ -109,17 +110,19 @@ class ThinCallerCharacterizationTests(_StateTrees):
             {
                 ("old", "exact"): BARE,
                 ("old", "other"): TOOLKIT,
-                ("old", "both"): f"refused: artifact path {BARE!r} resolves to 2 files",
+                ("old", "both"): (
+                    f"refused: artifact path {BARE!r} resolves to 2 files; {next_step()}"
+                ),
                 ("old", "neither"): (
-                    f"refused: artifact path {BARE!r} resolves to 0 files"
+                    f"refused: artifact path {BARE!r} resolves to 0 files; {next_step()}"
                 ),
                 ("new", "exact"): TOOLKIT,
                 ("new", "other"): BARE,
                 ("new", "both"): (
-                    f"refused: artifact path {TOOLKIT!r} resolves to 2 files"
+                    f"refused: artifact path {TOOLKIT!r} resolves to 2 files; {next_step()}"
                 ),
                 ("new", "neither"): (
-                    f"refused: artifact path {TOOLKIT!r} resolves to 0 files"
+                    f"refused: artifact path {TOOLKIT!r} resolves to 0 files; {next_step()}"
                 ),
             },
         )

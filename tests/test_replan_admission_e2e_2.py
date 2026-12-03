@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from tests import test_replan_admission_e2e as cells
 from tests import test_delivery_flow_e2e as base
+from tools.refusal_route import next_step
 
 
 class PartialCardReplanCell(cells.ReplanAdmissionFixture):
@@ -34,7 +35,7 @@ class PartialCardReplanCell(cells.ReplanAdmissionFixture):
             head,
             f"resume: target-IV replan {guide} from {head}: repair the dirty cards "
             "on the current guide before this target IV replan; still dirty: "
-            f"{dirty}",
+            f"{dirty}; {next_step()}",
         )
 
 

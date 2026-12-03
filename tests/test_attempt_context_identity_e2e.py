@@ -21,6 +21,8 @@ import unittest
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
 from tools.round_evidence import canonical_json
+from tools.refusal_route import next_step
+from tools import report_kit
 
 
 class AttemptContextIdentityCell(cells.AdmissionParityFixture):
@@ -160,7 +162,9 @@ class AttemptContextIdentityCell(cells.AdmissionParityFixture):
                             (contexts[0], other), digests, strict=True
                         )
                     )
-                ),
+                )
+                + "; "
+                + next_step(report_kit.REPAIR_PREFLIGHT_COMMAND),
             ),
             (
                 contexts[0].read_bytes() == contexts[1].read_bytes()

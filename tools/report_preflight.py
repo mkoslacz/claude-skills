@@ -47,7 +47,7 @@ from tools.protected_runtime_record import (
     validate_record_bytes,
     validate_runtime_cost_receipt,
 )
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 SCHEMA = "mechanical-report-v1"
 #: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
@@ -3092,8 +3092,9 @@ def attempt_base_commit(text: str, root: Path) -> str:
             root, "HEAD", admitting.relative_to(root.resolve()).as_posix()
         )
     except round_close.RoundCloseError as error:
+        detail, route = untail(error)
         raise DraftError(
-            f"a receiptless card's attempt base is unreadable: {error}; {next_step()}"
+            f"a receiptless card's attempt base is unreadable: {detail}; {next_step(route)}"
         ) from error
 
 
@@ -3295,7 +3296,8 @@ def bind_cost_receipt(text: str, *, artifact_path: str, cost: Mapping[str, Any])
             artifact_path=artifact_path, artifact_sha256="0" * 64, **cost
         ).rstrip("\n")
     except RuntimeCostReceiptError as error:
-        raise DraftError(str(error) + f"; {next_step(COST_RECEIPT_COMMAND)}") from error
+        detail, route = untail(error, COST_RECEIPT_COMMAND)
+        raise DraftError(detail + f"; {next_step(route)}") from error
     section = [f"## {COST_HEADING}", "", "```json", cost_payload, "```", ""]
     rendered = "\n".join([*lines[: handoffs[0]], *section, *lines[handoffs[0] :]])
     return _bind_cost_digest(rendered, cost_payload)
@@ -3487,5 +3489,6 @@ def render_draft(
         source_reports=source_reports,
     )
     if errors:
-        raise DraftError("; ".join(errors) + f"; {next_step(DRAFT_COMMAND)}")
+        detail, route = untail(errors, DRAFT_COMMAND)
+        raise DraftError(f"{detail}; {next_step(route)}")
     return rendered

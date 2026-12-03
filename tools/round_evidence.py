@@ -67,7 +67,7 @@ from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _instant,
 )
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 from tools.worker_terminal_record import (
     FULL_SHA,
     INTEGRATION_BOUNDARY,
@@ -846,8 +846,9 @@ def _python_identity(
         ):
             raise ValueError("answered no version and distributions")
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        detail, route = untail(error, ROUTE_GATE_RUN)
         raise RoundEvidenceError(
-            f"python {name!r} did not answer the identity probe: {error}; {next_step(ROUTE_GATE_RUN)}"
+            f"python {name!r} did not answer the identity probe: {detail}; {next_step(route)}"
         ) from error
     rows = sorted({row.lower() for row in data["distributions"]})
     return {
@@ -1417,7 +1418,7 @@ def _identity_mismatches(
         try:
             now = _executable_identity(root, name, environment)
         except RoundEvidenceError as error:
-            mismatches.append(f"executable {name}: {error}")
+            mismatches.append(f"executable {name}: {untail(error)[0]}")
             continue
         if now["path"] != recorded["path"]:
             mismatches.append(
@@ -1433,7 +1434,7 @@ def _identity_mismatches(
         try:
             now = _python_identity(root, name, environment)
         except RoundEvidenceError as error:
-            mismatches.append(f"python {name}: {error}")
+            mismatches.append(f"python {name}: {untail(error)[0]}")
             continue
         mismatches.extend(
             f"python {name}: {key} {recorded[key]!r} recorded, {now[key]!r} now"
@@ -1876,8 +1877,9 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
             raise ValueError("decision row identity differs")
         guide_path, guide_text = _committed_guide(root, row["Guide"])
     except (GitReadFailed, OSError, KeyError, ValueError) as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_ACT: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_ACT: {detail}; {next_step(route)}"
         ) from error
 
     card_values = [value.strip().strip("`") for value in row["Cards"].split(",")]
@@ -1906,8 +1908,9 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
             if git(root, "cat-file", "-t", commit).decode().strip() != "commit":
                 raise ValueError(f"{commit} does not resolve to a commit")
         except (OSError, ValueError, RoundEvidenceError) as error:
+            detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
             raise RoundEvidenceError(
-                f"UNADMITTED_WRITER_ACT: Commits SHA {commit} is unresolvable: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+                f"UNADMITTED_WRITER_ACT: Commits SHA {commit} is unresolvable: {detail}; {next_step(route)}"
             ) from error
 
     adopted_paths: list[dict[str, str]] = []
@@ -2454,8 +2457,9 @@ def repair_measurement_corrections(
             try:
                 actual, content = _committed_text(root, path)
             except RoundCloseError as error:
+                detail, route = untail(error, ROUTE_MEASUREMENT_REPAIR)
                 raise RoundEvidenceError(
-                    f"measurement repair evidence is not committed unchanged: {path}: {error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+                    f"measurement repair evidence is not committed unchanged: {path}: {detail}; {next_step(route)}"
                 ) from error
             physical = physical_path(root, actual)
             target = root / physical
@@ -2585,9 +2589,8 @@ def repair_measurement_corrections(
             allow_legacy=True,
         )
     except ReaderAdjudicationError as error:
-        raise RoundEvidenceError(
-            f"{error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
-        ) from error
+        detail, route = untail(error, ROUTE_MEASUREMENT_REPAIR)
+        raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
     adjudicated_reports = {canonical(verification_path): adjudications}
     identity_reports = {report.ref_path: report}
     predecessor = report.previous_verification
@@ -2661,9 +2664,8 @@ def repair_measurement_corrections(
                     )
                 finding = adjudicated_reports[origin].get(iv_id)
             except ReaderAdjudicationError as error:
-                raise RoundEvidenceError(
-                    f"{error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
-                ) from error
+                detail, route = untail(error, ROUTE_MEASUREMENT_REPAIR)
+                raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
             if finding is not None and report.carried_ivs[identity] != frozenset(
                 {finding["card"]}
             ):
@@ -2746,9 +2748,8 @@ def repair_measurement_corrections(
     except RoundEvidenceError:
         raise
     except ValueError as error:
-        raise RoundEvidenceError(
-            f"{error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
-        ) from error
+        detail, route = untail(error, ROUTE_MEASUREMENT_REPAIR)
+        raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
 
 
 #: Why an adjudicated reader inside a lifecycle artifact reaches no writer.
@@ -3479,8 +3480,9 @@ def effect_first_pass_admission(
         recorded = json.loads(attempt_context.read_text(encoding="utf-8"))["inputs"]
         context_verification = recorded["verification"]
     except (OSError, KeyError, TypeError, ValueError) as error:
+        detail, route = untail(error, ROUTE_REPAIR_PREFLIGHT_EFFECT)
         raise RoundEvidenceError(
-            f"invalid attempt context: {error}; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
+            f"invalid attempt context: {detail}; {next_step(route)}"
         ) from error
     if (
         not isinstance(context_verification, str)
@@ -3620,8 +3622,9 @@ def repair_dispatch_context(
                     "attempt context is stale or altered; repeat repair-preflight"
                 )
         except (OSError, KeyError, TypeError, ValueError) as error:
+            detail, route = untail(error, ROUTE_REPAIR_PREFLIGHT)
             raise RoundEvidenceError(
-                f"invalid attempt context: {error}; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+                f"invalid attempt context: {detail}; {next_step(route)}"
             ) from error
     elif recheck_readers and cards:
         # No context: the dispatch may be one wave of its attempt, so the oracle
@@ -3997,9 +4000,8 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
                     if observed_models(call["model_evidence"]).get(pair[0]) == (None,):
                         return pair[0], None
                 except ValueError as error:
-                    raise RoundEvidenceError(
-                        f"{error}; {next_step(ROUTE_DECLARE)}"
-                    ) from error
+                    detail, route = untail(error, ROUTE_DECLARE)
+                    raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
             elif advisory_model_takes_no_effort(pair[0]):
                 return pair[0], None
     if any(not isinstance(value, str) or not value for value in pair):
@@ -4356,14 +4358,16 @@ def _swarm_writer_routing(
             claude_model, claude_effort, proof, at=time.time() * 1000
         )
     except (RoutingRefusal, ValueError) as error:
-        raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
+        detail, route = untail(error, ROUTE_DECLARE)
+        raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
     try:
         listing = agy_models.listing_text(Path(str(call.get("catalogue"))))
         translated = agy_models.resolve(claude_model, claude_effort or "", listing)
         plan, _digest = agy_models.load_plan(Path(str(swarm.get("plan"))))
     except (OSError, agy_models.AgyModelRefusal) as error:
+        detail, route = untail(error, ROUTE_DECLARE)
         raise RoundEvidenceError(
-            f"SWARM_PAIR_SOURCE: {error}; {next_step(ROUTE_DECLARE)}"
+            f"SWARM_PAIR_SOURCE: {detail}; {next_step(route)}"
         ) from error
     if translated != pair[0]:
         raise RoundEvidenceError(
@@ -4461,9 +4465,8 @@ def declare(
             root, guide.resolve().relative_to(root).as_posix(), guide_text
         )
         if defects:
-            raise RoundEvidenceError(
-                "; ".join(defects) + "; " + next_step(ROUTE_SUCCESSOR_GUIDE)
-            )
+            corrections, next_route = untail(defects, ROUTE_SUCCESSOR_GUIDE)
+            raise RoundEvidenceError(f"{corrections}; {next_step(next_route)}")
     plan = [agent for agent in tier.read_plan(guide_text) if agent.wave == wave]
     plan = wave_card_subset(plan, cards, wave)
     if not plan or {agent.name for agent in plan} != {
@@ -4519,7 +4522,8 @@ def declare(
                 guide=guide, tier=agent.assigned_tier, call=call
             )
         except RoutingRefusal as error:
-            raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
+            detail, next_route = untail(error, ROUTE_DECLARE)
+            raise RoundEvidenceError(f"{detail}; {next_step(next_route)}") from error
         model, effort = writer_launch_pair(call)
         routing: dict[str, Any] = {
             "requested_model": model,
@@ -4540,8 +4544,9 @@ def declare(
                     contract=contract_text or read_runtime_contract(),
                 )
             except RoutingRefusal as error:
+                detail, next_route = untail(error, ROUTE_DECLARE)
                 raise RoundEvidenceError(
-                    f"{error}; {next_step(ROUTE_DECLARE)}"
+                    f"{detail}; {next_step(next_route)}"
                 ) from error
             from tools import claude_models
             import time
@@ -4551,8 +4556,9 @@ def declare(
                 claude_models.require_pair(model, effort, proof, at=time.time() * 1000)
                 routing["model_evidence"] = proof
             except ValueError as error:
+                detail, next_route = untail(error, ROUTE_DECLARE)
                 raise RoundEvidenceError(
-                    f"{error}; {next_step(ROUTE_DECLARE)}"
+                    f"{detail}; {next_step(next_route)}"
                 ) from error
         elif entry.pair_source == "swarm":
             routing = _swarm_writer_routing(
@@ -4588,8 +4594,9 @@ def declare(
                         contract=contract_text or read_runtime_contract(),
                     )
                 except RoutingRefusal as error:
+                    detail, next_route = untail(error, ROUTE_DECLARE)
                     raise RoundEvidenceError(
-                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                        f"{detail}; {next_step(next_route)}"
                     ) from error
                 if (model, effort) != tuple(retry_pair):
                     raise RoundEvidenceError(
@@ -4649,8 +4656,9 @@ def declare(
                         contract=contract_text,
                     )
                 except RoutingRefusal as error:
+                    detail, next_route = untail(error, ROUTE_DECLARE)
                     raise RoundEvidenceError(
-                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                        f"{detail}; {next_step(next_route)}"
                     ) from error
                 if [model, effort] != retried:
                     raise RoundEvidenceError(
@@ -4705,8 +4713,9 @@ def declare(
                         reference=call.get("routing_override"),
                     )
                 except RoutingRefusal as error:
+                    detail, next_route = untail(error, ROUTE_DECLARE)
                     raise RoundEvidenceError(
-                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                        f"{detail}; {next_step(next_route)}"
                     ) from error
                 codex_preflight(version, catalogue, model, effort)
                 resolution_reason = f"degraded: {reason}"
@@ -4782,8 +4791,9 @@ def declare(
                         ),
                     }
                 except ValueError as error:
+                    detail, next_route = untail(error, ROUTE_DECLARE)
                     raise RoundEvidenceError(
-                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                        f"{detail}; {next_step(next_route)}"
                     ) from error
             try:
                 wave_driver.validate_writer_call(
@@ -4798,8 +4808,9 @@ def declare(
                     measurement_repairs=measurement_repairs,
                 )
             except wave_driver.WaveDriverError as error:
+                detail, next_route = untail(error, ROUTE_DECLARE)
                 raise RoundEvidenceError(
-                    f"{error}; {next_step(ROUTE_DECLARE)}"
+                    f"{detail}; {next_step(next_route)}"
                 ) from error
     from tools import inner_redispatch
 
@@ -4817,7 +4828,8 @@ def declare(
         identity = inner_redispatch.read_guide_identity(guide)
         budget_required = inner_redispatch.requires_budget(identity)
     except inner_redispatch.InnerRedispatchError as error:
-        raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
+        detail, next_route = untail(error, ROUTE_DECLARE)
+        raise RoundEvidenceError(f"{detail}; {next_step(next_route)}") from error
     if budget_request is not None or budget_required:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         writer_budget_scope(root, guide, identity, budget_request, verification)
@@ -4842,7 +4854,8 @@ def declare(
                 agents=[agent.name for agent in plan],
             )
         except inner_redispatch.InnerRedispatchError as error:
-            raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
+            detail, next_route = untail(error, ROUTE_DECLARE)
+            raise RoundEvidenceError(f"{detail}; {next_step(next_route)}") from error
         if native_calls:
             # The shared checkout's writers re-read this committed reservation
             # at their start; its event identity binds the exact row.
@@ -5050,8 +5063,9 @@ def _capture_unadmitted(
     try:
         admit_capability(runtime, "implementation")
     except (ValueError, ProtectedAdmissionError) as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_ROLE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_ROLE: {detail}; {next_step(route)}"
         ) from error
 
     root = root.resolve()
@@ -5061,8 +5075,9 @@ def _capture_unadmitted(
     except RoundEvidenceError:
         raise
     except (OSError, ValueError, KeyError) as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_ACT: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_ACT: {detail}; {next_step(route)}"
         ) from error
     if git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"):
         raise RoundEvidenceError(
@@ -5072,8 +5087,9 @@ def _capture_unadmitted(
     try:
         planned = {item.name: item for item in tier.read_plan(act["guide_text"])}
     except ValueError as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_ROLE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_ROLE: {detail}; {next_step(route)}"
         ) from error
     plan_agent = planned.get(agent)
     if plan_agent is None:
@@ -5094,8 +5110,9 @@ def _capture_unadmitted(
         )
         round_base = round_close._adding_commit(root, "HEAD", round_base_source)
     except (OSError, ValueError, KeyError) as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_RANGE: cannot derive the round base: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_RANGE: cannot derive the round base: {detail}; {next_step(route)}"
         ) from error
 
     commits = act["commits"]
@@ -5141,8 +5158,9 @@ def _capture_unadmitted(
         if first_parent is None:
             raise ValueError("the act names no commits")
     except (OSError, ValueError, KeyError, RoundEvidenceError) as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_RANGE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_RANGE: {detail}; {next_step(route)}"
         ) from error
 
     try:
@@ -5164,8 +5182,9 @@ def _capture_unadmitted(
     except RoundEvidenceError:
         raise
     except (OSError, ValueError, KeyError) as error:
+        detail, route = untail(error)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_REPEAT: {error}; {next_step()}"
+            f"UNADMITTED_WRITER_REPEAT: {detail}; {next_step(route)}"
         ) from error
 
     sections = card_sections(act["guide_text"])
@@ -5239,8 +5258,9 @@ def _capture_unadmitted(
     except RoundEvidenceError:
         raise
     except (OSError, ValueError, KeyError) as error:
+        detail, route = untail(error, ROUTE_CAPTURE_UNADMITTED)
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_SCOPE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+            f"UNADMITTED_WRITER_SCOPE: {detail}; {next_step(route)}"
         ) from error
 
     before, after = tree(root, first_parent), tree(root, commits[-1])
@@ -6335,7 +6355,8 @@ def gap_collection(
                     f"Git show refused: {error.detail}; {next_step()}"
                 ) from error
             except LifecyclePathError as error:
-                raise RoundEvidenceError(f"{error}; {next_step()}") from error
+                detail, route = untail(error)
+                raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
         else:
             guide_text = ""
         result = generate_round(
@@ -6819,11 +6840,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.root.resolve(), guide_path, guide_text
                 )
                 if correction_errors:
-                    raise RoundEvidenceError(
-                        "; ".join(correction_errors)
-                        + "; "
-                        + next_step(ROUTE_PLAN_ADMISSION)
-                    )
+                    corrections, route = untail(correction_errors, ROUTE_PLAN_ADMISSION)
+                    raise RoundEvidenceError(f"{corrections}; {next_step(route)}")
             if result["refusals"]:
                 print(canonical_json(result), end="")
                 readings = []

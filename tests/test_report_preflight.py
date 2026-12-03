@@ -20,7 +20,7 @@ from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
 from tools import tier_honouring
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 
 class SourceIdentityTests(unittest.TestCase):
@@ -460,7 +460,7 @@ class ImplementationReadinessPackageTests(unittest.TestCase):
             if not line.startswith("**First guide:**")
         )
         self.assertEqual(
-            ["resume: incomplete Goal package tuple"],
+            [f"resume: incomplete Goal package tuple; {next_step()}"],
             self.package_errors(self.readiness(incomplete, PACKAGE)),
         )
 
@@ -816,7 +816,8 @@ class VerifierReadinessTests(unittest.TestCase):
                 "host-killed writer with capture --lost, or repair the card; only "
                 "as a last resort, after a committed operator decision row naming "
                 "the cards and commits, recover committed bytes with "
-                "capture --unadmitted <decision path#row>"
+                "capture --unadmitted <decision path#row>; "
+                + next_step(evidence.ROUTE_CAPTURE)
             ],
             self.errors(),
         )
@@ -2001,13 +2002,11 @@ class ProbePayloadPreflightTests(unittest.TestCase):
             ),
             (
                 [
-                    # The row's own route, then the draft's.
+                    # One tail (OP-03): the draft's command replaces the row's own.
                     "Probe results row 1: payload suffix is not unpadded base64url"
-                    f"; {next_step(subject.PREFLIGHT_COMMAND)}"
                     f"; {next_step(subject.DRAFT_COMMAND)}",
                     "Probe results row 1: payload JSON/base64url is not in its one "
-                    f"canonical form; {next_step(subject.PREFLIGHT_COMMAND)}"
-                    f"; {next_step(subject.DRAFT_COMMAND)}",
+                    f"canonical form; {next_step(subject.DRAFT_COMMAND)}",
                 ],
                 [],
                 True,
@@ -2729,3 +2728,27 @@ class RefusalRouteTests(unittest.TestCase):
             "cost requires runtime artifact_commit, events, local and optional "
             f"native; {next_step(subject.COST_RECEIPT_COMMAND)}",
         )
+
+    def test_a_wrapped_refusal_keeps_one_tail_the_wrappers_command(self) -> None:
+        # OP-03's single-tail rule: an inner refusal's own tail under a wrapper
+        # that names a command leaves exactly one tail, the wrapper's, at the end.
+        inner = f"receipt refused; {next_step('python3 tools/inner.py')}"
+        with (
+            patch.object(
+                subject,
+                "produce_runtime_cost_receipt",
+                side_effect=subject.RuntimeCostReceiptError(inner),
+            ),
+            self.assertRaises(subject.DraftError) as caught,
+        ):
+            subject.bind_cost_receipt(
+                "# Report\n\n## Handoff\n",
+                artifact_path="r.md",
+                cost={"artifact_commit": "a", "events": [], "local": {}},
+            )
+        self.assertEqual(
+            str(caught.exception),
+            f"receipt refused; {next_step(subject.COST_RECEIPT_COMMAND)}",
+        )
+        # A wrapper that would add only the "none" form keeps the inner command.
+        self.assertEqual(untail(inner), ("receipt refused", "python3 tools/inner.py"))

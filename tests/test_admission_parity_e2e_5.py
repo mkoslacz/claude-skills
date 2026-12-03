@@ -28,6 +28,7 @@ from pathlib import Path
 
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
+from tools.refusal_route import next_step
 
 
 class BlockedWriterCell(cells.AdmissionParityFixture):
@@ -264,7 +265,8 @@ class RootsCell(base.DeliveryFlowFixture):
                     f"Goal: facts root_sources {[first]}, Goal Source reports "
                     f"{[first, second]}; resume reads root_sources and outcome_pending "
                     "from the Goal, so write its list into the facts' root_sources: a "
-                    "root removed from the Goal is never measured by a closing outcome",
+                    "root removed from the Goal is never measured by a closing outcome; "
+                    + next_step(base.round_close.NEXT_PACKAGE),
                 ),
                 (0, ""),
             ],
@@ -322,7 +324,7 @@ class ParallelVerificationCell(cells.AdmissionParityFixture):
             f"round close blocked: resume: {self.guide} has no unique committed "
             f"verification-chain head: `{verification}`, `{parallel}`; a later "
             "verification of one attempt names the earlier one as its Previous "
-            "verification-chain head"
+            f"verification-chain head; {next_step()}"
         )
         self.assertEqual((False, [(1, fork), (1, fork)]), (published, readings))
 
@@ -367,7 +369,11 @@ class PlannedAfterRepairCell(cells.AdmissionParityFixture):
                     2,
                     "wave driver: INNER_REDISPATCH: repeated planned work must be an "
                     f"explicit repair cycle: {path}-repair-1 already dispatched wave 1 "
-                    "as repair | 1; the next is repair | 2",
+                    "as repair | 1; the next is repair | 2; "
+                    + next_step(
+                        "python3 tools/wave_driver.py prepare <guide> <wave> <base> "
+                        "--execution-budget <request with kind repair and cycle 2>"
+                    ),
                     True,
                 ),
             ],

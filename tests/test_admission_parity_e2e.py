@@ -29,6 +29,7 @@ from typing import Any
 from tests import test_delivery_flow_e2e as base
 from tools import context_packet, report_preflight
 from tools.round_evidence import ORACLE_ATTEMPT_REFUSAL
+from tools.refusal_route import next_step
 
 
 class AdmissionParityFixture(base.DeliveryFlowFixture):
@@ -423,7 +424,10 @@ class SelectiveRepairCell(AdmissionParityFixture):
             "--no-context-budget",
         )
         self.assertEqual(
-            (2, f"WAVE_DRIVER_ATTEMPT: {ORACLE_ATTEMPT_REFUSAL}{refused}"),
+            (
+                2,
+                f"WAVE_DRIVER_ATTEMPT: {ORACLE_ATTEMPT_REFUSAL}{refused}; {next_step()}",
+            ),
             (closed.returncode, self.reason(closed, "wave driver: ")),
         )
         self.assertFalse((self.records / "selective-1" / "close-round").exists())

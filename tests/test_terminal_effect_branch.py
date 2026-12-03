@@ -14,6 +14,7 @@ from tests import test_terminal_owner as native_tests
 from tests.test_launch_preconditions import launch_fixture
 from tests.test_round_close_effect_branch import EffectBranchFixture
 from tools import round_close, terminal_owner
+from tools.refusal_route import next_step
 
 
 class TerminalEffectBranchTests(unittest.TestCase):
@@ -285,6 +286,8 @@ class TerminalEffectBranchTests(unittest.TestCase):
         self.assert_refused(
             "resume/outcome: committed closing report omitted from explicit replay: "
             + self.fixture.root_outcomes[6]
+            + "; "
+            + next_step(round_close.NEXT_RESUME_OUTCOME)
         )
 
     def test_dirty_effect_verification_cannot_become_success(self):

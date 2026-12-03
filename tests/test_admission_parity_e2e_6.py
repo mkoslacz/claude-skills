@@ -24,6 +24,7 @@ import unittest
 from tests import test_admission_parity_e2e as cells
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
+from tools.refusal_route import next_step
 
 SESSION = "claude-operator-session"
 QUOTE = "Tak, od zapisanego patcha (Recommended)"
@@ -263,18 +264,32 @@ class RepairContinuationCell(cells.AdmissionParityFixture):
                 ),
                 (2, False),
                 ([self.ledger], self.ledger),
-                (2, "INNER_REDISPATCH: operator authorization was already used"),
+                (
+                    2,
+                    "INNER_REDISPATCH: operator authorization was already used; "
+                    + next_step(chain.inner_redispatch.AMEND_COMMAND),
+                ),
                 (
                     2,
                     "INNER_REDISPATCH: repeated planned work must be an explicit "
                     f"repair cycle: {run_id} already dispatched wave 1 as repair | 2; "
-                    "the next is repair | 3",
+                    "the next is repair | 3; "
+                    + next_step(
+                        chain.inner_redispatch.prepare_command(
+                            "<request with kind repair and cycle 3>"
+                        )
+                    ),
                 ),
                 "ok",
                 (
                     2,
                     "resume: supplied verification has a committed successor: "
-                    f"{verification_two}",
+                    f"{verification_two}; "
+                    + next_step(
+                        base.round_close.NEXT_RESUME.replace(
+                            "<verification report>", verification_two
+                        )
+                    ),
                 ),
                 "verify clean",
                 [],

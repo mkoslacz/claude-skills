@@ -35,6 +35,7 @@ from tools import (
     workflow_codex as subject,
 )
 from tools.protected_runtime_record import LaunchCalibrationRequest
+from tools.refusal_route import next_step
 
 #: A launcher return the generated Workflow admits; only collection reads `.out`.
 LAUNCHER_RETURN = (
@@ -2071,7 +2072,17 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             str(raised.exception),
             "WAVE_DRIVER_RETRY: --routing-retries names Agent 9, no delegated or "
-            "native Codex agent of this wave",
+            "native Codex agent of this wave; "
+            + next_step(
+                wave_driver._driver(
+                    "prepare",
+                    fixtures.GUIDE_PATH,
+                    1,
+                    self.base,
+                    "--routing-retries <JSON naming only this wave's delegated or "
+                    "native Codex agents>",
+                )
+            ),
         )
         prepared = self.prepare(routing_retries={"Agent 1": retry})
         self.assertEqual(

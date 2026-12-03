@@ -26,6 +26,8 @@ import sys
 
 from tests import test_delivery_flow_e2e as base
 from tests import test_source_reports_admission_e2e as admission
+from tools.refusal_route import next_step
+from tools import round_close
 
 #: The verifier fixture's origin clause, which no report before 16.12.59 carried.
 ORIGIN_CLAUSE = "First found by: review — verifier. "
@@ -113,7 +115,10 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
             "--verification",
         )
         refusal = (
-            "round close blocked: resume: report Source reports differ from Goal roots"
+            "round close blocked: resume: report Source reports differ from Goal roots; "
+            + next_step(
+                round_close.NEXT_CORRECT_SOURCE.replace("<verification report>", report)
+            )
         )
         refused = [self.tool("round_close.py", *observe)]
         refused.append(self.tool("round_close.py", *resume, report))
@@ -158,7 +163,8 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
         self.assertEqual(
             (
                 1,
-                f"round close blocked: correct-source: {corrected} already supersedes {report}",
+                f"round close blocked: correct-source: {corrected} already supersedes {report}; "
+                + next_step(round_close.NEXT_RESUME),
             ),
             (again.returncode, again.stderr.strip().splitlines()[-1]),
         )
@@ -179,7 +185,10 @@ class SourceReportsCorrectionCell(admission.ReplanVerificationFixture):
                 (
                     1,
                     f"round close blocked: resume: {corrected} corrects the Source "
-                    f"reports of {report}; resume from {report}",
+                    f"reports of {report}; resume from {report}; "
+                    + next_step(
+                        round_close.NEXT_RESUME.replace("<verification report>", report)
+                    ),
                 ),
             ),
             (

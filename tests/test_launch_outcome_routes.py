@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import round_close, wave_driver
+from tools.refusal_route import next_step
 
 
 class LaunchOutcomeRouteTests(unittest.TestCase):
@@ -435,7 +436,11 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         forked = self.later_observation(
             fixture, base=wave_driver._git(fixture.root, "rev-parse", f"{head}^")
         )
-
+        # One tail (OP-03): the --observation route replaces resume's own.
+        observation_route = next_step(
+            f"{wave_driver.LAUNCH_OUTCOME_ROUTE} --observation "
+            "<the commit that wrote O(n)>"
+        )
         cases = (
             (
                 "absent",
@@ -443,24 +448,34 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 "wave driver: WAVE_DRIVER_OUTCOME: O(0) still holds docs/audits/source.md#OP-01, "
                 "which a committed decision closed; resume admits no closing outcome before an "
                 "observation omits it: commit O(1) with round_close.py observe, then pass that "
-                "commit as --observation",
+                "commit as --observation; "
+                + next_step(
+                    f"{wave_driver.ROUND_CLOSE_CLI} observe --ledger "
+                    "docs/cycle-state/outcome-ledger.md --iter 1 --delivery-round <round> "
+                    "--phase <phase> --guide <guide> --round-cost <cost>"
+                ),
             ),
             (
                 "unobserved",
                 unobserved,
                 "wave driver: WAVE_DRIVER_OUTCOME: --observation: resume: O(1) has no committed "
-                "first write in docs/cycle-state/outcome-ledger.md",
+                "first write in docs/cycle-state/outcome-ledger.md; "
+                + observation_route,
             ),
             (
                 "abbreviated",
                 observed[:12],
-                "wave driver: WAVE_DRIVER_OUTCOME: --observation must be a full commit SHA",
+                "wave driver: WAVE_DRIVER_OUTCOME: --observation must be a full commit SHA; "
+                + next_step(
+                    f"{wave_driver.LAUNCH_OUTCOME_ROUTE} --observation <full commit SHA>"
+                ),
             ),
             (
                 "forked",
                 forked,
                 "wave driver: WAVE_DRIVER_OUTCOME: --observation: resume: --head and "
-                "--observation contradicts committed history order",
+                "--observation contradicts committed history order; "
+                + observation_route,
             ),
         )
         for name, observation, expected in cases:
@@ -771,7 +786,8 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
 
         self.assertEqual(2, code)
         self.assertEqual(
-            "wave driver: WAVE_DRIVER_OUTCOME: launch-outcome: a decision-closed target ref is read only from a lifecycle corpus identical to HEAD; uncommitted: docs/audits/source.md",
+            "wave driver: WAVE_DRIVER_OUTCOME: launch-outcome: a decision-closed target ref is read only from a lifecycle corpus identical to HEAD; uncommitted: docs/audits/source.md"
+            f"; {next_step(wave_driver.COMMIT_ROUTE)}",
             err.strip().splitlines()[-1],
         )
         self.assertFalse(fixture.out.exists())

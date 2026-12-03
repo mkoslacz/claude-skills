@@ -16,6 +16,10 @@ from tests.test_round_evidence import (
     full_gate_section,
 )
 from tools import report_preflight, round_close, round_evidence
+from tools.refusal_route import next_step
+
+#: The `Next:` tail a draft preflight refusal ends with.
+PREFLIGHT_NEXT = "; " + next_step(report_preflight.PREFLIGHT_COMMAND)
 
 # A legacy verification report in the summary form older reports carry: a
 # `**Global checks:**` line, a Dashboard recording, a holistic-audit body and a
@@ -549,7 +553,7 @@ class FullGateCurrencyTests(unittest.TestCase):
         self.assertIn(
             f"global-check evidence: full regression: full-gate PASS at "
             f"{self.measured} is not current for {head}: gate input changed: "
-            "src/app.py",
+            "src/app.py" + PREFLIGHT_NEXT,
             errors,
         )
 
@@ -693,18 +697,18 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
             "a missing file": (
                 self.environment_claim(missing, digest),
                 f"{claim} names environment file {missing}, which cannot be read: "
-                "No such file or directory",
+                "No such file or directory" + PREFLIGHT_NEXT,
             ),
             "another digest": (
                 self.environment_claim(self.values, "0" * 64),
                 f"{claim} names environment file {self.values} with SHA-256 "
-                f"{'0' * 64}, but its bytes hash to {digest}",
+                f"{'0' * 64}, but its bytes hash to {digest}" + PREFLIGHT_NEXT,
             ),
             "another environment": (
                 self.environment_claim(another),
                 f"{claim} from {self.measured} is not admitted for {self.head}: "
                 f"environment file {another}: TZ does not re-derive the recorded "
-                "digest",
+                "digest" + PREFLIGHT_NEXT,
             ),
         }
         for case, (clause, message) in cases.items():
@@ -769,7 +773,7 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
         self.assertEqual(
             [
                 "global-check evidence: full regression: reused full-gate PASS names "
-                "no Implementation report whose recorded run it reuses"
+                "no Implementation report whose recorded run it reuses" + PREFLIGHT_NEXT
             ],
             self.global_errors(self.draft(report=None)),
         )
@@ -782,6 +786,7 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
                 "global-check evidence: full regression: reused full-gate PASS from "
                 f"{self.measured} is not admitted for {self.head}: command "
                 "`python3 -m unittest` differs from the recorded argv `sh check.sh`"
+                + PREFLIGHT_NEXT
             ],
             self.global_errors(self.draft(command="python3 -m unittest")),
         )
@@ -789,7 +794,7 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
         self.assertEqual(
             [
                 "global-check evidence: full regression: reused full-gate PASS names "
-                "no backticked command"
+                "no backticked command" + PREFLIGHT_NEXT
             ],
             self.global_errors(text),
         )
@@ -802,6 +807,7 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
                 "global-check evidence: full regression: reused full-gate PASS from "
                 f"{self.head} is not admitted for {self.head}: implementation report "
                 f"{FULL_GATE_REPORT} records no `full regression` run at {self.head}"
+                + PREFLIGHT_NEXT
             ],
             self.global_errors(self.draft(reused=self.head[:7])),
         )
@@ -813,7 +819,7 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
             [
                 "global-check evidence: full regression: full-gate PASS at "
                 f"{self.measured} is not current for {self.head}: gate input "
-                "changed: src/app.py"
+                "changed: src/app.py" + PREFLIGHT_NEXT
             ],
             self.global_errors(self.draft()),
         )
@@ -886,7 +892,7 @@ class FullGateIdentityPreflightTests(GateRunFixture, unittest.TestCase):
                 "global-check evidence: full regression: reused full-gate PASS from "
                 f"{self.measured} is not admitted for {self.head}: implementation "
                 f"report {FULL_GATE_REPORT} records no `full regression` run at "
-                f"{self.measured}"
+                f"{self.measured}" + PREFLIGHT_NEXT
             ],
             self.global_errors(committed),
         )

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from tests import test_round_close as fixtures
 from tools import round_close as subject
+from tools.refusal_route import next_step
 
 
 OPEN_HEADER = (
@@ -271,6 +272,8 @@ class PublicObservationClosureTests(unittest.TestCase):
             "round close blocked: observe: an observation is read only from a "
             "lifecycle corpus identical to HEAD; uncommitted: "
             + self.verification
+            + "; "
+            + next_step(subject.NEXT_COMMIT)
             + "\n",
             error,
         )

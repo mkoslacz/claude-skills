@@ -55,6 +55,7 @@ from tools import evidence_retention
 from tools.lifecycle_paths import physical_path, toolkit_root_spelling
 from tools import wave_driver as subject
 from tools.refusal_route import next_step
+from tools import inner_redispatch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1014,7 +1015,8 @@ class EconomyCardWaveTests(GitFixture):
         with self.assertRaises(round_evidence.RoundEvidenceError) as refusal:
             round_evidence.writer_launch_pair(call)
         self.assertEqual(
-            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair",
+            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort "
+            "pair; " + next_step(round_evidence.ROUTE_DECLARE),
             str(refusal.exception),
         )
         self.assertEqual(
@@ -2434,7 +2436,11 @@ class NativeWriterWorktreeProvisioningTests(GitFixture):
             (
                 2,
                 "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
-                "existing execution, do not relaunch\n",
+                "existing execution, do not relaunch; "
+                + next_step(
+                    inner_redispatch.prepare_command("<request with a new dispatch>")
+                )
+                + "\n",
             ),
             prepare_repair()[::2],
         )

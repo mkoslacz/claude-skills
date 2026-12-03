@@ -74,7 +74,7 @@ from tools.lifecycle_paths import (
     physical_path,
     read_artifact,
 )
-from tools.refusal_route import next_step
+from tools.refusal_route import next_step, untail
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -445,8 +445,9 @@ def _ignored_bytes(root: Path) -> int:
     try:
         skipped_roots.append(evidence_retention.work_root(root))
     except RuntimeError as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_GIT: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_GIT: {detail}" + "; " + next_step(route)
         ) from error
     total = 0
     for raw_path in listing.stdout.split(b"\0"):
@@ -919,8 +920,9 @@ def advisory_claude_routes(
     try:
         column = advisory_claude_column(contract)
     except AdvisoryTableError as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_TIER: {detail}" + "; " + next_step(route)
         ) from error
     routes: dict[str, tuple[tuple[str, str | None], ...]] = {}
     for name, rungs in column.items():
@@ -954,8 +956,9 @@ def resolve_launch_pair(
         try:
             rungs = advisory_claude_column(text).get(assigned_tier, ())
         except AdvisoryTableError as error:
+            detail, route = untail(error)
             raise WaveDriverError(
-                f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+                f"WAVE_DRIVER_TIER: {detail}" + "; " + next_step(route)
             ) from error
         position = LAUNCH_PROFILE_ARMS.get(profile)
         if (
@@ -1881,10 +1884,9 @@ def _agy_writer_listing(
     try:
         return agy_models.listing_text(listing)
     except (OSError, agy_models.AgyModelRefusal) as error:
+        detail, route = untail(error, "agy models > <saved agy models listing>")
         raise WaveDriverError(
-            f"WAVE_DRIVER_AGY_MODEL: {error}"
-            + "; "
-            + next_step("agy models > <saved agy models listing>")
+            f"WAVE_DRIVER_AGY_MODEL: {detail}" + "; " + next_step(route)
         ) from error
 
 
@@ -1896,10 +1898,9 @@ def _agy_writer_model(
     try:
         return agy_models.resolve(model, effort or "", listing)
     except agy_models.AgyModelRefusal as error:
+        detail, route = untail(error, "agy models > <saved agy models listing>")
         raise WaveDriverError(
-            f"WAVE_DRIVER_AGY_MODEL: {agent.label}: {error}"
-            + "; "
-            + next_step("agy models > <saved agy models listing>")
+            f"WAVE_DRIVER_AGY_MODEL: {agent.label}: {detail}" + "; " + next_step(route)
         ) from error
 
 
@@ -1954,8 +1955,9 @@ def _agy_writer_plan(
     try:
         plan = agy_models.render_plan("writer", run_id, base, listing, members)
     except agy_models.AgyModelRefusal as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_AGY_PLAN: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_AGY_PLAN: {detail}" + "; " + next_step(route)
         ) from error
     return json.dumps(plan, indent=2) + "\n"
 
@@ -2370,19 +2372,17 @@ def prepare(
                     contract=(toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(),
                 )
             except RoutingRefusal as error:
-                raise WaveDriverError(
-                    str(error)
-                    + "; "
-                    + next_step(
-                        _driver(
-                            "prepare",
-                            guide,
-                            wave,
-                            base,
-                            "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
-                        )
-                    )
-                ) from error
+                detail, route = untail(
+                    error,
+                    _driver(
+                        "prepare",
+                        guide,
+                        wave,
+                        base,
+                        "--operator-pair MODEL:EFFORT=REASON --routing-override <path#decision-id>",
+                    ),
+                )
+                raise WaveDriverError(detail + "; " + next_step(route)) from error
     elif routing_override is not None:
         raise WaveDriverError(
             "ROUTING_OVERRIDE_INVALID: --routing-override requires --operator-pair"
@@ -2431,19 +2431,17 @@ def prepare(
                         contract=contract,
                     )
                 except RoutingRefusal as error:
-                    raise WaveDriverError(
-                        str(error)
-                        + "; "
-                        + next_step(
-                            _driver(
-                                "prepare",
-                                guide,
-                                wave,
-                                base,
-                                "--native-capabilities <capabilities>",
-                            )
-                        )
-                    ) from error
+                    detail, route = untail(
+                        error,
+                        _driver(
+                            "prepare",
+                            guide,
+                            wave,
+                            base,
+                            "--native-capabilities <capabilities>",
+                        ),
+                    )
+                    raise WaveDriverError(detail + "; " + next_step(route)) from error
                 native_pairs[agent.plan.name] = (retry_model, retry_effort)
             else:
                 native_pairs[agent.plan.name] = initial
@@ -2457,19 +2455,17 @@ def prepare(
             verification,
         )
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(
-            str(error)
-            + "; "
-            + next_step(
-                _driver(
-                    "prepare",
-                    guide,
-                    wave,
-                    base,
-                    "--execution-budget <launch request> --verification <verification report>",
-                )
-            )
-        ) from error
+        detail, route = untail(
+            error,
+            _driver(
+                "prepare",
+                guide,
+                wave,
+                base,
+                "--execution-budget <launch request> --verification <verification report>",
+            ),
+        )
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
     reserved = _unspent_reservation(
         root,
@@ -3823,10 +3819,11 @@ def retain_workflow_records(
             try:
                 ended = _launcher_end(_launcher_header(returned), return_source)
             except ValueError as error:
+                detail, route = untail(error)
                 raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {error}"
+                    f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {detail}"
                     + "; "
-                    + next_step()
+                    + next_step(route)
                 ) from error
         if (
             ended == "DELEGATED_NO_DELIVERY"
@@ -3852,11 +3849,12 @@ def retain_workflow_records(
                             stage_return(executor, "integrator")
                         )
                     except ValueError as error:
+                        detail, route = untail(error)
                         raise WaveDriverError(
                             f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
-                            f"the integrator's return cannot show whether it was due: {error}"
+                            f"the integrator's return cannot show whether it was due: {detail}"
                             + "; "
-                            + next_step()
+                            + next_step(route)
                         ) from error
                     if not fix_due:
                         not_run.append(
@@ -3888,10 +3886,11 @@ def retain_workflow_records(
                         record, executor, launcher_match[1], role
                     )
                 except ValueError as error:
+                    detail, route = untail(error)
                     raise WaveDriverError(
                         f"WAVE_DRIVER_RETAIN: {agent}/{role} has no transcript, and "
                         "nothing shows whether it was due after its launcher returned "
-                        f"{ended}: {error}" + "; " + next_step()
+                        f"{ended}: {detail}" + "; " + next_step(route)
                     ) from error
                 if due is None:
                     not_run.append({"owner": f"{agent}/{role}", "reason": ended})
@@ -4448,15 +4447,11 @@ def close(
             inputs.skip_declarations, allowed_steps=CLOSE_STEPS
         )
     except ValueError as error:
-        raise WaveDriverError(
-            str(error)
-            + "; "
-            + next_step(
-                _driver(
-                    "close", wave, run_id, f"--skip <{'|'.join(CLOSE_STEPS)}>=REASON"
-                )
-            )
-        ) from error
+        detail, route = untail(
+            error,
+            _driver("close", wave, run_id, f"--skip <{'|'.join(CLOSE_STEPS)}>=REASON"),
+        )
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
@@ -6841,18 +6836,16 @@ def close_round(
             inputs.skip_declarations, allowed_steps=("retain", *CLOSE_STEPS, "readings")
         )
     except ValueError as error:
-        raise WaveDriverError(
-            str(error)
-            + "; "
-            + next_step(
-                _driver(
-                    "close-round",
-                    wave,
-                    run_id,
-                    f"--skip <{'|'.join(('retain', *CLOSE_STEPS, 'readings'))}>=REASON",
-                )
-            )
-        ) from error
+        detail, route = untail(
+            error,
+            _driver(
+                "close-round",
+                wave,
+                run_id,
+                f"--skip <{'|'.join(('retain', *CLOSE_STEPS, 'readings'))}>=REASON",
+            ),
+        )
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
     got = {json.loads(p.read_text("utf-8")).get("agent") for p in inputs.captures}
@@ -7795,12 +7788,11 @@ def _require_later_observation(
         )
         round_close._row_commit(root, observation, ledger=ledger, iteration=iteration)
     except round_close.RoundCloseError as error:
+        detail, route = untail(
+            error, f"{LAUNCH_OUTCOME_ROUTE} --observation <the commit that wrote O(n)>"
+        )
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: --observation: {error}"
-            + "; "
-            + next_step(
-                f"{LAUNCH_OUTCOME_ROUTE} --observation <the commit that wrote O(n)>"
-            )
+            f"WAVE_DRIVER_OUTCOME: --observation: {detail}" + "; " + next_step(route)
         ) from error
 
 
@@ -7829,12 +7821,11 @@ def _validate_outcome_observation(
             lines, round_close.LEDGER_HEADER, step="launch-outcome/ledger"
         )
     except (OSError, ValueError, round_close.RoundCloseError) as error:
+        detail, route = untail(
+            error, f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+        )
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: --ledger: {error}"
-            + "; "
-            + next_step(
-                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
-            )
+            f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
         ) from error
     if len(set(columns)) != len(columns) or not {
         "Iter",
@@ -7862,12 +7853,11 @@ def _validate_outcome_observation(
             records.append(dict(zip(columns, cells, strict=True)))
         records.sort(key=lambda row: int(row["Iter"]))
     except (KeyError, TypeError, ValueError) as error:
+        detail, route = untail(
+            error, f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+        )
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: --ledger: {error}"
-            + "; "
-            + next_step(
-                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
-            )
+            f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
         ) from error
     iterations = [int(row["Iter"]) for row in records]
     if not iterations or iterations != list(range(iterations[-1] + 1)):
@@ -7891,8 +7881,9 @@ def _validate_outcome_observation(
                     root, boundary="launch-outcome: a decision-closed target ref"
                 )
             except round_close.RoundCloseError as error:
+                detail, route = untail(error, COMMIT_ROUTE)
                 raise WaveDriverError(
-                    f"WAVE_DRIVER_OUTCOME: {error}" + "; " + next_step(COMMIT_ROUTE)
+                    f"WAVE_DRIVER_OUTCOME: {detail}" + "; " + next_step(route)
                 ) from error
             _require_later_observation(
                 root,
@@ -7914,12 +7905,11 @@ def _validate_outcome_observation(
             where=f"O({iteration}) first commit and --head",
         )
     except round_close.RoundCloseError as error:
+        detail, route = untail(
+            error, f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
+        )
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: --ledger: {error}"
-            + "; "
-            + next_step(
-                f"{LAUNCH_OUTCOME_ROUTE} --ledger <the cycle's execution ledger>"
-            )
+            f"WAVE_DRIVER_OUTCOME: --ledger: {detail}" + "; " + next_step(route)
         ) from error
     if latest_refs and (
         not outcome_accounting_supplied
@@ -7964,12 +7954,12 @@ def _validate_outcome_observation(
             KeyError,
             TypeError,
         ) as error:
+            detail, route = untail(
+                error,
+                f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>",
+            )
             raise WaveDriverError(
-                f"round close blocked: {error}"
-                + "; "
-                + next_step(
-                    f"{LAUNCH_OUTCOME_ROUTE} --ledger {ledger_path} --outcome-accounting <EFF accounting JSON>"
-                )
+                f"round close blocked: {detail}" + "; " + next_step(route)
             ) from error
         if latest_refs and not latest_refs <= effect_refs:
             raise WaveDriverError(
@@ -8257,10 +8247,9 @@ def _agy_judgment_route(listing: Path | None) -> tuple[Path, str, str, str]:
         text = agy_models.listing_text(listing)
         model = agy_models.judgment_model(text)
     except (OSError, agy_models.AgyModelRefusal) as error:
+        detail, route = untail(error, "agy models > <saved agy models listing>")
         raise WaveDriverError(
-            f"WAVE_DRIVER_AGY_MODEL: {error}"
-            + "; "
-            + next_step("agy models > <saved agy models listing>")
+            f"WAVE_DRIVER_AGY_MODEL: {detail}" + "; " + next_step(route)
         ) from error
     return listing.resolve(), text, model, model.rsplit("-", 1)[1]
 
@@ -8307,8 +8296,9 @@ def publish_agy_dispatch(
             role, run, base, listing, prompt, tier_name, plan
         )
     except (OSError, agy_models.AgyModelRefusal) as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_AGY_PLAN: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_AGY_PLAN: {detail}" + "; " + next_step(route)
         ) from error
     bound = {**call, **fields, "dispatch_payload_binding": binding}
     validate_verify_call(bound, resolved_model, efforts)
@@ -8365,8 +8355,9 @@ def bind_agy_admission(draft: str, record: str, *, root: Path, role: str) -> str
             text, record=parse_canonical_json(record), root=root, role=role
         )
     except (report_preflight.DraftError, ValueError) as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_AGY_ADMISSION: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_AGY_ADMISSION: {detail}" + "; " + next_step(route)
         ) from error
 
 
@@ -8384,8 +8375,11 @@ def collect_judgment(out: Path, *, toolkit: Path = TOOLKIT_ROOT) -> dict[str, An
     from tools.protected_runtime_record import agy_member_return
 
     def refuse(detail: str) -> WaveDriverError:
+        # An embedded refusal's own `Next:` moves to the end, never mid-message.
+        untailed, route = untail(detail)
+        tail = "" if untailed == detail else f"; {next_step(route)}"
         return WaveDriverError(
-            f"WAVE_DRIVER_AGY_ADMISSION: {detail}; publication refused"
+            f"WAVE_DRIVER_AGY_ADMISSION: {untailed}; publication refused{tail}"
         )
 
     context_path, calls_path = out / "launch-context.json", out / "dispatch-calls.json"
@@ -8543,12 +8537,12 @@ def launch_verify(
     try:
         repaired = set(parse_integration_repairs(inputs.integration_repairs))
     except RoundEvidenceError as error:
+        detail, route = untail(
+            error,
+            f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'",
+        )
         raise WaveDriverError(
-            f"WAVE_DRIVER_VERIFY: {error}"
-            + "; "
-            + next_step(
-                f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'"
-            )
+            f"WAVE_DRIVER_VERIFY: {detail}" + "; " + next_step(route)
         ) from error
     if repaired != set(inputs.integration_paths):
         raise WaveDriverError(
@@ -8564,10 +8558,11 @@ def launch_verify(
         try:
             host_facts = json.loads(inputs.host_facts.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
+            detail, route = untail(
+                error, f"{LAUNCH_VERIFY_ROUTE} --host-facts <a JSON object file>"
+            )
             raise WaveDriverError(
-                f"WAVE_DRIVER_VERIFY: --host-facts: {error}"
-                + "; "
-                + next_step(f"{LAUNCH_VERIFY_ROUTE} --host-facts <a JSON object file>")
+                f"WAVE_DRIVER_VERIFY: --host-facts: {detail}" + "; " + next_step(route)
             ) from error
         if not isinstance(host_facts, dict):
             raise WaveDriverError(
@@ -8599,12 +8594,14 @@ def launch_verify(
             gate_environment = inputs.gate_environment.read_bytes()
             recorded = json.loads(gate_environment)
         except (OSError, ValueError) as error:
+            detail, route = untail(
+                error,
+                f"{LAUNCH_VERIFY_ROUTE} --gate-environment <the full-gate-environment-v1 file gate-run wrote>",
+            )
             raise WaveDriverError(
-                f"WAVE_DRIVER_VERIFY: --gate-environment: {error}"
+                f"WAVE_DRIVER_VERIFY: --gate-environment: {detail}"
                 + "; "
-                + next_step(
-                    f"{LAUNCH_VERIFY_ROUTE} --gate-environment <the full-gate-environment-v1 file gate-run wrote>"
-                )
+                + next_step(route)
             ) from error
         if not (
             isinstance(recorded, dict)
@@ -8725,8 +8722,9 @@ def launch_verify(
             report_artifact.results, collection_receipts
         )
     except RoundEvidenceError as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_VERIFY: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_VERIFY: {detail}" + "; " + next_step(route)
         ) from error
     leading_attempt_base: str | None = None
     if receiptless:
@@ -9367,10 +9365,13 @@ def _outcome_wave_captures(
         try:
             snapshot = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
+            detail, route = untail(
+                error, f"{LAUNCH_OUTCOME_ROUTE} --capture <a writer capture JSON>"
+            )
             raise WaveDriverError(
-                f"WAVE_DRIVER_OUTCOME: --capture {path}: {error}"
+                f"WAVE_DRIVER_OUTCOME: --capture {path}: {detail}"
                 + "; "
-                + next_step(f"{LAUNCH_OUTCOME_ROUTE} --capture <a writer capture JSON>")
+                + next_step(route)
             ) from error
         name = snapshot.get("agent") if isinstance(snapshot, Mapping) else None
         if not isinstance(name, str) or name not in selected:
@@ -9426,10 +9427,11 @@ def _outcome_wave_captures(
             root, "rev-list", "--first-parent", "--reverse", f"{base}..{final_head}"
         ).splitlines()
     except WaveDriverError as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_OUTCOME: wave {wave} base is not in the outcome head's history: {error}"
+            f"WAVE_DRIVER_OUTCOME: wave {wave} base is not in the outcome head's history: {detail}"
             + "; "
-            + next_step()
+            + next_step(route)
         ) from error
     allowed_other_entries = other_capture_entries or {}
     for candidate in (base, *commits):
@@ -9605,8 +9607,9 @@ def _gap_commits_admitted(
                 root, boundary="launch-outcome: a landed gap commit"
             )
         except round_close.RoundCloseError as error:
+            detail, route = untail(error, COMMIT_ROUTE)
             raise WaveDriverError(
-                f"{error_prefix}: {error}" + "; " + next_step(COMMIT_ROUTE)
+                f"{error_prefix}: {detail}" + "; " + next_step(route)
             ) from error
         non_lifecycle_commits = [
             commit for commit in non_lifecycle_commits if commit not in landed_commits
@@ -9618,8 +9621,9 @@ def _gap_commits_admitted(
                 root, boundary="launch-outcome: a declared gate commit"
             )
         except round_close.RoundCloseError as error:
+            detail, route = untail(error, COMMIT_ROUTE)
             raise WaveDriverError(
-                f"{error_prefix}: {error}" + "; " + next_step(COMMIT_ROUTE)
+                f"{error_prefix}: {detail}" + "; " + next_step(route)
             ) from error
         non_lifecycle_commits = [
             commit for commit in non_lifecycle_commits if commit not in declared
@@ -9767,8 +9771,9 @@ def _outcome_collections_with_gaps(
                 )
             )
         except round_evidence.RoundEvidenceError as error:
+            detail, route = untail(error)
             raise WaveDriverError(
-                f"WAVE_DRIVER_OUTCOME: {error}" + "; " + next_step()
+                f"WAVE_DRIVER_OUTCOME: {detail}" + "; " + next_step(route)
             ) from error
 
     for index, (_original, path, base, _reached) in enumerate(records):
@@ -10100,12 +10105,12 @@ def launch_outcome(
                 inputs.outcome_accounting.read_text(encoding="utf-8")
             )
         except (OSError, ValueError) as error:
+            detail, route = untail(
+                error,
+                f"{LAUNCH_OUTCOME_ROUTE} --outcome-accounting <EFF accounting JSON>",
+            )
             raise WaveDriverError(
-                f"round close blocked: {error}"
-                + "; "
-                + next_step(
-                    f"{LAUNCH_OUTCOME_ROUTE} --outcome-accounting <EFF accounting JSON>"
-                )
+                f"round close blocked: {detail}" + "; " + next_step(route)
             ) from error
     observation = (
         _validate_outcome_observation(
@@ -10780,10 +10785,11 @@ def _records_root(args: argparse.Namespace) -> Path:
             getattr(args, "root", Path.cwd()).resolve(), "waves"
         )
     except (OSError, RuntimeError) as error:
+        detail, route = untail(
+            error, _driver(args.command, "--records-root <a writable directory>")
+        )
         raise WaveDriverError(
-            f"WAVE_DRIVER_RECORDS_ROOT: {error}"
-            + "; "
-            + next_step(_driver(args.command, "--records-root <a writable directory>"))
+            f"WAVE_DRIVER_RECORDS_ROOT: {detail}" + "; " + next_step(route)
         ) from error
 
 
@@ -11122,8 +11128,9 @@ def _pair_rungs(toolkit: Path, model: str, effort: str | None) -> list[tuple[int
             (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
         )
     except (OSError, AdvisoryTableError) as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_TIER: {detail}" + "; " + next_step(route)
         ) from error
     return [
         (tier.TIER_WORDS.index(name), position)
@@ -11172,8 +11179,9 @@ def _operator_pair(
             (toolkit / RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
         )
     except (OSError, AdvisoryTableError) as error:
+        detail, route = untail(error)
         raise WaveDriverError(
-            f"WAVE_DRIVER_TIER: {error}" + "; " + next_step()
+            f"WAVE_DRIVER_TIER: {detail}" + "; " + next_step(route)
         ) from error
     if not any(
         model_at_or_above(model, arm.model) and effort in (arm.efforts or ("",))

@@ -6,6 +6,7 @@ import importlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,17 +30,28 @@ from tools import (
     round_close,
     round_evidence,
     terminal_owner as subject,
+    wave_driver,
 )
 from tools.durable_projection import PROJECTION_FIELDS, project_artifact
 from tools.protected_runtime_record import canonical_json, validate_record_bytes
 from tools.report_preflight import _bind_cost_digest, bind_cost_receipt
 from tools.worker_terminal_record import collect_receipts
+from tools.refusal_route import next_step
 
 TOOLKIT = Path(__file__).resolve().parents[1]
 # Both native fixtures complete their owner's task at this instant.
 FIXTURE_COMPLETED_AT = "2099-01-01T00:00:02Z"
 BOUND_NEXT = (
     "Operator-approved continuation required; no implementation attempt admitted."
+)
+#: The `Next:` tail of `wave_driver`'s refusal of a product path in a lifecycle gap.
+PRODUCT_GAP_NEXT = next_step(
+    wave_driver._driver(
+        "close-round",
+        "<wave>",
+        "<run-id>",
+        "--integration-path P --integration-repair 'P=REASON naming the commit'",
+    )
 )
 
 
@@ -550,7 +562,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         with self.assertRaisesRegex(
             ValueError,
             "^WAVE_DRIVER_OUTCOME: lifecycle gap contains non-lifecycle paths: "
-            "src/product-after-collection.py$",
+            "src/product-after-collection.py"
+            + re.escape(f"; {PRODUCT_GAP_NEXT}")
+            + "$",
         ):
             subject.launch(self.context)
         self.assertEqual(

@@ -62,7 +62,7 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "decision-closed ref; its Next: is round_close.py observe, which commits "
         "the successor observation",
     ),
-    ("_validate_outcome_observation", "WAVE_DRIVER_OUTCOME: {error}"): (
+    ("_validate_outcome_observation", "WAVE_DRIVER_OUTCOME: {detail}"): (
         "live",
         "refuses a lifecycle corpus with uncommitted bytes; its Next: commits them "
         "through the lifecycle gate dispatcher",

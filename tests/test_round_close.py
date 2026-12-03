@@ -32,6 +32,7 @@ from tools import round_close as subject
 from tools.lifecycle_paths import physical_path
 from tools import report_preflight
 from tools.refusal_route import next_step
+from tools import inner_redispatch as redispatch_routes, wave_driver
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,6 +128,17 @@ def tail(route: str | None = None) -> str:
     """The `Next:` tail `tools/round_close.py` appends to a refusal (`OP-03`)."""
 
     return f"; {next_step(route)}"
+
+
+#: `wave_driver`'s tail on a wave-1 dispatch an earlier run already reserved.
+RESERVED_TAIL = tail(
+    wave_driver._driver(
+        "close-round",
+        1,
+        "<the run id that reserved it>",
+        "--workflow-dir <its Workflow directory>",
+    )
+)
 
 
 #: The true `run_step`, captured before any test patches `subject.run_step` —
@@ -6803,7 +6815,9 @@ class MechanicalReportDraftTests(GitFixture):
             report_preflight.render_draft(
                 facts, artifact_path=self.REPORT_PATH, root=self.root
             )
-        self.assertEqual(refusal, str(refused.exception))
+        self.assertEqual(
+            refusal + tail(report_preflight.DRAFT_COMMAND), str(refused.exception)
+        )
 
         facts["handoff"]["Next"] = self.repair_command("IMPL-1,IMPL-2")
         rendered = report_preflight.render_draft(
@@ -7176,7 +7190,9 @@ class LedgerInitTests(GitFixture):
                 "{record, feedback, kind, cycle, dispatch}; see "
                 "references/execution-cost-controls.md ### Internal redispatch bound "
                 "for the request (the ledger round_close.py ledger-init created; "
-                "feedback initial on a wave's first attempt)\n",
+                "feedback initial on a wave's first attempt)"
+                + tail(redispatch_routes.prepare_command())
+                + "\n",
             ),
             self.prepare("no-budget", dispatch=None),
         )
@@ -7185,7 +7201,9 @@ class LedgerInitTests(GitFixture):
                 2,
                 "",
                 "wave driver: INNER_REDISPATCH: use an existing committed ledger or "
-                "mutable execution record\n",
+                "mutable execution record"
+                + tail(redispatch_routes.LEDGER_INIT_COMMAND)
+                + "\n",
             ),
             self.prepare("no-ledger"),
         )
@@ -7688,7 +7706,7 @@ class LedgerInitTests(GitFixture):
                 "",
                 refusal.format(
                     "dispatch already reserved; use its existing execution, do not "
-                    "relaunch"
+                    "relaunch" + RESERVED_TAIL
                 ),
             ),
             self.prepare(
@@ -7709,7 +7727,7 @@ class LedgerInitTests(GitFixture):
                 text.replace(baseline, baseline.replace("| 0 | 3 |", "| 0 | 0 |", 1)),
                 True,
                 "the ledger's O(0) records 0 delivery rounds, not the 3 its Cost "
-                "predecessor spent",
+                f"predecessor spent{tail()}",
             ),
             (
                 "drop",
@@ -7721,7 +7739,7 @@ class LedgerInitTests(GitFixture):
                 ),
                 True,
                 "ledger drops the 3 delivery rounds its Cost predecessor spent; "
-                "successor cost cannot decrease",
+                f"successor cost cannot decrease{tail()}",
             ),
             (
                 "spent",
@@ -7733,7 +7751,7 @@ class LedgerInitTests(GitFixture):
                 ),
                 True,
                 "ledger already spent this guide's initial attempt; supply its "
-                "exact verification",
+                "exact verification" + tail(redispatch_routes.REPLAN_COMMAND),
             ),
             (
                 "digest",
@@ -7778,7 +7796,7 @@ class LedgerInitTests(GitFixture):
                 2,
                 "",
                 "wave driver: INNER_REDISPATCH: dispatch already reserved; use its "
-                "existing execution, do not relaunch\n",
+                "existing execution, do not relaunch" + RESERVED_TAIL + "\n",
             ),
             self.prepare("wave-1-again"),
         )
@@ -7786,7 +7804,9 @@ class LedgerInitTests(GitFixture):
             2,
             "",
             "wave driver: INNER_REDISPATCH: the execution record has uncommitted "
-            "bytes; a reservation is its own commit, so commit or restore them first\n",
+            "bytes; a reservation is its own commit, so commit or restore them first"
+            + tail(redispatch_routes.COMMIT_RECORD_COMMAND)
+            + "\n",
         )
         # The record restored to its bytes before the reservation commit, in the
         # worktree alone and then in the index too, regains no budget.

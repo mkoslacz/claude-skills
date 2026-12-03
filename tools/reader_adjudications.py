@@ -11,6 +11,7 @@ from typing import Any
 
 from tools import lifecycle_paths
 from tools.lifecycle_paths import canonical_ref
+from tools.refusal_route import next_step, untail
 from tools.report_preflight import _field, _guard, _visible
 from tools.worker_terminal_record import CommittedReport
 
@@ -724,7 +725,11 @@ def historical_adjudication_subject(
         draft_path = draft.relative_to(root).as_posix()
         defects = draft_errors(text, artifact_path=draft_path, role="source", root=root)
         if defects:
-            raise ReaderAdjudicationError("; ".join(defects))
+            # Each defect may end with its own `Next:`; one tail ends the message.
+            detail, route = untail(defects)
+            raise ReaderAdjudicationError(
+                detail if route is None else f"{detail}; {next_step(route)}"
+            )
         bindings = read_reader_adjudications(
             text,
             artifact_path=draft.name

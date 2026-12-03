@@ -19,6 +19,7 @@ from tests.test_round_close import LEDGER, REPORT, decision_report, drive, git
 from tools import report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
+from tools.refusal_route import next_step
 
 #: The three identities a protected launch records, each of which must be fresh.
 IDENTITY_FIELDS = ("no_history_run_id", "execution_owner", "verdict_owner")
@@ -32,9 +33,13 @@ FRESH = {field: f"fresh:{field}" for field in IDENTITY_FIELDS}
 #: A path no committed report holds, so a draft there collides with no history of its own.
 DRAFT_PATH = "docs/audits/outcome-review-second-20260101-1400.md"
 REFUSED_AS_REUSED = (
-    "round close blocked: resume/outcome: outcome needs a fresh independent owner\n"
+    "round close blocked: resume/outcome: outcome needs a fresh independent owner; "
+    f"{next_step()}\n"
 )
-REFUSED_AS_INVALID = "round close blocked: resume/outcome: protected independent admission is missing or invalid\n"
+REFUSED_AS_INVALID = (
+    "round close blocked: resume/outcome: protected independent admission is "
+    f"missing or invalid; {next_step()}\n"
+)
 
 
 def with_identity(text: str, field: str, value: str) -> str:
@@ -1192,7 +1197,8 @@ class OutcomeResumeTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(
             error,
-            "round close blocked: resume: O(1) changed since its committed first write\n",
+            "round close blocked: resume: O(1) changed since its committed first write; "
+            f"{next_step()}\n",
         )
 
     def test_snapshot_must_exist_at_original_observation_commit(self):
@@ -1545,7 +1551,7 @@ class CycleScopedReconcileTests(unittest.TestCase):
                 )
             self.assertEqual(
                 f"resume: {report}#IV-01 Severity cell {cell!r} is not critical, "
-                "medium or low",
+                f"medium or low; {next_step()}",
                 str(caught.exception),
             )
 
@@ -1809,7 +1815,9 @@ class ClosingOutcomeOwnerPreflightTests(unittest.TestCase):
                 payload,
                 DRAFT_PATH,
             ),
-            [f"{unreadable}artifact path '{missing}' resolves to 0 files"],
+            [
+                f"{unreadable}artifact path '{missing}' resolves to 0 files; {next_step()}"
+            ],
         )
         with tempfile.TemporaryDirectory() as directory:
             private = WorkflowRouteFixture(Path(directory))
@@ -1822,7 +1830,10 @@ class ClosingOutcomeOwnerPreflightTests(unittest.TestCase):
             private.commit("withdraw the closing verification's admission")
             self.assertEqual(
                 self.errors(draft, fixture=private),
-                [f"{unreadable}closing verification admission is missing"],
+                [
+                    f"{unreadable}closing verification admission is missing; "
+                    f"{next_step()}"
+                ],
             )
 
     def test_only_a_closing_outcome_is_judged_for_owner_freshness(self):
@@ -1967,7 +1978,7 @@ class InlineLandedReReadTests(unittest.TestCase):
         refused = (
             1,
             "round close blocked: resume/outcome: measurements must cover exactly "
-            "the source findings\n",
+            f"the source findings; {next_step()}\n",
         )
         cases = (
             ("reachable same-source trailer", "first", False, (0, "")),
@@ -2056,7 +2067,9 @@ class InlineLandedReReadTests(unittest.TestCase):
             (
                 1,
                 "round close blocked: resume/outcome: no queued root or effect source "
-                f"is left for {third}; omit it from --outcome\n",
+                f"is left for {third}; omit it from --outcome; "
+                + next_step(subject.NEXT_RESUME_OUTCOME)
+                + "\n",
             ),
         )
 
@@ -2118,7 +2131,7 @@ class LandedOutsideLineageClosingTests(unittest.TestCase):
             (
                 1,
                 "round close blocked: resume/outcome: measurements must cover exactly "
-                "the source findings\n",
+                f"the source findings; {next_step()}\n",
             ),
         )
 

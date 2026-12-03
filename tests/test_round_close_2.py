@@ -42,6 +42,7 @@ from tools import context_packet, inner_redispatch, report_preflight
 from tools import round_close as subject
 from tools.protected_runtime_record import canonical_json
 from tools.worker_terminal_record import collect_receipts
+from tools.refusal_route import next_step
 
 
 class LandedTargetIVResumeTests(unittest.TestCase):
@@ -2855,7 +2856,7 @@ class InitialContinuationTests(base.GitFixture):
             self.grant()
         self.assertEqual(
             "INNER_REDISPATCH: initial attempt already has a verification; "
-            "use its exact feedback",
+            "use its exact feedback; " + next_step(inner_redispatch.AMEND_COMMAND),
             str(refused.exception),
         )
 

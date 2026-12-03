@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from tests import test_round_close as fixture
 from tools import round_close as subject
+from tools.refusal_route import next_step
 
 
 class ObservationTargetAdmissionTests(unittest.TestCase):
@@ -80,7 +81,8 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         closed = f"{self.helper.fixture.SOURCE}#OP-01"
         self.assertEqual(
             "round close blocked: resume: O(2) target or deltas contradict the "
-            f"recorded set; outside the set: ['{closed}']; left but still held: []\n",
+            f"recorded set; outside the set: ['{closed}']; left but still held: []; "
+            f"{next_step()}\n",
             self.refused_without_mutation(self.op, self.iv, closed),
         )
 
@@ -105,7 +107,8 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             subject._resume_observations(ledger, [*rows, (0, row)], opened)
         self.assertEqual(
             f"resume: O({len(rows)}) target or deltas contradict the recorded set; "
-            f"outside the set: ['{closed}']; left but still held: ['{self.op}']",
+            f"outside the set: ['{closed}']; left but still held: ['{self.op}']; "
+            f"{next_step()}",
             str(refused.exception),
         )
 
@@ -161,7 +164,8 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
             ((self.op, self.iv, "bogus"), "'bogus' is not one exact Markdown identity"),
             (
                 (self.op, self.iv, self.iv),
-                "observe/lineage: target subset must be duplicate-free",
+                "observe/lineage: target subset must be duplicate-free; "
+                + next_step(subject.NEXT_OBSERVE),
             ),
         ):
             with self.subTest(targets=targets):
@@ -247,7 +251,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual((1, ""), (code, out))
         self.assertEqual(
             "round close blocked: resume: linked completed attempts do not cover "
-            "ledger baseline + 1 through current cost\n",
+            f"ledger baseline + 1 through current cost; {next_step()}\n",
             error,
         )
 
@@ -260,7 +264,11 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         )
         self.assertEqual(
             "round close blocked: observe: an observation is read only from a "
-            "lifecycle corpus identical to HEAD; uncommitted: " + decision + "\n",
+            "lifecycle corpus identical to HEAD; uncommitted: "
+            + decision
+            + "; "
+            + next_step(subject.NEXT_COMMIT)
+            + "\n",
             self.refused_without_mutation(self.op),
         )
 
@@ -276,7 +284,11 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                 file.write_bytes(before + b"\nUncommitted reading change.\n")
                 self.assertEqual(
                     "round close blocked: observe: an observation is read only from a "
-                    "lifecycle corpus identical to HEAD; uncommitted: " + path + "\n",
+                    "lifecycle corpus identical to HEAD; uncommitted: "
+                    + path
+                    + "; "
+                    + next_step(subject.NEXT_COMMIT)
+                    + "\n",
                     self.refused_without_mutation(self.op, self.iv),
                 )
                 file.write_bytes(before)

@@ -17,6 +17,7 @@ import json
 
 from tests import test_admission_parity_e2e as cells
 from tests import test_delivery_flow_e2e as base
+from tools.refusal_route import next_step
 
 
 class EffectReplanCell(cells.AdmissionParityFixture):
@@ -67,7 +68,7 @@ class EffectReplanCell(cells.AdmissionParityFixture):
             (
                 1,
                 f"resume: effect replan {partial}: effect replan target-card "
-                "sources must cover every queued EFF ref",
+                f"sources must cover every queued EFF ref; {next_step()}",
             ),
             (oracle.returncode, self.reason(oracle, "round evidence blocked: ")),
         )
