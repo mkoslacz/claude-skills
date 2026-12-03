@@ -426,14 +426,14 @@ Every shipped tool needs a step.
 | close wave | `<resolved-toolkit>/tools/wave_driver.py close`, `tools/codex_wave.py close` |
 | close evidence run at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
 | run suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |
-| gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
+| gate the round's report by staged role | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py`; `Next:` tail `tools/refusal_route.py` |
 | measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
 | count module Git processes for a card reading | `<resolved-toolkit>/tools/git_spawn_census.py` |
 | capture integration HEAD; collect admitted writers | `<resolved-toolkit>/tools/round_evidence.py` capture/collect/admitted-state; `<resolved-toolkit>/tools/protected_gate_evidence.py` snapshot/bind/read |
 | preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | on demand: remeasure eligible queued `not read` EFFs after external infrastructure repair | `<resolved-toolkit>/tools/outcome_measurement_recovery.py` prepare/launch/collect; first read `references/outcome-measurement-recovery.md` |
-| preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `<resolved-toolkit>/tools/reader_adjudications.py`, `<resolved-toolkit>/tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
+| preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
 | stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
@@ -444,7 +444,7 @@ Every shipped tool needs a step.
 | render eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
 | read a run's per-role Claude and Codex token usage | `<resolved-toolkit>/tools/delegation_usage.py` |
 | re-record integration context measurements | `<resolved-toolkit>/tools/context_budget_rerecord.py` |
-| check invocation-size budget after editing `SKILL.md` | `<resolved-toolkit>/tools/skill_payload_budget.py` |
+| check invocation-size budget after a `SKILL.md` edit | `<resolved-toolkit>/tools/skill_payload_budget.py` |
 | confirm a proposed decision row | operator act — only an operator-confirmed row closes a finding |
 | bump `version.txt` and `CHANGELOG.md` | operator act — the release sits outside every card's scope |
 | answer a fired operator gate | operator act — the loop stops and asks; it never decides |
