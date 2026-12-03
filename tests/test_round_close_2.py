@@ -3751,6 +3751,181 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         self.assertFalse((self.root / output).exists())
 
 
+class AttemptIdentityRoutingTests(unittest.TestCase):
+    """OP-01 IMPL-2: `round_close`'s attempt sites read an attempt through its owner.
+
+    `tools/attempt_identity.py` states an attempt as its guide and the head that
+    fed it; the chain head, the guide links, the named attempt report, the
+    continued initial attempt and the attempt feed each compare that identity,
+    so a second spelling of one path is one attempt.
+    """
+
+    STEM = "docs/impl-guides/p-impl-guide-20260101-1000"
+    ALIAS = "docs/plumbrule/impl-guides/p-impl-guide-20260101-1000"
+    PACKAGE = (
+        "**Goal doc:** `docs/audits/goal.md`\n"
+        "**First guide:** `docs/impl-guides/p-impl-guide-20260101-1000.md`\n"
+        "**Parent cycle:** none — standalone goal\n"
+        "**Severity floor:** low\n"
+        "**Start profile:** default\n"
+    )
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.guide = f"{self.STEM}.md"
+        self.first, self.second = (
+            f"{self.STEM}-impl-report-20260101-{t}.md" for t in ("1100", "1210")
+        )
+        self.v1, self.v2, self.v3, self.v4 = (
+            f"{self.STEM}-verify-report-20260101-{t}.md"
+            for t in ("1200", "1300", "1400", "1500")
+        )
+        (self.root / self.guide).parent.mkdir(parents=True)
+        (self.root / self.guide).write_text("# Guide\n")
+        git(self.root, "init", "--quiet")
+
+    def commit(self, sources: Mapping[str, str], extra: str = "") -> None:
+        for path, source in sources.items():
+            (self.root / path).write_text(f"# Report\n**Source:** {source}\n{extra}")
+        git(self.root, "add", "--all")
+        git(
+            self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "f"
+        )
+
+    def head(self, report: str) -> str | None:
+        return subject.expected_previous_head(
+            self.root, guide=self.guide, report=report
+        )
+
+    def refusal(self, error: subject.RoundCloseError, code: str) -> str:
+        """The refusal's code, read without the tail a later card appends."""
+        return str(error)[: len(code)]
+
+    def test_a_second_attempt_is_fed_by_the_first_attempts_verification(self) -> None:
+        g = f"`{self.guide}`"
+        self.commit(
+            {
+                self.first: f"{g}, `none`",
+                self.v1: f"{g}, `{self.first}`, `none`",
+                self.second: f"{g}, `{self.v1}`",
+            }
+        )
+        # Before any verification names it, the second attempt is fed by the tip.
+        self.assertEqual(
+            (None, self.v1), (self.head(self.first), self.head(self.second))
+        )
+        self.commit(
+            {
+                self.v2: f"{g}, `{self.second}`, `{self.v1}`",
+                self.v3: f"{g}, `{self.second}`, `{self.v2}`",
+            }
+        )
+        # Its re-measurement keeps the head its first verification recorded.
+        self.assertEqual(
+            (None, self.v1), (self.head(self.first), self.head(self.second))
+        )
+
+    def test_two_first_verifications_of_one_attempt_state_two_attempts(self) -> None:
+        g = f"`{self.guide}`"
+        self.commit(
+            {
+                self.first: f"{g}, `none`",
+                self.v1: f"{g}, `{self.first}`, `none`",
+                self.second: f"{g}, `{self.v1}`",
+                self.v2: f"{g}, `{self.second}`, `{self.v1}`",
+                self.v3: f"{g}, `{self.first}`, `{self.v2}`",
+                self.v4: f"{g}, `{self.second}`, `{self.v3}`",
+            }
+        )
+        code = (
+            f"preflight: verifications of {self.guide} name {self.second} "
+            "with different previous heads"
+        )
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.head(self.second)
+        self.assertEqual(code, self.refusal(raised.exception, code))
+
+    def links(self, head: str) -> list[tuple[str, str, str, str, int]]:
+        return subject._guide_links(
+            self.root,
+            guide_id=identity(self.guide),
+            head=head,
+            package=subject._resume_package_tuple(self.PACKAGE),
+            roots=(),
+            bound=1,
+        )
+
+    def test_a_guide_link_compares_the_named_attempts_guide_and_feedback(self) -> None:
+        other = f"`{self.STEM.replace('p-impl', 'q-impl')}.md`"
+        alias = f"`{self.ALIAS}.md`"
+        self.commit(
+            {
+                self.v1: f"{other}, `{self.first}`, `none`",
+                self.v2: f"{alias}, `{self.first}`, `none`",
+                self.v3: f"`{self.guide}`, `{self.first}`, `none`",
+            },
+            extra=self.PACKAGE + f"**Previous verification-chain head:** `{self.v1}`\n",
+        )
+        guide_code = "resume: verification must name the exact current guide"
+        feedback_code = "resume: previous verification head differs from Source tuple"
+        # Another guide refuses; the guide's second spelling reaches the feedback.
+        expected = {self.v1: guide_code, self.v2: feedback_code, self.v3: feedback_code}
+        observed = {}
+        for head, code in expected.items():
+            with self.assertRaises(subject.RoundCloseError) as raised:
+                self.links(head)
+            observed[head] = self.refusal(raised.exception, code)
+        self.assertEqual(expected, observed)
+
+    def test_a_named_attempt_report_is_one_attempt_under_either_spelling(self) -> None:
+        self.commit(
+            {
+                self.first: f"`{self.ALIAS}.md`, `none`",
+                self.second: f"`{self.guide}`, `{self.v1}`",
+            }
+        )
+        named = self.first.replace(self.STEM, self.ALIAS)
+        path, _text = subject._attempt_report(
+            self.root, named, guide_id=identity(self.guide), previous=None
+        )
+        self.assertEqual(self.first, path)
+        code = "resume: implementation guide or feedback differs from verification"
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject._attempt_report(
+                self.root, self.second, guide_id=identity(self.guide), previous=None
+            )
+        self.assertEqual(code, self.refusal(raised.exception, code))
+
+    def test_only_an_initial_attempt_continues(self) -> None:
+        texts = {
+            "fed": f"**Source:** `{self.guide}`, `{self.v1}`\n",
+            "verification": f"**Source:** `{self.guide}`, `{self.first}`, `none`\n",
+        }
+        self.assertEqual(
+            [False, False],
+            [
+                subject._continued_initial_attempt(self.root, old, "new", texts)
+                for old in ("fed", "verification")
+            ],
+        )
+
+    def test_the_attempt_feed_is_the_sources_one_previous_head(self) -> None:
+        cases = {
+            f"**Source:** `{self.guide}`, `{self.v1}`\n": self.v1,
+            f"**Source:** `{self.guide}`, `{self.ALIAS}-verify-report-20260101-1200.md`\n": self.v1,
+            f"**Source:** `{self.guide}`, `none`\n": "none",
+            f"**Source:** `{self.guide}`, `{self.first}`, `none`\n": None,
+            (
+                f"**Source:** `{self.guide}`\n\n## Summary\n"
+                f"- **Previous verification-chain head:** `{self.v2}`\n"
+            ): self.v2,
+        }
+        self.assertEqual(
+            list(cases.values()), [subject._attempt_feed(text) for text in cases]
+        )
+
+
 class RetriedPreAdmissionBlockTests(unittest.TestCase):
     """A protected retry of a pre-admission-blocked attempt is that guide's one head.
 

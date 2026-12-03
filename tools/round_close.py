@@ -5661,7 +5661,10 @@ def _attempt_report(
         ) != canonical_ref(named):
             break
         previous = _unquoted(_field(earlier, "Previous verification-chain head"))
-    expected = [guide_id, canonical_ref(previous or "none")]
+    # The attempt the verification names: its guide, fed by its previous head.
+    expected = attempt_identity.report_identity(
+        (guide_id, canonical_ref(previous or "none")), None, ()
+    )
     reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
     path, text = _committed_text(root, named)
     # Changed-result continuations need the new grant proof. Historical
@@ -5677,9 +5680,14 @@ def _attempt_report(
             attempt_lineage(root, text, path)
     seen = {canonical_ref(path)}
     while True:
-        corrects_head = [
-            canonical_ref(entry) for entry in source_field(text)
-        ] != expected
+        corrects_head = bool(
+            attempt_identity.compare(
+                attempt_identity.report_identity(
+                    [canonical_ref(entry) for entry in source_field(text)], None, ()
+                ),
+                expected,
+            )
+        )
         successors = [
             candidate
             for candidate, candidate_text in reports.items()
@@ -5702,10 +5710,17 @@ def _attempt_report(
         if canonical_ref(successor) in seen:
             raise RoundCloseError("resume: cyclic implementation report supersession")
         candidate_text = reports[successor]
-        adds_supplement = bool(
-            _visible_fields(candidate_text, "Measurement repair supplement")
-        ) and not _visible_fields(text, "Measurement repair supplement")
-        keeps_source = source_field(candidate_text) == source_field(text)
+        stated, restated = (
+            attempt_identity.report_identity(
+                source_field(report),
+                _visible_fields(report, "Measurement repair supplement"),
+                (),
+            )
+            for report in (text, candidate_text)
+        )
+        differs = attempt_identity.compare(stated, restated)
+        adds_supplement = "supplement" in differs and not stated.supplement
+        keeps_source = not differs.keys() & {"guide", "feedback"}
         if not corrects_head and not adds_supplement and keeps_source:
             # An explicit same-attempt successor that keeps a right Source and
             # adds no supplement is not this reader's correction: the named
@@ -5873,8 +5888,12 @@ def expected_previous_head(
             + ", ".join(sorted(physical[tip] for tip in tips))
         )
     if naming:
+        # Each first verification of the attempt records the head that fed it;
+        # they must state one attempt.
         first = {
-            previous
+            attempt_identity.report_identity(
+                (guide_id, previous or "none"), None, ()
+            ): previous
             for identity, previous in naming.items()
             if own[identity] not in naming
         }
@@ -5882,7 +5901,7 @@ def expected_previous_head(
             raise RoundCloseError(
                 f"preflight: verifications of {guide} name {report} with different previous heads"
             )
-        previous = first.pop()
+        previous = next(iter(first.values()))
         return physical.get(previous, previous) if previous else None
     if not tips:
         return None
@@ -6234,7 +6253,21 @@ def _guide_links(
             raise RoundCloseError("resume: cyclic verification chain")
         seen.add(identity)
         source = source_field(verify_text)
-        if len(source) != 3 or canonical_ref(source[0]) != guide_id:
+        previous = _unquoted(_field(verify_text, "Previous verification-chain head"))
+        # The attempt this link verifies, as its Source names it and as resume reads it.
+        differs = (
+            attempt_identity.compare(
+                attempt_identity.report_identity(
+                    (canonical_ref(source[0]), canonical_ref(source[2])), None, ()
+                ),
+                attempt_identity.report_identity(
+                    (guide_id, canonical_ref(previous or "none")), None, ()
+                ),
+            )
+            if len(source) == 3
+            else {"guide": (None, guide_id)}
+        )
+        if "guide" in differs:
             raise RoundCloseError(
                 "resume: verification must name the exact current guide, implementation and previous head"
             )
@@ -6252,8 +6285,7 @@ def _guide_links(
                 f"resume: {current} corrects the Source reports of {corrected}; "
                 f"resume from {corrected}"
             )
-        previous = _unquoted(_field(verify_text, "Previous verification-chain head"))
-        if canonical_ref(source[2]) != canonical_ref(previous or "none"):
+        if "feedback" in differs:
             raise RoundCloseError(
                 "resume: previous verification head differs from Source tuple"
             )
@@ -8302,7 +8334,8 @@ def _continued_initial_attempt(
     from tools import inner_redispatch as budget
 
     sources = source_field(texts[old])
-    if len(sources) != 2 or sources[1] != "none":
+    # Only an initial attempt, fed by no verification, continues.
+    if attempt_identity.report_identity(sources, None, ()).feedback != ("none",):
         return False
     # The ledger's rows name the guide's physical path; the Source may spell either root.
     guide = artifact_file(root, sources[0]).relative_to(root.resolve()).as_posix()
@@ -8863,14 +8896,13 @@ def _attempt_feed(text: str) -> str | None:
     Read like the post-stop scan reads it, with the reader-visible model: the
     standalone Source 2-tuple, else the Summary's previous-head field.
     """
-    value = next(
-        (
-            named[1]
-            for source in report_preflight.standalone_sources(text)
-            if len(named := _entries(source)) == 2
-        ),
-        None,
-    )
+    value: str | None = None
+    for source in report_preflight.standalone_sources(text):
+        # A guide-and-head Source: its feedback is the one previous head.
+        feedback = attempt_identity.report_identity(_entries(source), None, ()).feedback
+        if isinstance(feedback, tuple) and len(feedback) == 1:
+            value = feedback[0]
+            break
     if value is None:
         value = next(
             iter(_visible_fields(text, "Previous verification-chain head")), None
