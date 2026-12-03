@@ -92,7 +92,10 @@ SUMMARY_COLUMNS = (
     "last_modified_time",
 )
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
-_MEMBER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+#: agy's own `swarm add` name rule, as its refusal states it; a name outside it
+#: is refused by agy at launch, so it is refused here before a plan is written.
+MEMBER_NAME_RULE = "lowercase letters, digits, - or _, starting with a letter or digit"
+MEMBER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _CONVERSATION_ID = re.compile(r"[0-9a-f][0-9a-f-]{7,63}")
 
 
@@ -287,8 +290,12 @@ def render_plan(
     planned: list[dict[str, Any]] = []
     for member in members:
         name = member.get("name")
-        if not isinstance(name, str) or not _MEMBER_NAME.fullmatch(name):
-            raise _plan_refusal("AGY_PLAN_MEMBER", role, f"malformed name {name!r}")
+        if not isinstance(name, str) or not MEMBER_NAME.fullmatch(name):
+            raise _plan_refusal(
+                "AGY_PLAN_MEMBER",
+                role,
+                f"name {name!r} is not an agy swarm member name ({MEMBER_NAME_RULE})",
+            )
         if any(entry["name"] == name for entry in planned):
             raise _plan_refusal("AGY_PLAN_MEMBER", role, f"duplicate member {name!r}")
         if member.get("workspace") != workspace:
@@ -664,13 +671,21 @@ def collect_heads(
             target is None
             or _common_dir(target) != common
             or _git(target, "rev-parse", "HEAD") != base
-            or _git(target, "status", "--porcelain", "--untracked-files=all")
         ):
             raise _member_refusal(
                 role,
                 name,
                 "AGY_COLLECT_PROVISIONED",
-                f"no clean provisioned worktree at {base} ({target})",
+                f"no provisioned worktree at {base} ({target})",
+            )
+        if _git(target, "status", "--porcelain", "--untracked-files=all"):
+            raise _member_refusal(
+                role,
+                name,
+                "AGY_COLLECT_PROVISIONED",
+                f"provisioned worktree {target} has changes; a `share` writer works "
+                f"only in the worktree agy gave it ({share}), which collect-heads "
+                "carries in",
             )
         head = _git(share, "rev-parse", "HEAD")
         descends = subprocess.run(

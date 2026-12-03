@@ -38,12 +38,16 @@ A protected role launches through one route, in this order:
    `agy-swarm-launch-plan-v1` per role: each member's exact `swarm add` call, its model resolved
    through the mapping below (the verifier, the outcome owner and the terminal owner take the
    judgment model), `share` for a writer and `inherit` for every other role, and the code-owned
-   brief by path and SHA-256 with the terminal protocol and the operator-model exception.
+   brief by path and SHA-256 with the terminal protocol and the operator-model exception. A
+   member name must pass agy's own rule (lowercase letters, digits, `-` or `_`, starting with a
+   letter or digit); any other name is refused before a plan is written.
 2. **The coordinator executes its calls in order**, exactly as rendered.
 3. **`collect-heads` runs before any `kill`.** It checks each `add` against the coordinator's
    transcript and `members.json`, then carries each `share` writer's work into the worktree
    `prepare` provisioned: uncommitted work byte for byte, or a commit by moving that worktree,
-   detached, to it. `kill` deletes the `share` worktree and its branch.
+   detached, to it. A `share` writer works only in the worktree agy gives it, so the provisioned
+   worktree stays clean at the base until this step; one with changes refuses by name. `kill`
+   deletes the `share` worktree and its branch.
 4. **`retain` runs after `kill`.** It copies and hashes each member's records into one
    `agy-swarm-collection-v1` per member, with the member's and the coordinator's
    `conversation_summaries` rows exported read-only.

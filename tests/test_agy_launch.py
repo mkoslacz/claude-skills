@@ -459,6 +459,81 @@ class PlanTests(PlanFixture):
             "AGY_PLAN_EMPTY: role 'verifier': no members; an empty swarm launches nothing",
         )
 
+    def test_only_names_agy_accepts_reach_a_plan(self) -> None:
+        # The live G-441 coordinator's `swarm add` refused `agent1-workstream-A` with
+        # agy's own rule; the other verdicts follow that stated rule.
+        verdicts = []
+        for index, name in enumerate(
+            (
+                "agent1-workstream-a",
+                "alpha",
+                "9lives_x",
+                "agent1-workstream-A",
+                "-alpha",
+                "_alpha",
+                "agent.1",
+                "",
+            )
+        ):
+            entry = member(self.directory, f"m{index}", HIGH, "high", "share")
+            entry["name"] = name
+            try:
+                plan = subject.render_plan(
+                    "writer", "run-1", PLANNING_BASE, LIVE_LISTING, [entry]
+                )
+            except subject.AgyModelRefusal as error:
+                verdicts.append((name, str(error)))
+            else:
+                verdicts.append((name, plan["members"][0]["name"]))
+        rule = "(lowercase letters, digits, - or _, starting with a letter or digit)"
+        self.assertEqual(
+            verdicts,
+            [
+                ("agent1-workstream-a", "agent1-workstream-a"),
+                ("alpha", "alpha"),
+                ("9lives_x", "9lives_x"),
+                *(
+                    (
+                        name,
+                        f"AGY_PLAN_MEMBER: role 'writer': name {name!r} is not an agy "
+                        f"swarm member name {rule}",
+                    )
+                    for name in (
+                        "agent1-workstream-A",
+                        "-alpha",
+                        "_alpha",
+                        "agent.1",
+                        "",
+                    )
+                ),
+            ],
+        )
+
+    def test_every_judgment_member_name_passes_agy_s_rule(self) -> None:
+        # agy's rule, restated from its refusal independently of the subject.
+        accepted = [
+            role
+            for role in subject.JUDGMENT_ROLES
+            if role[:1].isalnum()
+            and all(c in "abcdefghijklmnopqrstuvwxyz0123456789-_" for c in role)
+        ]
+        self.assertEqual(accepted, list(subject.JUDGMENT_ROLES))
+        brief = self.directory / "payload.txt"
+        brief.write_text("payload\n", encoding="utf-8")
+        names = [
+            subject.judgment_launch(
+                role,
+                "run-1",
+                PLANNING_BASE,
+                LIVE_LISTING,
+                brief,
+                "high",
+                self.directory / f"{role}-plan.json",
+            )["launcher"]["member"]
+            for role in subject.JUDGMENT_ROLES
+        ]
+        self.assertEqual(names, ["verifier", "outcome-owner", "terminal-owner"])
+
     def test_a_wrong_workspace_or_brief_digest_refuses(self) -> None:
         wrong_workspace = member(
             self.directory, "alpha", STANDARD, "standard", "inherit"
@@ -712,6 +787,40 @@ class CollectHeadsTests(CollectionFixture):
                 git(self.provisioned, "rev-parse", "HEAD"),
             ),
             ("commit", [], commit),
+        )
+
+    def test_work_left_in_the_provisioned_worktree_refuses_untouched(self) -> None:
+        # The live G-441 writer worked where its brief sent it, the provisioned
+        # worktree, and left its `share` worktree clean at the base.
+        self.make_share(self.base)
+        (self.provisioned / "a.txt").write_bytes(b"written in the wrong place\n")
+        self.write_records()
+        with self.assertRaises(subject.AgyModelRefusal) as raised:
+            self.collect()
+        self.assertEqual(
+            str(raised.exception),
+            f"AGY_COLLECT_PROVISIONED: role 'writer' member 'alpha': provisioned "
+            f"worktree {self.provisioned} has changes; a `share` writer works only in "
+            f"the worktree agy gave it ({self.share}), which collect-heads carries in",
+        )
+        self.assertEqual(
+            (
+                (self.provisioned / "a.txt").read_bytes(),
+                git(self.provisioned, "rev-parse", "HEAD"),
+            ),
+            (b"written in the wrong place\n", self.base),
+        )
+
+    def test_a_provisioned_worktree_off_the_base_refuses(self) -> None:
+        self.make_share(self.base)
+        git(self.provisioned, "checkout", "--quiet", "--detach", self.first)
+        self.write_records()
+        with self.assertRaises(subject.AgyModelRefusal) as raised:
+            self.collect()
+        self.assertEqual(
+            str(raised.exception),
+            f"AGY_COLLECT_PROVISIONED: role 'writer' member 'alpha': no provisioned "
+            f"worktree at {self.base} ({self.provisioned})",
         )
 
     def test_a_head_that_does_not_descend_from_base_refuses(self) -> None:
