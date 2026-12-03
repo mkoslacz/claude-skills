@@ -32,7 +32,10 @@ guide's first pass, which has no verification yet, by its sole `**Source:**`, th
 `scoped` nor `not-read-recovery` qualifies); any later pass by
 this guide's own exact verification head admitted by repair-preflight. It is never the report's
 previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
-`integration`; extra cycles start at 1. The request is launch input, not a state store.
+`integration`; extra cycles start at 1. A repair cycle numbers the attempts of one `(guide, feedback)`
+pair: every wave of one attempt reserves that attempt's cycle, the next attempt of the pair takes
+the next integer, and an operator grant raises the limit, not the numbering. The request is launch
+input, not a state store.
 The record is the live ledger that `round_close.py ledger-init` created and the package commit
 carries (`package-intake.md`). With a real `Parent cycle` and no committed ledger, stop
 `BLOCKED` naming `round_close.py ledger-init`; never render briefs, author launch prompts or
