@@ -1771,3 +1771,47 @@ class AgyTerminalOwnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgyOutcomeTargetTests(unittest.TestCase):
+    """An agy outcome owner's ``--target`` is a clean checkout of ``--head``."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "root"
+        self.root.mkdir()
+        for argv in (
+            ["init", "-q"],
+            [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
+        ):
+            base.git(self.root, *argv)
+        self.head = base.git(self.root, "rev-parse", "HEAD").strip()
+
+    def test_an_empty_or_absent_target_is_provisioned_at_head(self) -> None:
+        from tools import wave_driver
+
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        for target in (empty, self.tmp / "absent"):
+            wave_driver._ensure_agy_outcome_target(self.root, target, self.head)
+            self.assertEqual(base.git(target, "rev-parse", "HEAD").strip(), self.head)
+
+    def test_a_foreign_directory_refuses(self) -> None:
+        from tools import wave_driver
+
+        foreign = self.tmp / "foreign"
+        foreign.mkdir()
+        (foreign / "file").write_text("x", encoding="utf-8")
+        with self.assertRaises(wave_driver.WaveDriverError):
+            wave_driver._ensure_agy_outcome_target(self.root, foreign, self.head)

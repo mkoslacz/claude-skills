@@ -4854,6 +4854,22 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
         raise WaveDriverError(f"WAVE_DRIVER_VERIFY: --target checkout failed: {detail}")
 
 
+def _ensure_agy_outcome_target(root: Path, target: Path, head: str) -> None:
+    """Provision an agy outcome owner's ``--target`` as a clean checkout of ``head``.
+
+    The agy outcome collect derives its admitted state at the envelope's
+    ``canonical_cwd``, which is ``--target``; an empty or absent directory there
+    refuses as an unreadable writer provenance. ``launch-verify`` provisions its
+    target in its payload step; ``launch-outcome`` under agy does the same here,
+    and an existing checkout must already be clean at ``head``.
+    """
+
+    target = target.resolve()
+    if target.is_dir() and not any(target.iterdir()):
+        target.rmdir()
+    _ensure_verify_target(root, target, head)
+
+
 def operator_act_commits(
     root: Path, previous_head: str, base: str
 ) -> list[dict[str, Any]]:
@@ -8964,6 +8980,10 @@ def launch_outcome(
     agy_route: tuple[Path, str, str, str] | None = None
     if inputs.runtime == agy_models.ANTIGRAVITY_RUNTIME:
         agy_route = _agy_judgment_route(inputs.agy_listing)
+        try:
+            _ensure_agy_outcome_target(root, inputs.target, inputs.head)
+        except WaveDriverError as error:
+            raise refuse(str(error)) from error
     elif inputs.agy_listing is not None:
         raise refuse("--agy-models belongs to --runtime antigravity")
 
