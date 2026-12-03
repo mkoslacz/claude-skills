@@ -11,6 +11,7 @@ from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
 from tools import attempt_identity, inner_redispatch
+from tools.worker_terminal_record import canonical_json
 
 OP_01 = identity("docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-01")
 CARD_IDS = ("IMPL-1", "IMPL-2")
@@ -61,7 +62,19 @@ class AttemptIdentityChainCell(cells.AdmissionParityFixture):
                 wave=2,
                 cards=CARD_IDS[1],
                 verification=verification,
-                attempt_context=other_context,
+                attempt_context=first_context,
+            )
+            # `prepare` re-derives the admission, so a context of other content is
+            # named the way the dispatch records it: in the wave's launch input.
+            launch = self.records / run_ids[1] / "launch-input.json"
+            launch.write_text(
+                json.dumps(
+                    {
+                        **json.loads(launch.read_text(encoding="utf-8")),
+                        "attempt_context": str(other_context),
+                    }
+                ),
+                encoding="utf-8",
             )
             refused = self.tool(
                 "round_close.py",
@@ -135,10 +148,11 @@ class AttemptIdentityChainCell(cells.AdmissionParityFixture):
         self.assertNotEqual(first_context.resolve(), second_context.resolve())
         self.assertEqual(first_context.read_bytes(), second_context.read_bytes())
 
-        other_preflight = self.oracle(self.guide, verification, CARD_IDS[1])
-        self.assertEqual(0, other_preflight.returncode, other_preflight.stderr)
         other_context = self.directory / f"{path}-other-content-context.json"
-        other_context.write_text(other_preflight.stdout, encoding="utf-8")
+        other_context.write_text(
+            canonical_json({**json.loads(preflight.stdout), "attempted_cards": []}),
+            encoding="utf-8",
+        )
         self.refuse_other_context(path, verification, first_context, other_context)
 
         run_ids = (f"{path}-repair-wave-1", f"{path}-repair-wave-2")
@@ -203,6 +217,10 @@ class AttemptIdentityChainCell(cells.AdmissionParityFixture):
             wave_status=(
                 "wave 1: blocked — the fixture closes this wave before final "
                 "integration; wave 2: 0 (marker present, log 13B)"
+            ),
+            report=base.rooted(
+                self.artifact_root,
+                f"docs/impl-guides/{path}-repair-impl-report-20261203-1300.md",
             ),
             delivery_round="2 of 2",
             summary={
