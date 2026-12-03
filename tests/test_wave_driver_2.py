@@ -6843,3 +6843,84 @@ class AttemptContextIdentityTests(unittest.TestCase):
                 records, "wave3", 3, declared, "", collections
             )
         self.assertEqual(["wave1"], [run for run, _launch, _path in runs])
+
+    GUIDE_TEXT = (
+        "## Execution plan\n\n"
+        "### Guide execution wave 1\n\n"
+        "### Guide execution wave 2\n\n"
+        "### Guide execution wave 3\n"
+    )
+
+    def attempt_waves(self, records: Path) -> dict[str, Any]:
+        """Waves 1 and 2 of one attempt, each naming one context at its own path.
+
+        A third run of wave 2 names a context of other content, so only an
+        identity read from the content keeps it out of the attempt.
+        """
+        body = round_evidence.canonical_json({"attempted_cards": ["g.md#IMPL-1"]})
+        declared: dict[str, Any] = {
+            "guide": "g.md",
+            "verification": None,
+            "measurement_repairs": None,
+        }
+        for run, wave, content in (
+            ("wave1", 1, body),
+            ("wave2", 2, body),
+            ("wave2-other", 2, body.replace("1", "2")),
+            ("wave3", 3, body),
+        ):
+            (records / run).mkdir()
+            context = records / run / "repair-preflight.json"
+            context.write_text(content, encoding="utf-8")
+            launch = {**declared, "wave": wave, "attempt_context": str(context)}
+            (records / run / subject.LAUNCH_INPUT_NAME).write_text(
+                json.dumps(launch), encoding="utf-8"
+            )
+            if run != "wave3":
+                (records / run / "collect.json").write_text("{}", encoding="utf-8")
+        return {
+            **declared,
+            "attempt_context": str(records / "wave3" / "repair-preflight.json"),
+        }
+
+    def test_two_waves_of_one_attempt_at_two_context_paths_are_one_attempt(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            records = Path(temporary)
+            declared = self.attempt_waves(records)
+            found, unresolved = subject._attempt_collections(
+                records, "wave3", 3, declared, self.GUIDE_TEXT
+            )
+            runs = subject._attempt_earlier_runs(
+                records, "wave3", 3, declared, self.GUIDE_TEXT, ()
+            )
+        self.assertEqual(
+            (
+                {
+                    1: records / "wave1" / "collect.json",
+                    2: records / "wave2" / "collect.json",
+                },
+                [],
+            ),
+            (found, unresolved),
+        )
+        self.assertEqual(["wave1", "wave2"], [run for run, _launch, _path in runs])
+
+    def test_the_attempt_s_earlier_waves_are_the_owner_s_verdict(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(
+                subject.attempt_identity, "same_dispatch", return_value=False
+            ) as owner,
+        ):
+            records = Path(temporary)
+            declared = self.attempt_waves(records)
+            collections = subject._attempt_collections(
+                records, "wave3", 3, declared, self.GUIDE_TEXT
+            )
+            runs = subject._attempt_earlier_runs(
+                records, "wave3", 3, declared, self.GUIDE_TEXT, ()
+            )
+        self.assertEqual((({}, [1, 2]), []), (collections, runs))
+        self.assertEqual(6, owner.call_count)

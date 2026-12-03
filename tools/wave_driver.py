@@ -5345,7 +5345,7 @@ def _attempt_collections(
                 launch.parent.name != run_id
                 and type(number) is int
                 and number < wave
-                and same_attempt(other, declared)
+                and attempt_identity.same_dispatch(other, declared)
                 and collection.is_file()
             ):
                 found.setdefault(number, []).append(collection)
@@ -5418,7 +5418,7 @@ def _attempt_earlier_runs(
             and path.parent.name != run_id
             and type(other.get("wave")) is int
             and other["wave"] < wave
-            and same_attempt(other, declared)
+            and attempt_identity.same_dispatch(other, declared)
         ):
             runs.append((path.parent.name, other, path))
     return runs
