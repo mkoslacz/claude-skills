@@ -496,6 +496,67 @@ class ReportKitTests(unittest.TestCase):
             re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
         )
 
+    def test_one_attempt_context_formatted_twice_is_one_attempt(self) -> None:
+        # OP-01: report-kit selects an attempt by the owner's context digest, the
+        # content's canonical form; two paths, or two byte layouts, of one
+        # repair-preflight result are one attempt, never two.
+        value = {
+            "attempted_cards": [
+                "docs/impl-guides/fixture.md#IMPL-3",
+                "docs/impl-guides/fixture.md#IMPL-1",
+            ],
+            "launch_admitted": True,
+        }
+        first = self.root / "contexts" / "wave-1.json"
+        second = self.root / "contexts" / "wave-2.json"
+        first.parent.mkdir()
+        first.write_text(json.dumps(value), encoding="utf-8")
+        second.write_text(
+            json.dumps(dict(reversed(list(value.items()))), indent=4), encoding="utf-8"
+        )
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(first)}), encoding="utf-8"
+        )
+        second_run = self.root / "runs" / "wave-2"
+        second_run.mkdir()
+        (second_run / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(second.relative_to(self.root))}),
+            encoding="utf-8",
+        )
+
+        with patch.object(
+            report_kit.attempt_identity,
+            "attempt_context_digest",
+            wraps=report_kit.attempt_identity.attempt_context_digest,
+        ) as owner:
+            report_kit.generate(
+                root=self.root,
+                guide=self.guide.relative_to(self.root),
+                run_dirs=[self.run_dir.relative_to(self.root), second_run],
+                collections=[self.collection.relative_to(self.root)],
+                output_dir=self.root / "formatted-report",
+                runtime="codex",
+                catalogue=self.catalogue,
+            )
+
+        brief = (self.root / "formatted-report" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            (
+                2,
+                [
+                    "docs/impl-guides/fixture.md#IMPL-1",
+                    "docs/impl-guides/fixture.md#IMPL-3",
+                ],
+            ),
+            (
+                owner.call_count,
+                re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            ),
+        )
+
     def test_different_attempt_contexts_refuse_and_name_both_paths(self) -> None:
         first = self.root / "first-context.json"
         second = self.root / "second-context.json"

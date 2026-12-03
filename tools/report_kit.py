@@ -15,10 +15,10 @@ from typing import Any
 
 from tools import (
     agy_models,
+    attempt_identity,
     claude_models,
     implementation_authorship,
     round_close,
-    round_evidence,
 )
 
 #: The launch artifact each runtime's author starts from, beside its route.
@@ -386,7 +386,7 @@ def generate(
                     "report-kit: attempt context is not readable JSON: "
                     f"{context_path}: {error}"
                 ) from error
-            digest = round_evidence.attempt_context_digest(context_path)
+            digest = attempt_identity.attempt_context_digest(context_path)
             attempt_contexts.setdefault(str(digest), set()).add(context_path)
     named = [ids for ids in launched if ids is not None]
     if run_paths and len(named) == len(run_paths):

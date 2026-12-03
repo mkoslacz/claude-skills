@@ -17,10 +17,11 @@ import tempfile
 from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 from markdown_it import MarkdownIt
 
+from tools import attempt_identity
 from tools.durable_projection import (
     JSON_FENCE_RE,
     ProjectionRefused,
@@ -1527,8 +1528,20 @@ def chain_head_errors(text: str, *, root: Path, artifact_path: str) -> list[str]
     except round_close.RoundCloseError as error:
         errors = [str(error)]
     else:
-        named = None if sources[1] == "none" else round_close.canonical_ref(sources[1])
-        if named == (round_close.canonical_ref(expected) if expected else None):
+        # The Source's members after its guide are the attempt's execution
+        # feedback; `none` names no previous head, so none.
+        stated, chained = (
+            attempt_identity.report_identity(
+                [
+                    sources[0],
+                    *([] if head is None else [round_close.canonical_ref(head)]),
+                ],
+                None,
+                (),
+            )
+            for head in (None if sources[1] == "none" else sources[1], expected or None)
+        )
+        if not attempt_identity.compare(stated, chained):
             return []
         errors = [
             f"Source names `{sources[1]}` as the previous verification-chain head, "
@@ -2910,9 +2923,14 @@ def attempt_base_commit(text: str, root: Path) -> str:
         raise DraftError(
             "a receiptless card needs the report's Source tuple to read its attempt base"
         )
+    # The chain head admitted the attempt; a first pass (`none`) its guide.
+    identity = attempt_identity.report_identity(
+        pair[:1] if pair[1] == "none" else pair, None, ()
+    )
+    feedback = cast(tuple[str, ...], identity.feedback)
     try:
         admitting = round_close.artifact_file(
-            root, pair[0] if pair[1] == "none" else pair[1]
+            root, feedback[0] if feedback else pair[0]
         )
         return round_close._adding_commit(
             root, "HEAD", admitting.relative_to(root.resolve()).as_posix()

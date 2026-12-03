@@ -3126,19 +3126,27 @@ def repair_preflight(
             )
         raise RoundEvidenceError("; ".join(details)) from error
     readers = immutable_readers(corrections)
+    # The attempt this result admits; its context is this result itself.
+    identity = attempt_identity.AttemptIdentity(
+        guide=guide,
+        feedback=verification,
+        supplement=supplement,
+        context=None,
+        cards=tuple(sorted(selected)),
+    )
     return {
         "launch_admitted": blocked is None,
         "reason": None if blocked is None else blocked.render(),
         "state": state,
-        "attempted_cards": sorted(selected),
+        "attempted_cards": list(identity.cards),
         "measurement_corrections": corrections,
         **({"immutable_readers": readers} if readers else {}),
         **({"parked_cards": [row.card for row in parked_cards]} if parked else {}),
         "inputs": {
-            "guide": guide,
-            "verification": verification,
+            "guide": identity.guide,
+            "verification": identity.feedback,
             "ledger": ledger.resolve().relative_to(root.resolve()).as_posix(),
-            "supplement": supplement,
+            "supplement": identity.supplement,
             **(
                 {"outcomes": list(outcomes), "outcome_accounting": outcome_accounting}
                 if outcomes or outcome_accounting is not None
@@ -3401,22 +3409,37 @@ def repair_dispatch_context(
             evidence_inputs = {k: inputs[k] for k in ("evidence_only",) if k in inputs}
             if any(value is not True for value in evidence_inputs.values()):
                 raise ValueError("attempt context has an invalid evidence-only entry")
+            recorded_ledger = inputs["ledger"]
+            # The context names this dispatch's attempt, compared by the owner;
+            # its remaining inputs are exactly the ones read above.
             if (
-                inputs
+                not attempt_identity.same_dispatch(
+                    {
+                        "guide": inputs.get("guide"),
+                        "verification": inputs.get("verification"),
+                        "measurement_repairs": inputs.get("supplement"),
+                    },
+                    {
+                        "guide": guide,
+                        "verification": verification,
+                        "measurement_repairs": supplement,
+                    },
+                )
+                or set(inputs)
                 != {
-                    "guide": guide,
-                    "verification": verification,
-                    "ledger": inputs["ledger"],
-                    "supplement": supplement,
-                    **outcome_inputs,
-                    **({"parked": parked} if "parked" in inputs else {}),
-                    **resumption_inputs,
-                    **evidence_inputs,
+                    "guide",
+                    "verification",
+                    "ledger",
+                    "supplement",
+                    *outcome_inputs,
+                    *(("parked",) if "parked" in inputs else ()),
+                    *resumption_inputs,
+                    *evidence_inputs,
                 }
                 or not value["launch_admitted"]
             ):
                 raise ValueError("attempt context differs from dispatch")
-            ledger = Path(inputs["ledger"])
+            ledger = Path(recorded_ledger)
             if ledger.is_absolute() or ".." in ledger.parts:
                 raise ValueError("attempt ledger escapes repository")
             attempt_cards = value["attempted_cards"]

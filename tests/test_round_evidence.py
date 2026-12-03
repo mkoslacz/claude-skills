@@ -3067,6 +3067,153 @@ class RoundEvidenceTests(unittest.TestCase):
                                 context_path,
                             )
 
+    def test_repair_preflight_returns_one_identity_at_a_later_head(self) -> None:
+        # OP-01: the attempt's identity is its guide, verification, supplement and
+        # cards, never the HEAD or the order its cards were named in.
+        from tools import round_close
+
+        contract = round_close._phase_contract()
+        plan = identity("docs/impl-guides/guide.md")
+        (self.root / plan).parent.mkdir(parents=True)
+        (self.root / plan).write_text("# Guide\n\n### IMPL-1: one\n\n### IMPL-2: two\n")
+        self.commit("guide")
+        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        state = {"stop_reason": None, "spent_rounds": 1, "round_bound": 5}
+
+        def preflight(cards: tuple[str, ...]) -> tuple[Any, ...]:
+            with (
+                patch.object(
+                    round_close,
+                    "resume_machine",
+                    side_effect=lambda **_: (
+                        dirty_repair_machine(contract, plan),
+                        state,
+                    ),
+                ),
+                patch.object(evidence, "repair_feasibility", return_value=()),
+            ):
+                admitted = evidence.repair_preflight(
+                    self.root,
+                    plan,
+                    verification,
+                    self.root / "ledger.md",
+                    "docs/impl-guides/supplement.md",
+                    cards,
+                )
+            return (
+                admitted["launch_admitted"],
+                admitted["attempted_cards"],
+                admitted["inputs"],
+            )
+
+        first_wave = preflight(("IMPL-1", "IMPL-2"))
+        (self.root / "later.txt").write_text("a later wave's commit\n")
+        self.commit("later wave")
+        self.assertEqual(
+            (
+                True,
+                [f"{plan}#IMPL-1", f"{plan}#IMPL-2"],
+                {
+                    "guide": plan,
+                    "verification": verification,
+                    "ledger": "ledger.md",
+                    "supplement": "docs/impl-guides/supplement.md",
+                },
+            ),
+            first_wave,
+        )
+        self.assertEqual(first_wave, preflight(("IMPL-2", "IMPL-1")))
+
+    def test_repair_dispatch_context_compares_its_attempt_through_the_owner(
+        self,
+    ) -> None:
+        guide = "docs/impl-guides/guide.md"
+        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        context_path = Path(self.directory.name) / "attempt-context.json"
+        inputs = {
+            "guide": guide,
+            "verification": verification,
+            "ledger": "ledger.md",
+            "supplement": None,
+        }
+        admitted = {
+            "launch_admitted": True,
+            "attempted_cards": [f"{guide}#IMPL-1"],
+            "inputs": inputs,
+        }
+
+        def dispatch(
+            value: dict[str, Any], *, same: bool = True
+        ) -> tuple[dict[str, str], ...] | str:
+            context_path.write_text(evidence.canonical_json(value))
+            with (
+                patch.object(evidence, "repair_preflight", return_value=value),
+                patch.object(evidence, "repair_feasibility", return_value=()),
+                patch.object(
+                    evidence.attempt_identity,
+                    "same_dispatch",
+                    wraps=evidence.attempt_identity.same_dispatch,
+                    **({} if same else {"return_value": False}),
+                ) as owner,
+            ):
+                try:
+                    result = evidence.repair_dispatch_context(
+                        self.root, guide, verification, None, ["IMPL-1"], context_path
+                    )
+                except evidence.RoundEvidenceError as error:
+                    result = str(error)
+            self.assertEqual(1, owner.call_count)
+            return result
+
+        differs = "invalid attempt context: attempt context differs from dispatch"
+        for name, value, same, expected in (
+            ("the dispatch's attempt", admitted, True, ()),
+            (
+                "another supplement",
+                {**admitted, "inputs": {**inputs, "supplement": "other.md"}},
+                True,
+                differs,
+            ),
+            (
+                "another guide",
+                {**admitted, "inputs": {**inputs, "guide": "docs/other.md"}},
+                True,
+                differs,
+            ),
+            (
+                "an unknown input",
+                {**admitted, "inputs": {**inputs, "extra": 1}},
+                True,
+                differs,
+            ),
+            (
+                "no supplement key",
+                {
+                    **admitted,
+                    "inputs": {k: v for k, v in inputs.items() if k != "supplement"},
+                },
+                True,
+                differs,
+            ),
+            ("the owner refusing", admitted, False, differs),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(expected, dispatch(value, same=same))
+        # A context with no ledger fails reading it, before any comparison.
+        context_path.write_text(
+            evidence.canonical_json(
+                {
+                    **admitted,
+                    "inputs": {k: v for k, v in inputs.items() if k != "ledger"},
+                }
+            )
+        )
+        with self.assertRaises(evidence.RoundEvidenceError) as refused:
+            evidence.repair_dispatch_context(
+                self.root, guide, verification, None, ["IMPL-1"], context_path
+            )
+        self.assertEqual("invalid attempt context: 'ledger'", str(refused.exception))
+
     def test_global_gate_resumption_is_a_repair_preflight_option_only(self) -> None:
         commands = (
             [

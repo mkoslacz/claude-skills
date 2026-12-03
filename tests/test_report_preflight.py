@@ -93,6 +93,100 @@ class AttemptBaseTests(unittest.TestCase):
             )
             self.assertEqual(guide_commit, subject.attempt_base_commit(text, root))
 
+    def test_attempt_base_reads_the_chain_head_through_the_owner(self) -> None:
+        # OP-01: the Source's members after its guide are the attempt's feedback
+        # (`attempt_identity.report_identity`); the head admitted the attempt.
+        from tools import round_close
+
+        read: list[str] = []
+
+        def artifact_file(root: Path, ref: str) -> Path:
+            read.append(ref)
+            return root.resolve() / ref
+
+        guide = "docs/impl-guides/guide.md"
+        head = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(round_close, "artifact_file", side_effect=artifact_file),
+            patch.object(round_close, "_adding_commit", return_value="c" * 40),
+            patch.object(
+                subject.attempt_identity,
+                "report_identity",
+                wraps=subject.attempt_identity.report_identity,
+            ) as owner,
+        ):
+            root = Path(directory)
+            bases = [
+                subject.attempt_base_commit(
+                    f"**Source:** `{guide}`, `{feedback}`\n", root
+                )
+                for feedback in ("none", head)
+            ]
+        self.assertEqual(
+            (["c" * 40] * 2, [guide, head], 2), (bases, read, owner.call_count)
+        )
+
+
+class ChainHeadIdentityTests(unittest.TestCase):
+    """`chain_head_errors` compares the stated and the chained feedback by the owner."""
+
+    GUIDE = "docs/impl-guides/guide.md"
+    HEAD = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+    REPORT = "docs/impl-guides/guide-impl-report-20261009-1300.md"
+
+    def errors(self, stated: str, expected: str | None) -> list[str]:
+        from tools import round_close
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(round_close, "attempt_lineage", return_value=[]),
+            patch.object(round_close, "expected_previous_head", return_value=expected),
+            patch.object(round_close, "committed_successor", return_value=None),
+            patch.object(
+                subject.attempt_identity,
+                "compare",
+                wraps=subject.attempt_identity.compare,
+            ) as owner,
+        ):
+            errors = subject.chain_head_errors(
+                f"**Source:** `{self.GUIDE}`, `{stated}`\n",
+                root=Path(directory),
+                artifact_path=self.REPORT,
+            )
+        self.assertEqual(1, owner.call_count)
+        return errors
+
+    def test_a_head_matching_the_chain_is_admitted_in_either_layout(self) -> None:
+        for stated, expected in (
+            ("none", None),
+            ("none", ""),
+            (self.HEAD, self.HEAD),
+            (identity(self.HEAD), self.HEAD),
+        ):
+            with self.subTest(stated=stated, expected=expected):
+                self.assertEqual([], self.errors(stated, expected))
+
+    def test_a_head_differing_from_the_chain_is_refused_by_name(self) -> None:
+        feedback = (
+            "a replan source or other execution feedback is Verification feedback"
+        )
+        self.assertEqual(
+            [
+                f"Source names `{self.HEAD}` as the previous verification-chain head, "
+                "but its guide's own chain had no verification before this attempt: "
+                f"record `none`; {feedback}"
+            ],
+            self.errors(self.HEAD, None),
+        )
+        self.assertEqual(
+            [
+                "Source names `none` as the previous verification-chain head, "
+                f"but its guide's own chain head is `{self.HEAD}`; {feedback}"
+            ],
+            self.errors("none", self.HEAD),
+        )
+
 
 class WaveGateStatusTests(unittest.TestCase):
     def setUp(self) -> None:
