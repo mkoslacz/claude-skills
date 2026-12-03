@@ -53,54 +53,54 @@ class ChainCell(NamedTuple):
 
 
 NO_CHAIN_SHAPE: dict[str, str] = {
-    "docs/audits/pragmatic-review-report-v151.md": (
+    identity("docs/audits/pragmatic-review-report-v151.md"): (
         "a close-round wave-structure defect, not a lifecycle chain shape: the consumer's"
         " exact record-only final-wave shape runs end to end in both layouts in"
         " tests/test_delivery_flow_e2e_5.py"
     ),
-    "docs/audits/pragmatic-review-report-v152.md": (
+    identity("docs/audits/pragmatic-review-report-v152.md"): (
         "the landed shape on a blocked card of an effect branch; its resume path to"
         " cycle_complete is pinned in tests/test_resume_closures.py"
         " (DecisionCardResumeTests, both words, three layout spellings); a terminal"
         " matrix cell for it is a queued follow-up (G-411)"
     ),
-    "docs/audits/pragmatic-review-report-v153.md": (
+    identity("docs/audits/pragmatic-review-report-v153.md"): (
         "an admission-parity defect: the replan shapes it covers are refused before"
         " their round, so they stop at a refusal and never reach terminal; both layouts"
         " run in tests/test_replan_admission_e2e.py and tests/test_replan_admission_e2e_2.py"
     ),
-    "docs/audits/pragmatic-review-report-v154.md": (
+    identity("docs/audits/pragmatic-review-report-v154.md"): (
         "an admission-parity class sweep: its repair and EFF replan shapes are"
         " refused before their round, so they stop at a refusal and never"
         " reach terminal; both layouts run in tests/test_admission_parity_e2e*.py"
     ),
-    "docs/audits/pragmatic-review-report-v155.md": (
+    identity("docs/audits/pragmatic-review-report-v155.md"): (
         "a resume-side round-numbering defect: a same-guide repair whose reports carry"
         " the previous round's Delivery round label now resumes as the next round; both"
         " layouts run through observe and resume in tests/test_repair_round_label_e2e.py"
         " and tests/test_repair_round_label_e2e_2.py, and the terminal step is unchanged"
     ),
-    "docs/audits/pragmatic-review-report-v156.md": (
+    identity("docs/audits/pragmatic-review-report-v156.md"): (
         "a protected-launch shape defect, not a lifecycle chain shape: launch-verify now"
         " dispatches on-demand original reads and a draft path; both layouts run the"
         " launch and its read-source call in tests/test_protected_on_demand_e2e.py and"
         " tests/test_protected_on_demand_e2e_2.py, and every chain cell still runs"
         " launch-verify"
     ),
-    "docs/audits/pragmatic-review-report-v159.md": (
+    identity("docs/audits/pragmatic-review-report-v159.md"): (
         "an admission and correction defect of one report field, not a chain shape: a"
         " target-IV replan's verification naming `Source reports` resume refuses is"
         " refused before commit (tests/test_source_reports_admission_e2e.py) and a"
         " committed one is corrected, then observed and resumed"
         " (tests/test_source_reports_correction_e2e.py), both layouts each"
     ),
-    "docs/audits/pragmatic-review-report-v161.md": (
+    identity("docs/audits/pragmatic-review-report-v161.md"): (
         "a measurement-repair scope defect, not a chain shape: a reader inside the"
         " guide is named and projected to no writer, and the repair round closes"
         " through resume in both layouts in tests/test_in_artifact_reader_e2e.py;"
         " the decision-supplement cell carries a file reader to terminal"
     ),
-    "docs/audits/pragmatic-review-report-v162.md": (
+    identity("docs/audits/pragmatic-review-report-v162.md"): (
         "an admission-parity class: each repair-round point reads its later point's"
         " predicate; the landed and below-floor repair rounds close through resume"
         " and the other shapes stop at their earliest refusal, both layouts each in"
@@ -108,13 +108,27 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         " the operator-continued repair round closes through resume in"
         " tests/test_admission_parity_e2e_6.py"
     ),
-    "docs/audits/pragmatic-review-report-v163.md": (
+    identity("docs/audits/pragmatic-review-report-v163.md"): (
         "an attempt-context identity defect, not a chain shape: one repair attempt's"
         " two waves name one repair-preflight result at two paths; report-kit and"
         " launch-verify admit it and a context with other content still refuses, both"
         " layouts in tests/test_attempt_context_identity_e2e.py"
     ),
 }
+NO_CHAIN_SHAPE_REPORTS = frozenset(
+    {
+        identity("docs/audits/pragmatic-review-report-v151.md"),
+        identity("docs/audits/pragmatic-review-report-v152.md"),
+        identity("docs/audits/pragmatic-review-report-v153.md"),
+        identity("docs/audits/pragmatic-review-report-v154.md"),
+        identity("docs/audits/pragmatic-review-report-v155.md"),
+        identity("docs/audits/pragmatic-review-report-v156.md"),
+        identity("docs/audits/pragmatic-review-report-v159.md"),
+        identity("docs/audits/pragmatic-review-report-v161.md"),
+        identity("docs/audits/pragmatic-review-report-v162.md"),
+        identity("docs/audits/pragmatic-review-report-v163.md"),
+    }
+)
 
 
 THROUGH_TERMINAL = (
@@ -303,13 +317,14 @@ def unshaped_consumer_reports(
     if section is None:
         return []
 
-    cited = {
-        path
-        for cell in cells
-        for provenance in cell.provenance
-        for path, marker, identity in (provenance.partition("#"),)
-        if path
-    }
+    cited: dict[str, set[str]] = {}
+    for cell in cells:
+        if not cell.steps or cell.steps[-1] != "terminal":
+            continue
+        for provenance in cell.provenance:
+            path = identity(provenance.partition("#")[0])
+            if path:
+                cited.setdefault(path, set()).add(cell.layout)
     unshaped: list[str] = []
     for report in sorted(set(_CHANGELOG_REPORT.findall(section.group(1)))):
         report_path = (repository / report).resolve()
@@ -327,8 +342,20 @@ def unshaped_consumer_reports(
             )
             for line in review_moment.splitlines()
         )
-        reason = NO_CHAIN_SHAPE.get(report)
-        if consumer_report and report not in cited and not (reason and reason.strip()):
+        report_identity = identity(report)
+        reason = (
+            NO_CHAIN_SHAPE.get(report_identity)
+            if report_identity in NO_CHAIN_SHAPE_REPORTS
+            else None
+        )
+        has_terminal_layout_pair = {"legacy", "new"} <= cited.get(
+            report_identity, set()
+        )
+        if (
+            consumer_report
+            and not has_terminal_layout_pair
+            and not (reason and reason.strip())
+        ):
             unshaped.append(report)
     return unshaped
 
@@ -1034,12 +1061,31 @@ Value at emission: stale
 
 
 class UnshapedConsumerReportTests(unittest.TestCase):
-    def citing_cell(self, report: str) -> tuple[ChainCell, ...]:
-        return (CHAIN_MATRIX[0]._replace(provenance=(f"{report}#CR-01",)),)
+    def assert_report_paths(self, expected: list[str], actual: list[str]) -> None:
+        self.assertEqual(
+            [identity(path) for path in expected],
+            [identity(path) for path in actual],
+        )
+
+    def citing_cells(
+        self, report: str, cell: ChainCell | None = None
+    ) -> tuple[ChainCell, ...]:
+        selected = CHAIN_MATRIX[0] if cell is None else cell
+        partner = next(
+            candidate
+            for candidate in CHAIN_MATRIX
+            if candidate.layout != selected.layout and candidate.steps[-1] == "terminal"
+        )
+        return tuple(
+            candidate._replace(provenance=(f"{report}#CR-01",))
+            for candidate in (selected, partner)
+        )
 
     def test_v149_report_requires_a_cell_and_matrix_provenance_cites_it(self) -> None:
         report = "docs/audits/pragmatic-review-report-v149.md"
-        self.assertEqual([report], unshaped_consumer_reports(base.ROOT, "16.12.51", ()))
+        self.assert_report_paths(
+            [report], unshaped_consumer_reports(base.ROOT, "16.12.51", ())
+        )
         self.assertEqual(
             [], unshaped_consumer_reports(base.ROOT, "16.12.51", CHAIN_MATRIX)
         )
@@ -1048,33 +1094,87 @@ class UnshapedConsumerReportTests(unittest.TestCase):
         report = "docs/audits/pragmatic-review-report-v149.md"
         for cell in CHAIN_MATRIX:
             with self.subTest(layout=cell.layout, shape=cell.shape):
-                cells = (cell._replace(provenance=(report,)),)
-                self.assertEqual(
+                partner = next(
+                    candidate
+                    for candidate in CHAIN_MATRIX
+                    if candidate.layout != cell.layout
+                    and candidate.steps[-1] == "terminal"
+                )
+                cells = (
+                    cell._replace(provenance=(report,)),
+                    partner._replace(provenance=(report,)),
+                )
+                self.assert_report_paths(
                     [], unshaped_consumer_reports(base.ROOT, "16.12.51", cells)
                 )
+                self.assert_report_paths(
+                    [report],
+                    unshaped_consumer_reports(base.ROOT, "16.12.51", (cells[0],)),
+                )
+
+    def test_cells_must_reach_terminal_in_both_layouts(self) -> None:
+        report = "docs/audits/pragmatic-review-report-v149.md"
+        terminal_pair = self.citing_cells(report)
+        self.assert_report_paths(
+            [], unshaped_consumer_reports(base.ROOT, "16.12.51", terminal_pair)
+        )
+
+        legacy_pair = tuple(
+            cell._replace(provenance=(f"{report}#CR-01",))
+            for cell in CHAIN_MATRIX
+            if cell.layout == "legacy" and cell.steps[-1] == "terminal"
+        )[:2]
+        self.assert_report_paths(
+            [report], unshaped_consumer_reports(base.ROOT, "16.12.51", legacy_pair)
+        )
+
+        short_legacy = terminal_pair[0]._replace(steps=THROUGH_TERMINAL[:5])
+        self.assert_report_paths(
+            [report],
+            unshaped_consumer_reports(base.ROOT, "16.12.51", (short_legacy,)),
+        )
+        empty_legacy = terminal_pair[0]._replace(steps=())
+        self.assert_report_paths(
+            [report],
+            unshaped_consumer_reports(base.ROOT, "16.12.51", (empty_legacy,)),
+        )
+        empty_path_legacy = terminal_pair[0]._replace(provenance=("",))
+        self.assert_report_paths(
+            [report],
+            unshaped_consumer_reports(
+                base.ROOT, "16.12.51", (empty_path_legacy, terminal_pair[1])
+            ),
+        )
 
     def test_v145_v142_and_v139_report_shapes_are_exact(self) -> None:
         v145 = "docs/audits/pragmatic-review-report-v145.md"
         v142 = "docs/audits/pragmatic-review-report-v142.md"
         v139 = "docs/audits/pragmatic-review-report-v139.md"
-        self.assertEqual([v145], unshaped_consumer_reports(base.ROOT, "16.12.49", ()))
-        self.assertEqual(
+        self.assert_report_paths(
+            [v145], unshaped_consumer_reports(base.ROOT, "16.12.49", ())
+        )
+        self.assert_report_paths(
             [], unshaped_consumer_reports(base.ROOT, "16.12.49", CHAIN_MATRIX)
         )
-        self.assertEqual([v142], unshaped_consumer_reports(base.ROOT, "16.12.47", ()))
-        self.assertEqual(
-            [], unshaped_consumer_reports(base.ROOT, "16.12.47", CHAIN_MATRIX)
+        self.assert_report_paths(
+            [v142], unshaped_consumer_reports(base.ROOT, "16.12.47", ())
         )
-        self.assertEqual([v139], unshaped_consumer_reports(base.ROOT, "16.12.45", ()))
+        self.assert_report_paths(
+            [v142], unshaped_consumer_reports(base.ROOT, "16.12.47", CHAIN_MATRIX)
+        )
+        self.assert_report_paths(
+            [v139], unshaped_consumer_reports(base.ROOT, "16.12.45", ())
+        )
 
     def test_release_16_12_50_has_no_consumer_shaped_report(self) -> None:
         self.assertEqual([], unshaped_consumer_reports(base.ROOT, "16.12.50", ()))
 
-    def synthetic_repository(self, report_text: str) -> tuple[Path, str]:
+    def synthetic_repository(
+        self, report_text: str, report: str = "docs/audits/fixture.md"
+    ) -> tuple[Path, str]:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        report = "docs/audits/fixture.md"
         report_path = root / report
         report_path.parent.mkdir(parents=True)
         report_path.write_text(report_text, encoding="utf-8")
@@ -1089,9 +1189,9 @@ class UnshapedConsumerReportTests(unittest.TestCase):
             "## Review moment\n- **Subject.** A consumer reported a chain defect.\n"
             "\n## Summary\n"
         )
-        self.assertEqual([report], unshaped_consumer_reports(root, "1.0.0", ()))
+        self.assert_report_paths([report], unshaped_consumer_reports(root, "1.0.0", ()))
         self.assertEqual(
-            [], unshaped_consumer_reports(root, "1.0.0", self.citing_cell(report))
+            [], unshaped_consumer_reports(root, "1.0.0", self.citing_cells(report))
         )
 
     def test_consumer_words_outside_labels_or_after_summary_do_not_trigger(
@@ -1108,14 +1208,32 @@ class UnshapedConsumerReportTests(unittest.TestCase):
                 root, report = self.synthetic_repository(report_text)
                 self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
 
-    def test_blank_exemption_does_not_apply_but_reasoned_exemption_does(self) -> None:
-        report = "docs/audits/pragmatic-review-report-v149.md"
-        with patch.dict(NO_CHAIN_SHAPE, {report: "  "}):
-            self.assertEqual(
-                [report], unshaped_consumer_reports(base.ROOT, "16.12.51", ())
+    def test_frozen_no_chain_shape_keys_match_the_ten_existing_reasons(self) -> None:
+        self.assertEqual(
+            sorted(identity(path) for path in NO_CHAIN_SHAPE_REPORTS),
+            sorted(identity(path) for path in NO_CHAIN_SHAPE),
+        )
+        report = "docs/audits/pragmatic-review-report-v151.md"
+        root, report = self.synthetic_repository(
+            "## Review moment\n- **Scope:** a consumer reported a chain defect.\n"
+            "\n## Summary\n",
+            report,
+        )
+        self.assertEqual([], unshaped_consumer_reports(root, "1.0.0", ()))
+        with patch.dict(NO_CHAIN_SHAPE, {identity(report): "  "}):
+            self.assert_report_paths(
+                [report], unshaped_consumer_reports(root, "1.0.0", ())
             )
-        with patch.dict(NO_CHAIN_SHAPE, {report: "release adds no new chain shape"}):
-            self.assertEqual([], unshaped_consumer_reports(base.ROOT, "16.12.51", ()))
+
+    def test_reason_under_an_eleventh_report_does_not_apply(self) -> None:
+        root, report = self.synthetic_repository(
+            "## Review moment\n- **Scope:** a consumer reported a chain defect.\n"
+            "\n## Summary\n"
+        )
+        with patch.dict(NO_CHAIN_SHAPE, {identity(report): "stand-in exemption"}):
+            self.assert_report_paths(
+                [report], unshaped_consumer_reports(root, "1.0.0", ())
+            )
 
     def test_a_link_to_a_missing_report_is_ignored(self) -> None:
         temporary = tempfile.TemporaryDirectory()
