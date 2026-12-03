@@ -13,6 +13,14 @@ reads the brief file that names, works where that file sends it or else in the
 `collect_heads` runs before the stand-in `kill` and `retain` after it, into a
 temporary records root; `HOME` points into a temporary directory, so nothing
 reads `~/.gemini`.
+
+The verifier and the outcome owner receive the exact protected dispatch payload
+their launch wrote and act on its admission order (IV-01): a payload whose
+envelope makes the admission host-bound is read, judged and drafted with an
+empty admission fence, and the host's `--collect` rerun of the launch binds the
+retained record into the draft that publication then renders byte for byte; an
+admission-first payload, as the launch wrote it before that repair, leaves the
+member nothing to admit itself with, so it posts the live run's `[blocked]`.
 """
 
 from __future__ import annotations
@@ -21,9 +29,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import site
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -45,7 +55,7 @@ from tests.test_agy_native_records import (
     jsonl,
 )
 from tests.test_agy_routes import agy_accepts
-from tools import agy_models, report_preflight
+from tools import agy_models, report_preflight, wave_driver
 
 FLOOR_ID = "gemini-4-neon-xhigh"
 #: The agy version a stand-in `retain` records; no `agy --version` runs.
@@ -73,6 +83,16 @@ BRIEF_OWNED = re.compile(
     r"^## Files you own — create or modify NOTHING else\n```\n(.*?)\n```$",
     re.M | re.S,
 )
+#: Where the protected payload carries its dispatch envelope, as context_packet writes it.
+ENVELOPE_MARK = "\n\n--- protected dispatch envelope ---\n"
+TASK_MARK = "\n\n--- protected task ---\n"
+#: The live verifier member's `[blocked]` post under an admission-first payload (G-441).
+PRE_ADMISSION_DEADLOCK = (
+    "Pre-admission deadlock on antigravity protected verification "
+    "(missing admission coordinate: `direct_launch_receipt`)"
+)
+#: Each judgment member and the report role it drafts.
+JUDGMENT_REPORTS = {"verification": "verifier", "outcome": "outcome-owner"}
 
 
 def _found(pattern: re.Pattern[str], text: str, what: str) -> re.Match[str]:
@@ -115,6 +135,45 @@ def follow_brief(
     return workdir, owned
 
 
+def received_envelope(board_brief: str) -> dict[str, Any]:
+    """The dispatch envelope of the payload *board_brief* sends a judgment member to.
+
+    It reads the brief file the board brief names, blocks on a digest mismatch,
+    and parses the envelope `context_packet` wrote into that payload.
+    """
+
+    path, digest = _found(BOARD_BRIEF, board_brief, "payload").groups()
+    data = Path(path).read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise AssertionError(f"payload {path} does not hash to {digest}")
+    text = data.decode("utf-8").split(ENVELOPE_MARK, 1)[1].split(TASK_MARK, 1)[0]
+    envelope: dict[str, Any] = json.loads(text)["envelope"]
+    return envelope
+
+
+def judgment_draft(facts: dict[str, Any], report: str, root: Path) -> str:
+    """The report a judgment member drafts while no admission record exists.
+
+    It is *facts* rendered without an admission, its moment's last field the
+    pending `Protected admission` and its admission fence `{}` before Handoff:
+    where rendering with the admission record puts that field and fence.
+    """
+
+    unadmitted = {key: value for key, value in facts.items() if key != "admission"}
+    text = report_preflight.render_draft(unadmitted, artifact_path=report, root=root)
+    moment = {"verification": "Verification moment", "outcome": "Review moment"}[
+        facts["role"]
+    ]
+    before, rest = text.split(f"\n## {moment}\n\n", 1)
+    fields, after = rest.split("\n\n", 1)
+    text = (
+        f"{before}\n## {moment}\n\n{fields}\n"
+        f"- **Protected admission:** {wave_driver.AGY_ADMISSION_PENDING}\n\n{after}"
+    )
+    before, handoff = text.split("\n## Handoff\n", 1)
+    return f"{before}\n{wave_driver.AGY_ADMISSION_PLACEHOLDER}\n## Handoff\n{handoff}"
+
+
 def _template_json(relative: str) -> Any:
     return json.loads((TEMPLATE / relative).read_text(encoding="utf-8"))
 
@@ -142,14 +201,16 @@ def render_swarm(
     workspaces: dict[str, Path],
     killed: bool,
     altered: frozenset[str] = frozenset(),
+    blocked: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """Write the agy records of one coordinator that executed *plan*'s `swarm add` calls.
 
     Every file takes the key set and nesting of its E-11 template; the values come
     from the plan: each member's `add_brief`, model and workspace, its
     conversation ID and its terminal post `posts[name]` (after
-    `@coordinator [done] `). A member in *altered* carries a board return one byte
-    longer than its post. Returns each member's first instant, its issue time.
+    `@coordinator [done] `, or `[blocked] ` for a member in *blocked*). A member
+    in *altered* carries a board return one byte longer than its post. Returns
+    each member's first instant, its issue time.
     """
 
     system = records_root / "brain" / coordinator / ".system_generated"
@@ -232,7 +293,8 @@ def render_swarm(
                 "request_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{name}/brief")),
             }
         )
-        post = f"@coordinator [done] {posts[name]}"
+        marker = "blocked" if name in blocked else "done"
+        post = f"@coordinator [{marker}] {posts[name]}"
         template_return = next(
             row for row in template_board if row["agent"] == old_name
         )
@@ -493,6 +555,15 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         self.next_slot = datetime.now(UTC).replace(microsecond=0)
         self.launches = 0
         self.judgment_out: dict[str, Path] = {}
+        #: Each judgment role's launch result, whose `launch.collect` the host runs.
+        self.judgment_launch: dict[str, dict[str, Any]] = {}
+        #: Each `--collect` result, in the order the host ran them.
+        self.collected: list[dict[str, Any]] = []
+        #: A refusal the next `--collect` must end in, and the stderr it printed.
+        self.collect_refusal: tuple[int, str] | None = None
+        self.refused: str | None = None
+        #: Judgment members whose board return differs from their post by one byte.
+        self.altered: frozenset[str] = frozenset()
         self.writer_collections: list[Path] = []
         #: (role, member, the model its plan names, the model its records carry).
         self.admitted_models: list[tuple[str, str, str, str]] = []
@@ -518,13 +589,14 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             argv += ["--orchestrator-runtime", agy_models.ANTIGRAVITY_RUNTIME, *listing]
         elif script == "wave_driver.py" and command == "launch-outcome":
             argv += ["--runtime", agy_models.ANTIGRAVITY_RUNTIME, *listing]
+            # Each real admission's owners derive from its run nonce, and the
+            # closing outcome refuses the verifier's verdict owner.
+            nonce = argv.index("--run-nonce") + 1
+            argv[nonce] += "-outcome"
         elif script == "round_close.py" and command == "report-kit":
             argv[argv.index("--runtime") + 1] = agy_models.ANTIGRAVITY_RUNTIME
             argv += listing
-        if command in {"launch-verify", "launch-outcome"}:
-            role = "verifier" if command == "launch-verify" else "outcome-owner"
-            self.judgment_out[role] = Path(argv[argv.index("--out") + 1])
-        return super().step(
+        result = super().step(
             path,
             step,
             script,
@@ -533,6 +605,11 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             environment=environment,
             expected_status=expected_status,
         )
+        if command in {"launch-verify", "launch-outcome"} and refusal is None:
+            role = "verifier" if command == "launch-verify" else "outcome-owner"
+            self.judgment_out[role] = Path(argv[argv.index("--out") + 1])
+            self.judgment_launch[role] = result
+        return result
 
     def close_round(
         self,
@@ -571,6 +648,7 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         conversations: dict[str, str] | None = None,
         provisioned: dict[str, Path] | None = None,
         altered: frozenset[str] = frozenset(),
+        blocked: frozenset[str] = frozenset(),
     ) -> dict[str, str]:
         """Replay one coordinator executing *plan_path*, then `kill`, then `retain`.
 
@@ -597,6 +675,7 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             "posts": posts,
             "workspaces": spaces,
             "altered": altered,
+            "blocked": blocked,
         }
         render_swarm(records_root, plan, killed=False, **render)
         heads = None
@@ -716,104 +795,119 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         )
         return run / "agy" / member["name"] / "collection.json"
 
-    def admit_judgment(
+    def launch_outcome(
         self,
         path: str,
-        role: str,
-        expected_base: str,
-        owners: tuple[str, str],
+        verification: str,
+        collections: tuple[Path, ...] = (),
         *,
-        altered: bool = False,
-        refusal: tuple[int, str] | None = None,
+        include_ledger: bool = True,
+        guide: str | None = None,
+        suffix: str = "",
     ) -> dict[str, Any]:
-        """Retain judgment *role*'s member, then admit it as `launch-verify` admits it."""
+        """The owner reads at `--target`, where `--collect` admits it: a clean clone at HEAD."""
+        target = self.directory / f"{path}{suffix}-outcome-target"
+        base.git(self.root, "clone", "--shared", "--quiet", str(self.root), str(target))
+        return super().launch_outcome(
+            path,
+            verification,
+            collections,
+            include_ledger=include_ledger,
+            guide=guide,
+            suffix=suffix,
+        )
+
+    def protected_admission(
+        self, path: str, role: str, request: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Under agy no admission exists while the member drafts: the fence is `{}`."""
+        return {}
+
+    def _report_publish(
+        self,
+        path: str,
+        report: str,
+        facts: dict[str, Any],
+        *,
+        step: str = "report-publish",
+        guide: str | None = None,
+    ) -> dict[str, Any]:
+        """A judgment report is the member's draft with the host's record bound in.
+
+        The member drafts from the payload its launch wrote; after `kill` and
+        `retain` the host runs the launch's `collect` command, and publication
+        renders the same facts with that record, which must equal the bound
+        report byte for byte. A refused collect publishes nothing.
+        """
+
+        member = JUDGMENT_REPORTS.get(str(facts.get("role")))
+        if member is None or facts.get("admission") != {}:
+            return super()._report_publish(path, report, facts, step=step, guide=guide)
+        collected = self.judge(path, member, judgment_draft(facts, report, self.root))
+        if collected is None:
+            return {}
+        record = json.loads(Path(collected["admission"]).read_text(encoding="utf-8"))
+        published = super()._report_publish(
+            path, report, {**facts, "admission": record}, step=step, guide=guide
+        )
+        self.assertEqual(
+            Path(collected["report"]).read_bytes(), (self.root / report).read_bytes()
+        )
+        return published
+
+    def judge(self, path: str, role: str, text: str) -> dict[str, Any] | None:
+        """Judgment *role*'s member acts on its payload; the host then collects it.
+
+        The member reads the payload its board brief names. If the envelope makes
+        its admission host-bound it writes *text* to the envelope's draft path
+        and posts that path, its byte count and SHA-256; otherwise the admission
+        must precede reading, and with no record yet it posts the live
+        `[blocked]`. After `kill` and `retain` the host runs the launch's
+        `collect` command. Returns its result, or None when it refused.
+        """
 
         out = self.judgment_out[role]
         plan_path = out / f"agy-{role}-plan.json"
         plan, _digest = agy_models.load_plan(plan_path)
         [member] = plan["members"]
         name = member["name"]
-        issued = self.swarm(
+        envelope = received_envelope(member["add_brief"])
+        blocked = "native_admission" not in envelope
+        if blocked:
+            self.assertEqual(False, (out / "agy" / name / "collection.json").exists())
+            post = PRE_ADMISSION_DEADLOCK
+        else:
+            draft = Path(envelope["report_draft"])
+            draft.parent.mkdir(parents=True, exist_ok=True)
+            draft.write_text(text, encoding="utf-8")
+            data = draft.read_bytes()
+            post = f"{draft} {len(data)} B SHA-256 {hashlib.sha256(data).hexdigest()}"
+        self.swarm(
             plan_path,
-            {name: f"{role} complete"},
+            {name: post},
             out / "agy",
-            altered=frozenset({name}) if altered else frozenset(),
+            altered=self.altered & {name},
+            blocked=frozenset({name}) if blocked else frozenset(),
         )
-        writers = sorted(
-            (
-                json.loads(record.read_text(encoding="utf-8"))["member"][
-                    "conversation_id"
-                ],
-                record,
-            )
-            for record in self.writer_collections
+        collect = shlex.split(self.judgment_launch[role]["launch"]["collect"])
+        self.assertEqual(
+            ["python3", str((base.ROOT / "tools" / "wave_driver.py").resolve())],
+            collect[:2],
         )
-        state = out / "admitted-state.json"
-        state.write_text(
-            json.dumps(
-                {
-                    "admission_started_at": issued[name],
-                    "expected_base": expected_base,
-                    "execution_owner": owners[0],
-                    "verdict_owner": owners[1],
-                    "verifier_resolved_model": member["model"],
-                    "verifier_resolved_effort": member["model"].rsplit("-", 1)[1],
-                    "no_history_run_id": self.conversation(plan_path, name),
-                    "writers": [
-                        {
-                            "owner": owner,
-                            "final_head": expected_base,
-                            "workspace_closeout": "clean",
-                        }
-                        for owner, _record in writers
-                    ],
-                    "canonical_cwd": str(self.root),
-                }
-            ),
-            encoding="utf-8",
-        )
-        writer_arguments = [
-            argument
-            for _owner, record in writers
-            for argument in (
-                "--writer-runtime",
-                agy_models.ANTIGRAVITY_RUNTIME,
-                "--writer-native",
-                str(record),
-            )
-        ]
-        return base.run_toolkit_step(
+        result = base.run_toolkit_step(
             self,
             path,
-            f"{role}-admission",
-            "protected_runtime_record.py",
-            [
-                "--runtime",
-                agy_models.ANTIGRAVITY_RUNTIME,
-                "--native",
-                str(out / "agy" / name / "collection.json"),
-                "--state",
-                str(state),
-                "--dispatch-calls",
-                str(out / "dispatch-calls.json"),
-                "--launch-context",
-                str(out / "launch-context.json"),
-                *writer_arguments,
-            ],
+            f"{role}-collect",
+            "wave_driver.py",
+            collect[2:],
             cwd=self.root,
-            refusal=refusal,
+            refusal=self.collect_refusal,
         )
-
-    def protected_admission(
-        self, path: str, role: str, request: dict[str, Any]
-    ) -> dict[str, Any]:
-        envelope = request["envelope"]
-        return self.admit_judgment(
-            path,
-            "verifier" if role == "verification" else "outcome-owner",
-            request["expected_base"],
-            (envelope["execution_owner"], envelope["verdict_owner"]),
-        )
+        if self.collect_refusal is not None:
+            self.refused = result["refusal"]
+            return None
+        self.collected.append(result)
+        return result
 
     def terminal_runtime(self, records: Path) -> dict[str, str]:
         return {
@@ -861,6 +955,10 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         )
         resumed = self.finish_closing_outcome(path, verification, collections, observed)
         self.assertEqual(True, resumed["cycle_complete"])
+        self.assertEqual(
+            [("collect", "ok", "verifier"), ("collect", "ok", "outcome-owner")],
+            [(row["command"], row["status"], row["member"]) for row in self.collected],
+        )
         self.assertEqual(
             [
                 (role, name, planned, planned)
@@ -935,8 +1033,12 @@ class LegacyAgyChainTests(AgyDeliveryFixture):
     def test_agy(self) -> None:
         self.agy_chain("legacy_agy")
 
-    def test_an_altered_verifier_return_refuses_at_admission(self) -> None:
-        path = "agy_refusal"
+    def launched_verifier(self, path: str) -> tuple[str, str, str]:
+        """Writers, close-round, report and `launch-verify`, as the chain runs them.
+
+        Returns the implementation report, the launched head and the verification
+        report's path.
+        """
         cards = tuple(card.card for card in self.package_cards)
         run_ids = tuple(f"{path}-run-{card.wave}" for card in self.package_cards)
         for index, (card, run_id) in enumerate(
@@ -960,27 +1062,118 @@ class LegacyAgyChainTests(AgyDeliveryFixture):
         )
         collections = tuple(self.records / run / "collect.json" for run in run_ids)
         self.launch_verify(path, implementation, collections=collections, cards=cards)
-        head = base.git(self.root, "rev-parse", "HEAD")
-        refused = self.admit_judgment(
-            path,
-            "verifier",
-            head,
-            ("execution:agy-refusal", "verdict:agy-refusal"),
-            altered=True,
-            refusal=(1, "unaltered return"),
+        return (
+            implementation,
+            base.git(self.root, "rev-parse", "HEAD"),
+            base.rooted(self.artifact_root, base.VERIFICATION_REPORT),
         )
-        verification = base.rooted(self.artifact_root, base.VERIFICATION_REPORT)
+
+    def refused_verification(
+        self, implementation: str, path: str, refusal: tuple[int, str]
+    ) -> None:
+        """The verifier drafts or blocks, and the host's `--collect` ends in *refusal*."""
+        self.collect_refusal = refusal
+        self._verification_report(
+            implementation,
+            card_outcomes=dict.fromkeys(
+                (card.card for card in self.package_cards), "verified"
+            ),
+            log_path=path,
+        )
+
+    def admission_first(self, out: Path) -> None:
+        """Rewrite *out*'s verifier launch as the launch wrote it before IV-01's repair.
+
+        That envelope carried the ordinary publication and no `native_admission`,
+        so its payload orders the member's admission before any reading. The
+        payload and binding are `context_packet`'s own, and the plan and call are
+        `publish_agy_dispatch`'s, as `launch-verify` writes them.
+        """
+        context_path = out / "launch-context.json"
+        context = json.loads(context_path.read_text(encoding="utf-8"))
+        envelope = context["protected_dispatch"]["envelope"]
+        del envelope["native_admission"]
+        envelope["publication"] = wave_driver.VERIFY_PUBLICATION
+        context_path.write_text(json.dumps(context, indent=1) + "\n", encoding="utf-8")
+        plan, _digest = agy_models.load_plan(out / "agy-verifier-plan.json")
+        prompt = Path(plan["members"][0]["brief"]["path"])
+        binding_path = Path(envelope["payload_binding"])
+        subprocess.run(
+            [
+                sys.executable,
+                str(base.ROOT / "tools" / "context_packet.py"),
+                "protected-payload",
+                "--context",
+                str(context_path),
+                "--output",
+                str(prompt),
+                "--binding-output",
+                str(binding_path),
+            ],
+            cwd=self.root,
+            env=base.child_environment(None),
+            check=True,
+            capture_output=True,
+        )
+        calls = out / "dispatch-calls.json"
+        [call] = json.loads(calls.read_text(encoding="utf-8"))
+        wave_driver.publish_agy_dispatch(
+            {"dispatch-calls": calls},
+            call,
+            json.loads(binding_path.read_text(encoding="utf-8")),
+            role="verifier",
+            run=envelope["run_nonce"],
+            base=envelope["expected_base"],
+            listing=LIVE_LISTING,
+            prompt=prompt,
+            tier_name=envelope["reasoning_tier"],
+            resolved_model=envelope["resolved_model"],
+            efforts=[envelope["resolved_effort"]],
+        )
+
+    def test_an_altered_verifier_return_refuses_at_admission(self) -> None:
+        path = "agy_refusal"
+        implementation, head, verification = self.launched_verifier(path)
+        self.altered = frozenset({"verifier"})
+        self.refused_verification(implementation, path, (2, "unaltered return"))
+        collection = (
+            self.judgment_out["verifier"] / "agy" / "verifier" / "collection.json"
+        )
         self.assertEqual(
             (
-                "BLOCKED: Antigravity unaltered return: member 'verifier' has a board "
-                "row that differs from its post",
+                "wave driver: WAVE_DRIVER_AGY_ADMISSION: member 'verifier' collection "
+                f"{collection}: Antigravity unaltered return: member 'verifier' has a "
+                "board row that differs from its post; publication refused",
                 head,
                 False,
             ),
             (
-                refused["refusal"],
+                self.refused,
                 base.git(self.root, "rev-parse", "HEAD"),
                 (self.root / verification).exists(),
+            ),
+        )
+
+    def test_the_admission_first_payload_blocks_the_verifier(self) -> None:
+        """Negative control: the payload before IV-01's repair reproduces the live block."""
+        path = "agy_admission_first"
+        implementation, head, verification = self.launched_verifier(path)
+        out = self.judgment_out["verifier"]
+        self.admission_first(out)
+        self.refused_verification(implementation, path, (2, "posted [blocked]"))
+        self.assertEqual(
+            (
+                "wave driver: WAVE_DRIVER_AGY_ADMISSION: member 'verifier' posted "
+                f"[blocked]: {json.dumps(PRE_ADMISSION_DEADLOCK)}; publication refused",
+                head,
+                False,
+                False,
+            ),
+            (
+                self.refused,
+                base.git(self.root, "rev-parse", "HEAD"),
+                (self.root / verification).exists(),
+                (out / "agy-admission.json").exists(),
             ),
         )
 
