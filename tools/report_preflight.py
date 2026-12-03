@@ -549,6 +549,14 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
             for index, value in enumerate(values)
             for match in re.finditer(r"First found by:", value)
         ]
+        first_origin_word = None
+        if origins:
+            origin_index, _origin_start, origin_end = origins[0]
+            origin_word = re.match(
+                r"\s*([^\s.;,|`*]+)", values[origin_index][origin_end:]
+            )
+            if origin_word is not None:
+                first_origin_word = origin_word.group(1)
         if not origins:
             errors.append(f"{identifier}: declares no First found by clause")
         elif len(origins) != 1:
@@ -557,10 +565,7 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
             )
         else:
             origin_index, origin_start, origin_end = origins[0]
-            origin_word = re.match(
-                r"\s*([^\s.;,|`*]+)", values[origin_index][origin_end:]
-            )
-            if origin_word is None or origin_word.group(1) not in FIRST_FOUND_BY_WORDS:
+            if first_origin_word not in FIRST_FOUND_BY_WORDS:
                 errors.append(
                     f"{identifier}: First found by clause names an unknown word"
                 )
@@ -572,6 +577,61 @@ def _finding_class_declarations(text: str) -> tuple[dict[str, FindingClass], lis
                     errors.append(
                         f"{identifier}: First found by clause must precede Reach: in the Problem cell"
                     )
+
+        prior_fix_clauses = [
+            (index, match.start(), match.end())
+            for index, value in enumerate(values)
+            for match in re.finditer(r"Prior fix:", value)
+        ]
+        if first_origin_word == "consumer" and not prior_fix_clauses:
+            errors.append(f"{identifier}: consumer finding requires a Prior fix clause")
+        if prior_fix_clauses:
+            if identifier.startswith("IV-"):
+                reach = row.get("problem", "").find("Reach:")
+                if any(
+                    index != problem_index or (reach >= 0 and start > reach)
+                    for index, start, _end in prior_fix_clauses
+                ):
+                    errors.append(
+                        f"{identifier}: Prior fix clause must precede Reach: in the Problem cell"
+                    )
+
+            clause_texts = []
+            for index, start, end in prior_fix_clauses:
+                next_start = next(
+                    (
+                        other_start
+                        for other_index, other_start, _other_end in prior_fix_clauses
+                        if other_index == index and other_start > start
+                    ),
+                    len(values[index]),
+                )
+                clause_texts.append(values[index][end:next_start])
+            none_found = [
+                clause
+                for clause in clause_texts
+                if re.match(r"\s*none found\b", clause)
+            ]
+            if none_found:
+                if len(prior_fix_clauses) != 1:
+                    errors.append(
+                        f"{identifier}: Prior fix: none found must be the only clause"
+                    )
+                elif not re.match(r"\s*none found\s+—\s*`[^`\r\n]+`", none_found[0]):
+                    errors.append(
+                        f"{identifier}: Prior fix: none found needs a backticked census command"
+                    )
+            elif any(
+                re.match(
+                    r"\s*`[^`\s]+\.md#(?:CR|LCR|IV)-\d+`\s+—\s+[abc]:\s*\S",
+                    clause,
+                )
+                is None
+                for clause in clause_texts
+            ):
+                errors.append(
+                    f"{identifier}: Prior fix clause needs a ref, relation letter and quote"
+                )
 
         clauses = [
             (index, match.start(), match.group())

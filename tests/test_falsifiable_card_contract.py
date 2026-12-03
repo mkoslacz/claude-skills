@@ -7325,6 +7325,142 @@ class FindingClassReaderTests(unittest.TestCase):
             ["CR-02: declares no First found by clause"],
         )
 
+    def test_prior_fix_clauses_follow_the_consumer_row_grammar(self) -> None:
+        class_clause = "Class: singular — one named issue"
+        relation = (
+            "Prior fix: `docs/audits/previous.md#CR-02` — c: "
+            '"new instance the fix did not sweep". '
+        )
+        census = "Prior fix: none found — `grep -rn previous docs/audits`. "
+        consumer = "First found by: consumer — v163. "
+        cases = {
+            "consumer without prior fix": (
+                self.source(class_clause, "1", first_found_by=consumer),
+                ["CR-01: consumer finding requires a Prior fix clause"],
+            ),
+            "consumer with relation": (
+                self.source(relation + class_clause, "1", first_found_by=consumer),
+                [],
+            ),
+            "invalid relation letter": (
+                self.source(
+                    'Prior fix: `docs/audits/previous.md#CR-02` — z: "quote". '
+                    + class_clause,
+                    "1",
+                    first_found_by=consumer,
+                ),
+                ["CR-01: Prior fix clause needs a ref, relation letter and quote"],
+            ),
+            "two prior relations": (
+                self.source(
+                    relation + "Prior fix: `docs/audits/older.md#LCR-01` — a: "
+                    '"the earlier fix did not fix this". ' + class_clause,
+                    "1",
+                    first_found_by=consumer,
+                ),
+                [],
+            ),
+            "none found with census": (
+                self.source(census + class_clause, "1", first_found_by=consumer),
+                [],
+            ),
+            "none found without census": (
+                self.source(
+                    "Prior fix: none found; " + class_clause,
+                    "1",
+                    first_found_by=consumer,
+                ),
+                ["CR-01: Prior fix: none found needs a backticked census command"],
+            ),
+            "none found cannot be combined": (
+                self.source(
+                    census + relation + class_clause,
+                    "1",
+                    first_found_by=consumer,
+                ),
+                ["CR-01: Prior fix: none found must be the only clause"],
+            ),
+            "review without prior fix": (
+                self.source(class_clause, "1"),
+                [],
+            ),
+            "missing origin word": (
+                self.source(
+                    class_clause,
+                    "1",
+                    first_found_by="First found by: . ",
+                ),
+                ["CR-01: First found by clause names an unknown word"],
+            ),
+            "first origin decides": (
+                self.source(
+                    class_clause,
+                    "1",
+                    first_found_by="First found by: review. First found by: consumer. ",
+                ),
+                ["CR-01: declares 2 First found by clauses; expected exactly one"],
+            ),
+            "hidden html comment": (
+                self.source(
+                    f"<!-- {relation} -->" + class_clause,
+                    "1",
+                    first_found_by=consumer,
+                ),
+                ["CR-01: consumer finding requires a Prior fix clause"],
+            ),
+            "struck-through clause": (
+                self.source(
+                    f"~~{relation}~~" + class_clause,
+                    "1",
+                    first_found_by=consumer,
+                ),
+                ["CR-01: consumer finding requires a Prior fix clause"],
+            ),
+        }
+
+        iv_before_reach = class_finding_report(
+            relation + class_clause,
+            f"`{CLASS_SWEEP}`",
+            "1",
+            identifier="IV-01",
+            first_found_by=consumer,
+        ).replace(
+            f"{class_clause} |",
+            f"{class_clause}; Reach: reachable; trigger: sample; evidence: test |",
+        )
+        cases["iv consumer without prior fix"] = (
+            class_finding_report(
+                class_clause,
+                f"`{CLASS_SWEEP}`",
+                "1",
+                identifier="IV-01",
+                first_found_by=consumer,
+            ).replace(
+                f"{class_clause} |",
+                f"{class_clause}; Reach: reachable; trigger: sample; evidence: test |",
+            ),
+            ["IV-01: consumer finding requires a Prior fix clause"],
+        )
+        cases["iv relation before reach"] = (iv_before_reach, [])
+        cases["iv relation after reach"] = (
+            class_finding_report(
+                class_clause
+                + "; Reach: reachable; trigger: sample; evidence: test; "
+                + relation,
+                f"`{CLASS_SWEEP}`",
+                "1",
+                identifier="IV-01",
+                first_found_by=consumer,
+            ),
+            ["IV-01: Prior fix clause must precede Reach: in the Problem cell"],
+        )
+
+        for name, (report, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(
+                    report_preflight.finding_class_errors(report), expected
+                )
+
     def test_op02_fixtures_pin_card_and_writer_results(self) -> None:
         scope_all = ", ".join(f"`{path.split(':', 1)[0]}`" for path in CLASS_INSTANCES)
         class_source = self.source(
@@ -8452,6 +8588,56 @@ class StagedFindingClassTests(unittest.TestCase):
                     )
                 )
         self.assertEqual(defects, [])
+
+    def test_staged_consumer_source_requires_prior_fix(self) -> None:
+        path = "docs/audits/operator-findings-20991231-2359-consumer.md"
+        class_clause = (
+            f"Class: SQL is built by string formatting; sweep: `{CLASS_SWEEP}`; "
+            "instances: 3"
+        )
+        value = "3 instances: `src/a.py:2`, `src/b.py:2`, `src/c.py:2`; target: 0"
+        consumer = "First found by: consumer. "
+        relation = (
+            "Prior fix: `docs/audits/previous.md#CR-02` — c: "
+            '"new instance the fix did not sweep". '
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            file_path = target / path
+            file_path.parent.mkdir(parents=True)
+            file_path.write_text(
+                class_finding_report(
+                    class_clause,
+                    f"`{CLASS_SWEEP}`",
+                    value,
+                    first_found_by=consumer,
+                ),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths", return_value=frozenset({path})
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    AssertionError,
+                    "CR-01: consumer finding requires a Prior fix clause",
+                ):
+                    self.test_staged_source_reports_have_no_class_defects()
+                file_path.write_text(
+                    class_finding_report(
+                        relation + class_clause,
+                        f"`{CLASS_SWEEP}`",
+                        value,
+                        first_found_by=consumer,
+                    ),
+                    encoding="utf-8",
+                )
+                self.test_staged_source_reports_have_no_class_defects()
 
     def test_staged_instance_only_source_reddens_and_class_wide_passes(self) -> None:
         path = "docs/audits/operator-findings-20991231-2359-class.md"
