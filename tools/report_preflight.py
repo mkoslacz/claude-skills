@@ -47,8 +47,30 @@ from tools.protected_runtime_record import (
     validate_record_bytes,
     validate_runtime_cost_receipt,
 )
+from tools.refusal_route import next_step
 
 SCHEMA = "mechanical-report-v1"
+#: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
+DRAFT_COMMAND = (
+    "python3 tools/round_close.py draft --facts <facts> --artifact-path <artifact-path>"
+)
+PREFLIGHT_COMMAND = (
+    "python3 tools/round_close.py preflight --draft <draft> "
+    "--artifact-path <artifact-path> --role <role>"
+)
+BEFORE_VERIFIER_COMMAND = (
+    "python3 tools/round_close.py preflight --draft <implementation report> "
+    "--artifact-path <implementation report> --role implementation "
+    "--before-verifier <before-verifier>"
+)
+COST_RECEIPT_COMMAND = (
+    "python3 tools/round_close.py cost-receipt --draft <draft> "
+    "--artifact-path <artifact-path> --cost <cost>"
+)
+ADMISSION_ENVELOPE_COMMAND = (
+    "python3 tools/round_close.py admission-envelope --draft <draft> "
+    "--admission <admission>"
+)
 ROLES = ("implementation", "verification", "outcome", "source", "decision")
 ADMISSION_HEADING = "## Protected independent admission"
 OWNER_IDENTITY_FIELDS = ("no_history_run_id", "execution_owner", "verdict_owner")
@@ -85,6 +107,7 @@ def published_wave_gate_field(skill_text: str) -> str:
         raise WaveGateFieldError(
             f"start-impl/SKILL.md publishes {len(labels)} wave-gate report fields; "
             "the reader's subject is the one field the template names"
+            f"; {next_step()}"
         )
     return labels[0]
 
@@ -339,7 +362,9 @@ def protected_envelope_value(
     """Render only machine identities from the authentic admission object's facts."""
     errors = validate_record(record, root=root)
     if errors:
-        raise DraftError("; ".join(errors))
+        raise DraftError(
+            "; ".join(errors) + f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     receipt = record["direct_launch_receipt"]
     envelope = {
         "resolved_model": record["verifier_resolved_model"],
@@ -349,6 +374,7 @@ def protected_envelope_value(
     if any(any(c in str(value) for c in "`\r\n") for value in envelope.values()):
         raise DraftError(
             "protected admission identity cannot be rendered as a code span"
+            f"; {next_step()}"
         )
     return "; ".join(f"`{field}={envelope[field]}`" for field in ENVELOPE_FIELDS)
 
@@ -367,20 +393,36 @@ def bind_admission_envelope(
     Keep the original draft as provenance and run ordinary preflight afterward.
     """
     if "\r" in text:
-        raise DraftError("admission metadata binding requires LF report bytes")
+        raise DraftError(
+            "admission metadata binding requires LF report bytes"
+            f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     payload, errors = admission_payload(text)
     if payload is None or errors:
-        raise DraftError("; ".join(errors))
+        raise DraftError(
+            "; ".join(errors) + f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     if parse_canonical_json(payload) != record:
-        raise DraftError("supplied native admission differs from the report record")
+        raise DraftError(
+            "supplied native admission differs from the report record"
+            f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     errors = validate_record(record, root=root)
     if errors:
-        raise DraftError("; ".join(errors))
+        raise DraftError(
+            "; ".join(errors) + f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     if _receipt_fenced(text):
-        raise DraftError("bind admission metadata before generating the cost receipt")
+        raise DraftError(
+            "bind admission metadata before generating the cost receipt"
+            f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     fields = _protected_envelope_fields(text, role=role)
     if len(fields) != 1:
-        raise DraftError("expected exactly one current Protected admission field")
+        raise DraftError(
+            "expected exactly one current Protected admission field"
+            f"; {next_step(ADMISSION_ENVELOPE_COMMAND)}"
+        )
     lines = text.splitlines(keepends=True)
     index = fields[0][0]
     original = lines[index]
@@ -396,7 +438,10 @@ def bind_admission_envelope(
 def _tuple(value: str) -> list[str]:
     values = re.findall(r"`([^`\r\n]+)`", value)
     if not values or ", ".join(f"`{item}`" for item in values) != value:
-        raise DraftError("Source must be an exact comma-separated tuple of code spans")
+        raise DraftError(
+            "Source must be an exact comma-separated tuple of code spans"
+            f"; the reader accepts one line, `**Source:** `<path>`, `<path>``; {next_step(PREFLIGHT_COMMAND)}"
+        )
     return values
 
 
@@ -1305,7 +1350,9 @@ def verification_global_checks(
     lines = _visible(text)
 
     def refuse(reason: str) -> NoReturn:
-        raise DraftError("global-check evidence: " + reason)
+        raise DraftError(
+            "global-check evidence: " + reason + f"; {next_step(PREFLIGHT_COMMAND)}"
+        )
 
     def unique_status(values: set[bool], name: str) -> bool | None:
         if len(values) > 1:
@@ -2051,40 +2098,61 @@ def decode_probe_payload(cell: str) -> ProbePayloadEvidence:
     rendered = cell.strip()
     if rendered.startswith("`") or rendered.endswith("`"):
         if not (rendered.startswith("`") and rendered.endswith("`")):
-            raise ValueError("payload has an unmatched Markdown code delimiter")
+            raise ValueError(
+                "payload has an unmatched Markdown code delimiter"
+                f"; {next_step(PREFLIGHT_COMMAND)}"
+            )
         rendered = rendered[1:-1]
     if not rendered.startswith(PAYLOAD_EVIDENCE_PREFIX):
-        raise ValueError("payload is absent or is not the canonical v1 representation")
+        raise ValueError(
+            "payload is absent or is not the canonical v1 representation"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        )
     suffix = rendered.removeprefix(PAYLOAD_EVIDENCE_PREFIX)
     if not suffix or not re.fullmatch(r"[A-Za-z0-9_-]+", suffix):
-        raise ValueError("payload suffix is not unpadded base64url")
+        raise ValueError(
+            f"payload suffix is not unpadded base64url; {next_step(PREFLIGHT_COMMAND)}"
+        )
     if len(suffix) % 4 == 1:
-        raise ValueError("payload suffix has an impossible base64url length")
+        raise ValueError(
+            "payload suffix has an impossible base64url length"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        )
     padded = suffix + "=" * (-len(suffix) % 4)
     try:
         raw = base64.b64decode(padded, altchars=b"-_", validate=True)
         decoded_text = raw.decode("utf-8")
     except (binascii.Error, UnicodeDecodeError) as error:
-        raise ValueError("payload suffix is not canonical UTF-8 base64url") from error
+        raise ValueError(
+            "payload suffix is not canonical UTF-8 base64url"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        ) from error
 
     def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
         result: dict[str, object] = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError(f"payload repeats JSON key {key!r}")
+                raise ValueError(
+                    f"payload repeats JSON key {key!r}; {next_step(PREFLIGHT_COMMAND)}"
+                )
             result[key] = value
         return result
 
     try:
         values = json.loads(decoded_text, object_pairs_hook=unique_object)
     except (json.JSONDecodeError, ValueError) as error:
-        raise ValueError("payload suffix is not canonical JSON") from error
+        raise ValueError(
+            f"payload suffix is not canonical JSON; {next_step(PREFLIGHT_COMMAND)}"
+        ) from error
     if not isinstance(values, dict) or tuple(values) != PAYLOAD_EVIDENCE_KEYS:
         raise ValueError(
             f"payload JSON must carry exactly the ordered keys {PAYLOAD_EVIDENCE_KEYS!r}"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
         )
     if any(not isinstance(values[key], str) for key in PAYLOAD_EVIDENCE_KEYS):
-        raise ValueError("every payload JSON value must be a string")
+        raise ValueError(
+            f"every payload JSON value must be a string; {next_step(PREFLIGHT_COMMAND)}"
+        )
     evidence = ProbePayloadEvidence(
         target=values["target"],
         before=values["before"],
@@ -2095,15 +2163,29 @@ def decode_probe_payload(cell: str) -> ProbePayloadEvidence:
     try:
         canonical = _canonical_payload_json(evidence)
     except UnicodeEncodeError as error:
-        raise ValueError("payload contains a non-UTF-8 Unicode surrogate") from error
+        raise ValueError(
+            "payload contains a non-UTF-8 Unicode surrogate"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        ) from error
     if raw != canonical or encode_probe_payload(evidence) != rendered:
-        raise ValueError("payload JSON/base64url is not in its one canonical form")
+        raise ValueError(
+            "payload JSON/base64url is not in its one canonical form"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        )
     if not _repo_relative_target(evidence.target):
-        raise ValueError("payload target is not a safe repository-relative path")
+        raise ValueError(
+            "payload target is not a safe repository-relative path"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        )
     if not evidence.payload_old:
-        raise ValueError("derived payload_old is empty")
+        raise ValueError(
+            f"derived payload_old is empty; {next_step(PREFLIGHT_COMMAND)}"
+        )
     if evidence.payload_old == evidence.payload_new:
-        raise ValueError("the derived replacement does not change bytes")
+        raise ValueError(
+            "the derived replacement does not change bytes"
+            f"; {next_step(PREFLIGHT_COMMAND)}"
+        )
     return evidence
 
 
@@ -2731,7 +2813,10 @@ def _line(value: object) -> str:
         or "\n" in value
         or "\r" in value
     ):
-        raise DraftError("mechanical fields require nonempty single-line strings")
+        raise DraftError(
+            "mechanical fields require nonempty single-line strings"
+            f"; {next_step(DRAFT_COMMAND)}"
+        )
     return value
 
 
@@ -2752,7 +2837,7 @@ def receiptless_cards(
     collected: set[str] = set()
     for receipt in receipts:
         if not isinstance(receipt, Mapping):
-            raise RoundEvidenceError("malformed collected receipt")
+            raise RoundEvidenceError(f"malformed collected receipt; {next_step()}")
         cards = receipt.get("cards") or []
         if cards:
             collected.update(required_card_ids(cards))
@@ -2804,7 +2889,9 @@ def verifier_readiness_errors(
         try:
             source_tuple = _tuple(sources[0])
             if len(sources) != 1 or len(source_tuple) != 2:
-                raise DraftError("implementation needs one two-member Source tuple")
+                raise DraftError(
+                    f"implementation needs one two-member Source tuple; {next_step()}"
+                )
             foreign = [
                 card
                 for card in artifact.results
@@ -2826,7 +2913,10 @@ def verifier_readiness_errors(
     else:
         try:
             if git(root, "rev-parse", "HEAD").decode().strip() != head:
-                raise RoundEvidenceError("admitted_head is not the current HEAD")
+                raise RoundEvidenceError(
+                    "admitted_head is not the current HEAD"
+                    f"; {next_step(BEFORE_VERIFIER_COMMAND)}"
+                )
             receiptless = receiptless_cards(
                 artifact.results, readiness["collection"]["receipts"]
             )
@@ -2858,7 +2948,10 @@ def verifier_readiness_errors(
                 or report.suffix != ".md"
                 or not local.resolve().is_relative_to(root.resolve())
             ):
-                raise RoundEvidenceError("implementation report path is not contained")
+                raise RoundEvidenceError(
+                    "implementation report path is not contained"
+                    f"; {next_step(BEFORE_VERIFIER_COMMAND)}"
+                )
             expected = text.encode("utf-8")
             if (
                 blob_at(root, head, committed_physical_path(root, head, artifact_path))
@@ -2868,6 +2961,7 @@ def verifier_readiness_errors(
             ):
                 raise RoundEvidenceError(
                     "implementation report bytes differ from admitted HEAD"
+                    f"; {next_step(BEFORE_VERIFIER_COMMAND)}"
                 )
             if not any(
                 artifact_path in writer["terminal_receipt"]["actual_changed_paths"]
@@ -2875,6 +2969,7 @@ def verifier_readiness_errors(
             ):
                 raise RoundEvidenceError(
                     "implementation report has no collected writer receipt"
+                    f"; {next_step()}"
                 )
         except (
             OSError,
@@ -2982,6 +3077,7 @@ def attempt_base_commit(text: str, root: Path) -> str:
     if len(pair) != 2:
         raise DraftError(
             "a receiptless card needs the report's Source tuple to read its attempt base"
+            f"; {next_step()}"
         )
     # The chain head admitted the attempt; a first pass (`none`) its guide.
     identity = attempt_identity.report_identity(
@@ -2997,7 +3093,7 @@ def attempt_base_commit(text: str, root: Path) -> str:
         )
     except round_close.RoundCloseError as error:
         raise DraftError(
-            f"a receiptless card's attempt base is unreadable: {error}"
+            f"a receiptless card's attempt base is unreadable: {error}; {next_step()}"
         ) from error
 
 
@@ -3104,26 +3200,37 @@ def _body(value: object) -> str:
     if isinstance(value, str):
         return value.rstrip("\n")
     if not isinstance(value, Mapping):
-        raise DraftError("section must be prose, fields, or a columns/rows table")
+        raise DraftError(
+            "section must be prose, fields, or a columns/rows table"
+            f"; {next_step(DRAFT_COMMAND)}"
+        )
     if set(value) == {"fields"} and isinstance(value["fields"], Mapping):
         return "\n".join(
             f"- **{_line(key)}:** {_line(cell)}"
             for key, cell in value["fields"].items()
         )
     if set(value) != {"columns", "rows"}:
-        raise DraftError("table section must contain exactly columns and rows")
+        raise DraftError(
+            "table section must contain exactly columns and rows"
+            f"; {next_step(DRAFT_COMMAND)}"
+        )
     columns, rows = value["columns"], value["rows"]
     if not isinstance(columns, list) or not columns or not isinstance(rows, list):
-        raise DraftError("table columns and rows must be arrays")
+        raise DraftError(
+            f"table columns and rows must be arrays; {next_step(DRAFT_COMMAND)}"
+        )
 
     def row(cells: object) -> str:
         if not isinstance(cells, list) or len(cells) != len(columns):
-            raise DraftError("table row width differs from columns")
+            raise DraftError(
+                f"table row width differs from columns; {next_step(DRAFT_COMMAND)}"
+            )
         values = [_line(cell) for cell in cells]
         if any("|" in cell for cell in values):
             raise DraftError(
                 "table cell contains a literal bar; author a bar-free Read how "
                 "or encode a prose bar explicitly under the Expected effects contract"
+                f"; {next_step(DRAFT_COMMAND)}"
             )
         return "| " + " | ".join(values) + " |"
 
@@ -3163,25 +3270,32 @@ def bind_cost_receipt(text: str, *, artifact_path: str, cost: Mapping[str, Any])
     ):
         raise DraftError(
             "cost requires runtime artifact_commit, events, local and optional native"
+            f"; {next_step(COST_RECEIPT_COMMAND)}"
         )
     if _receipt_fenced(text) or f"## {COST_HEADING}" in _visible(text):
-        raise DraftError("draft already carries a runtime cost receipt")
+        raise DraftError(
+            "draft already carries a runtime cost receipt"
+            f"; {next_step(COST_RECEIPT_COMMAND)}"
+        )
     if "\r" in text:
         raise DraftError(
             "draft has CR line endings; the projection reads only an LF receipt fence"
+            f"; {next_step(COST_RECEIPT_COMMAND)}"
         )
     # Counted on raw lines, as the projection reads its Handoff: a quoted
     # `## Handoff` would be the one it projects, so such a draft gets no receipt.
     lines = text.split("\n")
     handoffs = [index for index, line in enumerate(lines) if line == "## Handoff"]
     if len(handoffs) != 1:
-        raise DraftError("expected exactly one Handoff section")
+        raise DraftError(
+            f"expected exactly one Handoff section; {next_step(COST_RECEIPT_COMMAND)}"
+        )
     try:
         cost_payload = produce_runtime_cost_receipt(
             artifact_path=artifact_path, artifact_sha256="0" * 64, **cost
         ).rstrip("\n")
     except RuntimeCostReceiptError as error:
-        raise DraftError(str(error)) from error
+        raise DraftError(str(error) + f"; {next_step(COST_RECEIPT_COMMAND)}") from error
     section = [f"## {COST_HEADING}", "", "```json", cost_payload, "```", ""]
     rendered = "\n".join([*lines[: handoffs[0]], *section, *lines[handoffs[0] :]])
     return _bind_cost_digest(rendered, cost_payload)
@@ -3197,11 +3311,16 @@ def render_draft(
     digest are generated once. No measurement, verdict or state is inferred.
     """
     if facts.get("schema") != SCHEMA or facts.get("role") not in ROLES:
-        raise DraftError("expected mechanical-report-v1 and an explicit report role")
+        raise DraftError(
+            "expected mechanical-report-v1 and an explicit report role"
+            f"; {next_step(DRAFT_COMMAND)}"
+        )
     role = str(facts["role"])
     sources = facts.get("sources")
     if not isinstance(sources, list) or not sources:
-        raise DraftError("sources must be an ordered nonempty tuple")
+        raise DraftError(
+            f"sources must be an ordered nonempty tuple; {next_step(DRAFT_COMMAND)}"
+        )
     source = ", ".join(f"`{_line(item)}`" for item in sources)
     _tuple(source)
     source_reports = facts.get("source_reports")
@@ -3212,31 +3331,43 @@ def render_draft(
     ):
         raise DraftError(
             "verification requires the ordered authoritative source_reports tuple"
+            f"; {next_step(DRAFT_COMMAND)}"
         )
     sections = facts.get("sections")
     if not isinstance(sections, Mapping):
-        raise DraftError("sections must be an ordered object")
+        raise DraftError(
+            f"sections must be an ordered object; {next_step(DRAFT_COMMAND)}"
+        )
     bodies = dict(sections)
     reserved = {"Handoff", COST_HEADING, ADMISSION_HEADING[3:]}
     if reserved & set(bodies):
         raise DraftError(
             "Handoff, admission and cost sections are generated, never prose inputs"
+            f"; {next_step(DRAFT_COMMAND)}"
         )
     heading, labels = _bindings(role)
     if labels:
         if len(sources) != len(labels):
-            raise DraftError(f"{role} Source tuple needs exactly {len(labels)} members")
+            raise DraftError(
+                f"{role} Source tuple needs exactly {len(labels)} members"
+                f"; {next_step(DRAFT_COMMAND)}"
+            )
         section = bodies.get(heading)
         if (
             not isinstance(section, Mapping)
             or set(section) != {"fields"}
             or not isinstance(section["fields"], Mapping)
         ):
-            raise DraftError(f"{heading} must supply structured fields")
+            raise DraftError(
+                f"{heading} must supply structured fields; {next_step(DRAFT_COMMAND)}"
+            )
         fields = dict(section["fields"])
         for label, item in zip(labels, sources, strict=True):
             if label in fields and fields[label] not in {item, f"`{item}`"}:
-                raise DraftError(f"{heading} {label} differs from Source tuple")
+                raise DraftError(
+                    f"{heading} {label} differs from Source tuple"
+                    f"; {next_step(DRAFT_COMMAND)}"
+                )
             fields[label] = f"`{item}`"
         if role == "verification":
             assert isinstance(source_reports, list)
@@ -3247,11 +3378,15 @@ def render_draft(
             ):
                 raise DraftError(
                     "Source reports differs from the supplied authoritative source-report tuple"
+                    f"; {next_step(DRAFT_COMMAND)}"
                 )
             fields["Source reports"] = expected_reports
         if role in {"verification", "outcome"} and "admission" in facts:
             if not isinstance(facts["admission"], Mapping):
-                raise DraftError("admission must be the producer's JSON object")
+                raise DraftError(
+                    "admission must be the producer's JSON object"
+                    f"; {next_step(DRAFT_COMMAND)}"
+                )
             generated = protected_envelope_value(facts["admission"], root=root)
             if (
                 "Protected admission" in fields
@@ -3259,6 +3394,7 @@ def render_draft(
             ):
                 raise DraftError(
                     "Protected admission field differs from its native record"
+                    f"; {next_step(DRAFT_COMMAND)}"
                 )
             fields["Protected admission"] = generated
         bodies[heading] = {"fields": fields}
@@ -3269,7 +3405,10 @@ def render_draft(
         lines.extend(["", f"## {_line(heading)}", "", _body(value)])
     if "admission" in facts:
         if not isinstance(facts["admission"], Mapping):
-            raise DraftError("admission must be the producer's JSON object")
+            raise DraftError(
+                "admission must be the producer's JSON object"
+                f"; {next_step(DRAFT_COMMAND)}"
+            )
         lines.extend(
             [
                 "",
@@ -3290,6 +3429,7 @@ def render_draft(
         ):
             raise DraftError(
                 "cost requires runtime artifact_commit, events, local and optional native"
+                f"; {next_step(DRAFT_COMMAND)}"
             )
         cost_payload = produce_runtime_cost_receipt(
             artifact_path=artifact_path, artifact_sha256="0" * 64, **cost
@@ -3313,6 +3453,7 @@ def render_draft(
     }:
         raise DraftError(
             "handoff supplies State, Evidence and Next; Source and Scope are derived"
+            f"; {next_step(DRAFT_COMMAND)}"
         )
     handoff_source = f"`{sources[0]}`" if role == "implementation" else source
     lines.extend(
@@ -3335,6 +3476,7 @@ def render_draft(
         if role != "implementation":
             raise DraftError(
                 "implementation authorship belongs only to implementation reports"
+                f"; {next_step(DRAFT_COMMAND)}"
             )
         rendered = implementation_authorship.embed(rendered, facts["authorship"])
     errors = draft_errors(
@@ -3345,5 +3487,5 @@ def render_draft(
         source_reports=source_reports,
     )
     if errors:
-        raise DraftError("; ".join(errors))
+        raise DraftError("; ".join(errors) + f"; {next_step(DRAFT_COMMAND)}")
     return rendered

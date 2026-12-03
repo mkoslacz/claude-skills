@@ -20,10 +20,26 @@ from tools import (
     implementation_authorship,
     round_close,
 )
+from tools.refusal_route import next_step
 
 #: The launch artifact each runtime's author starts from, beside its route.
 AGY_PLAN_SUFFIX = ".agy-plan.json"
 WORKFLOW_SUFFIX = ".workflow.js"
+#: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
+KIT_COMMAND = (
+    "python3 tools/round_close.py report-kit --guide <guide> --run-dir <run-dir> "
+    "--collection <collection> --output-dir <output-dir> --runtime <runtime>"
+)
+KIT_AGY_COMMAND = (
+    "python3 tools/round_close.py report-kit --guide <guide> --run-dir <run-dir> "
+    "--collection <collection> --output-dir <output-dir> --runtime antigravity "
+    "--agy-models <agy-models>"
+)
+#: One attempt's context, which every wave of the attempt is prepared from.
+REPAIR_PREFLIGHT_COMMAND = (
+    "python3 tools/round_evidence.py repair-preflight --root <root> --guide <guide> "
+    "--verification <verification report> --ledger <ledger> --cards <cards>"
+)
 
 
 def _input_path(root: Path, value: Path, *, directory: bool) -> Path:
@@ -31,10 +47,12 @@ def _input_path(root: Path, value: Path, *, directory: bool) -> Path:
     path = path.resolve()
     if directory and not path.is_dir():
         raise round_close.RoundCloseError(
-            f"report-kit: run directory is missing: {path}"
+            f"report-kit: run directory is missing: {path}; {next_step(KIT_COMMAND)}"
         )
     if not directory and not path.is_file():
-        raise round_close.RoundCloseError(f"report-kit: input file is missing: {path}")
+        raise round_close.RoundCloseError(
+            f"report-kit: input file is missing: {path}; {next_step(KIT_COMMAND)}"
+        )
     return path
 
 
@@ -236,7 +254,7 @@ def _route(
         )
     except ValueError as error:
         raise round_close.RoundCloseError(
-            f"report-kit/report-route: {role}: {error}"
+            f"report-kit/report-route: {role}: {error}; {next_step(KIT_COMMAND)}"
         ) from error
     arguments = result.get("arguments")
     resolved = result.get("resolved")
@@ -256,6 +274,7 @@ def _route(
     ):
         raise round_close.RoundCloseError(
             f"report-kit/report-route: {role} returned no bound model and effort"
+            f"; {next_step()}"
         )
     return result
 
@@ -298,11 +317,14 @@ def _agy_plan(
             ],
         )
     except agy_models.AgyModelRefusal as error:
-        raise round_close.RoundCloseError(f"report-kit: {error}") from error
+        raise round_close.RoundCloseError(
+            f"report-kit: {error}; {next_step(KIT_AGY_COMMAND)}"
+        ) from error
     if plan["members"][0]["model"] != resolved:
         raise round_close.RoundCloseError(
             f"report-kit: the {role} plan launches {plan['members'][0]['model']}, "
             f"not its route's {resolved}"
+            f"; {next_step()}"
         )
     return json.dumps(plan, indent=2) + "\n"
 
@@ -335,19 +357,23 @@ def generate(
         if agy_models_file is None:
             raise round_close.RoundCloseError(
                 "report-kit: --runtime antigravity needs --agy-models"
+                f"; {next_step(KIT_AGY_COMMAND)}"
             )
         try:
             listing = agy_models.listing_text(
                 _input_path(root, agy_models_file, directory=False)
             )
         except agy_models.AgyModelRefusal as error:
-            raise round_close.RoundCloseError(f"report-kit: {error}") from error
+            raise round_close.RoundCloseError(
+                f"report-kit: {error}; {next_step(KIT_AGY_COMMAND)}"
+            ) from error
     guide_path = _input_path(root, guide, directory=False)
     guide_text = guide_path.read_text(encoding="utf-8")
     card_names = round_close.CARD_HEADING.findall(guide_text)
     if not card_names:
         raise round_close.RoundCloseError(
             "report-kit: guide carries no implementation cards"
+            f"; {next_step(KIT_COMMAND)}"
         )
     guide_ref = _display(guide_path, root)
     card_ids = [f"{guide_ref}#{name}" for name in card_names]
@@ -365,6 +391,7 @@ def generate(
         except (OSError, json.JSONDecodeError) as error:
             raise round_close.RoundCloseError(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
+                f"; {next_step()}"
             ) from error
         cards = launch.get("cards") if isinstance(launch, dict) else None
         launched.append(
@@ -377,6 +404,7 @@ def generate(
             if not isinstance(context, str) or not context:
                 raise round_close.RoundCloseError(
                     f"report-kit: launch input has an invalid attempt context: {launch_path}"
+                    f"; {next_step()}"
                 )
             context_path = _input_path(root, Path(context), directory=False)
             try:
@@ -385,6 +413,7 @@ def generate(
                 raise round_close.RoundCloseError(
                     "report-kit: attempt context is not readable JSON: "
                     f"{context_path}: {error}"
+                    f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
                 ) from error
             digest = attempt_identity.attempt_context_digest(context_path)
             attempt_contexts.setdefault(str(digest), set()).add(context_path)
@@ -404,6 +433,7 @@ def generate(
                     for path in paths
                 )
             )
+            + f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
         )
     if attempt_contexts:
         context_path = min(next(iter(attempt_contexts.values())))
@@ -412,6 +442,7 @@ def generate(
         except (OSError, json.JSONDecodeError) as error:
             raise round_close.RoundCloseError(
                 f"report-kit: attempt context is not readable JSON: {context_path}: {error}"
+                f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
             ) from error
         attempted = (
             context.get("attempted_cards") if isinstance(context, dict) else None
@@ -421,6 +452,7 @@ def generate(
         ):
             raise round_close.RoundCloseError(
                 f"report-kit: attempt context has no card list: {context_path}"
+                f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
             )
         selected = {round_close.canonical_ref(card) for card in attempted}
         card_ids = [
@@ -429,6 +461,7 @@ def generate(
         if not card_ids:
             raise round_close.RoundCloseError(
                 f"report-kit: attempt context names no card from {guide_ref}: {context_path}"
+                f"; {next_step(KIT_COMMAND)}"
             )
     collection_paths = [
         _input_path(root, path, directory=False) for path in collections
@@ -440,10 +473,12 @@ def generate(
         except (OSError, json.JSONDecodeError) as error:
             raise round_close.RoundCloseError(
                 f"report-kit: collection is not readable JSON: {path}: {error}"
+                f"; {next_step(KIT_COMMAND)}"
             ) from error
         if not isinstance(value, dict):
             raise round_close.RoundCloseError(
                 f"report-kit: collection must be a JSON object: {path}"
+                f"; {next_step(KIT_COMMAND)}"
             )
         for receipt in value.get("receipts") or ():
             if not isinstance(receipt, dict):
@@ -484,12 +519,14 @@ def generate(
     if not card_walk_table or not probe_table:
         raise round_close.RoundCloseError(
             "report-kit: implementation-report template has no Card walk or Probe results header"
+            f"; {next_step()}"
         )
     output = output_dir if output_dir.is_absolute() else root / output_dir
     output = output.resolve()
     if output.exists() and not output.is_dir():
         raise round_close.RoundCloseError(
             f"report-kit: output path is not a directory: {output}"
+            f"; {next_step(KIT_COMMAND)}"
         )
     launch_suffix = AGY_PLAN_SUFFIX if agy else WORKFLOW_SUFFIX
     artifacts = [output / f"signer-brief{suffix}" for suffix in (".md", ".sha256")] + [
@@ -500,6 +537,7 @@ def generate(
     if existing:
         raise round_close.RoundCloseError(
             f"report-kit: output already contains a kit artifact: {existing[0]}"
+            f"; {next_step(KIT_COMMAND)}"
         )
     routes = {
         "signer": _route(
@@ -533,7 +571,7 @@ def generate(
     }
     if any(re.search(r"\{[A-Z][A-Z0-9_]*\}", text) for text in briefs.values()):
         raise round_close.RoundCloseError(
-            "report-kit: generated brief has an unfilled placeholder"
+            f"report-kit: generated brief has an unfilled placeholder; {next_step()}"
         )
     required_readings: list[dict[str, str]] = []
     for run_path in run_paths:
@@ -547,6 +585,7 @@ def generate(
         except (OSError, json.JSONDecodeError) as error:
             raise round_close.RoundCloseError(
                 f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
+                f"; {next_step()}"
             ) from error
     if required_readings:
         section = [

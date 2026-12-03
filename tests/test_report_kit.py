@@ -591,7 +591,10 @@ class ReportKitTests(unittest.TestCase):
                     f"{round_evidence.attempt_context_digest(path)})"
                     for path in (first, second)
                 )
-            ),
+            )
+            + "; Next: python3 tools/round_evidence.py repair-preflight --root <root> "
+            "--guide <guide> --verification <verification report> --ledger <ledger> "
+            "--cards <cards>",
             str(refused.exception),
         )
 
@@ -752,3 +755,20 @@ class ReportKitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportKitRefusalRouteTests(unittest.TestCase):
+    """OP-03 (IMPL-17): a report-kit refusal ends with its lawful next step."""
+
+    def test_a_missing_run_directory_names_the_report_kit_command(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            with self.assertRaises(round_close.RoundCloseError) as caught:
+                report_kit._input_path(root, Path("absent"), directory=True)
+        self.assertEqual(
+            str(caught.exception),
+            f"report-kit: run directory is missing: {root / 'absent'}; Next: "
+            "python3 tools/round_close.py report-kit --guide <guide> --run-dir "
+            "<run-dir> --collection <collection> --output-dir <output-dir> "
+            "--runtime <runtime>",
+        )

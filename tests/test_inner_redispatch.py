@@ -18,6 +18,7 @@ from unittest.mock import patch
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import inner_redispatch as budget
 from tools import round_evidence, wave_driver, codex_wave
+from tools.refusal_route import next_step
 
 
 class RedispatchFixture(unittest.TestCase):
@@ -221,6 +222,13 @@ class RedispatchFixture(unittest.TestCase):
         return "| " + " | ".join((*values, "launch:" + digest.hexdigest())) + " |\n"
 
 
+#: The reservation route a cycle refusal names, before its request placeholder.
+PREPARE = (
+    "python3 tools/wave_driver.py prepare <guide> <wave> <base> --execution-budget"
+)
+REPAIR_CYCLE_ONE = f"{PREPARE} <request with kind repair and cycle 1>"
+
+
 class InnerRedispatchTests(RedispatchFixture):
     def test_a_missing_execution_budget_names_its_contract(self) -> None:
         for where, check in (
@@ -334,7 +342,8 @@ class InnerRedispatchTests(RedispatchFixture):
             "guide 'docs/impl-guides/guide.md' is not this guide's pending "
             "implementation. Persist the in-flight attempt with "
             "round_close.py observe as the exact O(n) predecessor in the same "
-            "delivery round (costs unchanged), commit, then amend; never re-run replay",
+            "delivery round (costs unchanged), commit, then amend; never re-run replay"
+            f"; {next_step(budget.OBSERVE_COMMAND)}",
         )
 
         self.ledger.write_text(
@@ -358,7 +367,8 @@ class InnerRedispatchTests(RedispatchFixture):
 
         self.assertEqual(
             str(caught.exception),
-            "INNER_REDISPATCH: amendment record is not an execution ledger",
+            "INNER_REDISPATCH: amendment record is not an execution ledger"
+            f"; {next_step(budget.AMEND_COMMAND)}",
         )
 
     def test_amend_refusal_names_a_wrong_cycle_parent(self) -> None:
@@ -376,7 +386,8 @@ class InnerRedispatchTests(RedispatchFixture):
 
         self.assertEqual(
             str(caught.exception),
-            "INNER_REDISPATCH: amendment ledger parent does not match this guide's cycle",
+            "INNER_REDISPATCH: amendment ledger parent does not match this guide's cycle"
+            f"; {next_step(budget.AMEND_COMMAND)}",
         )
 
     def test_amend_refusal_names_another_cycle_ledger(self) -> None:
@@ -392,7 +403,8 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertEqual(
             str(caught.exception),
             "INNER_REDISPATCH: amendment cycle has another execution ledger; "
-            "retain its single ledger",
+            "retain its single ledger"
+            f"; {next_step(budget.AMEND_COMMAND)}",
         )
 
     def claude_row(
@@ -1009,7 +1021,8 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertEqual(
             str(caught.exception),
             "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle, "
-            f"or a relaunch whose abandons names {original['dispatch']} if it never launched",
+            f"or a relaunch whose abandons names {original['dispatch']} if it never launched"
+            f"; {next_step(budget.prepare_command())}",
         )
         self.assertEqual(self.ledger.read_bytes(), before)
 
@@ -1461,7 +1474,9 @@ class InnerRedispatchTests(RedispatchFixture):
                 1,
                 0,
                 1,
-                "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle",
+                "INNER_REDISPATCH: repeated planned work must be an explicit repair "
+                "cycle: cycle 1 requested, no cycle used yet; the lawful cycle is "
+                f"cycle 0; Next: {PREPARE} <request with cycle 0>",
             ),
             ("integration", 1, 1, 1, None),
             (
@@ -1469,7 +1484,9 @@ class InnerRedispatchTests(RedispatchFixture):
                 0,
                 1,
                 1,
-                "INNER_REDISPATCH: integration must retain the current cycle",
+                "INNER_REDISPATCH: integration must retain the current cycle: cycle 0 "
+                "requested, cycle 1 used; the lawful cycle is cycle 1, the current "
+                f"one; Next: {PREPARE} <request with cycle 1>",
             ),
             ("repair", 1, 0, 1, None),
             (
@@ -1477,7 +1494,9 @@ class InnerRedispatchTests(RedispatchFixture):
                 0,
                 0,
                 1,
-                "INNER_REDISPATCH: extra passes must retain consecutive cycle identities",
+                "INNER_REDISPATCH: extra passes must retain consecutive cycle "
+                "identities: cycle 0 requested, no cycle used yet; the lawful cycle "
+                f"is cycle 1, this pair's first; Next: {PREPARE} <request with cycle 1>",
             ),
             (
                 "hunt",
@@ -2202,7 +2221,8 @@ class InnerRedispatchTests(RedispatchFixture):
         self.assertEqual(
             str(refused.exception),
             "INNER_REDISPATCH: another guide cannot restart this cycle; require the "
-            "admitted verification replan",
+            "admitted verification replan"
+            f"; {next_step(budget.REPLAN_COMMAND)}",
         )
 
     def eff_replan(
@@ -3070,7 +3090,8 @@ class InRoundImplementObservationTests(RedispatchFixture):
                 self.assertEqual(
                     "INNER_REDISPATCH: operator recovery requires the recorded cap "
                     "to be spent; 0 of 1 cycles are reserved, so reserve repair "
-                    "cycle 1 first; no observation or amendment is owed",
+                    "cycle 1 first; no observation or amendment is owed"
+                    f"; {next_step(REPAIR_CYCLE_ONE)}",
                     str(caught.exception),
                 )
 
@@ -3244,7 +3265,8 @@ class RepairAttemptGrantTests(RedispatchFixture):
         self.assertEqual(
             "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent; "
             "0 of 1 cycles are reserved, so reserve repair cycle 1 first; no "
-            "observation or amendment is owed",
+            "observation or amendment is owed"
+            f"; {next_step(REPAIR_CYCLE_ONE)}",
             str(caught.exception),
         )
         self.admit(self.repair(1))
@@ -3306,7 +3328,8 @@ class RepairAttemptGrantTests(RedispatchFixture):
             f"INNER_REDISPATCH: {report} already reports the attempt fed by "
             f"{self.feedback}; an operator grant ends at its implementation report. "
             f"Verify it (/impl-verify {self.guide_ref} {report}); its verification "
-            "feeds the next attempt under a fresh limit",
+            "feeds the next attempt under a fresh limit"
+            f"; {next_step(f'/impl-verify {self.guide_ref} {report}')}",
             str(caught.exception),
         )
         self.git("rm", "-q", "--", report)
@@ -3421,4 +3444,70 @@ class AttemptOwnerRoutingTests(RedispatchFixture):
                 self.ledger.read_text(), "docs/plumbrule/impl-guides/g.md", "initial", 2
             ),
             2,
+        )
+
+
+class RefusalRouteTests(unittest.TestCase):
+    """OP-03 (IMPL-17): each refusal of this file ends with its lawful next step."""
+
+    def test_a_cycle_refusal_names_the_used_and_the_lawful_cycles(self) -> None:
+        refusal = (
+            "INNER_REDISPATCH: extra passes must retain consecutive cycle "
+            "identities: cycle {requested} requested, cycle {used} used; the "
+            "lawful cycle is cycle {used} for another wave of this attempt, or "
+            "cycle {next} for the next attempt of this (guide, feedback) pair; "
+            "Next: {prepare} <request with cycle {used} or {next}>"
+        )
+        self.assertEqual(
+            [
+                budget.cycle_identity_error("repair", 3, 1, 9),
+                budget.cycle_identity_error("repair", 8, 5, 9),
+                budget.cycle_identity_error("repair", 2, 1, 9),
+            ],
+            [
+                refusal.format(requested=3, used=1, next=2, prepare=PREPARE),
+                refusal.format(requested=8, used=5, next=6, prepare=PREPARE),
+                None,
+            ],
+        )
+
+    def test_the_blocked_refusal_keeps_its_one_next(self) -> None:
+        refusal = budget.cycle_identity_error("repair", 2, 1, 1)
+        self.assertEqual(
+            (str(refusal).count("Next: "), refusal),
+            (1, budget.attempt_identity.cycle_identity_error("repair", 2, 1, 1)),
+        )
+
+    def test_a_malformed_committed_cost_row_names_the_none_route(self) -> None:
+        text = (
+            f"{budget.HEADING}\n\n{budget.HEADER}\n"
+            "| " + " | ".join("---" for _ in budget.COLUMNS) + " |\n| a | b |\n"
+        )
+        with self.assertRaises(budget.InnerRedispatchError) as caught:
+            budget._rows(text)
+        self.assertEqual(
+            str(caught.exception),
+            f"INNER_REDISPATCH: malformed execution cost row; {next_step()}",
+        )
+
+    def test_the_three_files_are_swept_and_their_tables_complete(self) -> None:
+        from tests import test_refusal_route_census as census
+
+        files = (
+            "tools/inner_redispatch.py",
+            "tools/report_kit.py",
+            "tools/report_preflight.py",
+        )
+        root = Path(__file__).resolve().parents[1]
+        tables = census.load_route_tables()
+        self.assertEqual(
+            (
+                [
+                    site
+                    for site in census.refusal_route_census(root)
+                    if site.split(":")[0] in files
+                ],
+                [tables[path][1] for path in files],
+            ),
+            ([], [True, True, True]),
         )

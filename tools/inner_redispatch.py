@@ -28,6 +28,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import attempt_identity
+from tools.refusal_route import next_step
 
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
@@ -93,6 +94,49 @@ EXECUTION_BUDGET_ERROR_SUFFIX = (
     "for the request (the ledger round_close.py ledger-init created; feedback "
     "initial on a wave's first attempt)"
 )
+#: The lawful routes a refusal's `Next:` names (`tools/refusal_route.py`).
+RESERVE_COMMAND = (
+    "python3 tools/inner_redispatch.py --guide <guide> --wave <wave> "
+    "--agent <agent> --request <request> --reserve"
+)
+AMEND_COMMAND = (
+    "python3 tools/inner_redispatch.py --guide <guide> --amend-request <amend-request>"
+)
+HUNT_COMMAND = (
+    "python3 tools/inner_redispatch.py --guide <guide> --wave 1 --agent "
+    f"{HUNT_OWNER} --request <request> --hunt-brief <hunt-brief> --reserve"
+)
+#: A replan's first pass is fed by its Source verification (v144, v153).
+REPLAN_COMMAND = (
+    "python3 tools/wave_driver.py prepare <replan guide> <wave> <base> "
+    "--execution-budget <request> --verification <verification report> "
+    "--cards <cards>"
+)
+LEDGER_INIT_COMMAND = (
+    "python3 tools/round_close.py ledger-init --root <root> --facts <facts>"
+)
+#: Persists an in-flight initial attempt as the ledger's pending implementation.
+OBSERVE_COMMAND = (
+    "python3 tools/round_close.py observe --ledger <ledger> --iter <iter> "
+    "--delivery-round <delivery-round> --phase implement --guide <guide> "
+    "--round-cost <round-cost> --gate <gate> --terminator <terminator>"
+)
+OUTCOME_COMMAND = "/outcome-review <source report> <verification report>"
+COMMIT_RECORD_COMMAND = "git commit -m <message> -- <record>"
+INDEX_RECORD_COMMAND = "git restore --staged -- <record>"
+UNSTAGE_COMMAND = "git restore --staged -- <staged path>"
+RESTORE_RECORD_COMMAND = "git restore --source=HEAD --staged --worktree -- <record>"
+RESTORE_GUIDE_COMMAND = "git restore --source=HEAD --staged --worktree -- <guide>"
+
+
+def prepare_command(request: str = "<request>") -> str:
+    """`wave_driver.py prepare`, the route that reserves a writer batch, for *request*."""
+    return (
+        "python3 tools/wave_driver.py prepare <guide> <wave> <base> "
+        f"--execution-budget {request}"
+    )
+
+
 #: `Parent cycle` values (casefolded) that mean a standalone Goal: no cycle ledger.
 STANDALONE_PARENTS = frozenset({"none", "none — standalone goal"})
 #: Where `cycle_ledgers` looks: the committed tree, the index, the working files.
@@ -115,7 +159,7 @@ def _git(root: Path, *args: str, optional: bool = False) -> str:
     )
     if result.returncode and not optional:
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: cannot read committed execution evidence"
+            f"INNER_REDISPATCH: cannot read committed execution evidence; {next_step()}"
         )
     return result.stdout if result.returncode == 0 else ""
 
@@ -135,7 +179,7 @@ def _committed_lifecycle_text(
         if optional:
             return ""
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: cannot read committed execution evidence"
+            f"INNER_REDISPATCH: cannot read committed execution evidence; {next_step()}"
         ) from error
 
 
@@ -153,7 +197,7 @@ def _field_values(text: str, label: str) -> list[str]:
 def _field(text: str, label: str) -> str | None:
     values = _field_values(text, label)
     if len(values) > 1:
-        raise InnerRedispatchError(f"INNER_REDISPATCH: repeated {label}")
+        raise InnerRedispatchError(f"INNER_REDISPATCH: repeated {label}; {next_step()}")
     return values[0] if values else None
 
 
@@ -166,6 +210,7 @@ def limit_from_plan(guide: str) -> int:
     if not re.fullmatch(r"[0-9]", value):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: plan limit must be an integer from 0 through 9"
+            f"; {next_step()}"
         )
     return int(value)
 
@@ -176,7 +221,9 @@ def _relative(root: Path, value: object) -> str:
         or not value
         or any(char in value for char in "|\n\r`\\")
     ):
-        raise InnerRedispatchError("INNER_REDISPATCH: unsafe artifact path")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: unsafe artifact path; {next_step(RESERVE_COMMAND)}"
+        )
     path = Path(value)
     if (
         path.is_absolute()
@@ -185,11 +232,13 @@ def _relative(root: Path, value: object) -> str:
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: artifact path must be exact repository-relative Markdown"
+            f"; {next_step(RESERVE_COMMAND)}"
         )
     target = root / path
     if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: artifact escapes the target worktree"
+            f"; {next_step(RESERVE_COMMAND)}"
         )
     return value
 
@@ -198,37 +247,47 @@ def _rows(text: str) -> list[tuple[str, ...]]:
     if HEADING not in text:
         return []
     if text.count(HEADING) != 1:
-        raise InnerRedispatchError("INNER_REDISPATCH: repeated cost section")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: repeated cost section; {next_step()}"
+        )
     section = text.split(HEADING, 1)[1].split("\n## ", 1)[0].strip().splitlines()
     if (
         len(section) < 2
         or section[0] != HEADER
         or section[1] != "| " + " | ".join("---" for _ in COLUMNS) + " |"
     ):
-        raise InnerRedispatchError("INNER_REDISPATCH: malformed execution cost table")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: malformed execution cost table; {next_step()}"
+        )
     rows = []
     for line in section[2:]:
         if not line.strip():
             continue
         cells = tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
         if len(cells) != len(COLUMNS) or any(not cell for cell in cells):
-            raise InnerRedispatchError("INNER_REDISPATCH: malformed execution cost row")
+            raise InnerRedispatchError(
+                f"INNER_REDISPATCH: malformed execution cost row; {next_step()}"
+            )
         if (
             cells[4] not in KINDS
             or not all(value.isdigit() for value in cells[2:4])
             or not cells[5].isdigit()
         ):
             raise InnerRedispatchError(
-                "INNER_REDISPATCH: malformed execution cost coordinates"
+                f"INNER_REDISPATCH: malformed execution cost coordinates; {next_step()}"
             )
         expected = hashlib.sha256(
             json.dumps(cells[:-1], separators=(",", ":")).encode()
         ).hexdigest()
         if cells[-1] != "launch:" + expected:
-            raise InnerRedispatchError("INNER_REDISPATCH: changed execution cost event")
+            raise InnerRedispatchError(
+                f"INNER_REDISPATCH: changed execution cost event; {next_step()}"
+            )
         rows.append(cells)
     if len({row[7] for row in rows}) != len(rows):
-        raise InnerRedispatchError("INNER_REDISPATCH: repeated dispatch identity")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: repeated dispatch identity; {next_step()}"
+        )
     return rows
 
 
@@ -236,14 +295,18 @@ def _abandonments(text: str) -> list[tuple[str, ...]]:
     if ABANDONMENT_HEADING not in text:
         return []
     if text.count(ABANDONMENT_HEADING) != 1:
-        raise InnerRedispatchError("INNER_REDISPATCH: repeated abandonment section")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: repeated abandonment section; {next_step()}"
+        )
     section = text.split(ABANDONMENT_HEADING, 1)[1].split("\n## ", 1)[0]
     lines = section.strip().splitlines()
     if lines[:2] != [
         "| " + " | ".join(ABANDONMENT_COLUMNS) + " |",
         "| " + " | ".join("---" for _ in ABANDONMENT_COLUMNS) + " |",
     ]:
-        raise InnerRedispatchError("INNER_REDISPATCH: malformed abandonment table")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: malformed abandonment table; {next_step()}"
+        )
     rows = []
     for line in lines[2:]:
         if not line.strip():
@@ -261,10 +324,13 @@ def _abandonments(text: str) -> list[tuple[str, ...]]:
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: malformed or changed abandonment event"
+                f"; {next_step()}"
             )
         rows.append(cells)
     if len({row[0] for row in rows}) != len(rows):
-        raise InnerRedispatchError("INNER_REDISPATCH: repeated abandoned dispatch")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: repeated abandoned dispatch; {next_step()}"
+        )
     return rows
 
 
@@ -286,10 +352,11 @@ def _validate_abandonments(
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: abandonment does not bind an earlier planned reservation to its relaunch"
+                f"; {next_step()}"
             )
     if len({entry[1] for entry in abandonments}) != len(abandonments):
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: one relaunch abandons one reservation"
+            f"INNER_REDISPATCH: one relaunch abandons one reservation; {next_step()}"
         )
 
 
@@ -308,6 +375,7 @@ def _cost_tail(text: str) -> str:
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: cost section must end the execution record"
+            f"; {next_step()}"
         )
     return tail
 
@@ -341,7 +409,9 @@ def _append_abandonment(text: str, values: Sequence[str]) -> str:
         "| " + " | ".join("---" for _ in ABANDONMENT_COLUMNS) + " |",
     ]
     if section[:2] != expected:
-        raise InnerRedispatchError("INNER_REDISPATCH: malformed abandonment table")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: malformed abandonment table; {next_step()}"
+        )
     prefix = text[:end].rstrip()
     suffix = text[end:].lstrip("\n")
     return prefix + "\n" + row + "\n" + ("\n" + suffix if suffix else "")
@@ -576,7 +646,7 @@ def _amendments(text: str) -> list[tuple[str, ...]]:
         return []
     if text.count(AMENDMENT_HEADING) != 1:
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: repeated operator amendment section"
+            f"INNER_REDISPATCH: repeated operator amendment section; {next_step()}"
         )
     lines = (
         text.split(AMENDMENT_HEADING, 1)[1].split("\n## ", 1)[0].strip().splitlines()
@@ -586,7 +656,7 @@ def _amendments(text: str) -> list[tuple[str, ...]]:
         "| " + " | ".join("---" for _ in AMENDMENT_COLUMNS) + " |",
     ]:
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: malformed operator amendment table"
+            f"INNER_REDISPATCH: malformed operator amendment table; {next_step()}"
         )
     result = []
     for line in lines[2:]:
@@ -601,11 +671,12 @@ def _amendments(text: str) -> list[tuple[str, ...]]:
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: malformed or changed operator amendment"
+                f"; {next_step()}"
             )
         result.append(cells)
     if len({row[10] for row in result}) != len(result):
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: operator authorization was already used"
+            f"INNER_REDISPATCH: operator authorization was already used; {next_step()}"
         )
     return result
 
@@ -644,6 +715,7 @@ def _effective_limit_as_of(
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: operator amendment does not extend retained cost history"
+                f"; {next_step()}"
             )
         effective = resulting
     return effective
@@ -696,8 +768,32 @@ def _pair_identity(guide: str, feedback: object) -> attempt_identity.AttemptIden
 def cycle_identity_error(
     kind: str, cycle: int, used: int, effective: int
 ) -> str | None:
-    """The per-row cycle identity rules shared by admission and replay."""
-    return attempt_identity.cycle_identity_error(kind, cycle, used, effective)
+    """The per-row cycle identity rules shared by admission and replay.
+
+    A refusal names the requested cycle, the used one and the lawful ones, and
+    ends with the reservation command at the lawful cycle; the BLOCKED refusal
+    keeps the `Next:` the owner gives it.
+    """
+    error = attempt_identity.cycle_identity_error(kind, cycle, used, effective)
+    if error is None or "Next: " in error:
+        return error
+    if kind == "planned":
+        lawful, cycles = "cycle 0", "0"
+    elif kind == "integration":
+        lawful, cycles = f"cycle {used}, the current one", str(used)
+    elif used:
+        lawful = (
+            f"cycle {used} for another wave of this attempt, or cycle {used + 1} "
+            "for the next attempt of this (guide, feedback) pair"
+        )
+        cycles = f"{used} or {used + 1}"
+    else:
+        lawful, cycles = "cycle 1, this pair's first", "1"
+    spent = f"cycle {used} used" if used else "no cycle used yet"
+    return (
+        f"{error}: cycle {cycle} requested, {spent}; the lawful cycle is {lawful}"
+        f"; {next_step(prepare_command(f'<request with cycle {cycles}>'))}"
+    )
 
 
 def replay_cycle_identities(
@@ -775,6 +871,7 @@ def _pending_attempt(
             "pending implementation. Persist the in-flight attempt with "
             "round_close.py observe as the exact O(n) predecessor in the same "
             "delivery round (costs unchanged), commit, then amend; never re-run replay"
+            f"; {next_step(OBSERVE_COMMAND)}"
         )
     from tools import round_close
 
@@ -799,6 +896,7 @@ def _pending_attempt(
                 f"{feedback}; an operator grant ends at its implementation report. "
                 f"Verify it (/impl-verify {guide} {path}); its verification feeds "
                 "the next attempt under a fresh limit"
+                f"; {next_step(f'/impl-verify {guide} {path}')}"
             )
     return None
 
@@ -817,7 +915,9 @@ def _attempt_feedback(
         return "initial", False, False
     feedback = _relative(root, feedback)
     if not _committed_lifecycle_text(root, "HEAD", feedback, optional=True):
-        raise InnerRedispatchError("INNER_REDISPATCH: feedback is not committed")
+        raise InnerRedispatchError(
+            f"INNER_REDISPATCH: feedback is not committed; {next_step(RESERVE_COMMAND)}"
+        )
     if eff_replan_feedback(root, guide_path, guide_text, feedback):
         return feedback, False, False
     from tools import round_close
@@ -835,11 +935,16 @@ def _attempt_feedback(
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: feedback is not this guide's exact verification head"
+            "; the reader accepts a verification with a three-member `**Source:**` "
+            "naming this guide first, or one this guide's single `**Source:**` "
+            "member names"
+            f"; {next_step(REPLAN_COMMAND)}"
         )
     report, _ = _guard()._artifact_from_text(feedback, feedback_text)
     if not report.verifications or report.errors:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: feedback lacks valid card verification evidence"
+            f"; {next_step()}"
         )
     try:
         round_close._refuse_verification_successor(root, feedback)
@@ -867,6 +972,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment needs record, feedback, additional, optional report, native, message"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     root = root.resolve()
     guide_path = guide.resolve().relative_to(root).as_posix()
@@ -874,10 +980,12 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     if guide_text != _committed_lifecycle_text(root, "HEAD", guide_path):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment guide must be committed"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     if type(request["additional"]) is not int:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator extension must remain within 0 through 9"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     # Any attempt whose recorded cap is spent: the initial one, or a later one
     # keyed by its exact (guide, feedback) pair, read as its dispatch reads it.
@@ -889,14 +997,17 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     if not _is_ledger(committed):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment record is not an execution ledger"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     if ledger_parent(committed) != _parent_cycle(guide_text):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment ledger parent does not match this guide's cycle"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     if cycle_ledgers(root, str(_parent_cycle(guide_text))) != (record,):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: amendment cycle has another execution ledger; retain its single ledger"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     bound = limit_from_plan(guide_text)
     prior = _rows(committed)
@@ -913,6 +1024,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
             "INNER_REDISPATCH: operator recovery requires the recorded cap to be spent; "
             f"{used} of {effective} cycles are reserved, so reserve repair cycle "
             f"{used + 1} first; no observation or amendment is owed"
+            f"; {next_step(prepare_command(f'<request with kind repair and cycle {used + 1}>'))}"
         )
     stopped = _pending_attempt(root, committed, guide_path, feedback, own_head)
     if stopped is not None:
@@ -923,11 +1035,13 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: report provenance must be path@commit or none"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     if feedback != "initial" and report_ref != "none":
         raise InnerRedispatchError(
             "INNER_REDISPATCH: a later attempt's grant precedes its implementation "
             "report; its report provenance is none"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     from tools import round_close
 
@@ -944,6 +1058,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         ) == round_close.canonical_ref(guide_path):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: initial attempt already has a verification; use its exact feedback"
+                f"; {next_step(AMEND_COMMAND)}"
             )
     from tools import codex_native
 
@@ -951,6 +1066,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     if not native.is_absolute():
         raise InnerRedispatchError(
             "INNER_REDISPATCH: native authorization path must be absolute"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     records = codex_native.rows(native)
     if any(row.get("type") == "session_meta" for row in records):
@@ -965,6 +1081,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         if len(items) != 1 or items[0]["payload"].get("role") != "user":
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: amendment must quote one original native user message"
+                f"; {next_step(AMEND_COMMAND)}"
             )
         message_record = items[0]
         content = message_record["payload"].get("content")
@@ -978,6 +1095,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         if not session_id:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: a Claude Code authorization needs this session's CLAUDE_CODE_SESSION_ID"
+                f"; {next_step(AMEND_COMMAND)}"
             )
         if any(
             row.get(key, session_id) != session_id
@@ -986,6 +1104,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: Claude Code user message belongs to another session"
+                f"; {next_step(AMEND_COMMAND)}"
             )
         items = [
             row
@@ -1005,6 +1124,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         ):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: amendment must quote one operator-typed message from this session"
+                f"; {next_step(AMEND_COMMAND)}"
             )
         message_record = items[0]
         content = message.get("content")
@@ -1019,22 +1139,26 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator message must contain text only"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     quote = " ".join(part["text"] for part in content)
     quote = " ".join(quote.split())
     if not quote or any(char in quote for char in "|`"):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator quote is not safe visible Markdown"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     extra = request["additional"]
     if not 1 <= extra <= 9 or effective + extra > 9:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator extension must remain within 0 through 9"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     message_hash = _digest(message_record)
     if any(row[10] == message_hash for row in _amendments(committed)):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: operator authorization was already used"
+            f"; {next_step(AMEND_COMMAND)}"
         )
     values = (
         guide_path,
@@ -1051,7 +1175,10 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         quote,
     )
     if any(any(char in value for char in "|\n\r`") for value in values):
-        raise InnerRedispatchError("INNER_REDISPATCH: unsafe operator amendment field")
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: unsafe operator amendment field"
+            f"; {next_step(AMEND_COMMAND)}"
+        )
     event = "operator:" + _digest(values)
     row = "| " + " | ".join((*values, event)) + " |\n"
     with (root / record).open("r+", encoding="utf-8") as stream:
@@ -1060,6 +1187,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         if text != committed or _git(root, "show", f":{record}") != committed:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: commit pending ledger edits before operator amendment"
+                f"; {next_step(COMMIT_RECORD_COMMAND)}"
             )
         prefix, cost = text.split(HEADING, 1)
         if AMENDMENT_HEADING not in prefix:
@@ -1069,8 +1197,12 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         elif "\n## " in prefix.split(AMENDMENT_HEADING, 1)[1]:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: amendment table must immediately precede cost section"
+                f"; {next_step()}"
             )
         updated = prefix.rstrip() + "\n" + row + "\n" + HEADING + cost
+        # The committing step runs the readers that refuse these committed bytes.
+        _effective_limit(updated, guide_path, feedback, bound)
+        _cost_tail(updated)
         stream.seek(0)
         stream.write(updated)
         stream.truncate()
@@ -1078,7 +1210,7 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
         _git(root, "add", "--", record)
         if _git(root, "show", f":{record}") != updated:
             raise InnerRedispatchError(
-                "INNER_REDISPATCH: amendment changed while staging"
+                f"INNER_REDISPATCH: amendment changed while staging; {next_step()}"
             )
     return {
         "record": record,
@@ -1172,10 +1304,14 @@ def cycle_ledgers(root: Path, parent: str, *, tree: str = "HEAD") -> tuple[str, 
     commit_tree: str | None = None
     if tree not in LEDGER_TREES:
         if re.fullmatch(r"[0-9a-f]{40}", tree) is None:
-            raise InnerRedispatchError(f"INNER_REDISPATCH: unknown ledger tree {tree}")
+            raise InnerRedispatchError(
+                f"INNER_REDISPATCH: unknown ledger tree {tree}; {next_step()}"
+            )
         resolved = _git(root, "rev-parse", f"{tree}^{{commit}}", optional=True).strip()
         if resolved != tree:
-            raise InnerRedispatchError(f"INNER_REDISPATCH: unknown ledger tree {tree}")
+            raise InnerRedispatchError(
+                f"INNER_REDISPATCH: unknown ledger tree {tree}; {next_step()}"
+            )
         commit_tree = tree
     options = {"HEAD": (), "index": ("--cached",), "worktree": ("--untracked",)}
     if tree in LEDGER_TREES:
@@ -1246,6 +1382,7 @@ def read_guide_identity(guide: Path) -> str:
     if committed and text != committed:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: guide differs from the committed plan"
+            f"; {next_step(RESTORE_GUIDE_COMMAND)}"
         )
     return committed or text
 
@@ -1288,6 +1425,7 @@ def admit(
         raise InnerRedispatchError(
             "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
             + EXECUTION_BUDGET_ERROR_SUFFIX
+            + f"; {next_step(prepare_command())}"
         )
     record = _relative(root, request["record"])
     feedback, own_head, replan_first_pass = _attempt_feedback(
@@ -1297,12 +1435,18 @@ def admit(
 
     kind, cycle, dispatch = request["kind"], request["cycle"], request["dispatch"]
     if kind not in KINDS or type(cycle) is not int or cycle < 0:
-        raise InnerRedispatchError("INNER_REDISPATCH: invalid dispatch kind or cycle")
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: invalid dispatch kind or cycle"
+            f"; {next_step(prepare_command())}"
+        )
     if (
         not isinstance(dispatch, str)
         or re.fullmatch(r"[A-Za-z0-9_.:-]+", dispatch) is None
     ):
-        raise InnerRedispatchError("INNER_REDISPATCH: invalid dispatch identity")
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: invalid dispatch identity"
+            f"; {next_step(prepare_command())}"
+        )
     claim = request.get("abandons")
     if "abandons" in request and (
         kind != "planned"
@@ -1320,11 +1464,13 @@ def admit(
             "INNER_REDISPATCH: a planned relaunch's abandons needs exactly {dispatch, run, "
             "reason}: the reservation it replaces, that reservation's absolute prepared "
             "run directory and a one-line reason"
+            f"; {next_step(prepare_command())}"
         )
     if claim is not None and claim["dispatch"] == dispatch:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: a relaunch takes a new dispatch identity; abandons names "
             "the reservation it replaces"
+            f"; {next_step(prepare_command())}"
         )
     if (
         type(wave) is not int
@@ -1335,16 +1481,21 @@ def admit(
             for agent in agents
         )
     ):
-        raise InnerRedispatchError("INNER_REDISPATCH: wave/agents are not exact")
+        raise InnerRedispatchError(
+            "INNER_REDISPATCH: wave/agents are not exact"
+            f"; {next_step(prepare_command())}"
+        )
     committed = _git(root, "show", f"HEAD:{record}", optional=True)
     if not committed:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: use an existing committed ledger or mutable execution record"
+            f"; {next_step(LEDGER_INIT_COMMAND)}"
         )
     indexed = _git(root, "show", f":{record}", optional=True)
     if not indexed:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: execution record is missing from the Git index"
+            f"; {next_step(INDEX_RECORD_COMMAND)}"
         )
     parent = _parent_cycle(guide_text)
     if parent is not None:
@@ -1361,14 +1512,17 @@ def admit(
             ):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
+                    f"; {next_step(REPLAN_COMMAND)}"
                 )
         if ledger_parent(committed) != parent:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: ledger belongs to another cycle"
+                f"; {next_step(prepare_command())}"
             )
         if any(candidate != record for candidate in cycle_ledgers(root, parent)):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: cycle has another execution ledger; retain its original record identity"
+                f"; {next_step(prepare_command())}"
             )
         if replan_first_pass and _field(guide_text, "Goal doc") is not None:
             # A target-IV replan's first dispatch spends a round: admit only what
@@ -1388,10 +1542,12 @@ def admit(
         if not _mutable_standalone_record(record, committed):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: immutable lifecycle artifact cannot be an execution cost record"
+                f"; {next_step(prepare_command())}"
             )
         if guide_path not in committed:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: execution record names another guide"
+                f"; {next_step(prepare_command())}"
             )
     from tools import tier_honouring
 
@@ -1403,6 +1559,7 @@ def admit(
     if kind in {"planned", "repair"} and not set(agents) <= owners:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: writer identities escape the planned wave"
+            f"; {next_step(prepare_command())}"
         )
     if kind == "integration" and (
         list(agents) != ["integration"]
@@ -1415,12 +1572,14 @@ def admit(
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: integration must name its planned checkpoint"
+            f"; {next_step(prepare_command())}"
         )
     bound = limit_from_plan(guide_text)
     committed_guide = _committed_lifecycle_text(root, "HEAD", guide_path, optional=True)
     if not committed_guide or guide_text != committed_guide:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: guide differs from the committed plan"
+            f"; {next_step(RESTORE_GUIDE_COMMAND)}"
         )
     with (root / record).open("r+", encoding="utf-8") as stream:
         fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
@@ -1431,6 +1590,7 @@ def admit(
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: the execution record has uncommitted bytes; a "
                 "reservation is its own commit, so commit or restore them first"
+                f"; {next_step(COMMIT_RECORD_COMMAND)}"
             )
         rows = _rows(committed)
         abandonments = _abandonments(committed)
@@ -1450,6 +1610,7 @@ def admit(
         if effective > bound and not continued:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: operator recovery continues the pending attempt; it cannot restart planned work"
+                f"; {next_step(prepare_command('<request with kind repair>'))}"
             )
         planned_after_repair = kind == "planned" and any(
             row[4] == "repair" for row in same
@@ -1459,11 +1620,13 @@ def admit(
             if feedback == "initial" or not _feedback_source(sources, feedback):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: another guide cannot restart this cycle; require the admitted verification replan"
+                    f"; {next_step(REPLAN_COMMAND)}"
                 )
         if feedback == "initial":
             if any(set(delta) == {"feedback"} for delta in differs):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: cannot return to initial after a repair attempt"
+                    f"; {next_step(prepare_command('<request with kind repair>'))}"
                 )
             # The existing open-set ledger also binds legacy attempts that predate
             # structured dispatch cost rows. Reading its coordinates is enough.
@@ -1497,12 +1660,14 @@ def admit(
                                         f"INNER_REDISPATCH: the ledger's O(0) records "
                                         f"{spent} delivery rounds, not the {inherited} "
                                         "its Cost predecessor spent"
+                                        f"; {next_step()}"
                                     )
                             if spent.isdigit() and int(spent) < inherited:
                                 raise InnerRedispatchError(
                                     f"INNER_REDISPATCH: ledger drops the {inherited} "
                                     "delivery rounds its Cost predecessor spent; "
                                     "successor cost cannot decrease"
+                                    f"; {next_step()}"
                                 )
                             if (
                                 spent.isdigit()
@@ -1515,14 +1680,17 @@ def admit(
                             ):
                                 raise InnerRedispatchError(
                                     "INNER_REDISPATCH: ledger already spent this guide's initial attempt; supply its exact verification"
+                                    f"; {next_step(REPLAN_COMMAND)}"
                                 )
         if any(int(row[2]) != bound for row in same):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: attempt limit changed; budget cannot be raised mid-attempt"
+                f"; {next_step(AMEND_COMMAND)}"
             )
         if any(row[7] == dispatch for row in rows):
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: dispatch already reserved; use its existing execution, do not relaunch"
+                f"; {next_step(prepare_command('<request with a new dispatch>'))}"
             )
         used = max((int(row[3]) for row in same), default=0)
         identity_error = cycle_identity_error(str(kind), cycle, used, effective)
@@ -1538,6 +1706,7 @@ def admit(
                     "INNER_REDISPATCH: repeated planned work must be an explicit repair "
                     f"cycle: {repaired[-1][7]} already dispatched wave {wave} as repair | "
                     f"{repaired[-1][3]}; the next is repair | {used + 1}"
+                    f"; {next_step(prepare_command(f'<request with kind repair and cycle {used + 1}>'))}"
                 )
             conflicts = [
                 row
@@ -1548,16 +1717,19 @@ def admit(
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated planned work must be an explicit repair cycle, "
                     f"or a relaunch whose abandons names {conflicts[0][7]} if it never launched"
+                    f"; {next_step(prepare_command())}"
                 )
             if claim is not None:
                 if [row[7] for row in conflicts] != [claim["dispatch"]]:
                     raise InnerRedispatchError(
                         "INNER_REDISPATCH: abandons must name the one live planned "
                         "reservation of this writer batch"
+                        f"; {next_step(prepare_command())}"
                     )
                 if set(conflicts[0][6].split(",")) != set(agents):
                     raise InnerRedispatchError(
                         "INNER_REDISPATCH: repeated planned work must retain its exact writer batch"
+                        f"; {next_step(prepare_command())}"
                     )
                 run = Path(claim["run"])
                 reservation_times = _git(
@@ -1574,6 +1746,7 @@ def admit(
                 if refusal is not None:
                     raise InnerRedispatchError(
                         f"INNER_REDISPATCH: {claim['dispatch']} stays spent: {refusal}"
+                        f"; {next_step(prepare_command('<request with kind repair>'))}"
                     )
                 abandonment_values.append(
                     (claim["dispatch"], dispatch, str(run.resolve()), claim["reason"])
@@ -1582,18 +1755,21 @@ def admit(
             if any(row[4] == "integration" and int(row[3]) == cycle for row in same):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated integration needs a new admitted repair cycle"
+                    f"; {next_step(prepare_command('<request with kind repair>'))}"
                 )
         else:
             batch = same if kind == "hunt" else _repeated_batch(same, wave, agents)
             if any(int(row[3]) == cycle and row[4] == kind for row in batch):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: repeated hunt/repair needs the next cycle; no extra launch in a spent pass"
+                    f"; {next_step(prepare_command(f'<request with cycle {used + 1}>'))}"
                 )
             if kind == "hunt" and any(
                 int(row[3]) == cycle and row[4] == "repair" for row in same
             ):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: hunt after repair starts the next cycle"
+                    f"; {next_step(prepare_command(f'<request with cycle {used + 1}>'))}"
                 )
         values = (
             guide_path,
@@ -1618,6 +1794,7 @@ def admit(
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: the index holds staged paths; a reservation "
                     "commits its execution record alone"
+                    f"; {next_step(UNSTAGE_COMMAND)}"
                 )
             if HEADING not in text:
                 text = (
@@ -1634,6 +1811,9 @@ def admit(
             updated = _with_rows(text[: len(text) - len(_cost_tail(text))], row, text)
             for abandonment in abandonment_values:
                 updated = _append_abandonment(updated, abandonment)
+            # The committing step runs the readers that refuse these committed bytes.
+            _validate_abandonments(_rows(updated), _abandonments(updated))
+            _cost_tail(updated)
             stream.seek(0)
             stream.write(updated)
             stream.truncate()
@@ -1692,6 +1872,7 @@ def _commit_reservation(root: Path, record: str, updated: str, message: str) -> 
     except lifecycle_gate_dispatch.DispatchRefused as error:
         raise InnerRedispatchError(
             f"INNER_REDISPATCH: the reservation commit was refused: {error}"
+            f"; {next_step()}"
         ) from error
     finally:
         Path(handle.name).unlink(missing_ok=True)
@@ -1701,6 +1882,7 @@ def _commit_reservation(root: Path, record: str, updated: str, message: str) -> 
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: the reservation commit does not hold exactly the reserved record"
+            f"; {next_step()}"
         )
     return head
 
@@ -1729,12 +1911,14 @@ def reserved_at(
         raise InnerRedispatchError(
             "INNER_REDISPATCH: launch needs exact execution_budget {record, feedback, kind, cycle, dispatch}"
             + EXECUTION_BUDGET_ERROR_SUFFIX
+            + f"; {next_step(prepare_command())}"
         )
     record = _relative(root, request["record"])
     if _git(root, "rev-parse", "HEAD").strip() != base:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: the wave base is not HEAD; a wave starts at its own "
             "reservation commit"
+            f"; {next_step(prepare_command())}"
         )
     committed = _git(root, "show", f"{base}:{record}", optional=True)
     if (
@@ -1744,6 +1928,7 @@ def reserved_at(
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: the execution record differs from its committed reservation"
+            f"; {next_step(RESTORE_RECORD_COMMAND)}"
         )
     before = _rows(_git(root, "show", f"{base}^:{record}", optional=True))
     after = _rows(committed)
@@ -1752,6 +1937,7 @@ def reserved_at(
             "INNER_REDISPATCH: the wave base is not this dispatch's reservation commit; "
             "reserve first (prepare, or inner_redispatch.py --reserve), then start "
             "every writer at the commit it makes"
+            f"; {next_step(prepare_command())}"
         )
     expected = (
         str(request["cycle"]),
@@ -1770,6 +1956,7 @@ def reserved_at(
     ):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: the wave base reserved another dispatch"
+            f"; {next_step(prepare_command())}"
         )
     return record, row[8]
 
@@ -1779,6 +1966,7 @@ def calls_budget(calls: Sequence[Mapping[str, Any]]) -> object:
     if requests and any(request != requests[0] for request in requests):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: one batch needs one execution budget identity"
+            f"; {next_step(prepare_command())}"
         )
     return requests[0] if requests else None
 
@@ -2074,21 +2262,25 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
             ):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: protected outcome invocation is neither the closing form nor the scoped form"
+                    f"; {next_step(OUTCOME_COMMAND)}"
                 )
             return not_a_hunt()
         raise InnerRedispatchError(
             "INNER_REDISPATCH: protected outcome invocation is neither the closing form nor the scoped form"
+            f"; {next_step(OUTCOME_COMMAND)}"
         )
     if not guides:
         return not_a_hunt()
     if len(guides) != 1:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: protected hunt needs one exact current guide"
+            f"; {next_step()}"
         )
     request = metadata.get("execution_budget")
     if isinstance(request, Mapping) and request.get("kind") != "hunt":
         raise InnerRedispatchError(
             "INNER_REDISPATCH: protected whole-scope review must use hunt scope"
+            f"; {next_step(HUNT_COMMAND)}"
         )
     if isinstance(request, Mapping):
         # The brief travels in the dispatch envelope, which the generated
@@ -2138,6 +2330,7 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 raise InnerRedispatchError(
                     "INNER_REDISPATCH: amendment records no launch; omit dispatch arguments"
+                    f"; {next_step(AMEND_COMMAND)}"
                 )
             result = amend(
                 root=args.root,
@@ -2149,6 +2342,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.wave is None or not args.agent:
             raise InnerRedispatchError(
                 "INNER_REDISPATCH: dispatch requires --wave and --agent"
+                f"; {next_step(RESERVE_COMMAND)}"
             )
         request = json.loads(args.request.read_text())
         brief: dict[str, Any] | None = None

@@ -20,6 +20,7 @@ from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
 from tools import tier_honouring
+from tools.refusal_route import next_step
 
 
 class SourceIdentityTests(unittest.TestCase):
@@ -832,6 +833,7 @@ class VerifierReadinessTests(unittest.TestCase):
         self.assertEqual(
             [
                 "a receiptless card needs the report's Source tuple to read its attempt base"
+                f"; {next_step()}"
             ],
             self.errors(),
         )
@@ -1135,6 +1137,7 @@ class VerifierReadinessTests(unittest.TestCase):
         self.assertEqual(
             [
                 "a receiptless card needs the report's Source tuple to read its attempt base"
+                f"; {next_step()}"
             ],
             self.skipped_attempt(source=False),
         )
@@ -1922,7 +1925,8 @@ class VerificationIVSeverityPreflightTests(unittest.TestCase):
             self.draft("⚠️ high")
         self.assertEqual(
             f"resume: {identity('docs/impl-guides/fixture-verify-report.md')}#IV-01 Severity cell "
-            "'⚠️ high' is not critical, medium or low",
+            "'⚠️ high' is not critical, medium or low"
+            f"; {next_step(subject.DRAFT_COMMAND)}",
             str(raised.exception),
         )
 
@@ -1997,9 +2001,13 @@ class ProbePayloadPreflightTests(unittest.TestCase):
             ),
             (
                 [
-                    "Probe results row 1: payload suffix is not unpadded base64url",
+                    # The row's own route, then the draft's.
+                    "Probe results row 1: payload suffix is not unpadded base64url"
+                    f"; {next_step(subject.PREFLIGHT_COMMAND)}"
+                    f"; {next_step(subject.DRAFT_COMMAND)}",
                     "Probe results row 1: payload JSON/base64url is not in its one "
-                    "canonical form",
+                    f"canonical form; {next_step(subject.PREFLIGHT_COMMAND)}"
+                    f"; {next_step(subject.DRAFT_COMMAND)}",
                 ],
                 [],
                 True,
@@ -2696,4 +2704,28 @@ class CriticalPathReportPreflightTests(unittest.TestCase):
                 )
             ),
             [],
+        )
+
+
+class RefusalRouteTests(unittest.TestCase):
+    """OP-03 (IMPL-17): a draft refusal ends with its lawful next step."""
+
+    def test_a_bare_source_names_the_one_form_the_reader_accepts(self) -> None:
+        with self.assertRaises(subject.DraftError) as caught:
+            subject._tuple("docs/impl-guides/g.md, none")
+        self.assertEqual(
+            str(caught.exception),
+            "Source must be an exact comma-separated tuple of code spans; the "
+            "reader accepts one line, `**Source:** `<path>`, `<path>``; Next: "
+            "python3 tools/round_close.py preflight --draft <draft> "
+            "--artifact-path <artifact-path> --role <role>",
+        )
+
+    def test_a_cost_receipt_refusal_names_the_cost_receipt_command(self) -> None:
+        with self.assertRaises(subject.DraftError) as caught:
+            subject.bind_cost_receipt("draft\n", artifact_path="r.md", cost={})
+        self.assertEqual(
+            str(caught.exception),
+            "cost requires runtime artifact_commit, events, local and optional "
+            f"native; {next_step(subject.COST_RECEIPT_COMMAND)}",
         )
