@@ -22,7 +22,8 @@ EXPECTED_CYCLE_REFUSAL = (
     "INNER_REDISPATCH: extra passes must retain consecutive cycle identities: "
     "cycle 3 requested, cycle 1 used; the lawful cycle is cycle 1 for another wave "
     "of this attempt, or cycle 2 for the next attempt of this (guide, feedback) pair; "
-    "Next: python3 tools/wave_driver.py prepare <guide> <wave> <base> "
+    "Next: python3 <resolved-toolkit>/tools/wave_driver.py prepare "
+    "<guide> <wave> <base> "
     "--execution-budget <request with cycle 1 or 2>"
 )
 

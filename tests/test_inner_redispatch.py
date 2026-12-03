@@ -224,7 +224,8 @@ class RedispatchFixture(unittest.TestCase):
 
 #: The reservation route a cycle refusal names, before its request placeholder.
 PREPARE = (
-    "python3 tools/wave_driver.py prepare <guide> <wave> <base> --execution-budget"
+    "python3 <resolved-toolkit>/tools/wave_driver.py prepare "
+    "<guide> <wave> <base> --execution-budget"
 )
 REPAIR_CYCLE_ONE = f"{PREPARE} <request with kind repair and cycle 1>"
 

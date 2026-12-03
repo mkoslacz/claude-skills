@@ -26,6 +26,8 @@ class PartialCardReplanCell(cells.ReplanAdmissionFixture):
         self.assertEqual(
             ("verify dirty", [dirty]), (resumed["phase"], resumed["dirty"])
         )
+        # The refusal names the same-guide repair resume itself names (IMPL-14).
+        self.assertIsNotNone(resumed["repair_invocation"])
         guide = self.replan_guide(
             head, (("IMPL-1", (f"{head}#IV-01",), "src/a.py", False),)
         )
@@ -35,7 +37,7 @@ class PartialCardReplanCell(cells.ReplanAdmissionFixture):
             head,
             f"resume: target-IV replan {guide} from {head}: repair the dirty cards "
             "on the current guide before this target IV replan; still dirty: "
-            f"{dirty}; {next_step()}",
+            f"{dirty}; {next_step(resumed['repair_invocation'])}",
         )
 
 

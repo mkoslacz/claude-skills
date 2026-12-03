@@ -203,8 +203,8 @@ def delivery_rounds(implementations: Sequence[str], *, first: int) -> list[int]:
 def prepare_command(request: str = "<request>") -> str:
     """`wave_driver.py prepare`, the route that reserves a writer batch, for *request*."""
     return (
-        "python3 tools/wave_driver.py prepare <guide> <wave> <base> "
-        f"--execution-budget {request}"
+        "python3 <resolved-toolkit>/tools/wave_driver.py prepare "
+        f"<guide> <wave> <base> --execution-budget {request}"
     )
 
 

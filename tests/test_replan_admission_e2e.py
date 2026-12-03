@@ -327,6 +327,8 @@ class RecardReplanCell(ReplanAdmissionFixture):
         )
         assert resumed is not None
         self.assertEqual(("verify dirty", 2), (resumed["phase"], len(resumed["dirty"])))
+        # The refusal names the same-guide repair resume itself names (IMPL-14).
+        self.assertIsNotNone(resumed["repair_invocation"])
         source = self.source
         # Without its re-cards the replan is a direct-only one, and the oracle
         # still refuses it: dirty cards come first, whatever the card sources.
@@ -348,7 +350,7 @@ class RecardReplanCell(ReplanAdmissionFixture):
             [
                 f"resume: target-IV replan {direct} from {head}: repair the dirty "
                 "cards on the current guide before this target IV replan; still "
-                f"dirty: {dirty}; {next_step()}"
+                f"dirty: {dirty}; {next_step(resumed['repair_invocation'])}"
             ],
             round_close.prospective_replan_errors(self.root, direct),
         )

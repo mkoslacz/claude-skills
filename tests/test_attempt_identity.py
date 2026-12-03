@@ -159,6 +159,40 @@ class BudgetCycleTests(unittest.TestCase):
                     attempt_identity.cycle_identity_error(*arguments),
                 )
 
+    #: The reservation route a consumer can run: the toolkit's own path,
+    #: never one relative to the target repository (v164 CR-01).
+    RESOLVED_PREPARE = (
+        "python3 <resolved-toolkit>/tools/wave_driver.py prepare "
+        "<guide> <wave> <base> --execution-budget <request>"
+    )
+    #: The target-relative spelling the route carried before the repair.
+    TARGET_RELATIVE_PREPARE = (
+        "python3 tools/wave_driver.py prepare "
+        "<guide> <wave> <base> --execution-budget <request>"
+    )
+
+    def assert_resolved_prepare(self, command: str) -> None:
+        self.assertEqual(command, self.RESOLVED_PREPARE)
+
+    def test_the_reservation_route_names_the_resolved_toolkit(self) -> None:
+        self.assert_resolved_prepare(attempt_identity.prepare_command())
+        self.assertIs(
+            inner_redispatch.prepare_command, attempt_identity.prepare_command
+        )
+        self.assertEqual(
+            attempt_identity.cycle_identity_error("repair", 3, 1, 9),
+            "INNER_REDISPATCH: extra passes must retain consecutive cycle "
+            "identities: cycle 3 requested, cycle 1 used; the lawful cycle is "
+            "cycle 1 for another wave of this attempt, or cycle 2 for the next "
+            "attempt of this (guide, feedback) pair; Next: "
+            + self.RESOLVED_PREPARE.replace("<request>", "<request with cycle 1 or 2>"),
+        )
+
+    def test_the_target_relative_route_fails_the_reading(self) -> None:
+        """Negative control: the pre-repair spelling must not pass."""
+        with self.assertRaises(AssertionError):
+            self.assert_resolved_prepare(self.TARGET_RELATIVE_PREPARE)
+
     def test_consecutive_cycles_replay_and_a_skipped_cycle_refuses(self) -> None:
         admitted = [reservation(c, f"d{i}") for i, c in enumerate((1, 1, 2))]
         skipped = [reservation(1, "d0"), reservation(3, "d1")]

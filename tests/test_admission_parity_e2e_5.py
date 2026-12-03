@@ -371,7 +371,8 @@ class PlannedAfterRepairCell(cells.AdmissionParityFixture):
                     f"explicit repair cycle: {path}-repair-1 already dispatched wave 1 "
                     "as repair | 1; the next is repair | 2; "
                     + next_step(
-                        "python3 tools/wave_driver.py prepare <guide> <wave> <base> "
+                        "python3 <resolved-toolkit>/tools/wave_driver.py prepare "
+                        "<guide> <wave> <base> "
                         "--execution-budget <request with kind repair and cycle 2>"
                     ),
                     True,
