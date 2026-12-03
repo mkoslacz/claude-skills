@@ -85,8 +85,10 @@ from tools.worker_terminal_record import (
 
 #: The lawful next step each refusal's `Next:` tail names (`tools/refusal_route.py`,
 #: `docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03`). Angle
-#: brackets are the caller's own values, spelled as the CLI spells them.
-_EVIDENCE = "python3 tools/round_evidence.py"
+#: brackets are the caller's own values, spelled as the CLI spells them; a toolkit
+#: executable is named through `<resolved-toolkit>`, as `tools/round_close.py`'s
+#: `NEXT_*` routes name it, because a consumer runs it from its own repository.
+_EVIDENCE = "python3 <resolved-toolkit>/tools/round_evidence.py"
 ROUTE_GATE_RUN = (
     f"{_EVIDENCE} gate-run --root <root> --gate <gate> --log <log> -- <argv>"
 )
@@ -94,7 +96,7 @@ ROUTE_GATE_REUSE = (
     f"{_EVIDENCE} gate-reuse --root <root> --measured <commit> "
     "--implementation-report <implementation report> --gate <gate> --command <command>"
 )
-ROUTE_HOST_GATE = "python3 tools/host_gate_lock.py status"
+ROUTE_HOST_GATE = "python3 <resolved-toolkit>/tools/host_gate_lock.py status"
 ROUTE_PLAN_ADMISSION = f"{_EVIDENCE} plan-admission --guide <guide> --wave <N>"
 ROUTE_PLAN_ADMISSION_CARDS = f"{ROUTE_PLAN_ADMISSION} --cards <IMPL-n,...>"
 ROUTE_PLAN_ADMISSION_REPAIR = (

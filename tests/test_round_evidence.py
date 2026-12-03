@@ -5528,7 +5528,8 @@ class RoundEvidenceTests(unittest.TestCase):
             (
                 1,
                 "round evidence blocked: the guide's own plan does not admit every "
-                "path its cards require; Next: python3 tools/round_evidence.py "
+                "path its cards require; Next: python3 "
+                "<resolved-toolkit>/tools/round_evidence.py "
                 "plan-admission --guide <guide> --wave <N>\n",
             ),
         )
@@ -10101,6 +10102,29 @@ class RefusalRouteTests(unittest.TestCase):
             ],
         )
 
+    def test_every_toolkit_route_names_the_resolved_toolkit(self) -> None:
+        # v164 CR-01 (IMPL-15 repair): a consumer runs the route from its own
+        # repository, where a target-relative `python3 tools/...` does not exist.
+        routes = {
+            name: value
+            for name, value in vars(evidence).items()
+            if name.startswith("ROUTE_") and isinstance(value, str)
+        }
+        target_relative = sorted(
+            name
+            for name, value in routes.items()
+            if value.startswith("python3 ")
+            and not value.startswith("python3 <resolved-toolkit>/tools/")
+        )
+        self.assertEqual(
+            (target_relative, routes["ROUTE_PLAN_ADMISSION"]),
+            (
+                [],
+                "python3 <resolved-toolkit>/tools/round_evidence.py "
+                "plan-admission --guide <guide> --wave <N>",
+            ),
+        )
+
     def test_a_host_gate_refusal_keeps_its_label_and_status_and_ends_with_the_lock(
         self,
     ) -> None:
@@ -10127,7 +10151,10 @@ class RefusalRouteTests(unittest.TestCase):
             refusals.append(
                 (caught.exception.label, caught.exception.status, str(caught.exception))
             )
-        tail = "gate-run recorded nothing; Next: python3 tools/host_gate_lock.py status"
+        tail = (
+            "gate-run recorded nothing; Next: python3 "
+            "<resolved-toolkit>/tools/host_gate_lock.py status"
+        )
         self.assertEqual(
             refusals,
             [
