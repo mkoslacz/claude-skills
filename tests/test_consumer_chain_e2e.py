@@ -295,6 +295,36 @@ CHAIN_MATRIX = (
             ),
         ),
     ),
+    ChainCell(
+        "legacy",
+        "refusal-route",
+        THROUGH_TERMINAL,
+        "tests.test_refusal_route_chain_e2e",
+        "LegacyRefusalRouteChainTests.test_refusal_route",
+        (
+            identity(
+                "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03"
+            ),
+            identity(
+                "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-05"
+            ),
+        ),
+    ),
+    ChainCell(
+        "new",
+        "refusal-route",
+        THROUGH_TERMINAL,
+        "tests.test_refusal_route_chain_e2e",
+        "NewRefusalRouteChainTests.test_refusal_route",
+        (
+            identity(
+                "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03"
+            ),
+            identity(
+                "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-05"
+            ),
+        ),
+    ),
 )
 
 
@@ -531,7 +561,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_sixteen_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_eighteen_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -546,6 +576,7 @@ class ChainCensusTests(unittest.TestCase):
                 "scoped-outcome",
                 "agy",
                 "attempt-context",
+                "refusal-route",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
