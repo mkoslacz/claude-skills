@@ -36,6 +36,7 @@ from tests.test_round_close import (
     drive,
     git,
     succeeds,
+    tail,
 )
 from tools import context_packet, inner_redispatch, report_preflight
 from tools import round_close as subject
@@ -134,7 +135,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         return (
             f"round close blocked: resume: {where} omits held target IV {self.iv}, "
             f"but its decision ({self.DECISION}) was not committed by {commit}, the "
-            "commit that first wrote it\n"
+            f"commit that first wrote it{tail()}\n"
         )
 
     def public(self) -> tuple[int, str, str]:
@@ -170,7 +171,8 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(1) cardinality/digest does not bind "
             "the reconstructed canonical set; the open set changed "
-            "since O(1); write O(2) with round_close.py observe first\n",
+            "since O(1); write O(2) with round_close.py observe first"
+            f"{tail(subject.NEXT_OBSERVE.replace('<n>', '2'))}\n",
             self.refused(),
         )
         observed = self.observe()
@@ -266,7 +268,8 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(2) cardinality/digest does not bind "
             "the reconstructed canonical set; the open set changed "
-            "since O(2); write O(3) with round_close.py observe first\n",
+            "since O(2); write O(3) with round_close.py observe first"
+            f"{tail(subject.NEXT_OBSERVE.replace('<n>', '3'))}\n",
             self.refused(),
         )
         git(self.root, "reset", "--quiet", "--hard", "HEAD~1")
@@ -299,7 +302,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: a decision closure is read only from a "
             "lifecycle corpus identical to HEAD; uncommitted: "
-            f"{self.DECISION}\n",
+            f"{self.DECISION}{tail(subject.NEXT_COMMIT)}\n",
             self.refused(),
         )
 
@@ -315,7 +318,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: a decision closure is read only from a "
             "lifecycle corpus identical to HEAD; uncommitted: "
-            "docs/audits/draft notes.md\n",
+            f"docs/audits/draft notes.md{tail(subject.NEXT_COMMIT)}\n",
             self.refused(),
         )
         draft.unlink()
@@ -330,7 +333,7 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         refusal = (
             f"round close blocked: resume: O(2) omits held target IV {self.iv}, but "
             f"its decision ({self.DECISION}) was not committed by {row_commit}, the "
-            "commit that first wrote it\n"
+            f"commit that first wrote it{tail()}\n"
         )
         self.assertEqual(refusal, self.refused())
         # Editing another cell of the row, moving its line with a separator git
@@ -505,13 +508,14 @@ Independent walk: IMPL-2 still has a gap.
                 None,
                 "round close blocked: resume: O(2) cardinality/digest does not bind "
                 "the reconstructed canonical set; the open set changed "
-                "since O(2); write O(3) with round_close.py observe first\n",
+                "since O(2); write O(3) with round_close.py observe first"
+                f"{tail(subject.NEXT_OBSERVE.replace('<n>', '3'))}\n",
             ),
             (
                 True,
                 f"round close blocked: resume: verification {self.V5} omits held "
                 f"target IV {self.iv}, but its decision ({self.DECISION}) was not "
-                "committed by {commit}, the commit that first wrote it\n",
+                "committed by {commit}, the commit that first wrote it" + tail() + "\n",
             ),
         ):
             with self.subTest(decide_after=decide_after):
@@ -535,7 +539,8 @@ Independent walk: IMPL-2 still has a gap.
         self.helper.commit()
         self.assertEqual(
             "round close blocked: resume: a decision closure is read only from a "
-            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/private/\n",
+            "lifecycle corpus identical to HEAD; uncommitted: docs/audits/private/"
+            f"{tail(subject.NEXT_COMMIT)}\n",
             self.refused(),
         )
 
@@ -563,7 +568,7 @@ Independent walk: IMPL-2 still has a gap.
                 self.assertEqual(
                     "round close blocked: resume: a decision closure is read only "
                     "from a lifecycle corpus identical to HEAD; uncommitted: "
-                    f"{self.DECISION}\n",
+                    f"{self.DECISION}{tail(subject.NEXT_COMMIT)}\n",
                     self.refused(),
                 )
                 git(
@@ -852,7 +857,8 @@ Independent walk: IMPL-2 still has a gap.
                 1,
                 "",
                 "round close blocked: resume: a decision closure reads first "
-                "writes from the whole history; this clone is shallow\n",
+                "writes from the whole history; this clone is shallow"
+                f"{tail(subject.NEXT_UNSHALLOW)}\n",
             ),
             (code, out, err),
         )
@@ -872,7 +878,7 @@ Independent walk: IMPL-2 still has a gap.
         self.assertEqual(
             f"round close blocked: resume: {moved.name} was moved from {ledger.name} "
             f"with an edit in {move}; its first write cannot be read, so no "
-            "decision closure is admitted\n",
+            f"decision closure is admitted{tail()}\n",
             self.refused(),
         )
 
@@ -1088,7 +1094,8 @@ class PrunedWriterResumeTests(unittest.TestCase):
             str(caught.exception),
             "resume: writer 'writer-a' provenance commit is unreadable; "
             "committed-report context not established: "
-            f"{self.helper.verification} changed after the commit that added it",
+            f"{self.helper.verification} changed after the commit that added it"
+            f"{tail()}",
         )
 
 
@@ -1189,6 +1196,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [
                 f"resume: target-IV replan {paths['g1']} from {paths['v5']}: target IV "
                 "replan target-card sources must cover every emitted target IV"
+                f"{tail()}"
             ],
         )
         self.assertIsNone(subject._PROSPECTIVE_GUIDE.get())
@@ -1227,6 +1235,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                         expected = [
                             f"resume: target-IV replan {guide} from {paths['v5']}: "
                             "target IV replan target-card sources must cover every emitted target IV"
+                            f"{tail()}"
                         ]
                     else:
                         expected = []
@@ -1238,7 +1247,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                     git(root, "add", "--", guide)
                     expected = [
                         f"resume: replan source {identity(paths['v5'])} starts more than one guide: "
-                        f"{paths['g1']}"
+                        f"{paths['g1']}{tail()}"
                     ]
                 else:
                     paths = build_replan_history(helper, with_replan_guide=False)
@@ -1257,6 +1266,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                             "resume: O(4) cardinality/digest does not bind the reconstructed "
                             "canonical set; the open set changed since O(4); write O(5) "
                             "with round_close.py observe first"
+                            f"{tail(subject.NEXT_OBSERVE.replace('<n>', '5'))}"
                         ]
                     else:
                         current_guide = (
@@ -1380,6 +1390,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [
                 f"resume: target-IV replan {guide} from {paths['v5']}: "
                 "target IV replan target-card sources must cover every emitted target IV"
+                f"{tail()}"
             ],
             discovered,
         )
@@ -1453,7 +1464,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         paths = self.replayed_stall_history(self.helper, "1")
         with self.assertRaisesRegex(
             subject.RoundCloseError,
-            r"^resume: Stall window must be an integer of at least 2$",
+            r"^resume: Stall window must be an integer of at least 2; Next: none at ",
         ):
             self.resume(paths["g0"], paths["v5"])
 
@@ -1468,7 +1479,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                     patch.object(subject, "validate_record_bytes", return_value=[]),
                     self.assertRaisesRegex(
                         subject.RoundCloseError,
-                        r"^resume: Stall window must be an integer of at least 2$",
+                        r"^resume: Stall window must be an integer of at least 2; Next: none at ",
                     ),
                 ):
                     subject.resume_machine(
@@ -1519,7 +1530,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             observe_fifth()
         self.assertEqual(
             f"resume: {paths['v5']} already starts the replan guide {paths['g1']}; "
-            "resume from that guide",
+            "resume from that guide"
+            f"{tail(subject.NEXT_RESUME.replace('<guide>', paths['g1']))}",
             str(refused.exception),
         )
 
@@ -1686,7 +1698,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         with self.assertRaises(subject.RoundCloseError) as refused:
             self.resume(g1, v6)
         self.assertEqual(
-            f"resume: supplied verification has a committed successor: {v7}",
+            f"resume: supplied verification has a committed successor: {v7}"
+            f"{tail(subject.NEXT_RESUME.replace('<verification report>', v7))}",
             str(refused.exception),
         )
 
@@ -1718,7 +1731,14 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                 (
                     "v4",
                     1,
-                    "round close blocked: resume: report Source reports differ from Goal roots\n",
+                    "round close blocked: resume: report Source reports differ from "
+                    "Goal roots"
+                    + tail(
+                        subject.NEXT_CORRECT_SOURCE.replace(
+                            "<verification report>", paths["v6"]
+                        )
+                    )
+                    + "\n",
                 ),
             ],
             results,
@@ -2194,7 +2214,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual((1, ""), (code, out))
         self.assertEqual(
             f"round close blocked: resume: target-IV replan {paths['g1']} follows the "
-            "terminal stall stop; history after a stop is contradictory\n",
+            "terminal stall stop; history after a stop is contradictory"
+            f"{base.tail(subject.NEXT_TERMINAL)}\n",
             err,
         )
 
@@ -2206,7 +2227,8 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
         self.assertEqual((1, ""), (code, out))
         self.assertEqual(
             "round close blocked: resume: delivery round 5 follows the terminal stall "
-            "stop; history after a stop is contradictory\n",
+            "stop; history after a stop is contradictory"
+            f"{tail(subject.NEXT_TERMINAL)}\n",
             err,
         )
 
@@ -2841,7 +2863,8 @@ class InitialContinuationTests(base.GitFixture):
         text = self.continued()
         self.verify()
         self.assertEqual(
-            ["continuation follows an existing guide verification"], self.errors(text)
+            [f"continuation follows an existing guide verification{tail()}"],
+            self.errors(text),
         )
 
     def test_a_target_iv_replan_s_failed_report_is_no_verification(self) -> None:
@@ -3152,7 +3175,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 "round close blocked: resume: implementation guide or feedback "
-                "differs from verification",
+                f"differs from verification{tail()}",
             ),
         )
         ledger = self.helper.ledger.read_text()
@@ -3188,7 +3211,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {successor} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction",
+                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
             ),
         )
         self.assertEqual(
@@ -3196,7 +3219,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: progress/supersession: {successor} changes "
-                "the attempted cards, result commit or delivery round",
+                f"the attempted cards, result commit or delivery round{tail()}",
             ),
         )
 
@@ -3216,7 +3239,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {successor} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction",
+                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
             ),
         )
 
@@ -3231,7 +3254,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {paths['i6']} has more than one "
-                "superseding report",
+                f"superseding report{tail()}",
             ),
         )
         self.assertEqual(
@@ -3239,7 +3262,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: progress/supersession: {paths['i6']} has "
-                "more than one superseding report",
+                f"more than one superseding report{tail()}",
             ),
         )
 
@@ -3266,7 +3289,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 "round close blocked: resume: implementation guide or feedback "
-                "differs from verification",
+                f"differs from verification{tail()}",
             ),
         )
 
@@ -3284,7 +3307,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {earlier} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction",
+                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
             ),
         )
 
@@ -3294,14 +3317,20 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         earlier = paths["i6"].replace("-1500.md", "-1450.md")
         other = paths["i6"].replace("replan-impl-guide", "other-impl-guide")
         cases = (
-            (later, f"correct-head: {paths['i6']} already names its previous head"),
+            (
+                later,
+                f"correct-head: {paths['i6']} already names its previous head"
+                f"{tail(subject.NEXT_RESUME)}",
+            ),
             (
                 earlier,
-                "correct-head: the successor is the same guide's report with a later stamp",
+                "correct-head: the successor is the same guide's report with a later "
+                f"stamp{tail(subject.NEXT_CORRECT_HEAD)}",
             ),
             (
                 other,
-                "correct-head: the successor is the same guide's report with a later stamp",
+                "correct-head: the successor is the same guide's report with a later "
+                f"stamp{tail(subject.NEXT_CORRECT_HEAD)}",
             ),
         )
         for output, message in cases:
@@ -3390,7 +3419,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             self.chain_errors(report, unproven),
             [
                 f"progress/supersession: {report} changes the attempted cards, "
-                "result commit or delivery round"
+                f"result commit or delivery round{tail()}"
             ],
         )
         earlier = g1.removesuffix(".md") + "-impl-report-20260101-1450.md"
@@ -3400,7 +3429,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             ),
             [
                 f"progress/supersession: {earlier} names an unavailable or "
-                "non-earlier report"
+                f"non-earlier report{tail()}"
             ],
         )
         missing = paths["g1"].removesuffix(".md") + "-impl-report-20260101-1450.md"
@@ -3411,7 +3440,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             ),
             [
                 f"supersession: {report} supersedes `{identity(missing)}`, which is no "
-                "committed implementation report"
+                f"committed implementation report{tail()}"
             ],
         )
 
@@ -3446,13 +3475,14 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             )
         self.assertEqual(
             str(raised.exception),
-            f"correct-head: {first} already supersedes {paths['i6']}",
+            f"correct-head: {first} already supersedes {paths['i6']}"
+            f"{tail(subject.NEXT_RESUME)}",
         )
         self.assertFalse((self.root / second).exists())
         # A copy written by hand is refused before it can be committed.
         self.assertEqual(
             self.chain_errors(second, (self.root / first).read_text()),
-            [f"supersession: {paths['i6']} is already superseded by {first}"],
+            [f"supersession: {paths['i6']} is already superseded by {first}{tail()}"],
         )
 
     def test_a_revision_of_a_correction_keeps_the_attempts_head(self) -> None:
@@ -3477,7 +3507,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             self.chain_errors(revision, wrong),
             [
                 f"progress/supersession: {revision} changes the attempted cards, "
-                "result commit or delivery round"
+                f"result commit or delivery round{tail()}"
             ],
         )
 
@@ -3571,6 +3601,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         refusal = (
             f"preflight: no verification names {stale}, and its guide's chain head "
             f"{paths['v6']} is not older than it: the chain moved past this attempt"
+            f"{tail()}"
         )
         self.assertEqual(self.chain_errors(stale), [refusal])
         output = stale.replace("-1550.md", "-1555.md")
@@ -3628,12 +3659,15 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                     )
                 self.assertEqual(
                     str(raised.exception),
-                    f"correct-head: {first} already supersedes {paths['i6']}",
+                    f"correct-head: {first} already supersedes {paths['i6']}"
+                    f"{tail(subject.NEXT_RESUME)}",
                 )
                 self.assertFalse((self.root / second).exists())
                 self.assertEqual(
                     self.chain_errors(second, (self.root / first).read_text()),
-                    [f"supersession: {paths['i6']} is already superseded by {first}"],
+                    [
+                        f"supersession: {paths['i6']} is already superseded by {first}{tail()}"
+                    ],
                 )
 
     def test_a_correction_that_makes_a_right_head_wrong_refuses_in_progress(
@@ -3661,7 +3695,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
                 1,
                 f"round close blocked: progress/supersession: {wrong} corrects the "
                 f"previous head of {paths['i6']} to another than its guide's own, "
-                "`none`",
+                f"`none`{tail()}",
             ),
         )
         # IMPL-21: resume reads the same permitted-correction rule and refuses too.
@@ -3670,7 +3704,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
             (
                 1,
                 f"round close blocked: resume: {wrong} changes more of "
-                f"{paths['i6']} than its permitted same-attempt correction",
+                f"{paths['i6']} than its permitted same-attempt correction{tail()}",
             ),
         )
 
@@ -3741,7 +3775,7 @@ class ChainHeadCorrectionTests(unittest.TestCase):
         self.helper.commit()
         refusal = (
             f"preflight: {identity(paths['g1'])} has more than one verification-chain head: "
-            f"{paths['v6']}, {fork}"
+            f"{paths['v6']}, {fork}{tail()}"
         )
         self.assertEqual(self.chain_errors(i7), [refusal])
         output = i7.replace("-1620.md", "-1630.md")
@@ -4553,6 +4587,7 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
                     [
                         "round close blocked: observe: a target subset cannot name an IV "
                         f"held below the package severity floor (medium): {iv}"
+                        f"{tail(subject.NEXT_OBSERVE)}"
                     ],
                     before,
                 ),
@@ -4799,7 +4834,7 @@ class RemeasurementResumeTests(unittest.TestCase):
         with self.assertRaises(subject.RoundCloseError) as raised:
             self.resume(stale)
         self.assertEqual(
-            "resume: implementation guide or feedback differs from verification",
+            f"resume: implementation guide or feedback differs from verification{tail()}",
             str(raised.exception),
         )
 
@@ -4928,7 +4963,7 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
             "round close blocked: resume: the open set after the terminal stall stop "
             f"omits held target ref {self.iv}, but its decision ({identity(report)}) was not "
             f"first written after {stop}, the commit that first wrote O(7), which "
-            "still holds it\n"
+            f"still holds it{tail()}\n"
         )
 
     def test_a_decision_after_the_stall_closes_the_replans_source_iv(self) -> None:

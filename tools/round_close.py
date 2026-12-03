@@ -28,6 +28,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,7 @@ from tools.pre_admission_report import (
 )
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
+from tools.refusal_route import next_step
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -141,6 +143,99 @@ SOURCE_CELL_ITEM = re.compile(r"`([^`]*)`")
 #: `**owed**`, `**in flight**`, or one exact `done — \`path\``, never a narrative.
 STAGE_STATUS_SHAPE = re.compile(r"^(\*\*owed\*\*|\*\*in flight\*\*|done — `[^`]+`)$")
 
+#: The lawful next steps a refusal's `Next:` names (`tools/refusal_route.py`,
+#: `docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03`), spelled
+#: as the skills spell them; each `<...>` is the caller's own value.
+_TOOL = "python3 <resolved-toolkit>/tools/round_close.py"
+_DISPATCH = "python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py"
+NEXT_FULL_SHA = "git -C <target> rev-parse --verify <revision>^{commit}"
+NEXT_UNSHALLOW = "git -C <target> fetch --unshallow"
+NEXT_COMMIT = f"{_DISPATCH} --root <target> --path <path> --execute --then-commit"
+NEXT_INTEGRATE = (
+    f"{_TOOL} integrate --root <target> --base <wave base> --writer <writer sha> "
+    "--message-file <message> --capture-output <capture.json>"
+)
+NEXT_INTEGRATE_WAVE = f"{NEXT_INTEGRATE} --wave <positive wave number>"
+NEXT_COMMIT_THEN_INTEGRATE = f"{NEXT_COMMIT}, then {NEXT_INTEGRATE}"
+#: The working route for an integrator's pending bytes (`OP-07`, E-14): a gap
+#: commit before the picks, adopted path by path at `launch-verify`.
+NEXT_GAP_COMMIT = (
+    f"commit them as one gap commit <sha7> with {_DISPATCH} --root <target> "
+    "--commit-index --message-file <message>, re-run integrate, and adopt each path P "
+    "at python3 <resolved-toolkit>/tools/wave_driver.py launch-verify with "
+    "--integration-path P --integration-repair 'P=… <sha7>'"
+)
+NEXT_REPORT = (
+    f"{_TOOL} report --root <target> --guide <guide> --facts <facts.json> "
+    "--output <report> --message-file <message> --capture-base <sha> "
+    "--capture-output <capture.json>"
+)
+NEXT_REPORT_OWNER = f"{NEXT_REPORT} --capture-owner {REPORT_CAPTURE_OWNER}"
+NEXT_REPORT_SKILL = f"{NEXT_REPORT} --skill <resolved-toolkit>/start-impl/SKILL.md"
+NEXT_REPORT_DRAFTER = (
+    f"{_TOOL} report-author --role drafter --resolution <route.json> "
+    "--native <native.json>"
+)
+NEXT_REPORT_SIGNER = (
+    f"{_TOOL} report-author --role signer --resolution <route.json> "
+    "--native <native.json> --root <target> --draft <draft> "
+    "--artifact-path <uncommitted report> --decisions <decisions.json> "
+    "--required-readings <readings.json>"
+)
+NEXT_PREFLIGHT_VERIFICATION = (
+    f"{_TOOL} preflight --root <target> --draft <verification draft> "
+    "--artifact-path <verification report> --role verification"
+)
+NEXT_BEFORE_VERIFIER = (
+    f"{_TOOL} preflight --root <target> --draft <implementation report> "
+    "--artifact-path <implementation report> --role implementation "
+    "--before-verifier <readiness.json>"
+)
+NEXT_PACKAGE = (
+    f"{_TOOL} package-preflight --root <target> --facts <facts.json> "
+    "--ledger <ledger> --stages <stages>"
+)
+NEXT_LEDGER_INIT = f"{_TOOL} ledger-init --root <target> --facts <facts.json>"
+NEXT_COST_PREDECESSOR = f"{NEXT_LEDGER_INIT} --cost-predecessor <ledger>@<full sha>"
+NEXT_STAGE_ROW = (
+    f"{_TOOL} stage-row --stages <stages> --guide <guide> --impl <status> "
+    "--impl-verify <status> --outcome-review <status>"
+)
+NEXT_OBSERVE = (
+    f"{_TOOL} observe --root <target> --ledger <ledger> --iter <n> "
+    "--delivery-round <round> --phase <phase> --guide <guide> --round-cost <cost> "
+    "--progress-render --gate <gate> --terminator <terminator> --previous <snapshot>"
+)
+NEXT_RETAIN = (
+    f"{_TOOL} retain --root <target> --round <round> --from <records> --file <name>"
+)
+NEXT_RESUME = (
+    f"{_TOOL} resume --root <target> --guide <guide> "
+    "--verification <verification report> --ledger <ledger>"
+)
+NEXT_RESUME_OUTCOME = (
+    f"{NEXT_RESUME} --outcome <closing report> --outcome-accounting <accounting.json>"
+)
+NEXT_TERMINAL = f"{_TOOL} terminal --context <launch-context.json>"
+NEXT_CORRECT_HEAD = (
+    f"{_TOOL} correct-head --root <target> --report <implementation report> "
+    "--output <same-guide report with a later stamp>"
+)
+NEXT_CORRECT_SUPPLEMENT = (
+    f"{_TOOL} correct-supplement --root <target> --report <implementation report> "
+    "--supplement <supplement> --output <same-guide report with a later stamp>"
+)
+NEXT_CORRECT_SOURCE = (
+    f"{_TOOL} correct-source --root <target> --report <verification report> "
+    "--output <same-guide verification with a later stamp>"
+)
+NEXT_IMPL_VERIFY = "/impl-verify <guide> <implementation report>"
+NEXT_PLAN_ADMISSION = (
+    "python3 <resolved-toolkit>/tools/round_evidence.py plan-admission "
+    "--guide <guide> --root <target> --wave <wave>"
+)
+NEXT_START_IMPL = "/start-impl <guide>"
+
 
 class RoundCloseError(ValueError):
     """One step of the round's close cannot be established from its own inputs."""
@@ -153,12 +248,31 @@ def canonical_json(value: object) -> str:
     )
 
 
+#: A failed step's own `Next:` tail, at the end of its stderr.
+STEP_TAIL = re.compile(r"(?:; )?(?<!\w)Next: (?P<route>(?:(?!Next: )[^\n])+)\Z")
+
+
+def step_route(detail: str, rerun: str | None) -> tuple[str, str | None]:
+    """A refusal's detail without its own tail, and the route that refusal names.
+
+    A step or inner refusal that names its own `Next:` keeps it, once; one that
+    names none takes ``rerun``, for a step the step itself run alone (`OP-03`).
+    """
+
+    match = STEP_TAIL.search(detail)
+    if match is None:
+        return detail, rerun
+    route = match["route"]
+    return detail[: match.start()], None if route.startswith("none at ") else route
+
+
 def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
     """Run one step as its own command and read its own exit status.
 
     A compound command's status says nothing about the step inside it, so every
     caller passes an exact argument vector here and gets either that step's stdout
-    or a refusal naming the step, its exit code and its stderr.
+    or a refusal naming the step, its exit code and its stderr. Its `Next:` is the
+    step's own, else the step itself run alone.
     """
 
     result = subprocess.run(
@@ -169,8 +283,12 @@ def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
         check=False,
     )
     if result.returncode:
-        detail = (result.stderr or result.stdout).strip()
-        raise RoundCloseError(f"{step}: exit {result.returncode}: {detail}")
+        detail, route = step_route(
+            (result.stderr or result.stdout).strip(), shlex.join(argv)
+        )
+        raise RoundCloseError(
+            f"{step}: exit {result.returncode}: {detail}; {next_step(route)}"
+        )
     return result.stdout
 
 
@@ -188,8 +306,12 @@ def _read_step(
 
     result = scoped_read(("text", *argv), read, _succeeded) if objects else read()
     if result.returncode:
-        detail = (result.stderr or result.stdout).strip()
-        raise RoundCloseError(f"{step}: exit {result.returncode}: {detail}")
+        detail, route = step_route(
+            (result.stderr or result.stdout).strip(), shlex.join(argv)
+        )
+        raise RoundCloseError(
+            f"{step}: exit {result.returncode}: {detail}; {next_step(route)}"
+        )
     return result.stdout.strip() if strip else result.stdout
 
 
@@ -215,7 +337,9 @@ def _python() -> str:
 
 def _require_sha(value: str, *, label: str) -> str:
     if FULL_SHA.fullmatch(value) is None:
-        raise RoundCloseError(f"{label} must be one full lowercase commit SHA")
+        raise RoundCloseError(
+            f"{label} must be one full lowercase commit SHA; {next_step(NEXT_FULL_SHA)}"
+        )
     return value
 
 
@@ -239,6 +363,7 @@ def _require_capture_owner(value: str) -> str:
     if not value or value.strip() != value or any(c.isspace() for c in value):
         raise RoundCloseError(
             "report --capture-owner must be one non-empty token without whitespace"
+            f"; {next_step(NEXT_REPORT_OWNER)}"
         )
     if (
         value == INTEGRATION_CAPTURE_OWNER
@@ -250,6 +375,7 @@ def _require_capture_owner(value: str) -> str:
             f"report --capture-owner {value!r} is the wave's integration owner; a "
             "round takes both captures and one collection admits one receipt per "
             f"owner, so the report's owner must differ (default {REPORT_CAPTURE_OWNER!r})"
+            f"; {next_step(NEXT_REPORT_OWNER)}"
         )
     return value
 
@@ -269,6 +395,7 @@ def _is_ancestor(root: Path, commit: str, head: str) -> bool:
         raise RoundCloseError(
             "integrate/ancestry: exit "
             f"{result.returncode}: {result.stderr.decode(errors='replace').strip()}"
+            f"; {next_step(shlex.join(argv))}"
         )
     return result.returncode == 0
 
@@ -410,6 +537,7 @@ def _suspended(
             raise RoundCloseError(
                 f"integrate/records: writer {writer} touches the pending record "
                 + ", ".join(sorted(touched))
+                + f"; {next_step(NEXT_COMMIT_THEN_INTEGRATE)}"
             )
     snapshots = {path: (root / path).read_bytes() for path in records}
     git(root, "integrate/records", "restore", "--staged", "--", *records)
@@ -425,6 +553,7 @@ def _suspended(
             raise RoundCloseError(
                 "integrate/records: pending record bytes changed during integration: "
                 + ", ".join(changed)
+                + f"; {next_step(NEXT_INTEGRATE)}"
             )
         git(root, "integrate/records", "add", "--", *records)
 
@@ -449,7 +578,10 @@ def _write_exclusive(path: Path, text: str, *, step: str) -> None:
         try:
             os.link(temp_path, path)
         except FileExistsError as error:
-            raise RoundCloseError(f"{step}: {path} already exists") from error
+            raise RoundCloseError(
+                f"{step}: {path} already exists"
+                f"; {next_step(f'{step} naming an output path that does not exist yet')}"
+            ) from error
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -484,7 +616,10 @@ def integrate(
     for writer in writers:
         _require_sha(writer, label="integrate --writer")
     if wave is not None and wave < 1:
-        raise RoundCloseError("integrate --wave must be a positive wave number")
+        raise RoundCloseError(
+            "integrate --wave must be a positive wave number"
+            f"; {next_step(NEXT_INTEGRATE_WAVE)}"
+        )
     head = git(root, "integrate/head", "rev-parse", "HEAD")
     steps: list[dict[str, Any]] = []
     record_only = {writer for writer in writers if _record_only(root, writer)}
@@ -496,6 +631,7 @@ def integrate(
     if not _is_ancestor(root, base, head):
         raise RoundCloseError(
             f"integrate/base: HEAD {head} does not contain the wave base {base}"
+            f"; {next_step(NEXT_INTEGRATE)}"
         )
     records: list[str] = []
     if pending and git(root, "integrate/status", "status", "--porcelain"):
@@ -506,8 +642,9 @@ def integrate(
         if unrelated:
             raise RoundCloseError(
                 "integrate/dirty: only rows appended to the cycle's own registers may "
-                "be pending while writer commits are picked; stage the integrator's "
-                "other bytes afterwards (" + ", ".join(sorted(unrelated)) + ")"
+                "be pending while writer commits are picked ("
+                + ", ".join(sorted(unrelated))
+                + f"); {next_step(NEXT_GAP_COMMIT)}"
             )
         records = registers
     with _suspended(root, records, pending):
@@ -557,6 +694,7 @@ def integrate(
             raise RoundCloseError(
                 f"integrate/index: exit {staged.returncode}: "
                 f"{staged.stderr.decode(errors='replace').strip()}"
+                f"; {next_step(f'git -C {root} diff --cached --quiet')}"
             )
     capture: dict[str, Any] | None = None
     if capture_output is not None:
@@ -617,6 +755,7 @@ def report_template(skill: Path) -> str:
     except ValueError as error:
         raise RoundCloseError(
             f"report/template: {skill} publishes no implementation-report template"
+            f"; {next_step(NEXT_REPORT_SKILL)}"
         ) from error
     body = text[start + len("```markdown\n") :]
     try:
@@ -624,6 +763,7 @@ def report_template(skill: Path) -> str:
     except ValueError as error:
         raise RoundCloseError(
             f"report/template: {skill}'s report template is unterminated"
+            f"; {next_step(NEXT_REPORT_SKILL)}"
         ) from error
 
 
@@ -682,18 +822,26 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
     labels, sections = template_shape(template)
     summary = facts.get("summary")
     if not isinstance(summary, dict):
-        raise RoundCloseError("report/facts: `summary` must be an object of labels")
+        raise RoundCloseError(
+            "report/facts: `summary` must be an object of labels"
+            f"; {next_step(NEXT_REPORT)}"
+        )
     missing = [label for label in labels if label not in summary]
     if missing:
-        raise RoundCloseError(f"report/facts: no value for {', '.join(missing)}")
+        raise RoundCloseError(
+            f"report/facts: no value for {', '.join(missing)}; {next_step(NEXT_REPORT)}"
+        )
     unknown = sorted(set(summary) - set(labels))
     if unknown:
         raise RoundCloseError(
             f"report/facts: {', '.join(unknown)} names no template label"
+            f"; {next_step(NEXT_REPORT)}"
         )
     cards = facts.get("cards")
     if not isinstance(cards, list) or not cards:
-        raise RoundCloseError("report/facts: `cards` must be a non-empty list")
+        raise RoundCloseError(
+            f"report/facts: `cards` must be a non-empty list; {next_step(NEXT_REPORT)}"
+        )
     carried = guide_cards(guide)
     scope_files = guide_scope_files(guide.read_text(encoding="utf-8"))
     rows: list[str] = []
@@ -703,6 +851,7 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
         if identity not in carried:
             raise RoundCloseError(
                 f"report/cards: {card} names a card {guide} does not carry"
+                f"; {next_step(NEXT_REPORT)}"
             )
         evidence = str(entry["evidence"])
         claim = SCOPE_EVIDENCE_CLAIM.search(evidence)
@@ -716,6 +865,7 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                     f"report/cards: {card} evidence asserts Scope `Files: "
                     f"{claimed}` but the guide's own `#### Scope` names `Files: "
                     f"{actual}`"
+                    f"; {next_step(NEXT_REPORT)}"
                 )
         open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
         if open_brace > -1 and close_brace <= open_brace:
@@ -727,6 +877,7 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                 f"report/cards: {card} evidence quotes an unterminated mapping "
                 "literal — the cell opens `{` and never closes it, so the "
                 "reading it copies is cut mid-token and records nothing"
+                f"; {next_step(NEXT_REPORT)}"
             )
         if (
             open_brace > -1
@@ -741,6 +892,7 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                 f"report/cards: {card} evidence closes its mapping literal but "
                 "the cell itself ends in trailing whitespace, the residue of an "
                 "upstream cut, so the reading it copies is truncated"
+                f"; {next_step(NEXT_REPORT)}"
             )
         if open_brace > -1 and close_brace > open_brace:
             named_match = READING_COMMIT_SPAN.search(evidence)
@@ -760,18 +912,25 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                     "this report's own "
                     f"`{RESULT_COMMIT_LABEL}` "
                     f"{'(no commit named there either)' if declared is None else f'`{declared}`'}"
+                    f"; {next_step(NEXT_REPORT)}"
                 )
         rows.append(f"| `{card}` | {entry['outcome']} | {evidence} |")
     bodies = facts.get("sections")
     if not isinstance(bodies, dict):
-        raise RoundCloseError("report/facts: `sections` must be an object of headings")
+        raise RoundCloseError(
+            "report/facts: `sections` must be an object of headings"
+            f"; {next_step(NEXT_REPORT)}"
+        )
     absent = [heading for heading in sections if heading not in bodies]
     if absent:
-        raise RoundCloseError(f"report/facts: no body for {', '.join(absent)}")
+        raise RoundCloseError(
+            f"report/facts: no body for {', '.join(absent)}; {next_step(NEXT_REPORT)}"
+        )
     stray = sorted(set(bodies) - set(sections))
     if stray:
         raise RoundCloseError(
             f"report/facts: {', '.join(stray)} names no template section"
+            f"; {next_step(NEXT_REPORT)}"
         )
     lines = [
         f"# Implementation Report — {facts['title']}",
@@ -786,6 +945,7 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
         if not isinstance(resumption, str) or not resumption.strip():
             raise RoundCloseError(
                 "report/facts: `global_gate_resumption` must be a non-empty reference"
+                f"; {next_step(NEXT_REPORT)}"
             )
         lines.insert(4, f"**Global-gate resumption:** `{resumption}`")
     lines.extend(f"- **{label}:** {summary[label]}" for label in labels)
@@ -897,6 +1057,7 @@ def validate_facts_shapes(template: str, rendered: str) -> None:
                 raise RoundCloseError(
                     f"report/facts: `{CARD_WALK_HEADING}` header {got_header!r} must "
                     f"match the template's own {wanted_header!r}"
+                    f"; {next_step(NEXT_REPORT)}"
                 )
 
     handoff_source = _handoff_source(
@@ -913,6 +1074,7 @@ def validate_facts_shapes(template: str, rendered: str) -> None:
                     f"report/facts: Handoff `- Source:` {handoff_source} must "
                     f"equal the standalone `**Source:**`'s guide alone "
                     f"{wanted_source}, not the whole line `{standalone}`"
+                    f"; {next_step(NEXT_REPORT)}"
                 )
 
 
@@ -984,9 +1146,14 @@ def report(
     _require_sha(capture_base, label="report --capture-base")
     _require_capture_owner(capture_owner)
     if not message_file.exists():
-        raise RoundCloseError(f"report/message-file: {message_file} does not exist")
+        raise RoundCloseError(
+            f"report/message-file: {message_file} does not exist"
+            f"; {next_step(NEXT_REPORT)}"
+        )
     if not output.resolve().is_relative_to(root):
-        raise RoundCloseError(f"report/write: {output} lies outside {root}")
+        raise RoundCloseError(
+            f"report/write: {output} lies outside {root}; {next_step(NEXT_REPORT)}"
+        )
     relative = output.resolve().relative_to(root).as_posix()
     facts = json.loads(facts_file.read_text(encoding="utf-8"))
     if facts.get("schema") == report_preflight.SCHEMA:
@@ -995,7 +1162,10 @@ def report(
         )
     else:
         if guide is None:
-            raise RoundCloseError("report/guide: v1 implementation facts need --guide")
+            raise RoundCloseError(
+                "report/guide: v1 implementation facts need --guide"
+                f"; {next_step(NEXT_REPORT)}"
+            )
         template = report_template(skill)
         rendered = render_report(template, guide, facts)
         validate_facts_shapes(template, rendered)
@@ -1003,7 +1173,9 @@ def report(
             rendered, artifact_path=relative, role="implementation", root=root
         )
         if errors:
-            raise RoundCloseError("report/preflight: " + "; ".join(errors))
+            raise RoundCloseError(
+                "report/preflight: " + "; ".join(errors) + f"; {next_step(NEXT_REPORT)}"
+            )
     forwarded = (
         [DISPATCH_CAPTURE_OWNER_FLAG, capture_owner]
         if dispatcher_forwards_capture_owner()
@@ -1027,7 +1199,11 @@ def report(
     if report_role == "implementation":
         errors = implementation_authorship.errors(rendered, recheck_native=True)
         if errors:
-            raise RoundCloseError("report/authorship: " + "; ".join(errors))
+            raise RoundCloseError(
+                "report/authorship: "
+                + "; ".join(errors)
+                + f"; {next_step(NEXT_REPORT)}"
+            )
     _write_exclusive(output, rendered, step="report/write")
     git(root, "report/stage", "add", "--", relative)
     try:
@@ -1051,9 +1227,11 @@ def report(
                 *forwarded,
             ],
         )
-    except RoundCloseError:
+    except RoundCloseError as error:
         _restore_refused_write(root, relative, output)
-        raise
+        # The refused report is removed, so its gate is retried through `report`.
+        detail, _ = step_route(str(error), NEXT_REPORT)
+        raise RoundCloseError(f"{detail}; {next_step(NEXT_REPORT)}") from error
     return {
         "schema": "round-close-report-v1",
         "guide": str(guide),
@@ -1092,7 +1270,9 @@ def report_author(
         try:
             implementation_authorship.card_outcomes(floor_report)
         except implementation_authorship.AuthorshipError as error:
-            raise RoundCloseError(f"report/preflight: {draft}: {error}") from error
+            raise RoundCloseError(
+                f"report/preflight: {draft}: {error}; {next_step(NEXT_REPORT_SIGNER)}"
+            ) from error
     resolution_data = json.loads(resolution.read_text())
     if (
         isinstance(resolution_data, Mapping)
@@ -1109,21 +1289,27 @@ def report_author(
         ):
             raise RoundCloseError(
                 "REPORT_UNSIGNED_DECISIONS: drafter records no final decisions"
+                f"; {next_step(NEXT_REPORT_DRAFTER)}"
             )
         return {"schema": implementation_authorship.SCHEMA, "drafter": author}
     if draft is None or artifact_path is None or decisions is None:
         raise RoundCloseError(
             "REPORT_SIGNER_DECISIONS: signer needs draft, artifact-path and decisions"
+            f"; {next_step(NEXT_REPORT_SIGNER)}"
         )
     if required_readings is None:
         raise RoundCloseError(
             "REPORT_SIGNER_READINGS: signer needs --required-readings, the readings "
             "JSON list readiness takes (an empty list states no obligations)"
+            f"; {next_step(NEXT_REPORT_SIGNER)}"
         )
     root = root.resolve()
     target = root / artifact_path
     if target.is_symlink() or not target.resolve().is_relative_to(root):
-        raise RoundCloseError("report/sign: artifact path is not contained in root")
+        raise RoundCloseError(
+            "report/sign: artifact path is not contained in root"
+            f"; {next_step(NEXT_REPORT_SIGNER)}"
+        )
     text = draft.read_text(encoding="utf-8")
     errors = (
         report_preflight.draft_errors(
@@ -1139,7 +1325,11 @@ def report_author(
         )
     )
     if errors:
-        raise RoundCloseError("report/preflight: " + "; ".join(errors))
+        raise RoundCloseError(
+            "report/preflight: "
+            + "; ".join(errors)
+            + f"; {next_step(NEXT_REPORT_SIGNER)}"
+        )
     try:
         lifecycle_paths.committed_physical_path(root, "HEAD", artifact_path)
     except lifecycle_paths.AbsentArtifact:
@@ -1147,14 +1337,21 @@ def report_author(
     except lifecycle_paths.AmbiguousArtifact as error:
         raise RoundCloseError(
             "report/sign: cannot sign or edit an immutable report"
+            f"; {next_step(NEXT_REPORT_SIGNER)}"
         ) from error
     except lifecycle_paths.GitReadFailed:
         pass
     else:
-        raise RoundCloseError("report/sign: cannot sign or edit an immutable report")
+        raise RoundCloseError(
+            "report/sign: cannot sign or edit an immutable report"
+            f"; {next_step(NEXT_REPORT_SIGNER)}"
+        )
     created = not target.exists()
     if not created and target.read_text(encoding="utf-8") != text:
-        raise RoundCloseError("report/sign: target differs from the draft")
+        raise RoundCloseError(
+            "report/sign: target differs from the draft"
+            f"; {next_step(NEXT_REPORT_SIGNER)}"
+        )
     if created:
         _write_exclusive(target, text, step="report/sign-draft")
     try:
@@ -1203,7 +1400,7 @@ def _register_rows(
     start = next((i for i, line in enumerate(lines) if line.startswith(header)), None)
     if start is None:
         raise RoundCloseError(
-            f"{step}: no table starting {header.strip()} in the register"
+            f"{step}: no table starting {header.strip()} in the register; {next_step()}"
         )
     columns = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
     first_end = start + 1
@@ -1232,6 +1429,7 @@ def _register_rows(
             if block[0] != columns:
                 raise RoundCloseError(
                     f"{step}: repeated register header changes its schema"
+                    f"; {next_step()}"
                 )
         offset = 2 if has_header else 0
         for position, row in enumerate(block[offset:], start=index + offset):
@@ -1274,6 +1472,7 @@ def read_progress_cell(ledger: Path) -> str:
     if header.count("Progress") != 1:
         raise RoundCloseError(
             "read-progress: the iteration ledger must have one Progress column"
+            f"; {next_step()}"
         )
     row = _last_row(ledger, LEDGER_HEADER, step="read-progress")
     progress = row[header.index("Progress")]
@@ -1281,6 +1480,7 @@ def read_progress_cell(ledger: Path) -> str:
         raise RoundCloseError(
             "read-progress: the last Progress cell is not the rendered `**ELI5:**` "
             "status line"
+            f"; {next_step()}"
         )
     return progress
 
@@ -1288,7 +1488,10 @@ def read_progress_cell(ledger: Path) -> str:
 def _row(cells: Sequence[str], *, step: str) -> str:
     for cell in cells:
         if "|" in cell:
-            raise RoundCloseError(f"{step}: a raw bar is not writable in a table cell")
+            raise RoundCloseError(
+                f"{step}: a raw bar is not writable in a table cell"
+                f"; {next_step(f'{step} with no raw | inside any cell value')}"
+            )
     return "| " + " | ".join(cells) + " |"
 
 
@@ -1315,6 +1518,7 @@ def append_row(
         raise RoundCloseError(
             f"{step}: the register's table has {width} columns, the row has "
             f"{len(cells)}"
+            f"; {next_step()}"
         )
     wanted = cells[identity or 0].strip()
     if identity is not None:
@@ -1341,10 +1545,13 @@ def artifact_file(root: Path, value: str) -> Path:
     except lifecycle_paths.LifecyclePathError as refusal:
         raise RoundCloseError(
             f"artifact path {value!r} resolves to {len(refusal.present)} files"
+            f"; {next_step()}"
         ) from None
     result = (root / physical).resolve()
     if not result.is_relative_to(root.resolve()):
-        raise RoundCloseError(f"artifact path {value!r} escapes the repository")
+        raise RoundCloseError(
+            f"artifact path {value!r} escapes the repository; {next_step()}"
+        )
     return result
 
 
@@ -1372,12 +1579,13 @@ def open_refs(root: Path) -> tuple[str, ...]:
         "|---|---|---|---|---|",
     ]:
         raise RoundCloseError(
-            "observe/open: missing or malformed counted finding table"
+            f"observe/open: missing or malformed counted finding table; {next_step()}"
         )
     count, total = int(summary[1]), int(summary[2])
     if total == 0 or count > total:
         raise RoundCloseError(
             "observe/open: no authoritative source findings or inconsistent open count"
+            f"; {next_step()}"
         )
     refs: list[str] = []
     footers: set[str] = set()
@@ -1396,7 +1604,7 @@ def open_refs(root: Path) -> tuple[str, ...]:
                 or footer[2] != ("emitted" if opened_footer else "closed")
             ):
                 raise RoundCloseError(
-                    "observe/open: inconsistent finding summary footer"
+                    f"observe/open: inconsistent finding summary footer; {next_step()}"
                 )
             footers.add(footer[1])
             continue
@@ -1404,11 +1612,12 @@ def open_refs(root: Path) -> tuple[str, ...]:
         if footers or match is None or REF_TOKEN.fullmatch(match[1]) is None:
             raise RoundCloseError(
                 "observe/open: malformed finding row or unexpected output"
+                f"; {next_step()}"
             )
         refs.append(match[1])
     if len(refs) != count or len(set(refs)) != count:
         raise RoundCloseError(
-            "observe/open: finding rows disagree with counted summary"
+            f"observe/open: finding rows disagree with counted summary; {next_step()}"
         )
     return tuple(dict.fromkeys(canonical_ref(ref) for ref in refs))
 
@@ -1476,6 +1685,7 @@ def observe(
             f"`{(EVIDENCE_ROOT / f'round-{delivery_round - 1}').as_posix()}/` and "
             "`--previous` must name it. Only iteration 0 may carry "
             "`— (first observation)`, and a movement nobody measured is never it"
+            f"; {next_step(NEXT_OBSERVE)}"
         )
     if iteration:
         _require_committed_lifecycle_corpus(
@@ -1490,7 +1700,10 @@ def observe(
         )
     )
     if len(exact_targets) != len(target_subset):
-        raise RoundCloseError("observe/lineage: target subset must be duplicate-free")
+        raise RoundCloseError(
+            "observe/lineage: target subset must be duplicate-free"
+            f"; {next_step(NEXT_OBSERVE)}"
+        )
     digest = open_set_digest(current)
     if previous is None:
         prior: frozenset[str] | None = None
@@ -1507,6 +1720,7 @@ def observe(
                 f"observe/previous: `{previous}` holds {held}, but this ledger's "
                 f"O({iteration - 1}) is {recorded or 'not recorded'}; pass the "
                 "snapshot that observation retained"
+                f"; {next_step(NEXT_OBSERVE)}"
             )
         left = sorted(prior - current)
         entered = sorted(current - prior)
@@ -1537,6 +1751,7 @@ def observe(
             raise RoundCloseError(
                 f"observe/snapshot: `{retained}` already retains another open set "
                 f"(`{kept.get('digest')}`); an observation never rewrites one"
+                f"; {next_step(NEXT_OBSERVE)}"
             )
     correction = None
     if demote:
@@ -1545,6 +1760,7 @@ def observe(
         if exact_targets & {canonical_ref(ref) for ref in demote}:
             raise RoundCloseError(
                 "observe: a demoted IV cannot stay in --target-subset"
+                f"; {next_step(NEXT_OBSERVE)}"
             )
 
         named = {
@@ -1640,6 +1856,7 @@ def _observation_verification_head(
                 if len(tips) > 1
                 else ""
             )
+            + f"; {next_step()}"
         )
     if tips:
         return own[tips.pop()][0]
@@ -1680,6 +1897,7 @@ def _validate_observation_targets(
         raise RoundCloseError(
             f"observe/lineage: {guide} must supply a readable guide with source refs"
             + (": " + "; ".join(artifact.errors) if artifact.errors else "")
+            + f"; {next_step()}"
         )
     _, _, rows = _register_rows(
         ledger.read_text(encoding="utf-8").splitlines(),
@@ -1690,6 +1908,7 @@ def _validate_observation_targets(
     if existing and existing != [list(cells)]:
         raise RoundCloseError(
             f"observe/ledger: O({iteration}) already exists with different metadata"
+            f"; {next_step()}"
         )
     head = _observation_verification_head(root, guide, text)
     if iteration and head is not None:
@@ -1722,6 +1941,7 @@ def _validate_observation_targets(
         if len(previous) != 1 or canonical_ref(previous[0][7].strip("`")) != guide:
             raise RoundCloseError(
                 "observe/lineage: an unverified guide cannot replace the preceding guide"
+                f"; {next_step(NEXT_IMPL_VERIFY)}"
             )
         targets |= frozenset(canonical_ref(ref) for ref in _ledger_refs(previous[0][6]))
     snapshot = contract.IterationSnapshot.derive(
@@ -1747,6 +1967,7 @@ def _recorded_observation(ledger: Path, iteration: int) -> str | None:
         raise RoundCloseError(
             f"observe/previous: {ledger} has no single `{name}` column, so no "
             "predecessor can be checked against it"
+            f"; {next_step()}"
         )
     column = columns.index(name)
     _, _, rows = _register_rows(lines, LEDGER_HEADER, step="observe/previous")
@@ -1758,6 +1979,7 @@ def _recorded_observation(ledger: Path, iteration: int) -> str | None:
             raise RoundCloseError(
                 f"observe/previous: {ledger} line {position + 1} has {len(row)} "
                 f"cells for {len(columns)} columns"
+                f"; {next_step()}"
             )
         cells.append(row[column])
     return cells[-1] if cells else None
@@ -1777,6 +1999,7 @@ def _require_stage_status(value: str, *, column: str) -> None:
         raise RoundCloseError(
             f"stage-row/{column}: {value!r} is not bounded to `**owed**`, "
             "`**in flight**`, or `done — `path``"
+            f"; {next_step(NEXT_STAGE_ROW)}"
         )
 
 
@@ -1827,6 +2050,7 @@ def stage_row(
     except KeyError as error:
         raise RoundCloseError(
             f"stage-row: the register's table has unsupported column {error.args[0]!r}"
+            f"; {next_step()}"
         ) from error
     lines = stages.read_text(encoding="utf-8").splitlines()
     _, _, rows = _register_rows(lines, STAGE_HEADER, step="stage-row")
@@ -1854,6 +2078,7 @@ def stage_row(
                 raise RoundCloseError(
                     f"stage-row/{column}: `{guide}` recorded {new} in an earlier "
                     "delivery round; a later round names its own reports"
+                    f"; {next_step(NEXT_STAGE_ROW)}"
                 )
             if opens and column in reports:
                 continue
@@ -1862,6 +2087,7 @@ def stage_row(
                 raise RoundCloseError(
                     f"stage-row/{column}: `{guide}` is already {old}; a stage moves "
                     f"only forward (owed, in flight, done), never to {new}"
+                    f"; {next_step(NEXT_STAGE_ROW)}"
                 )
     written = append_row(
         stages,
@@ -1885,7 +2111,9 @@ def retain(
     """
 
     if delivery_round < 1:
-        raise RoundCloseError("retain --round must be positive")
+        raise RoundCloseError(
+            f"retain --round must be positive; {next_step(NEXT_RETAIN)}"
+        )
     records = records.resolve()
     destination = (root.resolve() / EVIDENCE_ROOT / f"round-{delivery_round}").resolve()
     if files:
@@ -1895,6 +2123,7 @@ def retain(
             if not candidate.is_relative_to(records):
                 raise RoundCloseError(
                     f"retain: {name} resolves outside the records directory"
+                    f"; {next_step(NEXT_RETAIN)}"
                 )
             candidates.append(candidate)
     elif records.is_dir():
@@ -1952,7 +2181,7 @@ def _phase_contract() -> Any:
     path = TOOLKIT_ROOT / "references" / "review-cycle-phase-contract.py"
     spec = importlib.util.spec_from_file_location("review_cycle_phase_contract", path)
     if spec is None or spec.loader is None:  # pragma: no cover - import machinery
-        raise RoundCloseError(f"replay: cannot load {path}")
+        raise RoundCloseError(f"replay: cannot load {path}; {next_step()}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -1964,12 +2193,16 @@ def _last_row(register: Path, header: str, *, step: str) -> list[str]:
     start, end = _table_bounds(lines, header, step=step)
     _, _, rows = _register_rows(lines, header, step=step)
     if not rows:
-        raise RoundCloseError(f"{step}: the register's table carries no row")
+        raise RoundCloseError(
+            f"{step}: the register's table carries no row; {next_step()}"
+        )
     row = [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
     width = len(lines[start].strip().strip("|").split("|"))
     if len(row) != width:
         kind = "iteration-ledger" if header == LEDGER_HEADER else "register"
-        raise RoundCloseError(f"{step}: the last {kind} row does not match its header")
+        raise RoundCloseError(
+            f"{step}: the last {kind} row does not match its header; {next_step()}"
+        )
     return row
 
 
@@ -1978,12 +2211,14 @@ def _ledger_spent_rounds(ledger: Path, row: Sequence[str]) -> int:
     if columns.count("Delivery round") != 1:
         raise RoundCloseError(
             "replay/ledger: the iteration ledger must have one Delivery round column"
+            f"; {next_step()}"
         )
     value = row[columns.index("Delivery round")]
     matched = re.fullmatch(r"(\d+)(?: \(bootstrap\))?", value)
     if matched is None:
         raise RoundCloseError(
             "replay/ledger: latest Delivery round is not a non-negative count"
+            f"; {next_step()}"
         )
     return int(matched.group(1))
 
@@ -1991,14 +2226,16 @@ def _ledger_spent_rounds(ledger: Path, row: Sequence[str]) -> int:
 def _committed_blob(root: Path, head: str, path: PhysicalPath, *, label: str) -> bytes:
     candidate = Path(path)
     if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != ".md":
-        raise RoundCloseError(f"{label}: {path!r} is not a safe Markdown path")
+        raise RoundCloseError(
+            f"{label}: {path!r} is not a safe Markdown path; {next_step()}"
+        )
 
     def read() -> bytes:
         try:
             return lifecycle_paths.blob_at(root, head, path)
         except lifecycle_paths.GitReadFailed as error:
             raise RoundCloseError(
-                f"{label}: {path} is unavailable at {head}"
+                f"{label}: {path} is unavailable at {head}; {next_step(NEXT_COMMIT)}"
             ) from error
 
     return (
@@ -2025,7 +2262,9 @@ def committed_ledger_cost(
     ).resolve()
     resolved = ledger.resolve()
     if not resolved.is_relative_to(root):
-        raise RoundCloseError("replay/ledger: ledger lies outside its Git worktree")
+        raise RoundCloseError(
+            f"replay/ledger: ledger lies outside its Git worktree; {next_step()}"
+        )
     relative = resolved.relative_to(root).as_posix()
     status = run_step(
         "replay/ledger-status",
@@ -2043,6 +2282,7 @@ def committed_ledger_cost(
     if status:
         raise RoundCloseError(
             "replay/ledger: committed ledger path has staged or working-tree changes"
+            f"; {next_step(NEXT_COMMIT)}"
         )
     head = git(root, "replay/ledger-head", "rev-parse", "HEAD")
     _require_sha(head, label="replay ledger HEAD")
@@ -2056,11 +2296,13 @@ def committed_ledger_cost(
     if committed != current:
         raise RoundCloseError(
             "replay/ledger: working ledger bytes differ from the committed HEAD blob"
+            f"; {next_step(NEXT_COMMIT)}"
         )
     plan = _package_field(current.decode("utf-8"), "Cycle plan")
     if plan is None or plan.strip("`") != package.get("parent_cycle"):
         raise RoundCloseError(
             "replay/ledger: committed cycle plan differs from the current package parent cycle"
+            f"; {next_step()}"
         )
     for field in ("goal_doc", "first_guide", "parent_cycle"):
         _committed_blob(
@@ -2078,6 +2320,7 @@ def committed_ledger_cost(
     if hashlib.sha256(goal).hexdigest() != package.get("goal_sha256"):
         raise RoundCloseError(
             "replay/current-package: Goal digest differs from the committed blob"
+            f"; {next_step()}"
         )
     _committed_blob(
         root,
@@ -2114,13 +2357,13 @@ def _package_field(text: str, label: str) -> str | None:
     """One reader-visible metadata field; examples cannot approve a package."""
     values = _visible_fields(text, label)
     if len(values) > 1:
-        raise RoundCloseError(f"package: duplicate {label} metadata")
+        raise RoundCloseError(f"package: duplicate {label} metadata; {next_step()}")
     return values[0] if values else None
 
 
 def _package_text(root: Path, path: str) -> str:
     if Path(path).suffix != ".md":
-        raise RoundCloseError(f"package: unsafe Markdown path {path!r}")
+        raise RoundCloseError(f"package: unsafe Markdown path {path!r}; {next_step()}")
     return artifact_file(root, path).read_text(encoding="utf-8")
 
 
@@ -2151,9 +2394,9 @@ def _package_tuple(path: str, text: str) -> dict[str, str]:
             context_packet._document(path, text.encode("utf-8"))
         )
     except context_packet.PacketRefused as error:
-        raise RoundCloseError(f"package: {error}") from error
+        raise RoundCloseError(f"package: {error}; {next_step()}") from error
     if found is None:
-        raise RoundCloseError(f"package: missing Goal tuple in {path}")
+        raise RoundCloseError(f"package: missing Goal tuple in {path}; {next_step()}")
     fields = {key: value.strip("`") for key, value in found[0].items()}
     if "Severity filter" in fields:
         fields["Severity floor"] = fields.pop("Severity filter")
@@ -2194,15 +2437,23 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
         if budget is not None and budget != "approved":
             raise RoundCloseError(
                 f"package: budget is not approved in {path}: {budget}"
+                f"; {next_step(NEXT_PACKAGE)}"
             )
         if _package_tuple(path, text) != expected:
-            raise RoundCloseError(f"package: Goal tuple differs in {path}")
+            raise RoundCloseError(
+                f"package: Goal tuple differs in {path}; {next_step(NEXT_PACKAGE)}"
+            )
     goal = texts[goal_path]
     if hashlib.sha256(goal.encode("utf-8")).hexdigest() != package["goal_sha256"]:
-        raise RoundCloseError("package: Goal digest differs from its current bytes")
+        raise RoundCloseError(
+            "package: Goal digest differs from its current bytes"
+            f"; {next_step(NEXT_PACKAGE)}"
+        )
     bc_ids = tuple(row.split("|", 2)[1].strip() for row in _bc_rows(goal))
     if bc_ids != tuple(package["business_criterion_ids"]):
-        raise RoundCloseError("package: BC inventory differs from Goal rows")
+        raise RoundCloseError(
+            f"package: BC inventory differs from Goal rows; {next_step(NEXT_PACKAGE)}"
+        )
     roots = goal_source_roots(_package_field(goal, "Source reports"))
     if roots != tuple(pointers["root_sources"]):
         # Name both lists and the side resume reads (pragmatic v162 CR-01).
@@ -2212,6 +2463,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             "resume reads root_sources and outcome_pending from the Goal, so write its "
             "list into the facts' root_sources: a root removed from the Goal is never "
             "measured by a closing outcome"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     bound_surfaces = {goal_path, package["parent_cycle"]} & paths
     for path in bound_surfaces:
@@ -2227,12 +2479,15 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             raise RoundCloseError(
                 f"package: {path} must record the selected positive Round bound; "
                 "unlimited is unsupported and must not be replaced by a default"
+                f"; {next_step(NEXT_PACKAGE)}"
             )
     guard = report_preflight._guard()
     guide_path = pointers["current_guide"]
     guide = guard.parse_artifact(root, root / guide_path)
     if guide.errors:
-        raise RoundCloseError("package: " + "; ".join(guide.errors))
+        raise RoundCloseError(
+            "package: " + "; ".join(guide.errors) + f"; {next_step(NEXT_PACKAGE)}"
+        )
     canonical = canonical_ref
     guide_cards = {canonical(card.key) for card in guide.cards}
     target_cards = {canonical(ref) for ref in facts["target_cards"]}
@@ -2241,6 +2496,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             "package: target cards differ from current guide: only in facts "
             f"{sorted(target_cards - guide_cards)}, only in guide "
             f"{sorted(guide_cards - target_cards)}"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     card_sources = {
         canonical(source) for card in guide.cards for source in card.sources
@@ -2251,6 +2507,7 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
             "package: target findings differ from final card Source refs: only in "
             f"facts {sorted(target_findings - card_sources)}, only in cards "
             f"{sorted(card_sources - target_findings)}"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     available: set[LifecycleRef] = set()
     source_paths = {canonical(path) for path in roots} | {
@@ -2266,19 +2523,26 @@ def package_surfaces(root: Path, facts: Mapping[str, Any]) -> None:
     if card_sources - available:
         raise RoundCloseError(
             "package: card sources are missing from exact source reports"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     if not set(pointers["target_open_refs"]).issubset(facts["target_findings"]):
-        raise RoundCloseError("package: open target subset contains unplanned findings")
+        raise RoundCloseError(
+            "package: open target subset contains unplanned findings"
+            f"; {next_step(NEXT_PACKAGE)}"
+        )
     guide_text = texts[guide_path]
     correction_errors = round_evidence.measurement_correction_errors(
         root, guide_path, guide_text
     )
     if correction_errors:
-        raise RoundCloseError("package: " + "; ".join(correction_errors))
+        raise RoundCloseError(
+            "package: " + "; ".join(correction_errors) + f"; {next_step(NEXT_PACKAGE)}"
+        )
     for wave in sorted({agent.wave for agent in tier_honouring.read_plan(guide_text)}):
         if round_evidence.plan_admission(guide_text, wave)["refusals"]:
             raise RoundCloseError(
                 f"package: final execution-plan ownership refuses wave {wave}"
+                f"; {next_step(NEXT_PLAN_ADMISSION.replace('<wave>', str(wave)))}"
             )
 
 
@@ -2313,11 +2577,14 @@ def cost_predecessor(
     if match is None:
         raise RoundCloseError(
             "package: Cost predecessor must name an exact ledger path and full commit"
+            f"; {next_step()}"
         )
     path, commit = match.groups()
     head = git(root, "package/head", "rev-parse", "HEAD")
     if not _is_ancestor(root, commit, head):
-        raise RoundCloseError("package: predecessor commit is not reachable from HEAD")
+        raise RoundCloseError(
+            f"package: predecessor commit is not reachable from HEAD; {next_step()}"
+        )
     blob = _committed_blob(
         root,
         commit,
@@ -2326,7 +2593,9 @@ def cost_predecessor(
     )
     digest = hashlib.sha256(blob).hexdigest()
     if (_package_field(ledger_text, "Predecessor SHA-256") or "").strip("`") != digest:
-        raise RoundCloseError("package: predecessor ledger digest differs")
+        raise RoundCloseError(
+            f"package: predecessor ledger digest differs; {next_step()}"
+        )
     return (
         path,
         commit,
@@ -2351,6 +2620,7 @@ def correction_predecessor(
         if spent_rounds and _package_field(goal, "Migration predecessor") is not None:
             raise RoundCloseError(
                 "package: attempted metadata correction needs a Cost predecessor"
+                f"; {next_step(NEXT_COST_PREDECESSOR)}"
             )
         return None
     path, commit, digest, blob, old_rounds = proven
@@ -2371,10 +2641,14 @@ def correction_predecessor(
     ):
         raise RoundCloseError(
             "package: predecessor delivery rounds must be preserved exactly in the baseline; successor cost cannot decrease"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     old_plan = _package_field(blob.decode("utf-8"), "Cycle plan")
     if old_plan is None:
-        raise RoundCloseError("package: predecessor ledger names no Cycle plan")
+        raise RoundCloseError(
+            "package: predecessor ledger names no Cycle plan"
+            f"; {next_step(NEXT_PACKAGE)}"
+        )
     plan_path = old_plan.strip("`")
     old_tuple = _package_tuple(
         plan_path,
@@ -2407,6 +2681,7 @@ def correction_predecessor(
     ):
         raise RoundCloseError(
             "package: correction must preserve all exact predecessor package refs"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     new_package = facts["terminal_context"]
     if exact_predecessors & {
@@ -2414,15 +2689,20 @@ def correction_predecessor(
     }:
         raise RoundCloseError(
             "package: correction must use new package paths without rewriting predecessors"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     if _bc_rows(old_goal) != _bc_rows(new_goal):
         raise RoundCloseError(
             "package: metadata correction cannot change business criteria"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     if _package_field(old_goal, "Source reports") != _package_field(
         new_goal, "Source reports"
     ):
-        raise RoundCloseError("package: metadata correction cannot change source roots")
+        raise RoundCloseError(
+            "package: metadata correction cannot change source roots"
+            f"; {next_step(NEXT_PACKAGE)}"
+        )
     current_tuple = _package_tuple(facts["terminal_context"]["goal_doc"], new_goal)
     if any(
         old_tuple[key] != current_tuple[key]
@@ -2430,6 +2710,7 @@ def correction_predecessor(
     ):
         raise RoundCloseError(
             "package: metadata correction cannot change floor or profile"
+            f"; {next_step(NEXT_PACKAGE)}"
         )
     for source in facts["pointers"]["root_sources"]:
         if _committed_blob(
@@ -2442,6 +2723,7 @@ def correction_predecessor(
         ):
             raise RoundCloseError(
                 "package: metadata correction cannot rewrite source requirements"
+                f"; {next_step(NEXT_PACKAGE)}"
             )
     return {
         "ledger_path": path,
@@ -2511,6 +2793,7 @@ def replay(
         raise RoundCloseError(
             f"replay/stages: the stage table's newest guide is {stage_guide}, the "
             f"facts replay {pointers['current_guide']}"
+            f"; {next_step(NEXT_STAGE_ROW)}"
         )
     previous = _last_row(ledger, LEDGER_HEADER, step="replay/ledger")
     bootstrap, terminal_context = _package_bootstrap(contract, facts)
@@ -2531,6 +2814,7 @@ def replay(
         if candidates:
             raise RoundCloseError(
                 "replay is cost-only bootstrap; current delivery reports exist: use resume --root --guide --verification --ledger with the exact committed head (finish an interrupted verification first)"
+                f"; {next_step(NEXT_RESUME)}"
             )
     package_surfaces(root.resolve(), facts)
     spent_rounds = _ledger_spent_rounds(ledger, previous)
@@ -2601,7 +2885,7 @@ def replay(
     )
     if draft_root is not None and blocked is not None:
         raise RoundCloseError(
-            f"package: no executable next attempt: {blocked.render()}"
+            f"package: no executable next attempt: {blocked.render()}; {next_step()}"
         )
     admission = machine.pointers.pending_implementation_attempt
     return {
@@ -2689,12 +2973,14 @@ def ledger_init(
             f"ledger-init: Parent cycle `{parent}` is a standalone Goal; it keeps no "
             "cycle ledger and launches through the standalone mutable execution "
             "record (references/execution-cost-controls.md)"
+            f"; {next_step(NEXT_START_IMPL)}"
         )
     guide = str(pointers["current_guide"])
     if canonical_ref(guide) != canonical_ref(str(package["first_guide"])):
         raise RoundCloseError(
             f"ledger-init: current guide {guide} is not the First guide "
             f"{package['first_guide']}; a replan continues the cycle's existing ledger"
+            f"; {next_step(NEXT_RESUME)}"
         )
     goal = _package_text(root, str(package["goal_doc"]))
     if (
@@ -2704,6 +2990,7 @@ def ledger_init(
         raise RoundCloseError(
             "ledger-init: the Goal names a Migration predecessor; pass "
             "--cost-predecessor <ledger>@<full sha> so its spent rounds carry over"
+            f"; {next_step(NEXT_COST_PREDECESSOR)}"
         )
     stem = Path(guide).stem
     reports = run_step(
@@ -2727,6 +3014,7 @@ def ledger_init(
             f"ledger-init: delivery reports already exist for {guide}: "
             f"{', '.join(listed)}; use resume --root --guide --verification --ledger "
             "with the committed ledger"
+            f"; {next_step(NEXT_RESUME)}"
         )
     existing = _existing_cycle_ledgers(root, parent)
     if existing:
@@ -2734,6 +3022,7 @@ def ledger_init(
             f"ledger-init: Cycle plan {parent} already has an execution ledger: "
             f"{'; '.join(existing)}; retain its original record identity, never "
             "initialize a second one"
+            f"; {next_step(NEXT_RESUME)}"
         )
     fields = [f"**Cycle plan:** `{parent}`"]
     predecessor: dict[str, Any] | None = None
@@ -2764,22 +3053,22 @@ def ledger_init(
         root / EVIDENCE_ROOT / f"round-{baseline}" / f"{ledger.stem}-open-refs-0.json"
     )
     outputs = [path.relative_to(root).as_posix() for path in (ledger, stages, snapshot)]
-    ignored = subprocess.run(
-        ["git", "-C", str(root), "check-ignore", "--no-index", "--", *outputs],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    check = ["git", "-C", str(root), "check-ignore", "--no-index", "--", *outputs]
+    ignored = subprocess.run(check, capture_output=True, text=True, check=False)
     if ignored.returncode not in (0, 1):
         detail = (ignored.stderr or ignored.stdout).strip()
         raise RoundCloseError(
             f"ledger-init/ignored: exit {ignored.returncode}: {detail}"
+            f"; {next_step(shlex.join(check))}"
         )
     if ignored.returncode == 0:
         names = ", ".join(ignored.stdout.splitlines())
+        # `-v` names the rule that ignores each output, which is the one to drop.
+        rule = "git -C <target> check-ignore --no-index -v -- " + shlex.join(outputs)
         raise RoundCloseError(
             f"ledger-init: {names} is ignored here; the live ledger, stage table and O(0) snapshot are "
             "committed records, so stop ignoring them first"
+            f"; {next_step(f'{rule}, then {NEXT_LEDGER_INIT}')}"
         )
     indexed = set(
         git(
@@ -2842,6 +3131,7 @@ def ledger_init(
                 "ledger-init: observed O(0) differs from the facts' global open set: "
                 f"only observed {sorted(set(observed['refs']) - expected)}, only in "
                 f"facts {sorted(expected - set(observed['refs']))}"
+                f"; {next_step(NEXT_LEDGER_INIT)}"
             )
         preflight = replay(
             facts_file=facts_file, ledger=ledger, stages=stages, draft_root=root
@@ -2905,7 +3195,10 @@ def _committed_text(root: Path, value: str) -> tuple[str, str]:
             root, head, typed_path, label="resume/committed-artifact"
         )
     if blob != path.read_bytes() or status:
-        raise RoundCloseError(f"resume: {physical} has uncommitted changes")
+        raise RoundCloseError(
+            f"resume: {physical} has uncommitted changes"
+            f"; {next_step(NEXT_COMMIT.replace('<path>', physical))}"
+        )
     return physical, blob.decode("utf-8")
 
 
@@ -2945,7 +3238,9 @@ def _verification_global_checks(contract: Any, text: str) -> Any:
     try:
         checks = report_preflight.verification_global_checks(text)
     except report_preflight.DraftError as error:
-        raise RoundCloseError(f"resume/report-format: {error}") from error
+        raise RoundCloseError(
+            f"resume/report-format: {error}; {next_step()}"
+        ) from error
     return contract.GlobalChecks(*checks)
 
 
@@ -2971,9 +3266,12 @@ def _verification_ivs(
         if holistic and cards:
             raise RoundCloseError(
                 f"resume: {report}#{cells[0]} mixes holistic and card bindings"
+                f"; {next_step()}"
             )
         if not cards and not holistic:
-            raise RoundCloseError(f"resume: {report}#{cells[0]} names no target card")
+            raise RoundCloseError(
+                f"resume: {report}#{cells[0]} names no target card; {next_step()}"
+            )
         raw = f"{canonical_ref(report)}#{cells[0]}"
         result[(aliases or {}).get(raw, raw)] = frozenset(cards)
     result.update(artifact.carried_ivs)
@@ -3002,6 +3300,7 @@ def _verification_iv_severities(
         if word not in {"critical", "medium", "low"}:
             raise RoundCloseError(
                 f"resume: {raw} Severity cell {cell!r} is not critical, medium or low"
+                f"; {next_step()}"
             )
         rows.append(
             contract.VerificationIVSeverity(
@@ -3023,17 +3322,20 @@ def _measurement_corrections_checked(text: str) -> frozenset[str]:
     if not rows or rows[0] != ["Adjudication", "Outcome", "Evidence"]:
         raise RoundCloseError(
             "resume: Repair measurement verification needs Adjudication / Outcome / Evidence columns"
+            f"; {next_step(NEXT_PREFLIGHT_VERIFICATION)}"
         )
     checked: set[str] = set()
     for cells in rows[2:]:
         if len(cells) != 3 or cells[1] != "checked" or not cells[2].strip():
             raise RoundCloseError(
                 "resume: measurement correction needs independently checked evidence"
+                f"; {next_step(NEXT_PREFLIGHT_VERIFICATION)}"
             )
         refs = guard._extract_refs(cells[0])
         if len(refs) != 1 or "#IV-" not in refs[0] or refs[0] in checked:
             raise RoundCloseError(
                 "resume: measurement correction must name one unique adjudicated IV"
+                f"; {next_step(NEXT_PREFLIGHT_VERIFICATION)}"
             )
         checked.add(canonical_ref(refs[0]))
     return frozenset(checked)
@@ -3050,12 +3352,14 @@ def _resume_package_tuple(text: str) -> dict[str, str]:
     )
     budget = _metadata_field(region, "Budget state")
     if budget is not None and budget != "approved":
-        raise RoundCloseError(f"resume: budget is not approved: {budget}")
+        raise RoundCloseError(
+            f"resume: budget is not approved: {budget}; {next_step()}"
+        )
     values = {key: _metadata_field(region, key) for key in fields}
     if values["Severity floor"] is None:
         values["Severity floor"] = _metadata_field(region, "Severity filter")
     if any(value is None for value in values.values()):
-        raise RoundCloseError("resume: incomplete Goal package tuple")
+        raise RoundCloseError(f"resume: incomplete Goal package tuple; {next_step()}")
     return {key: canonical_ref(str(value).strip("`")) for key, value in values.items()}
 
 
@@ -3069,6 +3373,7 @@ def attempt_measurement_corrections(
     if head == "none":
         raise RoundCloseError(
             "resume: measurement repair supplement needs a previous verification"
+            f"; {next_step()}"
         )
     from tools.round_evidence import repair_measurement_corrections
 
@@ -3078,8 +3383,9 @@ def attempt_measurement_corrections(
             root, guide, head, supplement, recheck_readers=False
         )
     except (OSError, ValueError) as error:
+        detail, route = step_route(str(error), None)
         raise RoundCloseError(
-            f"resume: measurement repair supplement: {error}"
+            f"resume: measurement repair supplement: {detail}; {next_step(route)}"
         ) from error
     return tuple(contract.RepairMeasurementCorrection(**row) for row in rows)
 
@@ -3140,7 +3446,9 @@ def _metadata_region(text: str) -> str:
     for heading in ("## Summary", "## Verification moment"):
         starts = [index for index, line in enumerate(lines) if line == heading]
         if len(starts) > 1:
-            raise RoundCloseError(f"package: repeated {heading[3:]} metadata section")
+            raise RoundCloseError(
+                f"package: repeated {heading[3:]} metadata section; {next_step()}"
+            )
         if not starts:
             continue
         start = starts[0] + 1
@@ -3163,7 +3471,7 @@ def _metadata_field(region: str, label: str) -> str | None:
         if match.group("label").strip() == label
     ]
     if len(values) > 1:
-        raise RoundCloseError(f"package: duplicate {label} metadata")
+        raise RoundCloseError(f"package: duplicate {label} metadata; {next_step()}")
     return values[0] if values else None
 
 
@@ -3185,7 +3493,7 @@ def _resume_observations(
     records.sort(key=lambda row: int(row["Iter"]))
     if [int(row["Iter"]) for row in records] != list(range(len(records))):
         raise RoundCloseError(
-            "resume: ledger observations must be continuous O(0)..O(n)"
+            f"resume: ledger observations must be continuous O(0)..O(n); {next_step()}"
         )
     derived: list[dict[str, Any]] = []
     current = opened
@@ -3229,6 +3537,7 @@ def _resume_observations(
             or reading[1] not in possible_digests
         ):
             refusal = f"resume: O({number}) cardinality/digest does not bind the reconstructed canonical set"
+            route = None
             if snapshots is None and number == int(records[-1]["Iter"]):
                 # Without retained snapshots the newest row is read against the
                 # live open set, so a mismatch there is the set having moved.
@@ -3236,7 +3545,8 @@ def _resume_observations(
                     f"; the open set changed since O({number}); write "
                     f"O({number + 1}) with round_close.py observe first"
                 )
-            raise RoundCloseError(refusal)
+                route = NEXT_OBSERVE.replace("<n>", str(number + 1))
+            raise RoundCloseError(f"{refusal}; {next_step(route)}")
         if (
             not target <= current
             or left & current
@@ -3249,9 +3559,12 @@ def _resume_observations(
                 f"resume: O({number}) target or deltas contradict the recorded set"
                 f"; outside the set: {outside}; left but still held: "
                 f"{left_but_still_held}"
+                f"; {next_step()}"
             )
         if number == 0 and (left or entered):
-            raise RoundCloseError("resume: bootstrap observation must have no deltas")
+            raise RoundCloseError(
+                f"resume: bootstrap observation must have no deltas; {next_step()}"
+            )
         if (
             snapshots is not None
             and number
@@ -3262,6 +3575,7 @@ def _resume_observations(
         ):
             raise RoundCloseError(
                 "resume: ledger deltas differ from retained observation snapshots"
+                f"; {next_step()}"
             )
         derived.append(
             {
@@ -3302,12 +3616,13 @@ def _historical_outcome_snapshots(
         original = _blob_at(root, commit, ledger_path)
         if original is None:
             raise RoundCloseError(
-                "resume: observation has no committed ledger provenance"
+                f"resume: observation has no committed ledger provenance; {next_step()}"
             )
         original_rows = observation_correction._rows(original.decode())
         if original_rows[int(row[0])][1] != row:
             raise RoundCloseError(
                 f"resume: O({row[0]}) changed since its committed first write"
+                f"; {next_step()}"
             )
         _, _, snapshot = observation_correction._snapshot(root, ledger, commit, row)
         snapshots[int(row[0])] = (
@@ -3336,7 +3651,10 @@ def _outcome_accounting(
         or supplied["schema"] != "outcome-entering-ref-accounting-v1"
         or not isinstance(supplied["rows"], list)
     ):
-        raise RoundCloseError("resume/outcome: unsupported entering-ref accounting")
+        raise RoundCloseError(
+            "resume/outcome: unsupported entering-ref accounting"
+            f"; {next_step(NEXT_RESUME_OUTCOME)}"
+        )
     fields = {"subject", "prior_cycle_count", "current_cycle_cost"}
     result: dict[str, Any] = {}
     paths = set()
@@ -3362,10 +3680,14 @@ def _outcome_accounting(
         ):
             raise RoundCloseError(
                 "resume/outcome: invalid subject/cycle/cost accounting"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
             )
         ref = canonical_ref(row["ref"])
         if ref in result:
-            raise RoundCloseError("resume/outcome: duplicate entering-ref accounting")
+            raise RoundCloseError(
+                "resume/outcome: duplicate entering-ref accounting"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
+            )
         supported: set[str] = set()
         provenance = []
         for proof in row["provenance"]:
@@ -3384,7 +3706,10 @@ def _outcome_accounting(
                 or not isinstance(proof["reason"], str)
                 or not proof["reason"].strip()
             ):
-                raise RoundCloseError("resume/outcome: invalid accounting provenance")
+                raise RoundCloseError(
+                    "resume/outcome: invalid accounting provenance"
+                    f"; {next_step(NEXT_RESUME_OUTCOME)}"
+                )
             physical, text = _committed_text(root, proof["path"])
             digest_matches = (
                 hashlib.sha256(text.encode()).hexdigest() == proof["sha256"]
@@ -3407,6 +3732,7 @@ def _outcome_accounting(
             if not digest_matches:
                 raise RoundCloseError(
                     "resume/outcome: accounting provenance digest differs"
+                    f"; {next_step(NEXT_RESUME_OUTCOME)}"
                 )
             supported.update(proof["supports"])
             paths.add(physical)
@@ -3419,7 +3745,10 @@ def _outcome_accounting(
                 }
             )
         if supported != fields:
-            raise RoundCloseError("resume/outcome: incomplete accounting provenance")
+            raise RoundCloseError(
+                "resume/outcome: incomplete accounting provenance"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
+            )
         result[ref] = contract.EnteringRefAccounting(
             ref=ref,
             subject=row["subject"],
@@ -3479,7 +3808,10 @@ class _ClosingOutcomeReplay:
         ledger: str | None = None,
     ):
         if len(set(map(canonical_ref, outcomes))) != len(outcomes):
-            raise RoundCloseError("resume/outcome: duplicate outcome report")
+            raise RoundCloseError(
+                "resume/outcome: duplicate outcome report"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
+            )
         self.root = root
         self.pending = list(outcomes)
         self.named = {canonical_ref(path) for path in outcomes}
@@ -3517,6 +3849,7 @@ class _ClosingOutcomeReplay:
             ):
                 raise RoundCloseError(
                     f"resume/outcome: committed recovery omitted from explicit replay: {path}"
+                    f"; {next_step(NEXT_RESUME_OUTCOME)}"
                 )
         current_head = machine.pointers.verification_chain_head
         if current_head is not None:
@@ -3530,6 +3863,7 @@ class _ClosingOutcomeReplay:
                 if source in target_sources and canonical_ref(path) not in self.named:
                     raise RoundCloseError(
                         f"resume/outcome: committed scoped report omitted from explicit replay: {path}"
+                        f"; {next_step(NEXT_RESUME_OUTCOME)}"
                     )
 
         def flush() -> None:
@@ -3611,9 +3945,13 @@ class _ClosingOutcomeReplay:
         if self.pending:
             raise RoundCloseError(
                 "resume/outcome: closing source, head or order does not follow the reconstructed chain"
+                f"; {next_step()}"
             )
         if self.consumed != self.typed.keys():
-            raise RoundCloseError("resume/outcome: unused entering-ref accounting")
+            raise RoundCloseError(
+                "resume/outcome: unused entering-ref accounting"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
+            )
         return {
             "replayed_outcomes": self.done,
             "outcome_evidence_paths": self.evidence_paths,
@@ -3646,12 +3984,15 @@ def _replay_not_read_recovery(
     try:
         proof = validate_report(root, physical, text, publication_commit=added)
         if proof.owner in history.used_owners:
-            raise ValueError("recovery needs a fresh independent owner")
+            raise ValueError(f"recovery needs a fresh independent owner; {next_step()}")
         if (
             canonical_ref(proof.closing_report)
             != machine.pointers.verification_chain_head
         ):
-            raise ValueError("recovery closing report differs from reconstructed head")
+            raise ValueError(
+                "recovery closing report differs from reconstructed head"
+                f"; {next_step()}"
+            )
         for previous in (observation_commit, history.previous_commit):
             if previous is not None and previous != AFTER_HEAD:
                 _require_history_order(
@@ -3676,7 +4017,10 @@ def _replay_not_read_recovery(
             )
         )
     except (ValueError, contract.ContractViolation) as error:
-        raise RoundCloseError(f"resume/outcome recovery: {error}") from error
+        detail, route = step_route(str(error), None)
+        raise RoundCloseError(
+            f"resume/outcome recovery: {detail}; {next_step(route)}"
+        ) from error
     history.used_owners.add(proof.owner)
     history.previous_commit = added
     history.done.append(physical)
@@ -3729,7 +4073,7 @@ def _replay_scoped_outcome(
     verification_report = machine.pointers.verification_chain_head
     if verification_report is None:
         raise RoundCloseError(
-            "resume/outcome: scoped report has no accepted verification"
+            f"resume/outcome: scoped report has no accepted verification; {next_step()}"
         )
     # The pointer is a folded identity; the Git history read takes its file.
     verification_path, verification_text = _committed_text(root, verification_report)
@@ -3753,7 +4097,7 @@ def _replay_scoped_outcome(
         or len(commits) != 1
     ):
         raise RoundCloseError(
-            "resume/outcome: scoped source, head, mode or commit differ"
+            f"resume/outcome: scoped source, head, mode or commit differ; {next_step()}"
         )
     measurement_commit = commits[0]
     if (
@@ -3767,7 +4111,7 @@ def _replay_scoped_outcome(
         != measurement_commit
     ):
         raise RoundCloseError(
-            "resume/outcome: scoped measurement commit is unavailable"
+            f"resume/outcome: scoped measurement commit is unavailable; {next_step()}"
         )
     _require_history_order(
         root,
@@ -3804,6 +4148,7 @@ def _replay_scoped_outcome(
     ):
         raise RoundCloseError(
             "resume/outcome: scoped findings differ from their source report"
+            f"; {next_step()}"
         )
     guide_path, guide_text = _committed_text(root, machine.pointers.current_guide)
     guide_artifact, _ = guard._artifact_from_text(guide_path, guide_text)
@@ -3825,10 +4170,14 @@ def _replay_scoped_outcome(
         or set(card_sources) != set(machine.target_cards)
         or set(verification_rows) != set(machine.target_cards)
     ):
-        raise RoundCloseError("resume/outcome: scoped card evidence is incomplete")
+        raise RoundCloseError(
+            f"resume/outcome: scoped card evidence is incomplete; {next_step()}"
+        )
     card_evidence = _package_field(text, "Scoped card evidence") or ""
     if not card_evidence:
-        raise RoundCloseError("resume/outcome: scoped card evidence is missing")
+        raise RoundCloseError(
+            f"resume/outcome: scoped card evidence is missing; {next_step()}"
+        )
     # The refs below are folded identities; fold the report's written spellings too.
     card_evidence = BACKTICKED.sub(
         lambda match: f"`{canonical_ref(match[1])}`", card_evidence
@@ -3847,10 +4196,11 @@ def _replay_scoped_outcome(
             if not covering:
                 raise RoundCloseError(
                     f"resume/outcome: scoped finding has no covering card: {ref}"
+                    f"; {next_step()}"
                 )
             if ref not in card_evidence:
                 raise RoundCloseError(
-                    f"resume/outcome: scoped card evidence omits {ref}"
+                    f"resume/outcome: scoped card evidence omits {ref}; {next_step()}"
                 )
             for card in covering:
                 position = card_evidence.find(card)
@@ -3879,6 +4229,7 @@ def _replay_scoped_outcome(
                 ):
                     raise RoundCloseError(
                         f"resume/outcome: scoped card evidence does not prove {card} verified in declared scope"
+                        f"; {next_step()}"
                     )
     else:
         count_words = dict(
@@ -3908,6 +4259,7 @@ def _replay_scoped_outcome(
         if (table_claim.group("verb").casefold() == "is") != (claimed_count == 1):
             raise RoundCloseError(
                 "resume/outcome: declared scope evidence claim has inconsistent card count"
+                f"; {next_step()}"
             )
         visible_lines = report_preflight._visible(text)
         heading = "### Declared scope evidence"
@@ -3917,6 +4269,7 @@ def _replay_scoped_outcome(
         if len(headings) != 1:
             raise RoundCloseError(
                 "resume/outcome: scoped card evidence needs one Declared scope evidence table"
+                f"; {next_step()}"
             )
         start = headings[0] + 1
         end = next(
@@ -3933,6 +4286,7 @@ def _replay_scoped_outcome(
         if len(table) < 3:
             raise RoundCloseError(
                 "resume/outcome: Declared scope evidence table is missing or ambiguous"
+                f"; {next_step()}"
             )
         expected_header = [
             "Finding",
@@ -3950,6 +4304,7 @@ def _replay_scoped_outcome(
         ):
             raise RoundCloseError(
                 "resume/outcome: Declared scope evidence table has an invalid schema"
+                f"; {next_step()}"
             )
         expected_pairs = {
             (ref, card)
@@ -3965,6 +4320,7 @@ def _replay_scoped_outcome(
         if len(declared_verification_commits) != 1:
             raise RoundCloseError(
                 "resume/outcome: verification report has no exact measured commit"
+                f"; {next_step()}"
             )
         declared_verification_commit = declared_verification_commits[0]
         table_pairs: set[tuple[str, str]] = set()
@@ -3974,6 +4330,7 @@ def _replay_scoped_outcome(
             if len(cells) != len(expected_header):
                 raise RoundCloseError(
                     "resume/outcome: Declared scope evidence table has an invalid row"
+                    f"; {next_step()}"
                 )
             finding_match = re.fullmatch(r"`([^`]+)`", cells[0])
             card_match = re.fullmatch(r"`([^`]+)`", cells[1])
@@ -3987,6 +4344,7 @@ def _replay_scoped_outcome(
             ):
                 raise RoundCloseError(
                     "resume/outcome: Declared scope evidence table has ambiguous refs"
+                    f"; {next_step()}"
                 )
             finding = finding_match.group(1)
             card = card_match.group(1)
@@ -4007,11 +4365,13 @@ def _replay_scoped_outcome(
             if len(files_rows) != 1 or len(new_files_rows) > 1:
                 raise RoundCloseError(
                     "resume/outcome: guide has ambiguous declared scope paths"
+                    f"; {next_step()}"
                 )
             declared_paths = BACKTICKED.findall(" ".join(files_rows + new_files_rows))
             if len(declared_paths) != len(set(declared_paths)):
                 raise RoundCloseError(
                     "resume/outcome: guide has duplicate declared scope paths"
+                    f"; {next_step()}"
                 )
             expected_files = re.sub(r"`", "", files_rows[0]).strip()
             expected_new_files = (
@@ -4032,12 +4392,14 @@ def _replay_scoped_outcome(
             ):
                 raise RoundCloseError(
                     "resume/outcome: Declared scope evidence contradicts the scoped report or guide"
+                    f"; {next_step()}"
                 )
             table_pairs.add(pair)
             table_cards.add(pair[1])
         if table_pairs != expected_pairs or len(table_cards) != claimed_count:
             raise RoundCloseError(
                 "resume/outcome: Declared scope evidence does not cover the exact scoped cards"
+                f"; {next_step()}"
             )
     _, _, measurement_rows = _register_rows(
         report_preflight._section(report_preflight._visible(text), "## Measurements"),
@@ -4053,20 +4415,26 @@ def _replay_scoped_outcome(
         ):
             raise RoundCloseError(
                 "resume/outcome: incomplete or unsupported scoped measurement"
+                f"; {next_step()}"
             )
         triples.append((canonical_ref(row[0].strip("`")), row[2], row[1].strip("* `")))
     measured = measured_classes(triples)
     if measured is None:
-        raise RoundCloseError("resume/outcome: duplicate scoped measurement")
+        raise RoundCloseError(
+            f"resume/outcome: duplicate scoped measurement; {next_step()}"
+        )
     if set(measured) != set(finding_refs):
         raise RoundCloseError(
             "resume/outcome: scoped measurements must cover exactly scoped findings"
+            f"; {next_step()}"
         )
     artifact, _ = guard._artifact_from_text(physical, text)
     if artifact.errors or any(
         not re.fullmatch(r"EFF-\d+", finding) for finding in artifact.findings
     ):
-        raise RoundCloseError("resume/outcome: scoped findings section is invalid")
+        raise RoundCloseError(
+            f"resume/outcome: scoped findings section is invalid; {next_step()}"
+        )
     outstanding = {ref for ref, result in measured.items() if result != "achieved"}
     emitted = tuple(
         f"{canonical_ref(physical)}#{finding}" for finding in artifact.findings
@@ -4105,17 +4473,24 @@ def _replay_scoped_outcome(
             ):
                 raise RoundCloseError(
                     "resume/outcome: scoped EFF mapping differs from measurements"
+                    f"; {next_step()}"
                 )
             found.add(row[0])
             carried.update(refs)
         if found != set(artifact.findings):
-            raise RoundCloseError("resume/outcome: scoped EFF mapping is incomplete")
+            raise RoundCloseError(
+                f"resume/outcome: scoped EFF mapping is incomplete; {next_step()}"
+            )
     if carried != outstanding or not set(emitted) <= history.typed.keys():
-        raise RoundCloseError("resume/outcome: scoped EFF accounting is missing")
+        raise RoundCloseError(
+            f"resume/outcome: scoped EFF accounting is missing; {next_step()}"
+        )
     if any(
         history.typed[ref].current_cycle_cost != current_cycle_cost for ref in emitted
     ):
-        raise RoundCloseError("resume/outcome: scoped EFF cycle cost differs")
+        raise RoundCloseError(
+            f"resume/outcome: scoped EFF cycle cost differs; {next_step()}"
+        )
     payload, errors = report_preflight.admission_payload(text)
     if (
         payload is None
@@ -4128,6 +4503,7 @@ def _replay_scoped_outcome(
     ):
         raise RoundCloseError(
             "resume/outcome: protected independent admission is missing or invalid"
+            f"; {next_step()}"
         )
     _, verification = _committed_text(root, verification_report)
     verification_payload, verification_errors = report_preflight.admission_payload(
@@ -4135,14 +4511,16 @@ def _replay_scoped_outcome(
     )
     if verification_payload is None or verification_errors:
         raise RoundCloseError(
-            "resume/outcome: scoped verification admission is missing"
+            f"resume/outcome: scoped verification admission is missing; {next_step()}"
         )
     used_owners = history.used_owners | set(
         report_preflight.launch_identities(verification_payload).values()
     )
     identities = report_preflight.launch_identities(payload)
     if report_preflight.unfresh_launch_identities(identities, used_owners):
-        raise RoundCloseError("resume/outcome: outcome needs a fresh independent owner")
+        raise RoundCloseError(
+            f"resume/outcome: outcome needs a fresh independent owner; {next_step()}"
+        )
     try:
         admission = machine.begin_scoped_outcome(
             source_report=source_report,
@@ -4162,7 +4540,9 @@ def _replay_scoped_outcome(
             entering_ref_accounting=tuple(history.typed[ref] for ref in emitted),
         )
     except contract.ContractViolation as error:
-        raise RoundCloseError(f"resume/scoped outcome: {error}") from error
+        raise RoundCloseError(
+            f"resume/scoped outcome: {error}; {next_step()}"
+        ) from error
     history.used_owners.update(identities.values())
     history.previous_commit = added
     history.done.append(physical)
@@ -4203,6 +4583,7 @@ def _replay_outcome_group(
     if machine.phase is _phase_contract().Phase.BLOCKED:
         raise RoundCloseError(
             f"resume: a {machine.terminal_reason} stop cannot consume closing outcomes"
+            f"; {next_step(NEXT_TERMINAL)}"
         )
     named = history.named
     committed_closing = _committed_closing_outcomes(
@@ -4234,19 +4615,21 @@ def _replay_outcome_group(
         ):
             raise RoundCloseError(
                 f"resume/outcome: committed closing report omitted from explicit replay: {path}"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
             )
     if machine.phase is _phase_contract().Phase.VERIFY_CLEAN:
         machine.enter_outcome()
     elif machine.phase is not _phase_contract().Phase.OUTCOME:
         raise RoundCloseError(
             "resume/outcome: ordinary report has no admitted outcome queue"
+            f"; {next_step()}"
         )
     head = git(root, "resume/head", "rev-parse", "HEAD")
     _, verification = _committed_text(root, machine.pointers.verification_chain_head)
     payload, errors = report_preflight.admission_payload(verification)
     if payload is None or errors:
         raise RoundCloseError(
-            "resume/outcome: closing verification admission is missing"
+            f"resume/outcome: closing verification admission is missing; {next_step()}"
         )
     history.used_owners.update(report_preflight.launch_identities(payload).values())
     used_owners = history.used_owners
@@ -4267,11 +4650,13 @@ def _replay_outcome_group(
         ):
             raise RoundCloseError(
                 "resume/outcome: report precedes its observation or prior outcome"
+                f"; {next_step()}"
             )
         if machine.outcomes.empty:
             raise RoundCloseError(
                 f"resume/outcome: no queued root or effect source is left for {path}; "
                 "omit it from --outcome"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
             )
         history.previous_commit = added
         next_source = (
@@ -4319,6 +4704,7 @@ def _replay_outcome_group(
         ):
             raise RoundCloseError(
                 "resume/outcome: closing source, head, mode or findings differ"
+                f"; {next_step()}"
             )
         _, _, rows = _register_rows(
             report_preflight._section(
@@ -4336,13 +4722,16 @@ def _replay_outcome_group(
             ):
                 raise RoundCloseError(
                     "resume/outcome: incomplete or unsupported measurement"
+                    f"; {next_step()}"
                 )
             triples.append(
                 (canonical_ref(row[0].strip("`")), row[2], row[1].strip("* `"))
             )
         measured = measured_classes(triples)
         if measured is None:
-            raise RoundCloseError("resume/outcome: duplicate measured finding")
+            raise RoundCloseError(
+                f"resume/outcome: duplicate measured finding; {next_step()}"
+            )
         scope = machine.current_closing_scope
         required = (
             set(scope.fresh_refs)
@@ -4379,9 +4768,12 @@ def _replay_outcome_group(
             matches = measured_refs == required
         if not matches:
             raise RoundCloseError(
-                "resume/outcome: measurements must cover exactly the source findings"
-                if scope is None
-                else "resume/outcome: closing outcome must measure exactly the scope's fresh refs"
+                (
+                    "resume/outcome: measurements must cover exactly the source findings"
+                    if scope is None
+                    else "resume/outcome: closing outcome must measure exactly the scope's fresh refs"
+                )
+                + f"; {next_step()}"
             )
         if scope is not None:
             reused_header = (
@@ -4416,12 +4808,14 @@ def _replay_outcome_group(
                 if len(row) != 5 or not all(row):
                     raise RoundCloseError(
                         "resume/outcome: incomplete reused scoped achievement"
+                        f"; {next_step()}"
                     )
                 ref = canonical_ref(row[0].strip("`"))
                 expected_reuse = expected_reused.get(ref)
                 if expected_reuse is None or ref in seen_reused:
                     raise RoundCloseError(
                         "resume/outcome: reused scoped achievements differ from the scope's reused refs"
+                        f"; {next_step()}"
                     )
                 report_refs = list(map(canonical_ref, BACKTICKED.findall(row[1])))
                 commit_refs = BACKTICKED.findall(row[2])
@@ -4448,11 +4842,13 @@ def _replay_outcome_group(
                 ):
                     raise RoundCloseError(
                         "resume/outcome: reused scoped evidence differs from its admitted report"
+                        f"; {next_step()}"
                     )
                 seen_reused.add(ref)
             if seen_reused != set(expected_reused):
                 raise RoundCloseError(
                     "resume/outcome: reused scoped achievements must equal the scope's reused refs"
+                    f"; {next_step()}"
                 )
         outstanding = {
             ref
@@ -4490,20 +4886,25 @@ def _replay_outcome_group(
                 ):
                     raise RoundCloseError(
                         "resume/outcome: EFF mapping differs from non-achieved measurements"
+                        f"; {next_step()}"
                     )
                 found.add(row[0])
                 carried.update(refs)
             if found != set(artifact.findings):
-                raise RoundCloseError("resume/outcome: omitted EFF mapping")
+                raise RoundCloseError(
+                    f"resume/outcome: omitted EFF mapping; {next_step()}"
+                )
         if carried != outstanding or not set(emitted) <= typed.keys():
             raise RoundCloseError(
                 "resume/outcome: omitted EFF or missing entering-ref accounting; "
                 "pass --outcome-accounting <file> holding an "
                 "outcome-entering-ref-accounting-v1 row for every entering ref"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
             )
         if any(typed[ref].current_cycle_cost != current_cycle_cost for ref in emitted):
             raise RoundCloseError(
                 "resume/outcome: invalid subject/cycle/cost accounting at emission"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
             )
         payload, errors = report_preflight.admission_payload(text)
         if (
@@ -4517,11 +4918,13 @@ def _replay_outcome_group(
         ):
             raise RoundCloseError(
                 "resume/outcome: protected independent admission is missing or invalid"
+                f"; {next_step()}"
             )
         identities = report_preflight.launch_identities(payload)
         if report_preflight.unfresh_launch_identities(identities, used_owners):
             raise RoundCloseError(
                 "resume/outcome: outcome needs a fresh independent owner"
+                f"; {next_step()}"
             )
         used_owners.update(identities.values())
         machine.finish_outcome(
@@ -4591,6 +4994,7 @@ def scoped_scope_changes(
         if not covered_cards:
             raise RoundCloseError(
                 f"resume/outcome: scoped report has no covering cards: {admission.outcome_report}"
+                f"; {next_step()}"
             )
         rows.append(
             contract.ScopedScopeChange(
@@ -4761,7 +5165,9 @@ def closing_outcome_owner_errors(
         _, verification = _committed_text(root, head)
         verifier, defects = report_preflight.admission_payload(verification)
         if verifier is None or defects:
-            raise RoundCloseError("closing verification admission is missing")
+            raise RoundCloseError(
+                f"closing verification admission is missing; {next_step()}"
+            )
         holders: dict[str, str] = {}
         for identity in report_preflight.launch_identities(verifier).values():
             holders.setdefault(identity, f"closing verification {head}")
@@ -4879,6 +5285,7 @@ def _history(
     except lifecycle_paths.GitReadFailed as error:
         raise RoundCloseError(
             f"resume/decision-order: exit {error.returncode}: {error.detail}"
+            f"; {next_step()}"
         ) from error
 
 
@@ -4892,10 +5299,14 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
     try:
         typed_path = lifecycle_paths.committed_physical_path(root, head, path)
     except lifecycle_paths.AbsentArtifact:
-        raise RoundCloseError(f"resume: {path} has no committed history") from None
+        raise RoundCloseError(
+            f"resume: {path} has no committed history; {next_step(NEXT_COMMIT)}"
+        ) from None
     history = _history(root, head, typed_path)
     if not history:
-        raise RoundCloseError(f"resume: {path} has no committed history")
+        raise RoundCloseError(
+            f"resume: {path} has no committed history; {next_step(NEXT_COMMIT)}"
+        )
     commit, name = history[0]
     moved = [
         line.split("\t")[1]
@@ -4918,6 +5329,7 @@ def _first_write(root: Path, head: str, path: str) -> list[tuple[str, str]]:
         raise RoundCloseError(
             f"resume: {name} was moved from {moved[0]} with an edit in {commit}; "
             "its first write cannot be read, so no decision closure is admitted"
+            f"; {next_step()}"
         )
     return [(commit, str(name)) for commit, name in history]
 
@@ -4937,13 +5349,17 @@ def _require_history_order(
     root: Path, earlier: str, later: str, *, where: str, strict: bool = False
 ) -> None:
     if earlier == AFTER_HEAD:
-        raise RoundCloseError(f"resume: {where} contradicts committed history order")
+        raise RoundCloseError(
+            f"resume: {where} contradicts committed history order; {next_step()}"
+        )
     if later == AFTER_HEAD:
         return
     if (strict and earlier == later) or git(
         root, "resume/history-order", "merge-base", earlier, later
     ) != earlier:
-        raise RoundCloseError(f"resume: {where} contradicts committed history order")
+        raise RoundCloseError(
+            f"resume: {where} contradicts committed history order; {next_step()}"
+        )
 
 
 def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
@@ -4967,6 +5383,7 @@ def _row_commit(root: Path, head: str, *, ledger: str, iteration: int) -> str:
             return commit
     raise RoundCloseError(
         f"resume: O({iteration}) has no committed first write in {ledger}"
+        f"; {next_step()}"
     )
 
 
@@ -4985,8 +5402,8 @@ def _observation_inside_round(
     try:
         row_commit = _row_commit(root, head, ledger=ledger, iteration=iteration)
     except RoundCloseError as error:
-        if str(error) != (
-            f"resume: O({iteration}) has no committed first write in {ledger}"
+        if not str(error).startswith(
+            f"resume: O({iteration}) has no committed first write in {ledger}; "
         ):
             raise
         return phase == "implement"
@@ -5044,7 +5461,9 @@ def _require_committed_lifecycle_corpus(root: Path, *, boundary: str) -> None:
     if uncommitted:
         raise RoundCloseError(
             f"{boundary} is read only from a lifecycle corpus identical to HEAD; "
-            "uncommitted: " + ", ".join(sorted(uncommitted))
+            "uncommitted: "
+            + ", ".join(sorted(uncommitted))
+            + f"; {next_step(NEXT_COMMIT)}"
         )
 
 
@@ -5082,6 +5501,7 @@ def _decision_closures(
         raise RoundCloseError(
             "resume: a decision closure reads first writes from the whole history; "
             "this clone is shallow"
+            f"; {next_step(NEXT_UNSHALLOW)}"
         )
     head = git(root, "resume/head", "rev-parse", "HEAD")
     written = anchor(head)
@@ -5103,6 +5523,7 @@ def _decision_closures(
                 f"resume: {where} omits held {held_kind} {ref}, but its decision "
                 f"({', '.join(path for path, _ in reports)}) was not committed by "
                 f"{written}, the commit that first wrote it"
+                f"; {next_step()}"
             )
         path, word = closing[0]
         closures.append(
@@ -5165,6 +5586,7 @@ def _closed_after_stop(
                 f"target ref {closure.ref}, but its decision "
                 f"({closure.decision_report}) was not first written after {stop}, "
                 f"the commit that first wrote O({iteration}), which still holds it"
+                f"; {next_step()}"
             )
     return closures
 
@@ -5230,6 +5652,7 @@ def _card_closures(
         raise RoundCloseError(
             "resume: a discharged-card closure reads first writes from the whole "
             "history; this clone is shallow"
+            f"; {next_step(NEXT_UNSHALLOW)}"
         )
     head = git(root, "resume/head", "rev-parse", "HEAD")
     written = anchor(head)
@@ -5291,11 +5714,13 @@ def _entering_accounting(
                 if _unquoted(_package_field(text, "Mode")) != kind:
                     raise RoundCloseError(
                         f"resume: entering subject needs {kind} EFF evidence: {ref}"
+                        f"; {next_step()}"
                     )
                 entry = (effect_accounting or {}).get(ref)
                 if entry is None or entry.current_cycle_cost != number:
                     raise RoundCloseError(
                         f"resume: entering subject needs {kind} EFF accounting: {ref}"
+                        f"; {next_step(NEXT_RESUME_OUTCOME)}"
                     )
                 effect_rows = [
                     cells
@@ -5308,11 +5733,13 @@ def _entering_accounting(
                 ):
                     raise RoundCloseError(
                         f"resume: {kind} EFF subject differs from accounting: {ref}"
+                        f"; {next_step(NEXT_RESUME_OUTCOME)}"
                     )
                 result.append(entry)
                 continue
             raise RoundCloseError(
                 f"resume: entering subject needs explicit IV finding evidence: {ref}"
+                f"; {next_step()}"
             )
         # A fresh IV identity has no earlier cycle occurrence. Subject text is the
         # whole row, so unrelated findings never collapse to one invented label.
@@ -5407,6 +5834,7 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
             "Superseded report section needs exactly one This report supersedes <path> "
             "sentence; it must end with "
             "`for the same delivery round and attempted card subset`"
+            f"; {next_step()}"
         )
     return matches[0][1] if matches else None
 
@@ -5457,12 +5885,14 @@ def _committed_supersession(
         ):
             raise RoundCloseError(
                 f"progress/supersession: {current} names an unavailable or non-earlier report"
+                f"; {next_step()}"
             ) from None
         try:
             _same_attempt(old, current, committed_reports, root=root)
         except RoundCloseError as error:
             raise RoundCloseError(
                 f"progress/supersession: {current} does not supersede the same attempt {old}"
+                f"; {next_step()}"
             ) from error
         return old
 
@@ -5572,7 +6002,9 @@ def _head_texts(
     if probe.returncode == 1:
         return {}  # an unborn branch: nothing is committed yet
     if probe.returncode:
-        raise RoundCloseError(f"preflight: {root} has no readable Git history")
+        raise RoundCloseError(
+            f"preflight: {root} has no readable Git history; {next_step()}"
+        )
     head = probe.stdout.strip()
     folders = sorted({pattern.rpartition("/")[0] for pattern in patterns})
     listed = _read_step(
@@ -5618,7 +6050,7 @@ def _head_texts(
     )
     if batch.returncode:
         raise RoundCloseError(
-            f"resume/committed-report: reports are unavailable at {head}"
+            f"resume/committed-report: reports are unavailable at {head}; {next_step()}"
         )
     texts: dict[str, str] = {}
     offset = 0
@@ -5628,6 +6060,7 @@ def _head_texts(
         if len(fields) != 3 or fields[1] != b"blob":
             raise RoundCloseError(
                 f"resume/committed-report: {path} is unavailable at {head}"
+                f"; {next_step()}"
             )
         size = int(fields[2])
         texts[path] = batch.stdout[header_end + 1 : header_end + 1 + size].decode(
@@ -5701,14 +6134,17 @@ def _attempt_report(
                 break
             raise RoundCloseError(
                 "resume: implementation guide or feedback differs from verification"
+                f"; {next_step()}"
             )
         if len(successors) > 1:
             raise RoundCloseError(
-                f"resume: {path} has more than one superseding report"
+                f"resume: {path} has more than one superseding report; {next_step()}"
             )
         successor = successors[0]
         if canonical_ref(successor) in seen:
-            raise RoundCloseError("resume: cyclic implementation report supersession")
+            raise RoundCloseError(
+                f"resume: cyclic implementation report supersession; {next_step()}"
+            )
         candidate_text = reports[successor]
         stated, restated = (
             attempt_identity.report_identity(
@@ -5735,6 +6171,7 @@ def _attempt_report(
             raise RoundCloseError(
                 f"resume: {successor} changes more of {path} than its permitted "
                 "same-attempt correction"
+                f"; {next_step()}"
             )
         seen.add(canonical_ref(successor))
         path, text = successor, candidate_text
@@ -5790,10 +6227,12 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
             raise RoundCloseError(
                 f"supersession: {current} supersedes `{declared}`, which is no "
                 "committed implementation report"
+                f"; {next_step()}"
             )
         if _stamp(old) >= _stamp(current):
             raise RoundCloseError(
                 f"progress/supersession: {current} names an unavailable or non-earlier report"
+                f"; {next_step()}"
             )
         _same_attempt(
             old, current, {old: reports[old], current: current_text}, root=root
@@ -5802,6 +6241,7 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
         if others:
             raise RoundCloseError(
                 f"supersession: {old} is already superseded by {others[0]}"
+                f"; {next_step()}"
             )
         lineage.append(old)
         current, current_text = old, reports[old]
@@ -5886,6 +6326,7 @@ def expected_previous_head(
         raise RoundCloseError(
             f"preflight: {guide} has more than one verification-chain head: "
             + ", ".join(sorted(physical[tip] for tip in tips))
+            + f"; {next_step()}"
         )
     if naming:
         # Each first verification of the attempt records the head that fed it;
@@ -5900,6 +6341,7 @@ def expected_previous_head(
         if len(first) != 1:
             raise RoundCloseError(
                 f"preflight: verifications of {guide} name {report} with different previous heads"
+                f"; {next_step()}"
             )
         previous = next(iter(first.values()))
         return physical.get(previous, previous) if previous else None
@@ -5911,6 +6353,7 @@ def expected_previous_head(
         raise RoundCloseError(
             f"preflight: no verification names {report}, and its guide's chain head "
             f"{tip} is not older than it: the chain moved past this attempt"
+            f"; {next_step()}"
         )
     return tip
 
@@ -5931,12 +6374,23 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     old, text = _committed_text(root, report)
     sources = source_field(text)
     if len(sources) != 2 or superseded_report(text, strict=True) is not None:
+        # A verification's Source tuple has three members; its one correction
+        # route is `correct-source` (pragmatic v159 CR-02).
+        route = (
+            NEXT_CORRECT_SOURCE.replace("<verification report>", old)
+            if len(sources) == 3
+            else None
+        )
         raise RoundCloseError(
             "correct-head: needs one implementation report that supersedes none"
+            f"; {next_step(route)}"
         )
     replacing = _declared_successors(root, old)
     if replacing:
-        raise RoundCloseError(f"correct-head: {replacing[0]} already supersedes {old}")
+        raise RoundCloseError(
+            f"correct-head: {replacing[0]} already supersedes {old}"
+            f"; {next_step(NEXT_RESUME)}"
+        )
     new = output.resolve().relative_to(root).as_posix()
     if (
         Path(new).parent != Path(old).parent
@@ -5946,10 +6400,14 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     ):
         raise RoundCloseError(
             "correct-head: the successor is the same guide's report with a later stamp"
+            f"; {next_step(NEXT_CORRECT_HEAD)}"
         )
     head = expected_previous_head(root, guide=sources[0], report=old)
     if canonical_ref(head or "none") == canonical_ref(sources[1]):
-        raise RoundCloseError(f"correct-head: {old} already names its previous head")
+        raise RoundCloseError(
+            f"correct-head: {old} already names its previous head"
+            f"; {next_step(NEXT_RESUME)}"
+        )
     value = f"`{head}`" if head else "`none`"
     corrected, count = _HEAD_SOURCE_LINE.subn(rf"\1, {value}", text)
     corrected = _HEAD_FIELD_LINE.sub(rf"\1 {value}", corrected)
@@ -5961,12 +6419,16 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
         "the execution feedback it records is unchanged.\n"
     )
     if count != 1 or not head_correction(text, corrected):
-        raise RoundCloseError("correct-head: the report's Source line is not exact")
+        raise RoundCloseError(
+            f"correct-head: the report's Source line is not exact; {next_step()}"
+        )
     # Every other byte is the committed report's, published through its own
     # preflight; the target's staged gate reads the successor on commit.
     errors = report_preflight.chain_head_errors(corrected, root=root, artifact_path=new)
     if errors:
-        raise RoundCloseError("correct-head/preflight: " + "; ".join(errors))
+        raise RoundCloseError(
+            "correct-head/preflight: " + "; ".join(errors) + f"; {next_step()}"
+        )
     _write_exclusive(root / new, corrected, step="correct-head")
     return {
         "schema": "round-close-head-correction-v1",
@@ -5996,24 +6458,32 @@ def correct_supplement(
         or canonical_ref(_unquoted(_field(text, "Source guide")) or "")
         != canonical_ref(guide)
     ):
-        raise RoundCloseError("correct-supplement: report belongs to another guide")
+        raise RoundCloseError(
+            f"correct-supplement: report belongs to another guide; {next_step()}"
+        )
     if _visible_fields(text, "Measurement repair supplement"):
         raise RoundCloseError(
             "correct-supplement: report already names its measurement repair supplement"
+            f"; {next_step(NEXT_RESUME)}"
         )
     try:
         if superseded_report(text, strict=True) is not None:
             raise RoundCloseError(
                 "correct-supplement: report already supersedes another report"
+                f"; {next_step()}"
             )
     except RoundCloseError as error:
         if str(error).startswith("correct-supplement:"):
             raise
-        raise RoundCloseError(f"correct-supplement: {error}") from error
+        detail, route = step_route(str(error), None)
+        raise RoundCloseError(
+            f"correct-supplement: {detail}; {next_step(route)}"
+        ) from error
     replacing = _declared_successors(root, old)
     if replacing:
         raise RoundCloseError(
             f"correct-supplement: {replacing[0]} already supersedes {old}"
+            f"; {next_step(NEXT_RESUME)}"
         )
     new = output.resolve().relative_to(root).as_posix()
     if (
@@ -6024,6 +6494,7 @@ def correct_supplement(
     ):
         raise RoundCloseError(
             "correct-supplement: the successor is the same guide's report with a later stamp"
+            f"; {next_step(NEXT_CORRECT_SUPPLEMENT)}"
         )
     if supplement != "none" and (
         not supplement.endswith(".md")
@@ -6035,6 +6506,7 @@ def correct_supplement(
     ):
         raise RoundCloseError(
             "correct-supplement: supplement must be a repository-relative path or none"
+            f"; {next_step(NEXT_CORRECT_SUPPLEMENT)}"
         )
     summary_indices = [
         index
@@ -6045,6 +6517,7 @@ def correct_supplement(
     if len(summary_indices) != 1 or summary_indices[0] >= len(raw_lines):
         raise RoundCloseError(
             "correct-supplement: report needs one visible Summary section"
+            f"; {next_step()}"
         )
     insertion = sum(len(line) for line in raw_lines[: summary_indices[0] + 1])
     newline = "\r\n" if raw_lines[summary_indices[0]].endswith("\r\n") else "\n"
@@ -6059,6 +6532,7 @@ def correct_supplement(
     if not measurement_supplement_correction(text, corrected, old_path=old):
         raise RoundCloseError(
             "correct-supplement: report is not an exact supplement correction"
+            f"; {next_step()}"
         )
     _write_exclusive(root / new, corrected, step="correct-supplement")
     return {
@@ -6095,11 +6569,13 @@ def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     ):
         raise RoundCloseError(
             "correct-source: needs one committed verification report that supersedes none"
+            f"; {next_step()}"
         )
     accepted = accepted_source_reports(root, sources[0])
     if source_reports_refusal(text, accepted) is None:
         raise RoundCloseError(
             f"correct-source: resume already accepts the Source reports of {old}"
+            f"; {next_step(NEXT_RESUME)}"
         )
     candidates = dict(_head_texts(root, VERIFICATION_REPORT_PATTERNS))
     for pattern in VERIFICATION_REPORT_PATTERNS:
@@ -6117,6 +6593,7 @@ def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     if replacing:
         raise RoundCloseError(
             f"correct-source: {replacing[0]} already supersedes {old}"
+            f"; {next_step(NEXT_RESUME)}"
         )
     new = output.resolve().relative_to(root).as_posix()
     stem = Path(old).name.rpartition("-verify-report-")[0]
@@ -6129,6 +6606,7 @@ def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
         raise RoundCloseError(
             "correct-source: the successor is the same guide's verification report "
             "with a later stamp"
+            f"; {next_step(NEXT_CORRECT_SOURCE)}"
         )
     guard = report_preflight._guard()
     corrected = guard.restate_source_reports(
@@ -6141,6 +6619,7 @@ def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     ):
         raise RoundCloseError(
             "correct-source: the report's Source reports line is not exact"
+            f"; {next_step()}"
         )
     _write_exclusive(root / new, corrected, step="correct-source")
     return {
@@ -6250,7 +6729,7 @@ def _guide_links(
         current, verify_text = _committed_text(root, current)
         identity = canonical_ref(current)
         if identity in seen:
-            raise RoundCloseError("resume: cyclic verification chain")
+            raise RoundCloseError(f"resume: cyclic verification chain; {next_step()}")
         seen.add(identity)
         source = source_field(verify_text)
         previous = _unquoted(_field(verify_text, "Previous verification-chain head"))
@@ -6270,10 +6749,11 @@ def _guide_links(
         if "guide" in differs:
             raise RoundCloseError(
                 "resume: verification must name the exact current guide, implementation and previous head"
+                f"; {next_step(NEXT_RESUME)}"
             )
         if _resume_package_tuple(verify_text) != package:
             raise RoundCloseError(
-                "resume: verification belongs to another Goal package"
+                f"resume: verification belongs to another Goal package; {next_step()}"
             )
         corrected = superseded_report(verify_text)
         if (
@@ -6284,17 +6764,19 @@ def _guide_links(
             raise RoundCloseError(
                 f"resume: {current} corrects the Source reports of {corrected}; "
                 f"resume from {corrected}"
+                f"; {next_step(NEXT_RESUME.replace('<verification report>', corrected))}"
             )
         if "feedback" in differs:
             raise RoundCloseError(
                 "resume: previous verification head differs from Source tuple"
+                f"; {next_step()}"
             )
         impl_path, impl_text = _attempt_report(
             root, source[1], guide_id=guide_id, previous=previous
         )
         if _resume_package_tuple(impl_text) != package:
             raise RoundCloseError(
-                "resume: implementation belongs to another Goal package"
+                f"resume: implementation belongs to another Goal package; {next_step()}"
             )
         for report_text, report_path in (
             (impl_text, impl_path),
@@ -6307,11 +6789,19 @@ def _guide_links(
                     _source_correction(root, current, verify_text), accepted
                 )
             if refusal is not None:
-                raise RoundCloseError(refusal)
+                # A verification's `Source reports` has its one correction route;
+                # an implementation report's has none (pragmatic v159 CR-02).
+                route = (
+                    NEXT_CORRECT_SOURCE.replace("<verification report>", current)
+                    if report_path == current
+                    else None
+                )
+                raise RoundCloseError(f"{refusal}; {next_step(route)}")
         round_match = DELIVERY_ROUND_FIELD.search(verify_text)
         if round_match is None or int(round_match[2]) > bound:
             raise RoundCloseError(
                 "resume: verification needs a Delivery round within its recorded bound and the current package bound"
+                f"; {next_step()}"
             )
         payload, defects = report_preflight.admission_payload(verify_text)
         if payload is None:
@@ -6333,7 +6823,7 @@ def _guide_links(
                 )
             )
         if defects:
-            raise RoundCloseError("resume: " + "; ".join(defects))
+            raise RoundCloseError("resume: " + "; ".join(defects) + f"; {next_step()}")
         # The link's round is its attempt's position (`attempt_rounds`, read by
         # `resume_machine`); the recorded bound stands in until then.
         chain.append((current, verify_text, impl_path, impl_text, int(round_match[2])))
@@ -6357,6 +6847,7 @@ def _refuse_verification_successor(root: Path, head: str) -> None:
         ):
             raise RoundCloseError(
                 f"resume: supplied verification has a committed successor: {candidate}"
+                f"; {next_step(NEXT_RESUME.replace('<verification report>', candidate))}"
             )
 
 
@@ -6378,7 +6869,7 @@ def _replan_predecessor(
     if _unquoted(_package_field(head_text, "Mode")) == "closing":
         if CARD_VERIFICATION.search(visible) or CARD_RESULTS.search(visible):
             raise RoundCloseError(
-                "resume: replan source has conflicting artifact roles"
+                f"resume: replan source has conflicting artifact roles; {next_step()}"
             )
         source_outcome = head_physical
         closing = _unquoted(_package_field(head_text, "Closing report"))
@@ -6388,6 +6879,7 @@ def _replan_predecessor(
         ):
             raise RoundCloseError(
                 "resume: effect source needs exact source and closing reports"
+                f"; {next_step()}"
             )
         head_physical, head_text = _committed_text(root, closing)
         visible = "\n".join(report_preflight._visible(head_text))
@@ -6395,19 +6887,23 @@ def _replan_predecessor(
         return None
     if not CARD_VERIFICATION.search(visible) or CARD_RESULTS.search(visible):
         raise RoundCloseError(
-            "resume: replan closing head is not a verification report"
+            f"resume: replan closing head is not a verification report; {next_step()}"
         )
     head_source = source_entries(_package_field(head_text, "Source"))
     if len(head_source) != 3:
         raise RoundCloseError(
             f"resume: replan source {head_physical} names no exact guide, implementation and previous head"
+            f"; {next_step()}"
         )
     predecessor = canonical_ref(head_source[0])
     if predecessor == guide_id:
-        raise RoundCloseError(f"resume: replanned guide {guide_id} names its own head")
+        raise RoundCloseError(
+            f"resume: replanned guide {guide_id} names its own head; {next_step()}"
+        )
     if _resume_package_tuple(head_text) != package:
         raise RoundCloseError(
             f"resume: replan source {head_physical} belongs to another Goal package"
+            f"; {next_step()}"
         )
     return canonical_ref(head_physical), head_physical, predecessor, source_outcome
 
@@ -6486,6 +6982,7 @@ def _refuse_replan_forks(
         if CARD_RESULTS.search(visible) and sources == [predecessor, head]:
             raise RoundCloseError(
                 f"resume: replan source {head} has a later attempt on its own guide: {candidate}"
+                f"; {next_step()}"
             )
         if (
             CARD_HEADING.search(visible)
@@ -6494,6 +6991,7 @@ def _refuse_replan_forks(
         ):
             raise RoundCloseError(
                 f"resume: replan source {head} starts more than one guide: {candidate}"
+                f"; {next_step()}"
             )
 
 
@@ -6520,6 +7018,7 @@ def _refuse_successor_guide(
             raise RoundCloseError(
                 f"resume: {head} already starts the replan guide {candidate}; "
                 "resume from that guide"
+                f"; {next_step(NEXT_RESUME.replace('<guide>', candidate))}"
             )
 
 
@@ -6540,11 +7039,12 @@ def _guide_segments(
     while True:
         guide_id = canonical_ref(physical)
         if guide_id in seen:
-            raise RoundCloseError("resume: cyclic guide chain")
+            raise RoundCloseError(f"resume: cyclic guide chain; {next_step()}")
         seen.add(guide_id)
         if _resume_package_tuple(text) != package:
             raise RoundCloseError(
                 f"resume: guide {physical} belongs to another Goal package"
+                f"; {next_step()}"
             )
         predecessor = _replan_predecessor(root, guide_id, text, package)
         links: list[tuple[str, str, str, str, int]] = []
@@ -6571,6 +7071,7 @@ def _guide_segments(
                         raise RoundCloseError(
                             f"resume: the replanned guide's first attempt {candidate} is "
                             "committed; resume from its verification once that is committed"
+                            f"; {next_step(NEXT_IMPL_VERIFY)}"
                         )
             elif head_source and canonical_ref(head_source[0]) == guide_id:
                 links = _guide_links(
@@ -6589,6 +7090,7 @@ def _guide_segments(
             else:
                 raise RoundCloseError(
                     "resume: verification must name the exact current guide, implementation and previous head"
+                    f"; {next_step()}"
                 )
         if predecessor is not None and predecessor[3] is not None:
             _refuse_effect_report_forks(root, guide_id=guide_id, links=links)
@@ -6659,6 +7161,7 @@ def _refuse_effect_report_forks(
         ):
             raise RoundCloseError(
                 f"resume: effect report has ambiguous role or guide: {path}"
+                f"; {next_step()}"
             )
         if is_implementation:
             implementations.append(path)
@@ -6677,6 +7180,7 @@ def _refuse_effect_report_forks(
         raise RoundCloseError(
             "resume: effect verification chain omits a committed report: "
             + ", ".join(sorted(verifications - expected_verifications))
+            + f"; {next_step()}"
         )
     successors = _attempt_successors(implementations, texts, root=root)
     effective = {
@@ -6691,6 +7195,7 @@ def _refuse_effect_report_forks(
         raise RoundCloseError(
             "resume: effect chain omits an unsuperseded implementation report: "
             + ", ".join(sorted(effective - selected))
+            + f"; {next_step()}"
         )
 
 
@@ -6701,11 +7206,13 @@ def _target_iv_replan(
     assert segment.source_head is not None and segment.source_head_physical
     artifact, _ = guard._artifact_from_text(segment.physical, segment.text)
     if artifact.errors:
-        raise RoundCloseError("resume: " + "; ".join(artifact.errors))
+        raise RoundCloseError(
+            "resume: " + "; ".join(artifact.errors) + f"; {next_step()}"
+        )
     _, head_text = _committed_text(root, segment.source_head_physical)
     head, _ = guard._artifact_from_text(segment.source_head_physical, head_text)
     if head.errors:
-        raise RoundCloseError("resume: " + "; ".join(head.errors))
+        raise RoundCloseError("resume: " + "; ".join(head.errors) + f"; {next_step()}")
     card_sources = {card.key: frozenset(card.sources) for card in artifact.cards}
     historical = sorted(
         {
@@ -6742,7 +7249,9 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
             ref.rpartition("#")[2]
         )
     except ReaderAdjudicationError as error:
-        raise RoundCloseError(f"resume: historical target IV {ref}: {error}") from error
+        raise RoundCloseError(
+            f"resume: historical target IV {ref}: {error}; {next_step()}"
+        ) from error
     closures = [
         cells[2].strip("` ")
         for line in guard._section(
@@ -6756,6 +7265,7 @@ def _historical_target_iv(contract: Any, guard: Any, root: Path, ref: str) -> An
     if binding is None or len(closures) != 1:
         raise RoundCloseError(
             f"resume: historical target IV {ref} needs its reader adjudication and one closure attestation"
+            f"; {next_step()}"
         )
     return contract.HistoricalTargetIVProvenance(
         adjudication_iv=ref,
@@ -6835,6 +7345,7 @@ def _prospective_ledger_text(
             raise RoundCloseError(
                 "observe/ledger: uncommitted ledger bytes differ from the exact "
                 "prospective observation appended to committed history"
+                f"; {next_step()}"
             )
     return committed
 
@@ -6899,17 +7410,23 @@ def resume_machine(
     package = _resume_package_tuple(guide_text)
     goal_path, goal_text = _committed_text(root, package["Goal doc"])
     if _resume_package_tuple(goal_text) != package:
-        raise RoundCloseError("resume: guide and Goal package identity differ")
+        raise RoundCloseError(
+            f"resume: guide and Goal package identity differ; {next_step()}"
+        )
     parent = package["Parent cycle"]
     if parent != "none — standalone goal":
         parent_path, parent_text = _committed_text(root, parent)
         if _resume_package_tuple(parent_text) != package:
-            raise RoundCloseError("resume: parent cycle package identity differs")
+            raise RoundCloseError(
+                f"resume: parent cycle package identity differs; {next_step()}"
+            )
     bound = int(_package_field(goal_text, "Round bound") or "0")
     if parent != "none — standalone goal" and _package_field(
         parent_text, "Round bound"
     ) != str(bound):
-        raise RoundCloseError("resume: parent cycle Round bound differs from Goal")
+        raise RoundCloseError(
+            f"resume: parent cycle Round bound differs from Goal; {next_step()}"
+        )
     roots = tuple(canonical_ref(p) for p in source_field(goal_text, "Source reports"))
     for source_path in roots:
         _committed_text(root, source_path)
@@ -6935,6 +7452,7 @@ def resume_machine(
             ):
                 raise RoundCloseError(
                     "Global-gate resumption: implementation and verification must bind the same act"
+                    f"; {next_step()}"
                 )
             if verify_ref is not None:
                 act_refs.add(verify_ref)
@@ -6946,6 +7464,7 @@ def resume_machine(
         if act["report"] in acts:
             raise RoundCloseError(
                 "Global-gate resumption: duplicate acts for one blocked report"
+                f"; {next_step()}"
             )
         acts[act["report"]] = act
     acts_by_ref = {act["decision"]: act for act in acts.values()}
@@ -6965,6 +7484,7 @@ def resume_machine(
         ):
             raise RoundCloseError(
                 "Global-gate resumption: successor reports do not follow the exact blocked attempt"
+                f"; {next_step()}"
             )
         # The successor's round is the blocked attempt's + 1 by attempt order: its
         # implementation is new and its verification follows the blocked report.
@@ -6976,6 +7496,7 @@ def resume_machine(
         ):
             raise RoundCloseError(
                 "Global-gate resumption: successor reports must spend the next existing delivery round"
+                f"; {next_step()}"
             )
     recovered_terminals: list[dict[str, str]] = []
     _refuse_verification_successor(root, verification)
@@ -6993,7 +7514,9 @@ def resume_machine(
     first = segments[0]
     artifact, _ = guard._artifact_from_text(first.physical, first.text)
     if artifact.errors:
-        raise RoundCloseError("resume: " + "; ".join(artifact.errors))
+        raise RoundCloseError(
+            "resume: " + "; ".join(artifact.errors) + f"; {next_step()}"
+        )
     cards = frozenset(card.key for card in artifact.cards)
     findings = frozenset(ref for card in artifact.cards for ref in card.sources)
     ledger_path = ledger.resolve().relative_to(root).as_posix()
@@ -7001,12 +7524,16 @@ def resume_machine(
     if canonical_ref(
         (_package_field(ledger_text, "Cycle plan") or "").strip("`")
     ) != canonical_ref(parent):
-        raise RoundCloseError("resume: ledger Cycle plan differs from package")
+        raise RoundCloseError(
+            f"resume: ledger Cycle plan differs from package; {next_step()}"
+        )
     _, _, rows = _register_rows(
         ledger_text.splitlines(), LEDGER_HEADER, step="resume/ledger"
     )
     if not rows:
-        raise RoundCloseError("resume: ledger carries no bootstrap observation")
+        raise RoundCloseError(
+            f"resume: ledger carries no bootstrap observation; {next_step()}"
+        )
     if _prospective_observation is not None:
         candidate_row = list(_prospective_observation)
         recorded = [row for _, row in rows if row[0] == candidate_row[0]]
@@ -7014,6 +7541,7 @@ def resume_machine(
             if recorded != [candidate_row] or rows[-1][1] != candidate_row:
                 raise RoundCloseError(
                     "observe/ledger: candidate iteration already exists"
+                    f"; {next_step(NEXT_OBSERVE)}"
                 )
             _prospective_observation = None
         else:
@@ -7043,6 +7571,7 @@ def resume_machine(
     ):
         raise RoundCloseError(
             "resume: verification needs a Delivery round within its recorded bound and the current package bound"
+            f"; {next_step()}"
         )
     latest_row = dict(
         zip(
@@ -7058,6 +7587,7 @@ def resume_machine(
     ):
         raise RoundCloseError(
             "resume: ledger Current guide differs from requested guide"
+            f"; {next_step(NEXT_RESUME)}"
         )
     opened = (
         frozenset(_open_refs_or_empty(root))
@@ -7067,7 +7597,9 @@ def resume_machine(
     analysis = guard.analyze(root)
     if analysis.errors:
         raise RoundCloseError(
-            "resume: invalid finding identity: " + "; ".join(analysis.errors)
+            "resume: invalid finding identity: "
+            + "; ".join(analysis.errors)
+            + f"; {next_step()}"
         )
     aliases = analysis.finding_aliases
     decided = _decisions_by_identity(analysis)
@@ -7168,6 +7700,7 @@ def resume_machine(
                     ):
                         raise RoundCloseError(
                             "resume: effect verification needs a fresh independent owner"
+                            f"; {next_step()}"
                         )
                     outcome_history.used_owners.add(owner)
     # A re-measurement reuses its predecessor's implementation: no new round.
@@ -7208,10 +7741,12 @@ def resume_machine(
     if prospective and spent not in {completed, completed + 1}:
         raise RoundCloseError(
             "observe/lineage: observation must name the completed or next delivery round"
+            f"; {next_step(NEXT_OBSERVE)}"
         )
     if rounds != list(range(baseline + 1, (completed if prospective else spent) + 1)):
         raise RoundCloseError(
             "resume: linked completed attempts do not cover ledger baseline + 1 through current cost"
+            f"; {next_step()}"
         )
     index = {segment.guide_id: number for number, segment in enumerate(segments)}
     if len(segments) > 1:
@@ -7224,11 +7759,13 @@ def resume_machine(
             if where is None or where < previous:
                 raise RoundCloseError(
                     f"resume: O({observation['iteration']}) Current guide contradicts the replan chain"
+                    f"; {next_step()}"
                 )
             previous = where
         if observations[0]["guide"] != first.guide_id:
             raise RoundCloseError(
                 "resume: bootstrap observation must name the chain's first guide"
+                f"; {next_step()}"
             )
     context = contract.TerminalPackageContext(
         goal_doc=canonical_ref(goal_path),
@@ -7298,7 +7835,9 @@ def resume_machine(
         parent != "none — standalone goal"
         and _package_field(parent_text, "Stall window") != stall_window
     ):
-        raise RoundCloseError("resume: parent cycle Stall window differs from Goal")
+        raise RoundCloseError(
+            f"resume: parent cycle Stall window differs from Goal; {next_step()}"
+        )
     if stall_window is not None:
         minimum_stall_window = machine.GLOBAL_STALL_WINDOW
         if (
@@ -7308,6 +7847,7 @@ def resume_machine(
             raise RoundCloseError(
                 "resume: Stall window must be an integer of at least "
                 f"{minimum_stall_window}"
+                f"; {next_step()}"
             )
         machine.GLOBAL_STALL_WINDOW = int(stall_window)
 
@@ -7388,6 +7928,7 @@ def resume_machine(
             raise RoundCloseError(
                 f"resume: {what} follows the terminal {stopped[0].stop_reason} stop; "
                 "history after a stop is contradictory"
+                f"; {next_step(NEXT_TERMINAL)}"
             )
 
     def replay_observations(where: int, number: int, remeasurement: int = 0) -> None:
@@ -7444,6 +7985,7 @@ def resume_machine(
             ):
                 raise RoundCloseError(
                     "resume: ledger deltas differ from ordinary phase replay"
+                    f"; {next_step()}"
                 )
             if (
                 snapshot_history is not None
@@ -7490,6 +8032,7 @@ def resume_machine(
                     "observe: a target subset cannot name an IV held below the package "
                     f"severity floor ({machine.pointers.severity_floor}): "
                     + ", ".join(sorted(named))
+                    + f"; {next_step(NEXT_OBSERVE)}"
                 )
             row_anchor: Callable[[str], str] = (
                 (lambda head: head)
@@ -7566,7 +8109,11 @@ def resume_machine(
                     segment.physical, segment.text
                 )
                 if guide_artifact.errors:
-                    raise RoundCloseError("resume: " + "; ".join(guide_artifact.errors))
+                    raise RoundCloseError(
+                        "resume: "
+                        + "; ".join(guide_artifact.errors)
+                        + f"; {next_step()}"
+                    )
                 evidence = contract.EffectReplanEvidence(
                     guide=segment.guide_id,
                     source_report=canonical_ref(segment.source_outcome),
@@ -7578,6 +8125,7 @@ def resume_machine(
                 if outcome_history.previous_commit is None:
                     raise RoundCloseError(
                         "resume: effect guide requires its committed closing outcomes"
+                        f"; {next_step(NEXT_RESUME_OUTCOME)}"
                     )
                 _require_history_order(
                     root,
@@ -7597,6 +8145,7 @@ def resume_machine(
                 except contract.ContractViolation as error:
                     raise RoundCloseError(
                         f"resume: effect replan {segment.physical}: {error}"
+                        f"; {next_step()}"
                     ) from error
             else:
                 evidence, replan_cards = _target_iv_replan(
@@ -7622,6 +8171,7 @@ def resume_machine(
                 except contract.ContractViolation as error:
                     raise RoundCloseError(
                         f"resume: target-IV replan {segment.physical} from {segment.source_head_physical}: {error}"
+                        f"; {next_step()}"
                     ) from error
         replay_observations(where, spent_before)
         previous_link: tuple[str, int, int] | None = None
@@ -7651,7 +8201,9 @@ def resume_machine(
             check, _ = guard._artifact_from_text(report, verify_text)
             if impl.errors or check.errors:
                 raise RoundCloseError(
-                    "resume: " + "; ".join(impl.errors + check.errors)
+                    "resume: "
+                    + "; ".join(impl.errors + check.errors)
+                    + f"; {next_step()}"
                 )
             # Every link was read by `_committed_text`, so the report is history
             # and its attempted set is its Card results, whatever shape its
@@ -7701,7 +8253,9 @@ def resume_machine(
                 )
             )
             if blocked is not None:
-                raise RoundCloseError("resume: " + blocked.render())
+                raise RoundCloseError(
+                    "resume: " + blocked.render() + f"; {next_step()}"
+                )
             prior_head = machine.pointers.verification_chain_head
             if not remeasurement:
                 machine.accept_implementation(
@@ -7772,7 +8326,9 @@ def resume_machine(
             else:
                 recovery_act = acts.pop(canonical_ref(report), None)
                 if recovery_act is None:
-                    raise RoundCloseError("resume: " + blocked.render())
+                    raise RoundCloseError(
+                        "resume: " + blocked.render() + f"; {next_step()}"
+                    )
                 machine = machine.resume_global_gate(
                     contract.GlobalGateResumption(
                         **{
@@ -7803,10 +8359,12 @@ def resume_machine(
     if acts:
         raise RoundCloseError(
             "Global-gate resumption: stale act does not match a GLOBAL_GATE in this chain"
+            f"; {next_step()}"
         )
     if machine._last_ledger_iteration != observations[-1]["iteration"]:
         raise RoundCloseError(
             "resume: a ledger observation has no matching completed delivery round"
+            f"; {next_step()}"
         )
     if stopped:
         # An attempt fed by the stopped head is one more round after the stop,
@@ -7846,6 +8404,7 @@ def resume_machine(
                     "stopped guide under no reader-visible Source; after the terminal "
                     f"{stopped[0].stop_reason} stop its place in the history cannot "
                     "be read"
+                    f"; {next_step()}"
                 )
     outcome_history.replay(
         machine=machine,
@@ -7896,13 +8455,18 @@ def resume_machine(
             f"{stopped[0].stop_reason} stop at O({n}): {', '.join(sorted(moved))}; "
             "only a held target ref closed by a decision first written after "
             f"O({n}) may leave, and no observation may follow a stop"
+            f"; {next_step()}"
         )
     if not _effect_pending_only and moved and not closed_after_stop:
         n = max(int(row[0]) for _, row in rows)  # no O(n+1) after a stop or in observe
         hint = f"; the open set changed since O({n}); write O({n + 1}) with round_close.py observe first"
+        route = (
+            None if stopped or prospective else NEXT_OBSERVE.replace("<n>", str(n + 1))
+        )
         raise RoundCloseError(
             "resume/outcome: replay does not reconcile the current canonical open set"
             + ("" if stopped or prospective else hint)
+            + f"; {next_step(route)}"
         )
     verified = sorted(
         card
@@ -8342,10 +8906,14 @@ def _continued_initial_attempt(
     try:
         package = _resume_package_tuple(texts[old])
         if package != _resume_package_tuple(texts[path]):
-            raise RoundCloseError("continuation report changes its package identity")
+            raise RoundCloseError(
+                f"continuation report changes its package identity; {next_step()}"
+            )
     except RoundCloseError as error:
+        detail, route = step_route(str(error), None)
         raise RoundCloseError(
-            f"progress/supersession: {path} continuation refused: {error}"
+            f"progress/supersession: {path} continuation refused: {detail}"
+            f"; {next_step(route)}"
         ) from error
     try:
         head = _read_git(root, "supersession/head", "rev-parse", "HEAD")
@@ -8354,7 +8922,7 @@ def _continued_initial_attempt(
         if path in committed:
             if committed[path] != texts[path]:
                 raise RoundCloseError(
-                    "continuation successor changed after publication"
+                    f"continuation successor changed after publication; {next_step()}"
                 )
             cutoff = _adding_commit(root, head, path)
             if (
@@ -8368,11 +8936,13 @@ def _continued_initial_attempt(
             ):
                 raise RoundCloseError(
                     "continuation successor was rewritten after its first write"
+                    f"; {next_step()}"
                 )
         ledgers = budget.cycle_ledgers(root, package["Parent cycle"], tree=cutoff)
         if len(ledgers) != 1:
             raise RoundCloseError(
                 f"continuation cutoff {cutoff} needs one live ledger; found {len(ledgers)}"
+                f"; {next_step()}"
             )
         ledger = ledgers[0]
         cutoff_text = _read_git(
@@ -8387,11 +8957,13 @@ def _continued_initial_attempt(
         if not grants:
             raise RoundCloseError(
                 "continuation has no operator grant for the failed initial report at its cutoff"
+                f"; {next_step()}"
             )
         original_refs = {grant[7] for grant in grants}
         if len(original_refs) != 1:
             raise RoundCloseError(
                 "continuation grants do not name one immutable failed report revision"
+                f"; {next_step()}"
             )
         original_head = _require_sha(
             grants[0][7].rpartition("@")[2], label="continuation original report commit"
@@ -8405,22 +8977,29 @@ def _continued_initial_attempt(
             )
             != texts[old].encode()
         ):
-            raise RoundCloseError("continuation original report changed")
+            raise RoundCloseError(
+                f"continuation original report changed; {next_step()}"
+            )
         original, _ = report_preflight._guard()._artifact_from_text(old, texts[old])
         if original.errors or not set(original.results.values()) & {
             "failed",
             "blocked",
         }:
-            raise RoundCloseError("continuation requires a failed initial report")
+            raise RoundCloseError(
+                f"continuation requires a failed initial report; {next_step()}"
+            )
         # The report's Source may spell its guide as either root's alias.
         guide_blob = _blob_at(root, original_head, canonical_ref(guide))
         if guide_blob is None:
             raise RoundCloseError(
                 f"supersession/guide: {guide} is unavailable at {original_head}"
+                f"; {next_step()}"
             )
         guide_text = guide_blob.decode("utf-8")
         if package != _resume_package_tuple(guide_text):
-            raise RoundCloseError("continuation report differs from its guide package")
+            raise RoundCloseError(
+                f"continuation report differs from its guide package; {next_step()}"
+            )
         bound = budget.limit_from_plan(guide_text)
         # A committed report is checked where it was first published, not against
         # future verifications. Drafts use HEAD, before any verifier can launch.
@@ -8433,6 +9012,7 @@ def _continued_initial_attempt(
             ):
                 raise RoundCloseError(
                     "continuation follows an existing guide verification"
+                    f"; {next_step()}"
                 )
         history = _first_write(root, cutoff, ledger)
         grant_heads: dict[tuple[str, ...], str] = {}
@@ -8447,7 +9027,9 @@ def _continued_initial_attempt(
                 rows[: len(previous_rows)] != previous_rows
                 or amendments[: len(previous_grants)] != previous_grants
             ):
-                raise RoundCloseError("continuation changes retained dispatch history")
+                raise RoundCloseError(
+                    f"continuation changes retained dispatch history; {next_step()}"
+                )
             budget._effective_limit(snapshot, guide, "initial", bound)
             for grant in grants:
                 if grant in amendments and grant not in grant_heads:
@@ -8455,6 +9037,7 @@ def _continued_initial_attempt(
                     if not budget._pending_implementation(snapshot, guide):
                         raise RoundCloseError(
                             "continuation grant is not for pending implementation"
+                            f"; {next_step()}"
                         )
             previous_rows, previous_grants = rows, amendments
         if set(grant_heads) != set(grants):
@@ -8462,6 +9045,7 @@ def _continued_initial_attempt(
             raise RoundCloseError(
                 "continuation grant was not committed before publication: "
                 + ", ".join(missing)
+                + f"; {next_step()}"
             )
         for grant_head in grant_heads.values():
             for check in _head_texts(
@@ -8473,6 +9057,7 @@ def _continued_initial_attempt(
                 ):
                     raise RoundCloseError(
                         "continuation grant follows an existing guide verification"
+                        f"; {next_step()}"
                     )
         results = [
             _require_sha(
@@ -8482,11 +9067,14 @@ def _continued_initial_attempt(
             for item in (old, path)
         ]
         if results[0] == results[1]:
-            raise RoundCloseError("continuation requires a distinct result commit")
+            raise RoundCloseError(
+                f"continuation requires a distinct result commit; {next_step()}"
+            )
         for grant_head in grant_heads.values():
             if grant_head in {original_head, results[1]}:
                 raise RoundCloseError(
                     "continuation grants must be committed after the original report and before its result"
+                    f"; {next_step()}"
                 )
             for ancestor, descendant in (
                 (original_head, grant_head),
@@ -8515,6 +9103,7 @@ def _continued_initial_attempt(
         if len(result_ledgers) != 1:
             raise RoundCloseError(
                 f"continuation result {results[1]} needs one live ledger; found {len(result_ledgers)}"
+                f"; {next_step()}"
             )
         result_ledger = _read_git(
             root,
@@ -8544,6 +9133,7 @@ def _continued_initial_attempt(
         ):
             raise RoundCloseError(
                 "continuation HEAD removes or changes cutoff ledger history"
+                f"; {next_step()}"
             )
         if (
             any(grant not in budget._amendments(result_ledger) for grant in grants)
@@ -8559,10 +9149,13 @@ def _continued_initial_attempt(
                     cycle_error
                     or "every committed grant must be used before the result"
                 )
+                + f"; {next_step()}"
             )
         return True
     except budget.InnerRedispatchError as error:
-        raise RoundCloseError(f"progress/supersession: {error}") from error
+        raise RoundCloseError(
+            f"progress/supersession: {error}; {next_step()}"
+        ) from error
 
 
 def _same_attempt(
@@ -8602,13 +9195,16 @@ def _same_attempt(
                 report=old,
             )
         except RoundCloseError as error:
+            detail, route = step_route(str(error), None)
             raise RoundCloseError(
-                f"progress/supersession: {path} corrects the head of {old}: {error}"
+                f"progress/supersession: {path} corrects the head of {old}: {detail}"
+                f"; {next_step(route)}"
             ) from error
         if canonical_ref(expected or "none") != source(path)[1]:
             raise RoundCloseError(
                 f"progress/supersession: {path} corrects the previous head of "
                 f"{old} to another than its guide's own, `{expected or 'none'}`"
+                f"; {next_step()}"
             )
     old_identity, new_identity = (
         attempt_identity.report_identity(
@@ -8636,6 +9232,7 @@ def _same_attempt(
     ):
         raise RoundCloseError(
             f"progress/supersession: {path} changes the attempted cards, result commit or delivery round"
+            f"; {next_step()}"
         )
 
 
@@ -8664,10 +9261,12 @@ def _attempt_successors(
         if old is None or old == path or _stamp(old) >= _stamp(path):
             raise RoundCloseError(
                 f"progress/supersession: {path} names an unavailable or non-earlier report"
+                f"; {next_step()}"
             )
         if old in successors:
             raise RoundCloseError(
                 f"progress/supersession: {old} has more than one superseding report"
+                f"; {next_step()}"
             )
         _same_attempt(old, path, texts, root=root)
         successors[old] = path
@@ -8855,7 +9454,7 @@ def _source_correction(root: Path, path: str, text: str) -> str:
     ]
     if len(found) > 1:
         raise RoundCloseError(
-            f"resume: {path} has more than one Source reports correction"
+            f"resume: {path} has more than one Source reports correction; {next_step()}"
         )
     return found[0] if found else text
 
@@ -9665,7 +10264,9 @@ def render_progress(root: Path, guide: str) -> dict[str, Any]:
     ]
     display = "\n".join(lines) + "\n"
     if [row.level for row in rows] != list(PROGRESS_LEVELS):
-        raise RoundCloseError("progress/rows: the eleven rows are not in order")
+        raise RoundCloseError(
+            f"progress/rows: the eleven rows are not in order; {next_step()}"
+        )
     return {
         "schema": "round-close-progress-v1",
         "guide": guide,
@@ -10216,6 +10817,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.role != "implementation":
                     raise RoundCloseError(
                         "--before-verifier requires role implementation"
+                        f"; {next_step(NEXT_BEFORE_VERIFIER)}"
                     )
                 errors.extend(
                     report_preflight.verifier_readiness_errors(
@@ -10275,6 +10877,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif any(value is None for value in (args.root, args.ledger, args.stages)):
                 raise RoundCloseError(
                     "package-preflight: full draft check needs --root, --ledger and --stages together"
+                    f"; {next_step(NEXT_PACKAGE)}"
                 )
             else:
                 result = replay(
@@ -10301,6 +10904,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if (args.progress is None) == (not args.progress_render):
                 raise RoundCloseError(
                     "observe/progress: pass exactly one of --progress or --progress-render"
+                    f"; {next_step(NEXT_OBSERVE)}"
                 )
             rendered = (
                 render_progress(args.root, args.guide_path or args.guide)

@@ -31,6 +31,7 @@ from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import round_close as subject
 from tools.lifecycle_paths import physical_path
 from tools import report_preflight
+from tools.refusal_route import next_step
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,6 +123,12 @@ def refuses(case: unittest.TestCase, *argv: str) -> str:
     return err
 
 
+def tail(route: str | None = None) -> str:
+    """The `Next:` tail `tools/round_close.py` appends to a refusal (`OP-03`)."""
+
+    return f"; {next_step(route)}"
+
+
 #: The true `run_step`, captured before any test patches `subject.run_step` —
 #: a fake gate still needs the real one to run the `git` calls around it.
 ORIGINAL_RUN_STEP = subject.run_step
@@ -168,6 +175,41 @@ class GitFixture(unittest.TestCase):
         git(self.root, "add", "--all", "--")
         git(self.root, "commit", "--quiet", "--allow-empty", "--message", message)
         return git(self.root, "rev-parse", "HEAD")
+
+
+class RefusalRouteTailTests(unittest.TestCase):
+    """OP-03: `tools/round_close.py` is swept, so its table declares it complete."""
+
+    def test_removing_one_tail_names_that_site_in_the_complete_file(self) -> None:
+        from tests import refusal_routes_round_close as table
+        from tests.test_refusal_route_census import (
+            prospective_rule_defects,
+            raise_sites,
+        )
+
+        path = "tools/round_close.py"
+        source = (ROOT / path).read_text(encoding="utf-8")
+        tailed = '"integrate --wave must be a positive wave number"\n'
+        untailed = source.replace(
+            tailed + '            f"; {next_step(NEXT_INTEGRATE_WAVE)}"\n', tailed
+        )
+        tables = {path: (table.ROUTES, table.COMPLETE)}
+        readings = []
+        for text in (source, untailed):
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "tools").mkdir()
+                (Path(directory) / path).write_text(text, encoding="utf-8")
+                readings.append(prospective_rule_defects(Path(directory), tables))
+                if text is untailed:
+                    site = next(
+                        site.line
+                        for site in raise_sites(Path(directory))[path]
+                        if site.message.startswith("integrate --wave must be")
+                    )
+        self.assertEqual(
+            (True, [], [f"{path}:{site}: unswept in a COMPLETE file"]),
+            (table.COMPLETE, *readings),
+        )
 
 
 class RoundCloseIntegrateTests(GitFixture):
@@ -622,8 +664,7 @@ class RoundCloseIntegrateTests(GitFixture):
                 self.assertEqual(
                     "round close blocked: integrate/dirty: only rows appended to the "
                     "cycle's own registers may be pending while writer commits are "
-                    "picked; stage the integrator's other bytes afterwards "
-                    f"({path})\n",
+                    f"picked ({path}){tail(subject.NEXT_GAP_COMMIT)}\n",
                     error,
                 )
                 self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
@@ -632,6 +673,25 @@ class RoundCloseIntegrateTests(GitFixture):
                 else:
                     git(self.root, "checkout", "--", path)
                 self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_dirty_integrator_path_is_routed_to_a_gap_commit_adopted_at_launch_verify(
+        self,
+    ) -> None:
+        # OP-03/OP-07: the refusal ends with the working route, a gap commit
+        # adopted path by path at `launch-verify`, never "stage ... afterwards".
+        self.with_registers()
+        (self.root / "src/c.py").write_text("# integrator\n", encoding="utf-8")
+        error = refuses(self, *self.arguments())
+        self.assertEqual(
+            (
+                "--integration-path P --integration-repair 'P=… <sha7>'",
+                f"{subject.NEXT_GAP_COMMIT}\n",
+            ),
+            (
+                error.rpartition(" launch-verify with ")[2].rstrip("\n"),
+                error.rpartition("; Next: ")[2],
+            ),
+        )
 
     def test_a_writer_touching_an_appended_register_refuses_by_name(self) -> None:
         # The cost rows' proof holds for a register: no writer commit touches it.
@@ -650,7 +710,8 @@ class RoundCloseIntegrateTests(GitFixture):
         )
         self.assertEqual(
             f"round close blocked: integrate/records: writer {toucher} touches the "
-            f"pending record {self.FAILURES}\n",
+            f"pending record {self.FAILURES}"
+            f"{tail(subject.NEXT_COMMIT_THEN_INTEGRATE)}\n",
             refuses(self, *self.arguments()),
         )
         self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
@@ -692,7 +753,8 @@ class RoundCloseIntegrateTests(GitFixture):
         with self.assertRaisesRegex(subject.RoundCloseError, "integration owner"):
             subject._require_capture_owner("orchestrator:integration-w2-0123456789ab")
         self.assertEqual(
-            "round close blocked: integrate --wave must be a positive wave number\n",
+            "round close blocked: integrate --wave must be a positive wave number"
+            f"{tail(subject.NEXT_INTEGRATE_WAVE)}\n",
             refuses(self, *self.arguments("--wave", "0")),
         )
 
@@ -959,7 +1021,8 @@ class RoundCloseObserveTests(GitFixture):
         self.assertEqual(
             "round close blocked: observe/previous: "
             f"`{foreign}` holds `{held}` · 1, but this ledger's O(0) is "
-            f"`{first['digest']}` · 1; pass the snapshot that observation retained\n",
+            f"`{first['digest']}` · 1; pass the snapshot that observation retained"
+            f"{tail(subject.NEXT_OBSERVE)}\n",
             refuses(self, *self.observe_argv(1, "--previous", str(foreign))),
         )
         second = self.observe(1, "--previous", first["snapshot"])
@@ -984,7 +1047,8 @@ class RoundCloseObserveTests(GitFixture):
             with self.subTest(detail=detail):
                 self.ledger.write_text(damaged, encoding="utf-8")
                 self.assertEqual(
-                    f"round close blocked: observe/previous: {self.ledger} {detail}\n",
+                    f"round close blocked: observe/previous: {self.ledger} {detail}"
+                    f"{tail()}\n",
                     refuses(
                         self, *self.observe_argv(1, "--previous", first["snapshot"])
                     ),
@@ -998,7 +1062,8 @@ class RoundCloseObserveTests(GitFixture):
         self.assertEqual(
             "round close blocked: observe/snapshot: "
             f"`{first['snapshot']}` already retains another open set "
-            f"(`{first['digest']}`); an observation never rewrites one\n",
+            f"(`{first['digest']}`); an observation never rewrites one"
+            f"{tail(subject.NEXT_OBSERVE)}\n",
             refuses(self, *self.observe_argv(0)),
         )
 
@@ -1476,7 +1541,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 self.assertEqual(
                     f"round close blocked: stage-row/impl: `{guide}` is already "
                     f"{done}; a stage moves only forward (owed, in flight, done), "
-                    f"never to {back}\n",
+                    f"never to {back}{tail(subject.NEXT_STAGE_ROW)}\n",
                     refuses(self, *self.stage(guide, back, "**owed**", "**owed**")),
                 )
                 self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
@@ -1526,7 +1591,8 @@ class RoundCloseStageRowTests(unittest.TestCase):
         before = self.stages.read_bytes()
         self.assertEqual(
             f"round close blocked: stage-row/impl-verify: `{guide}` recorded {self.V1} "
-            "in an earlier delivery round; a later round names its own reports\n",
+            "in an earlier delivery round; a later round names its own reports"
+            f"{tail(subject.NEXT_STAGE_ROW)}\n",
             refuses(self, *self.stage(guide, self.I2, self.V1, "**owed**")),
         )
         self.assertEqual(before, self.stages.read_bytes())
@@ -1542,13 +1608,16 @@ class RoundCloseStageRowTests(unittest.TestCase):
         ):
             succeeds(self, *self.stage(guide, *cells))
         before = self.stages.read_bytes()
-        earlier = "in an earlier delivery round; a later round names its own reports\n"
+        earlier = (
+            "in an earlier delivery round; a later round names its own reports"
+            f"{tail(subject.NEXT_STAGE_ROW)}\n"
+        )
         for cells, refusal in (
             (
                 (self.I2, "**in flight**", "**owed**"),
                 f"round close blocked: stage-row/impl-verify: `{guide}` is already "
                 f"{self.V2}; a stage moves only forward (owed, in flight, done), "
-                "never to **in flight**\n",
+                f"never to **in flight**{tail(subject.NEXT_STAGE_ROW)}\n",
             ),
             (
                 (self.I1, "**owed**", "**owed**"),
@@ -1573,7 +1642,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.assertEqual(
             f"round close blocked: stage-row/outcome-review: `{guide}` is already "
             f"{reviewed}; a stage moves only forward (owed, in flight, done), "
-            "never to **owed**\n",
+            f"never to **owed**{tail(subject.NEXT_STAGE_ROW)}\n",
             refuses(self, *self.stage(guide, self.I2, "**owed**", "**owed**")),
         )
         self.assertEqual(before, self.stages.read_bytes())
@@ -2105,7 +2174,7 @@ class RoundCloseReportCommandTests(GitFixture):
             f"Source names `{other}` as the previous verification-chain head, but "
             "its guide's own chain had no verification before this attempt: record "
             "`none`; a replan source or other execution feedback is Verification "
-            "feedback",
+            f"feedback{tail(subject.NEXT_REPORT)}",
         )
         self.assertFalse(self.output.exists())
         self.assertEqual("", git(self.root, "status", "--porcelain"))
@@ -2459,7 +2528,7 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.assertEqual(
             self.refusal(),
             "round close blocked: replay/ledger: committed ledger path has staged "
-            "or working-tree changes\n",
+            f"or working-tree changes{tail(subject.NEXT_COMMIT)}\n",
         )
 
     def test_spent_bound_prevents_a_resumed_launch(self) -> None:
@@ -3700,7 +3769,7 @@ Independent walk found the remaining product gap recorded below.
         self.commit()
         with self.assertRaisesRegex(
             subject.RoundCloseError,
-            "^resume: parent cycle Stall window differs from Goal$",
+            "^resume: parent cycle Stall window differs from Goal; Next: none at ",
         ):
             self.resume()
 
@@ -7094,7 +7163,7 @@ class LedgerInitTests(GitFixture):
         return (
             f"round close blocked: ledger-init: Cycle plan {self.PLAN_REF} already has an "
             f"execution ledger: {identity(self.LEDGER)} ({trees}); retain its original record "
-            "identity, never initialize a second one\n"
+            f"identity, never initialize a second one{tail(subject.NEXT_RESUME)}\n"
         )
 
     def test_a_fresh_package_reaches_its_first_admitted_writer(self) -> None:
@@ -7292,7 +7361,7 @@ class LedgerInitTests(GitFixture):
             "",
             f"round close blocked: ledger-init: delivery reports already exist for "
             f"{self.GUIDE}: {report}; use resume --root --guide --verification "
-            "--ledger with the committed ledger\n",
+            f"--ledger with the committed ledger{tail(subject.NEXT_RESUME)}\n",
         )
         for state in ("untracked", "committed"):
             with self.subTest(state=state):
@@ -7316,14 +7385,15 @@ class LedgerInitTests(GitFixture):
                 "round close blocked: ledger-init: Parent cycle `none — standalone "
                 "goal` is a standalone Goal; it keeps no cycle ledger and launches "
                 "through the standalone mutable execution record "
-                "(references/execution-cost-controls.md)\n",
+                "(references/execution-cost-controls.md)"
+                f"{tail(subject.NEXT_START_IMPL)}\n",
             ),
             (
                 "replan",
                 ("pointers", "current_guide", replan),
                 f"round close blocked: ledger-init: current guide {replan} is not the "
                 f"First guide {self.GUIDE_REF}; a replan continues the cycle's existing "
-                "ledger\n",
+                f"ledger{tail(subject.NEXT_RESUME)}\n",
             ),
         )
         for name, (section, key, value), refusal in cases:
@@ -7349,7 +7419,7 @@ class LedgerInitTests(GitFixture):
                 "",
                 "round close blocked: package: target cards differ from current "
                 "guide: only in facts ['IMPL-1'], only in guide "
-                f"['{self.GUIDE_REF}#IMPL-1']\n",
+                f"['{self.GUIDE_REF}#IMPL-1']{tail(subject.NEXT_PACKAGE)}\n",
             ),
             self.init(),
         )
@@ -7362,13 +7432,14 @@ class LedgerInitTests(GitFixture):
                 "open set",
                 ("pointers", "global_open_set", [f"{self.SOURCE_REF}#OP-01", extra]),
                 "round close blocked: ledger-init: observed O(0) differs from the "
-                f"facts' global open set: only observed [], only in facts ['{extra}']\n",
+                f"facts' global open set: only observed [], only in facts ['{extra}']"
+                f"{tail(subject.NEXT_LEDGER_INIT)}\n",
             ),
             (
                 "goal digest",
                 ("terminal_context", "goal_sha256", "0" * 64),
                 "round close blocked: package: Goal digest differs from its current "
-                "bytes\n",
+                f"bytes{tail(subject.NEXT_PACKAGE)}\n",
             ),
         )
         for name, (section, key, value), refusal in cases:
@@ -7407,7 +7478,8 @@ class LedgerInitTests(GitFixture):
                 1,
                 "",
                 "round close blocked: package: target findings differ from final "
-                f"card Source refs: only in facts ['{uncarded}'], only in cards []\n",
+                f"card Source refs: only in facts ['{uncarded}'], only in cards []"
+                f"{tail(subject.NEXT_PACKAGE)}\n",
             ),
             self.init(),
         )
@@ -7462,7 +7534,10 @@ class LedgerInitTests(GitFixture):
                 "",
                 f"round close blocked: ledger-init: {self.SNAPSHOT} is ignored here; "
                 "the live ledger, stage table and O(0) snapshot are committed "
-                "records, so stop ignoring them first\n",
+                "records, so stop ignoring them first; Next: git -C <target> "
+                "check-ignore --no-index -v -- "
+                f"{self.LEDGER} {self.STAGES} {self.SNAPSHOT}, then "
+                f"{subject.NEXT_LEDGER_INIT}\n",
             ),
             self.init(),
         )
@@ -7528,7 +7603,7 @@ class LedgerInitTests(GitFixture):
                 "",
                 "round close blocked: ledger-init: the Goal names a Migration "
                 "predecessor; pass --cost-predecessor <ledger>@<full sha> so its spent "
-                "rounds carry over\n",
+                f"rounds carry over{tail(subject.NEXT_COST_PREDECESSOR)}\n",
             ),
             self.init(stamp="20260928-1900"),
         )
@@ -7666,7 +7741,7 @@ class LedgerInitTests(GitFixture):
                     hashlib.sha256(ledger.read_bytes()).hexdigest(), "0" * 64, 1
                 ),
                 True,
-                "package: predecessor ledger digest differs",
+                f"package: predecessor ledger digest differs{tail()}",
             ),
         )
         for name, changed, commit, detail in cases:
@@ -7824,7 +7899,7 @@ class NewLayoutPackageRefFormTests(GitFixture):
         self.save_facts(facts)
         self.assertEqual(
             "round close blocked: package: open target subset contains unplanned "
-            "findings\n",
+            f"findings{tail(subject.NEXT_PACKAGE)}\n",
             refuses(self, *preflight, *draft),
         )
 
