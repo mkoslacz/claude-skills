@@ -67,6 +67,7 @@ from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _instant,
 )
+from tools.refusal_route import next_step
 from tools.worker_terminal_record import (
     FULL_SHA,
     INTEGRATION_BOUNDARY,
@@ -79,6 +80,83 @@ from tools.worker_terminal_record import (
     lifecycle_record,
     normalize_ownership,
     validate_writer_provenance,
+)
+
+
+#: The lawful next step each refusal's `Next:` tail names (`tools/refusal_route.py`,
+#: `docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03`). Angle
+#: brackets are the caller's own values, spelled as the CLI spells them.
+_EVIDENCE = "python3 tools/round_evidence.py"
+ROUTE_GATE_RUN = (
+    f"{_EVIDENCE} gate-run --root <root> --gate <gate> --log <log> -- <argv>"
+)
+ROUTE_GATE_REUSE = (
+    f"{_EVIDENCE} gate-reuse --root <root> --measured <commit> "
+    "--implementation-report <implementation report> --gate <gate> --command <command>"
+)
+ROUTE_HOST_GATE = "python3 tools/host_gate_lock.py status"
+ROUTE_PLAN_ADMISSION = f"{_EVIDENCE} plan-admission --guide <guide> --wave <N>"
+ROUTE_PLAN_ADMISSION_CARDS = f"{ROUTE_PLAN_ADMISSION} --cards <IMPL-n,...>"
+ROUTE_PLAN_ADMISSION_REPAIR = (
+    f"{ROUTE_PLAN_ADMISSION} --measurement-repairs <supplement> "
+    "--verification <verification report>"
+)
+#: A committed guide is immutable: its plan is corrected by a successor guide.
+ROUTE_SUCCESSOR_GUIDE = "/impl-guide <source report>"
+ROUTE_DECLARE = (
+    f"{_EVIDENCE} declare --guide <guide> --wave <N> --calls <calls.json> "
+    "--output <declaration.json>"
+)
+ROUTE_DECLARE_CARDS = f"{ROUTE_DECLARE} --cards <IMPL-n,...>"
+ROUTE_DECLARE_REPAIR = (
+    f"{ROUTE_DECLARE} --verification <verification report> "
+    "--attempt-context <repair-preflight.json>"
+)
+ROUTE_START_NATIVE = (
+    f"{_EVIDENCE} start-native --declaration <declaration.json> --agent <agent> "
+    "--root <root>"
+)
+ROUTE_START_NATIVE_CONTINUE = f"{ROUTE_START_NATIVE} --continue"
+_CAPTURE = f"{_EVIDENCE} capture --root <root> --expected-base <commit>"
+ROUTE_CAPTURE = f"{_CAPTURE} --agent <agent> --runtime <runtime> --record <record>"
+ROUTE_CAPTURE_LOST = f"{_CAPTURE} --agent <agent> --runtime <runtime> --lost <reason>"
+ROUTE_CAPTURE_INTEGRATION = f"{_CAPTURE} --integration-owner <owner>"
+ROUTE_CAPTURE_UNADMITTED = (
+    f"{_CAPTURE} --agent <agent> --runtime <runtime> "
+    "--unadmitted <docs/audits/operator-decisions-YYYYMMDD-HHMM.md#Decision>"
+)
+ROUTE_COLLECT = (
+    f"{_EVIDENCE} collect --root <root> --guide <guide> --wave <N> "
+    "--capture <capture.json> --admitted-head <commit>"
+)
+ROUTE_COLLECT_CARDS = f"{ROUTE_COLLECT} --cards <IMPL-n,...>"
+ROUTE_COLLECT_CLOSED_BY = f"{ROUTE_COLLECT_CARDS} --closed-by <CARD>=<SIBLING>"
+ROUTE_COLLECT_INTEGRATION = (
+    f"{ROUTE_COLLECT} --integration-path <path> --integration-repair '<path>=<reason>'"
+)
+ROUTE_COLLECT_INTEGRATION_ONLY = f"{ROUTE_COLLECT} --integration-only"
+ROUTE_GAP = (
+    f"{_EVIDENCE} gap --root <root> --guide <guide> --wave <N> --base <commit> "
+    "--head <commit> --owner <orchestrator:identity> --output <collection.json>"
+)
+ROUTE_ADMITTED_PROBE = (
+    f"{_EVIDENCE} admitted-state --root <root> --guide <guide> "
+    "--collected <collection.json> --probe --head <commit>"
+)
+ROUTE_ADMITTED_STATE_CARDS = f"{ROUTE_ADMITTED_PROBE} --cards <IMPL-n,...>"
+ROUTE_REPAIR_PREFLIGHT = (
+    f"{_EVIDENCE} repair-preflight --root <root> --guide <guide> "
+    "--verification <verification report> --ledger <ledger> --cards <IMPL-n,...>"
+)
+ROUTE_REPAIR_PREFLIGHT_PARKED = f"{ROUTE_REPAIR_PREFLIGHT} --parked <REGISTER#D-NN>"
+ROUTE_REPAIR_PREFLIGHT_EFFECT = (
+    f"{_EVIDENCE} repair-preflight --root <root> --guide <guide> "
+    "--verification <closing report> --ledger <ledger> --cards <IMPL-n,...> "
+    "--outcome <outcome report> --outcome-accounting <accounting.json>"
+)
+ROUTE_MEASUREMENT_REPAIR = (
+    f"{_EVIDENCE} measurement-repair --root <root> --guide <guide> "
+    "--verification <verification report> --supplement <new supplement>"
 )
 
 
@@ -109,14 +187,14 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
             " ".join(args) if args[:2] == ("merge-base", "--is-ancestor") else args[0]
         )
         raise RoundEvidenceError(
-            f"Git {command} refused: {result.stderr.decode().strip()}"
+            f"Git {command} refused: {result.stderr.decode().strip()}; {next_step()}"
         )
     return result.stdout
 
 
 def tree(root: Path, ref: str) -> dict[str, str]:
     if not FULL_SHA.fullmatch(ref):
-        raise RoundEvidenceError("commit must be a full lowercase SHA")
+        raise RoundEvidenceError(f"commit must be a full lowercase SHA; {next_step()}")
     return {
         path.decode(): entry.decode()
         for token in git(root, "ls-tree", "-rz", "--full-tree", ref).split(b"\0")
@@ -678,11 +756,15 @@ def _resolve_gate_name(
     an interpreter is started through, never by its real path.
     """
     if not isinstance(name, str) or not name or "\0" in name:
-        raise RoundEvidenceError(f"{kind} name must be a non-empty string")
+        raise RoundEvidenceError(
+            f"{kind} name must be a non-empty string; {next_step(ROUTE_GATE_RUN)}"
+        )
     if "/" not in name:
         found = shutil.which(name, path=_child_path(root, environ))
         if found is None:
-            raise RoundEvidenceError(f"{kind} {name!r} does not resolve on PATH")
+            raise RoundEvidenceError(
+                f"{kind} {name!r} does not resolve on PATH; {next_step(ROUTE_GATE_RUN)}"
+            )
         candidate = Path(os.path.abspath(found))
     elif name.startswith("/"):
         candidate = Path(name)
@@ -691,12 +773,12 @@ def _resolve_gate_name(
     else:
         raise RoundEvidenceError(
             f"{kind} {name!r} is not a bare name, an absolute path or a contained "
-            "repository-relative path"
+            f"repository-relative path; {next_step(ROUTE_GATE_RUN)}"
         )
     if kind == "python" and not FULL_GATE_PYTHON_NAME.fullmatch(candidate.name):
         raise RoundEvidenceError(
             f"python {name!r} is not named like a Python interpreter "
-            "(python, python3, python3.12)"
+            f"(python, python3, python3.12); {next_step(ROUTE_GATE_RUN)}"
         )
     try:
         mode = Path(os.path.realpath(candidate)).stat().st_mode
@@ -704,7 +786,7 @@ def _resolve_gate_name(
         mode = 0
     if not stat.S_ISREG(mode):
         raise RoundEvidenceError(
-            f"{kind} {name!r} does not resolve to an existing regular file"
+            f"{kind} {name!r} does not resolve to an existing regular file; {next_step(ROUTE_GATE_RUN)}"
         )
     return candidate
 
@@ -745,7 +827,7 @@ def _python_identity(
             )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RoundEvidenceError(
-            f"python {name!r} did not answer the identity probe: {error}"
+            f"python {name!r} did not answer the identity probe: {error}; {next_step(ROUTE_GATE_RUN)}"
         ) from error
     try:
         if answer.returncode:
@@ -765,7 +847,7 @@ def _python_identity(
             raise ValueError("answered no version and distributions")
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise RoundEvidenceError(
-            f"python {name!r} did not answer the identity probe: {error}"
+            f"python {name!r} did not answer the identity probe: {error}; {next_step(ROUTE_GATE_RUN)}"
         ) from error
     rows = sorted({row.lower() for row in data["distributions"]})
     return {
@@ -802,7 +884,7 @@ def _executable_identity(
         digest = _file_sha256(Path(os.path.realpath(located)))
     except OSError as unreadable:
         raise RoundEvidenceError(
-            f"executable {name!r} cannot be read: {unreadable}"
+            f"executable {name!r} cannot be read: {unreadable}; {next_step(ROUTE_GATE_RUN)}"
         ) from unreadable
     return {"path": _recorded_path(root, located), "sha256": digest}
 
@@ -838,7 +920,7 @@ def full_gate_identity(
     for name in sorted({*FULL_GATE_ENVIRONMENT, *environment_names}):
         error = _environment_name_error(name)
         if error is not None:
-            raise RoundEvidenceError(error)
+            raise RoundEvidenceError(f"{error}; {next_step(ROUTE_GATE_RUN)}")
         found["environment"][name] = _selector_digest(environment.get(name))
     return found
 
@@ -854,6 +936,8 @@ def _clean_head(root: Path) -> str:
         raise RoundEvidenceError(
             "the checkout is not clean, so a gate run would not measure a commit: "
             + ", ".join(paths)
+            + "; "
+            + next_step(ROUTE_GATE_RUN)
         )
     return (
         git(root, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
@@ -879,7 +963,9 @@ class HostGateRefusal(RoundEvidenceError):
 
     def __init__(self, label: str, status: int, message: str) -> None:
         self.label, self.status = label, status
-        super().__init__(f"{message}; gate-run recorded nothing")
+        super().__init__(
+            f"{message}; gate-run recorded nothing; {next_step(ROUTE_HOST_GATE)}"
+        )
 
 
 @contextlib.contextmanager
@@ -923,21 +1009,27 @@ def full_gate_run(
     root = Path(os.path.realpath(root))
     gate_names = list(gates)
     if not gate_names:
-        raise RoundEvidenceError("gate-run needs at least one --gate")
+        raise RoundEvidenceError(
+            f"gate-run needs at least one --gate; {next_step(ROUTE_GATE_RUN)}"
+        )
     for gate in gate_names:
         if gate not in FULL_GATE_NAMES:
             raise RoundEvidenceError(
-                f"gate {gate!r} is not one of {', '.join(FULL_GATE_NAMES)}"
+                f"gate {gate!r} is not one of {', '.join(FULL_GATE_NAMES)}; {next_step(ROUTE_GATE_RUN)}"
             )
     if len(set(gate_names)) != len(gate_names):
-        raise RoundEvidenceError("gate-run repeats a --gate")
+        raise RoundEvidenceError(
+            f"gate-run repeats a --gate; {next_step(ROUTE_GATE_RUN)}"
+        )
     command = list(argv)
     if not command or not all(isinstance(part, str) and part for part in command):
-        raise RoundEvidenceError("gate-run needs the gate argv after --")
+        raise RoundEvidenceError(
+            f"gate-run needs the gate argv after --; {next_step(ROUTE_GATE_RUN)}"
+        )
     for name in environment:
         error = _environment_name_error(name)
         if error is not None:
-            raise RoundEvidenceError(error)
+            raise RoundEvidenceError(f"{error}; {next_step(ROUTE_GATE_RUN)}")
     interpreters = list(dict.fromkeys(pythons))
     if (
         FULL_GATE_PYTHON_NAME.fullmatch(PurePosixPath(command[0]).name)
@@ -955,17 +1047,23 @@ def full_gate_run(
         log = Path(log)
         real_root = Path(os.path.realpath(root))
         if log.exists() or log.is_symlink():
-            raise RoundEvidenceError(f"log {log} already exists")
+            raise RoundEvidenceError(
+                f"log {log} already exists; {next_step(ROUTE_GATE_RUN)}"
+            )
         if not log.parent.is_dir():
-            raise RoundEvidenceError(f"log directory {log.parent} does not exist")
+            raise RoundEvidenceError(
+                f"log directory {log.parent} does not exist; {next_step(ROUTE_GATE_RUN)}"
+            )
         log = Path(os.path.realpath(log.parent)) / log.name
         if _inside(real_root, log.parent):
             raise RoundEvidenceError(
-                f"log {log} lies inside the repository and would dirty the measured tree"
+                f"log {log} lies inside the repository and would dirty the measured tree; {next_step(ROUTE_GATE_RUN)}"
             )
         values = log.with_name(log.name + FULL_GATE_ENVIRONMENT_SUFFIX)
         if values.exists() or values.is_symlink():
-            raise RoundEvidenceError(f"environment file {values} already exists")
+            raise RoundEvidenceError(
+                f"environment file {values} already exists; {next_step(ROUTE_GATE_RUN)}"
+            )
         environ = os.environ.copy()
         identity = full_gate_identity(
             root,
@@ -989,7 +1087,7 @@ def full_gate_run(
         except (FileNotFoundError, PermissionError) as error:
             log.unlink(missing_ok=True)
             raise RoundEvidenceError(
-                f"gate {command[0]!r} did not start: {error}"
+                f"gate {command[0]!r} did not start: {error}; {next_step(ROUTE_GATE_RUN)}"
             ) from error
         ended_at = _utc_instant()
         changed = f"the gate (exit {returncode}) changed the checkout; its run does not measure {measured}"
@@ -998,7 +1096,9 @@ def full_gate_run(
         except RoundEvidenceError as error:
             raise RoundEvidenceError(f"{changed}: {error}") from error
         if after != measured:
-            raise RoundEvidenceError(f"{changed}: HEAD is now {after}")
+            raise RoundEvidenceError(
+                f"{changed}: HEAD is now {after}; {next_step(ROUTE_GATE_RUN)}"
+            )
         output = log.read_bytes()
         lines = [
             line.strip()
@@ -1388,7 +1488,7 @@ def full_gate_reuse(
     if environment is not None and implementation_report is None:
         raise RoundEvidenceError(
             "gate-reuse --environment needs --implementation-report, --gate and "
-            "--command"
+            f"--command; {next_step(ROUTE_GATE_REUSE)}"
         )
     identity_mode = (implementation_report, gate, command)
     if any(value is not None for value in identity_mode):
@@ -1402,7 +1502,7 @@ def full_gate_reuse(
         if missing:
             raise RoundEvidenceError(
                 "gate-reuse identity mode needs implementation_report, gate and "
-                f"command; missing {', '.join(missing)}"
+                f"command; missing {', '.join(missing)}; {next_step(ROUTE_GATE_REUSE)}"
             )
     result = _full_gate_tree_reuse(root, measured, head)
     if implementation_report is None or result["reasons"]:
@@ -1531,7 +1631,9 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
         )
     }
     if wave not in declared_waves:
-        raise RoundEvidenceError(f"guide has no declared wave {wave}")
+        raise RoundEvidenceError(
+            f"guide has no declared wave {wave}; {next_step(ROUTE_PLAN_ADMISSION)}"
+        )
     result: dict[str, list[str]] = {}
     for number, entry in tier._agent_entries_by_wave(plan):
         if number != wave:
@@ -1539,18 +1641,26 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
         name = tier.AGENT_NAME.match(entry)
         files = re.search(r" — files: (.*?) — complexity:", entry)
         if name is None or files is None:
-            raise RoundEvidenceError("agent has no mechanical files cell")
+            raise RoundEvidenceError(
+                f"agent has no mechanical files cell; {next_step(ROUTE_PLAN_ADMISSION)}"
+            )
         none = _is_none_field(files.group(1))
         paths = [] if none else re.findall(r"`([^`]+)`", files.group(1))
         if not none and (not paths or re.sub(r"`[^`]+`|[,\s]", "", files.group(1))):
-            raise RoundEvidenceError("files cell must contain exact backticked paths")
+            raise RoundEvidenceError(
+                f"files cell must contain exact backticked paths; {next_step(ROUTE_PLAN_ADMISSION)}"
+            )
         if any(Path(p).is_absolute() or ".." in Path(p).parts for p in paths):
-            raise RoundEvidenceError("ownership escapes the target repository")
+            raise RoundEvidenceError(
+                f"ownership escapes the target repository; {next_step(ROUTE_PLAN_ADMISSION)}"
+            )
         result[name.group(1)] = paths
     if not result:
         if wave in integration_waves:
             return {}
-        raise RoundEvidenceError(f"guide execution wave {wave} declares no agent line")
+        raise RoundEvidenceError(
+            f"guide execution wave {wave} declares no agent line; {next_step(ROUTE_PLAN_ADMISSION)}"
+        )
     return result
 
 
@@ -1743,7 +1853,7 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
         or not _UNADMITTED_DECISION_REGISTER.fullmatch(path_text)
     ):
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_ACT: expected docs/audits/operator-decisions-*.md#Decision"
+            f"UNADMITTED_WRITER_ACT: expected docs/audits/operator-decisions-*.md#Decision; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     try:
         head = git(root, "rev-parse", "HEAD").decode().strip()
@@ -1766,26 +1876,30 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
             raise ValueError("decision row identity differs")
         guide_path, guide_text = _committed_guide(root, row["Guide"])
     except (GitReadFailed, OSError, KeyError, ValueError) as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_ACT: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_ACT: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        ) from error
 
     card_values = [value.strip().strip("`") for value in row["Cards"].split(",")]
     if not card_values or any(
         not re.fullmatch(r"IMPL-\d+", value) for value in card_values
     ):
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_ACT: Cards must name exact IMPL ids"
+            f"UNADMITTED_WRITER_ACT: Cards must name exact IMPL ids; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     cards = [tier.normalise_card(value) for value in card_values]
     if len(cards) != len(set(cards)):
-        raise RoundEvidenceError("UNADMITTED_WRITER_ACT: Cards contains a duplicate id")
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_ACT: Cards contains a duplicate id; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        )
     commits = [value.strip().strip("`") for value in row["Commits"].split(",")]
     if not commits or any(not FULL_SHA.fullmatch(value) for value in commits):
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_ACT: Commits must contain full lowercase commit SHAs"
+            f"UNADMITTED_WRITER_ACT: Commits must contain full lowercase commit SHAs; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     if len(commits) != len(set(commits)):
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_ACT: Commits contains a duplicate SHA"
+            f"UNADMITTED_WRITER_ACT: Commits contains a duplicate SHA; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     for commit in commits:
         try:
@@ -1793,7 +1907,7 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
                 raise ValueError(f"{commit} does not resolve to a commit")
         except (OSError, ValueError, RoundEvidenceError) as error:
             raise RoundEvidenceError(
-                f"UNADMITTED_WRITER_ACT: Commits SHA {commit} is unresolvable: {error}"
+                f"UNADMITTED_WRITER_ACT: Commits SHA {commit} is unresolvable: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
             ) from error
 
     adopted_paths: list[dict[str, str]] = []
@@ -1815,11 +1929,11 @@ def _unadmitted_writer_act(root: Path, reference: str) -> dict[str, Any]:
                 or "`" in reason
             ):
                 raise RoundEvidenceError(
-                    "UNADMITTED_WRITER_ACT: Adopted paths must be path=reason entries"
+                    f"UNADMITTED_WRITER_ACT: Adopted paths must be path=reason entries; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
                 )
             if path in seen:
                 raise RoundEvidenceError(
-                    f"UNADMITTED_WRITER_ACT: Adopted paths repeats {path!r}"
+                    f"UNADMITTED_WRITER_ACT: Adopted paths repeats {path!r}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
                 )
             seen.add(path)
             adopted_paths.append({"path": path, "reason": reason})
@@ -2025,7 +2139,7 @@ def plan_admission(
     for agent in planned:
         if not agent.cards or agent.assigned_tier is None:
             reason = f"wave {wave}: {agent.name}'s plan line reads cards {list(agent.cards)} and tier {agent.assigned_tier!r}, which prepare and declare refuse; name only `IMPL-a, IMPL-b` between the bold name's `** — ` and the next ` — ` (nothing after the last card) and one tier outside parentheses after `reasoning:` while the guide is editable"
-            raise RoundEvidenceError(reason)
+            raise RoundEvidenceError(f"{reason}; {next_step(ROUTE_PLAN_ADMISSION)}")
         required: list[str] = []
         for card in agent.cards:
             for path in card_scope_paths(bodies.get(tier.normalise_card(card), "")):
@@ -2332,7 +2446,7 @@ def repair_measurement_corrections(
             or not path.endswith(".md")
         ):
             raise RoundEvidenceError(
-                f"measurement repair needs an exact artifact: {path}"
+                f"measurement repair needs an exact artifact: {path}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         if path not in loaded:
             from tools.round_close import RoundCloseError, _committed_text
@@ -2341,7 +2455,7 @@ def repair_measurement_corrections(
                 actual, content = _committed_text(root, path)
             except RoundCloseError as error:
                 raise RoundEvidenceError(
-                    f"measurement repair evidence is not committed unchanged: {path}: {error}"
+                    f"measurement repair evidence is not committed unchanged: {path}: {error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
                 ) from error
             physical = physical_path(root, actual)
             target = root / physical
@@ -2370,16 +2484,20 @@ def repair_measurement_corrections(
                 )
             except (GitReadFailed, LifecyclePathError) as error:
                 raise RoundEvidenceError(
-                    f"measurement repair immutable artifact was rewritten: {path}"
+                    f"measurement repair immutable artifact was rewritten: {path}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
                 ) from error
             if not additions or original != content:
                 raise RoundEvidenceError(
-                    f"measurement repair immutable artifact was rewritten: {path}"
+                    f"measurement repair immutable artifact was rewritten: {path}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
                 )
             defects: list[str] = []
             parsed = guard.parse_artifact(root, target, defects)
             if defects or parsed.errors:
-                raise RoundEvidenceError("; ".join(defects + parsed.errors))
+                raise RoundEvidenceError(
+                    "; ".join(defects + parsed.errors)
+                    + "; "
+                    + next_step(ROUTE_MEASUREMENT_REPAIR)
+                )
             loaded[path] = parsed, content
             physical_paths[content] = physical
         return loaded[path]
@@ -2400,7 +2518,7 @@ def repair_measurement_corrections(
         canonical(verification_path),
     }:
         raise RoundEvidenceError(
-            "measurement repair needs a new supplement, never a history edit"
+            f"measurement repair needs a new supplement, never a history edit; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
         )
 
     validated_independent: set[str] = set()
@@ -2413,7 +2531,7 @@ def repair_measurement_corrections(
         declared_guide = (_field(moment, "Impl guide") or "").strip("` ")
         if canonical(declared_guide) != canonical(expected_guide):
             raise RoundEvidenceError(
-                "measurement repair IV report belongs to another guide"
+                f"measurement repair IV report belongs to another guide; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         commit = _field(moment, "Commit") or ""
         matched = re.match(r"`?([0-9a-f]{40})(?:`|\s|$)", commit)
@@ -2430,7 +2548,10 @@ def repair_measurement_corrections(
             )
         if defects:
             raise RoundEvidenceError(
-                "independent measurement adjudication admission: " + "; ".join(defects)
+                "independent measurement adjudication admission: "
+                + "; ".join(defects)
+                + "; "
+                + next_step(ROUTE_MEASUREMENT_REPAIR)
             )
         validated_independent.add(text)
 
@@ -2449,7 +2570,7 @@ def repair_measurement_corrections(
         rows = [header]
     elif lines.count(heading) != 1 or not rows or rows[0] != header or len(rows) < 2:
         raise RoundEvidenceError(
-            "Repair measurement corrections needs the exact five-column table"
+            f"Repair measurement corrections needs the exact five-column table; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
         )
     from tools.reader_adjudications import (
         ReaderAdjudicationError,
@@ -2464,7 +2585,9 @@ def repair_measurement_corrections(
             allow_legacy=True,
         )
     except ReaderAdjudicationError as error:
-        raise RoundEvidenceError(str(error)) from error
+        raise RoundEvidenceError(
+            f"{error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+        ) from error
     adjudicated_reports = {canonical(verification_path): adjudications}
     identity_reports = {report.ref_path: report}
     predecessor = report.previous_verification
@@ -2476,23 +2599,27 @@ def repair_measurement_corrections(
         list(identity_reports.values())
     )
     if identity_errors:
-        raise RoundEvidenceError("; ".join(identity_errors))
+        raise RoundEvidenceError(
+            "; ".join(identity_errors) + "; " + next_step(ROUTE_MEASUREMENT_REPAIR)
+        )
     result: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for row in rows[1:]:
         if len(row) != len(header):
-            raise RoundEvidenceError("measurement repair table has a malformed row")
+            raise RoundEvidenceError(
+                f"measurement repair table has a malformed row; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+            )
         source, card, adjudication = (cell.strip("` ") for cell in row[:3])
         reader_scope, preserved = row[3:]
         refs = [guard._extract_refs(value) for value in (source, card, adjudication)]
         if any(len(values) != 1 for values in refs):
             raise RoundEvidenceError(
-                "measurement repair requires exact source, card and IV refs"
+                f"measurement repair requires exact source, card and IV refs; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         source, card, adjudication = (values[0] for values in refs)
         if preserved != "source requirement; at_target; all other acceptance conjuncts":
             raise RoundEvidenceError(
-                "measurement repair cannot weaken product acceptance"
+                f"measurement repair cannot weaken product acceptance; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         iv_id = adjudication.rpartition("#")[2]
         if adjudication.rpartition("#")[0] == canonical(verification_path):
@@ -2517,7 +2644,7 @@ def repair_measurement_corrections(
             )
             if latest is None:
                 raise RoundEvidenceError(
-                    "carried reader has no adjudication in its exact chain"
+                    f"carried reader has no adjudication in its exact chain; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
                 )
             adjudication = latest
             origin_path, _, iv_id = adjudication.rpartition("#")
@@ -2534,36 +2661,38 @@ def repair_measurement_corrections(
                     )
                 finding = adjudicated_reports[origin].get(iv_id)
             except ReaderAdjudicationError as error:
-                raise RoundEvidenceError(str(error)) from error
+                raise RoundEvidenceError(
+                    f"{error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+                ) from error
             if finding is not None and report.carried_ivs[identity] != frozenset(
                 {finding["card"]}
             ):
                 raise RoundEvidenceError(
-                    "carried reader adjudication changed its exact card"
+                    f"carried reader adjudication changed its exact card; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
                 )
         else:
             raise RoundEvidenceError(
-                "measurement repair requires the exact independent IV head or its original carried IV"
+                f"measurement repair requires the exact independent IV head or its original carried IV; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         if finding is None:
             raise RoundEvidenceError(
-                "measurement repair requires an independent probe-defect IV"
+                f"measurement repair requires an independent probe-defect IV; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         if finding["card"] != card:
             raise RoundEvidenceError(
-                "measurement repair card is not the IV's exact guide card"
+                f"measurement repair card is not the IV's exact guide card; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         if source != finding["source"]:
             raise RoundEvidenceError(
-                "measurement repair source is not the adjudicated requirement"
+                f"measurement repair source is not the adjudicated requirement; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         if reader_scope != finding["reader_scope"]:
             raise RoundEvidenceError(
-                "measurement repair reader scope differs from independent IV"
+                f"measurement repair reader scope differs from independent IV; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         if (source, card) in seen:
             raise RoundEvidenceError(
-                "competing measurement repairs for one card/source"
+                f"competing measurement repairs for one card/source; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         seen.add((source, card))
         result.append(
@@ -2614,8 +2743,12 @@ def repair_measurement_corrections(
             )
             + historical
         )
+    except RoundEvidenceError:
+        raise
     except ValueError as error:
-        raise RoundEvidenceError(str(error)) from error
+        raise RoundEvidenceError(
+            f"{error}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+        ) from error
 
 
 #: Why an adjudicated reader inside a lifecycle artifact reaches no writer.
@@ -2634,11 +2767,13 @@ def reader_file(reader_scope: str) -> str:
     reader = READER_FILE.match(reader_scope)
     if reader is None:
         raise RoundEvidenceError(
-            "adjudicated reader scope must begin with one exact backticked file"
+            f"adjudicated reader scope must begin with one exact backticked file; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
         )
     path = reader[1]
     if Path(path).is_absolute() or ".." in Path(path).parts or not Path(path).suffix:
-        raise RoundEvidenceError("adjudicated reader file is not repository-relative")
+        raise RoundEvidenceError(
+            f"adjudicated reader file is not repository-relative; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+        )
     return path
 
 
@@ -2701,7 +2836,7 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
         ]
         if len(owners) != 1:
             raise RoundEvidenceError(
-                f"measurement repair needs one planned owner for {card}"
+                f"measurement repair needs one planned owner for {card}; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         entry = re.search(
             rf"^- \*\*{re.escape(owners[0].name)}\b.*?(?=^- \*\*Agent|^##|\Z)",
@@ -2709,7 +2844,9 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
             re.M | re.S,
         )
         if entry is None:
-            raise RoundEvidenceError("measurement repair owner has no agent entry")
+            raise RoundEvidenceError(
+                f"measurement repair owner has no agent entry; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
+            )
 
         def append_reader(found: re.Match[str], reader_path: str = path) -> str:
             if _is_none_field(found[1].partition(":")[2]):
@@ -2725,7 +2862,7 @@ def effective_repair_guide(guide: str, corrections: Sequence[Mapping[str, str]])
         )
         if not count:
             raise RoundEvidenceError(
-                "measurement repair owner has no mechanical files cell"
+                f"measurement repair owner has no mechanical files cell; {next_step(ROUTE_MEASUREMENT_REPAIR)}"
             )
         result = result[: entry.start()] + amended + result[entry.end() :]
     return result
@@ -2741,7 +2878,7 @@ def repair_guide_text(
 ) -> str:
     if supplement is not None and verification is None:
         raise RoundEvidenceError(
-            "measurement repair needs both supplement and verification"
+            f"measurement repair needs both supplement and verification; {next_step(ROUTE_PLAN_ADMISSION_REPAIR)}"
         )
     text = guide.read_text()
     if supplement is None or verification is None:
@@ -2802,7 +2939,7 @@ def repair_feasibility(
     def exact_selection(values: Sequence[str] | None) -> frozenset[str]:
         if not values:
             raise RoundEvidenceError(
-                "repair dispatch requires explicit nonempty --cards"
+                f"repair dispatch requires explicit nonempty --cards; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
             )
         known = {
             tier.normalise_card(card.key.rpartition("#")[2]): card.key
@@ -2814,13 +2951,15 @@ def repair_feasibility(
             or not set(normalized) <= known.keys()
         ):
             raise RoundEvidenceError(
-                "repair cards contain duplicates or unknown guide cards"
+                f"repair cards contain duplicates or unknown guide cards; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
             )
         if any(
             "#" in value and value.rpartition("#")[0] != known[card].rpartition("#")[0]
             for value, card in zip(values, normalized, strict=True)
         ):
-            raise RoundEvidenceError("repair cards name a different guide")
+            raise RoundEvidenceError(
+                f"repair cards name a different guide; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+            )
         return frozenset(known[card] for card in normalized)
 
     launched = exact_selection(cards)
@@ -2831,7 +2970,9 @@ def repair_feasibility(
         for card in guide.cards
     }
     if not launched <= selected:
-        raise RoundEvidenceError("worker cards escape the admitted attempt")
+        raise RoundEvidenceError(
+            f"worker cards escape the admitted attempt; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+        )
     for correction in corrections:
         if correction.get("historical_closure"):
             owner = next(
@@ -2847,7 +2988,7 @@ def repair_feasibility(
                 for card in owner.cards
             ):
                 raise RoundEvidenceError(
-                    "historical reader owner is absent from the admitted attempt"
+                    f"historical reader owner is absent from the admitted attempt; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
                 )
     errors = (
         feasibility_errors(
@@ -2864,7 +3005,10 @@ def repair_feasibility(
     )
     if errors:
         raise RoundEvidenceError(
-            "repair infeasible before dispatch: " + "; ".join(errors)
+            "repair infeasible before dispatch: "
+            + "; ".join(errors)
+            + "; "
+            + next_step(ROUTE_MEASUREMENT_REPAIR)
         )
     return corrections
 
@@ -3004,7 +3148,9 @@ def committed_parked_cards(
         check=False,
     )
     if found.returncode not in {0, 1}:
-        raise RoundEvidenceError(f"Git grep refused: {found.stderr.decode().strip()}")
+        raise RoundEvidenceError(
+            f"Git grep refused: {found.stderr.decode().strip()}; {next_step()}"
+        )
     references: list[str] = []
     for name in sorted(found.stdout.decode().split("\0")):
         path = name.removeprefix(f"{revision}:")
@@ -3124,7 +3270,9 @@ def repair_preflight(
             details.insert(
                 1, "omitted and not parked: " + ", ".join(sorted(omitted - selected))
             )
-        raise RoundEvidenceError("; ".join(details)) from error
+        raise RoundEvidenceError(
+            "; ".join(details) + "; " + next_step(ROUTE_REPAIR_PREFLIGHT_PARKED)
+        ) from error
     readers = immutable_readers(corrections)
     # The attempt this result admits; its context is this result itself.
     identity = attempt_identity.AttemptIdentity(
@@ -3232,7 +3380,9 @@ def _oracle_dispatch_reading(
     except ValueError as error:
         reason = "" if _needs_replay_inputs(error) else str(error)
     if reason:
-        raise RoundEvidenceError(ORACLE_DISPATCH_REFUSAL + reason)
+        raise RoundEvidenceError(
+            ORACLE_DISPATCH_REFUSAL + reason + "; " + next_step(ROUTE_REPAIR_PREFLIGHT)
+        )
 
 
 def oracle_attempt_errors(
@@ -3316,27 +3466,29 @@ def effect_first_pass_admission(
     )
     if verification is not None and round_close.canonical_ref(verification) != closing:
         raise RoundEvidenceError(
-            "an EFF replan's first pass takes its outcome's Closing report as --verification"
+            f"an EFF replan's first pass takes its outcome's Closing report as --verification; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
         )
     if attempt_context is None:
         raise RoundEvidenceError(
             "an EFF replan's first pass needs the phase oracle's admission: run "
             "round_evidence.py repair-preflight with its closing report as --verification, "
             "every card, the ordered --outcome reports and --outcome-accounting, and "
-            "pass its JSON as --attempt-context"
+            f"pass its JSON as --attempt-context; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
         )
     try:
         recorded = json.loads(attempt_context.read_text(encoding="utf-8"))["inputs"]
         context_verification = recorded["verification"]
     except (OSError, KeyError, TypeError, ValueError) as error:
-        raise RoundEvidenceError(f"invalid attempt context: {error}") from error
+        raise RoundEvidenceError(
+            f"invalid attempt context: {error}; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
+        ) from error
     if (
         not isinstance(context_verification, str)
         or round_close.canonical_ref(context_verification) != closing
     ):
         raise RoundEvidenceError(
             "invalid attempt context: an EFF replan's first pass is admitted from its "
-            "outcome's Closing report"
+            f"outcome's Closing report; {next_step(ROUTE_REPAIR_PREFLIGHT_EFFECT)}"
         )
     repair_dispatch_context(
         root,
@@ -3468,7 +3620,9 @@ def repair_dispatch_context(
                     "attempt context is stale or altered; repeat repair-preflight"
                 )
         except (OSError, KeyError, TypeError, ValueError) as error:
-            raise RoundEvidenceError(f"invalid attempt context: {error}") from error
+            raise RoundEvidenceError(
+                f"invalid attempt context: {error}; {next_step(ROUTE_REPAIR_PREFLIGHT)}"
+            ) from error
     elif recheck_readers and cards:
         # No context: the dispatch may be one wave of its attempt, so the oracle
         # bounds its cards here and judges the whole attempt at its final close
@@ -3510,12 +3664,18 @@ def append_failure_row(
         if not cell
     ]
     if empty:
-        raise RoundEvidenceError(f"failure entry names no {', '.join(empty)}")
+        raise RoundEvidenceError(
+            f"failure entry names no {', '.join(empty)}; {next_step()}"
+        )
     if any("|" in cell for cell in cells):
-        raise RoundEvidenceError("failure entry cell carries a table delimiter")
+        raise RoundEvidenceError(
+            f"failure entry cell carries a table delimiter; {next_step()}"
+        )
     text = register.read_text(encoding="utf-8")
     if "| # | Guard |" not in text:
-        raise RoundEvidenceError(f"{register} carries no failure-register table")
+        raise RoundEvidenceError(
+            f"{register} carries no failure-register table; {next_step()}"
+        )
     numbers = [int(number) for number in FAILURE_ROW.findall(text)]
     identifier = f"F-{max(numbers, default=0) + 1:02d}"
     row = f"| {identifier} | " + " | ".join(cells) + " |\n"
@@ -3630,13 +3790,13 @@ def registered_runtime(name: object) -> RuntimeEntry:
     known = ", ".join(sorted(RUNTIME_REGISTRY))
     if not isinstance(name, str) or not name:
         raise RoundEvidenceError(
-            f"UNREGISTERED_RUNTIME: launch call names no runtime; registered: {known}"
+            f"UNREGISTERED_RUNTIME: launch call names no runtime; registered: {known}; {next_step(ROUTE_DECLARE)}"
         )
     entry = RUNTIME_REGISTRY.get(name)
     if entry is None:
         raise RoundEvidenceError(
             f"UNREGISTERED_RUNTIME: {name!r} is not a registered runtime; "
-            f"registered: {known}"
+            f"registered: {known}; {next_step(ROUTE_DECLARE)}"
         )
     return entry
 
@@ -3667,7 +3827,7 @@ def resolve_delegated_pair(
     if entry.pair_resolver is None:
         raise RoundEvidenceError(
             f"UNRESOLVED_DELEGATED_PAIR: {entry.name!r} resolves its pair from the "
-            "launch call's own selectors, not from a catalogue"
+            f"launch call's own selectors, not from a catalogue; {next_step()}"
         )
     return entry.pair_resolver(tier, profile, catalogue, contract=contract)
 
@@ -3691,7 +3851,7 @@ def admit_capability(
     if capability not in CAPABILITIES:
         raise RoundEvidenceError(
             f"UNKNOWN_CAPABILITY: {capability!r} is not a declared capability; "
-            f"declared: {', '.join(CAPABILITIES)}"
+            f"declared: {', '.join(CAPABILITIES)}; {next_step()}"
         )
     entry = registered_runtime(runtime)
     orchestrator = (
@@ -3705,14 +3865,14 @@ def admit_capability(
                 f"CAPABILITY_NOT_DELEGABLE: {capability!r} never leaves the "
                 "orchestrator's own runtime; execution runtime "
                 f"{entry.name!r} does not match declared orchestrator runtime "
-                f"{orchestrator.name!r}"
+                f"{orchestrator.name!r}; {next_step(ROUTE_DECLARE)}"
             )
         return entry
     if capability not in entry.capabilities:
         raise RoundEvidenceError(
             f"CAPABILITY_NOT_DELEGABLE: {capability!r} never leaves the "
             f"orchestrator's own runtime; {entry.name!r} carries "
-            f"{', '.join(sorted(entry.capabilities))}"
+            f"{', '.join(sorted(entry.capabilities))}; {next_step(ROUTE_DECLARE)}"
         )
     return entry
 
@@ -3723,7 +3883,7 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     model, effort = writer_launch_pair(call)
     if effort is None:
         raise RoundEvidenceError(
-            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair"
+            f"ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair; {next_step(ROUTE_DECLARE)}"
         )
     return model, effort
 
@@ -3747,7 +3907,7 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
             raise RoundEvidenceError(
                 f"SWARM_PAIR_SOURCE: {entry.label} launches through the agy swarm "
                 "launch plan; its pair is the plan member's model, proven by the "
-                "member's collection record, never a launch call's arguments or argv"
+                f"member's collection record, never a launch call's arguments or argv; {next_step(ROUTE_DECLARE)}"
             )
         return model, effort
     if entry.runtime_family == "codex" and call.get("transport") == "native":
@@ -3770,13 +3930,13 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
                 "identifier the Claude adapter reads from the transcript "
                 "(claude-<family>-<version>, e.g. claude-opus-5-5, claude-sonnet-5, "
                 "claude-fable-5-1); declare the exact transcript id — no alias "
-                "table, no translation"
+                f"table, no translation; {next_step(ROUTE_DECLARE)}"
             )
     else:
         argv = call.get("argv", [])
         if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
             raise RoundEvidenceError(
-                f"{entry.label} call must carry its exact exec argv"
+                f"{entry.label} call must carry its exact exec argv; {next_step(ROUTE_DECLARE)}"
             )
         observed_exec = False
         launcher = call.get("launcher")
@@ -3806,7 +3966,7 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
         )
         if not (is_exec or is_thread):
             raise RoundEvidenceError(
-                f"{entry.label} call must carry its exact exec argv or thread client argv"
+                f"{entry.label} call must carry its exact exec argv or thread client argv; {next_step(ROUTE_DECLARE)}"
             )
         models = [
             argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg in {"-m", "--model"}
@@ -3823,7 +3983,7 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
         )
         if len(models) != 1 or len(efforts) != 1:
             raise RoundEvidenceError(
-                f"{entry.label} launch must pin model and effort exactly once"
+                f"{entry.label} launch must pin model and effort exactly once; {next_step(ROUTE_DECLARE)}"
             )
         pair = (models[0], efforts[0])
     if entry.pair_source == "arguments" and pair[1] is None:
@@ -3837,12 +3997,14 @@ def writer_launch_pair(call: Mapping[str, Any]) -> tuple[str, str | None]:
                     if observed_models(call["model_evidence"]).get(pair[0]) == (None,):
                         return pair[0], None
                 except ValueError as error:
-                    raise RoundEvidenceError(str(error)) from error
+                    raise RoundEvidenceError(
+                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                    ) from error
             elif advisory_model_takes_no_effort(pair[0]):
                 return pair[0], None
     if any(not isinstance(value, str) or not value for value in pair):
         raise RoundEvidenceError(
-            "ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair"
+            f"ROUTING_EXPLICIT_PAIR_REQUIRED: launch call has no explicit model/effort pair; {next_step(ROUTE_DECLARE)}"
         )
     return str(pair[0]), str(pair[1])
 
@@ -3856,7 +4018,9 @@ def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
         return None
     argv = call.get("argv", [])
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
-        raise RoundEvidenceError(f"{entry.label} call must carry its exact argv")
+        raise RoundEvidenceError(
+            f"{entry.label} call must carry its exact argv; {next_step(ROUTE_DECLARE)}"
+        )
     values = [
         argv[index + 1]
         for index, arg in enumerate(argv[:-1])
@@ -3864,17 +4028,17 @@ def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
     ]
     if argv[-1:] == ["--degradation-reason"] or len(values) > 1:
         raise RoundEvidenceError(
-            f"{entry.label} launch must carry at most one complete degradation reason"
+            f"{entry.label} launch must carry at most one complete degradation reason; {next_step(ROUTE_DECLARE)}"
         )
     transported = call.get("degradation_reason")
     if values and transported is not None and transported != values[0]:
         raise RoundEvidenceError(
-            f"{entry.label} degradation reason differs from the launch argv"
+            f"{entry.label} degradation reason differs from the launch argv; {next_step(ROUTE_DECLARE)}"
         )
     reason = values[0] if values else transported
     if reason is not None and (not isinstance(reason, str) or not reason.strip()):
         raise RoundEvidenceError(
-            f"{entry.label} degradation reason must be non-empty text"
+            f"{entry.label} degradation reason must be non-empty text; {next_step(ROUTE_DECLARE)}"
         )
     return reason
 
@@ -3890,7 +4054,9 @@ def read_calls(
     """
     calls = json.loads(path.read_text())
     if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
-        raise RoundEvidenceError("launch calls must be an array of objects")
+        raise RoundEvidenceError(
+            f"launch calls must be an array of objects; {next_step(ROUTE_DECLARE)}"
+        )
     for call in calls:
         entry = registered_runtime(call.get("runtime"))
         if call.get("transport") == "native":
@@ -3905,7 +4071,7 @@ def read_calls(
         recorded = call.get("launcher")
         if not isinstance(recorded, dict) or recorded.get("argv") != call.get("argv"):
             raise RoundEvidenceError(
-                f"{entry.label} calls require the launcher's own recorded argv"
+                f"{entry.label} calls require the launcher's own recorded argv; {next_step(ROUTE_DECLARE)}"
             )
         argv = call.get("argv")
         binary = recorded.get("binary")
@@ -3918,7 +4084,7 @@ def read_calls(
             or not recorded.get("version")
         ):
             raise RoundEvidenceError(
-                "launcher record lacks absolute binary, version or argv"
+                f"launcher record lacks absolute binary, version or argv; {next_step(ROUTE_DECLARE)}"
             )
         fresh_runtime = recorded.get("execution_runtime")
         if (
@@ -3934,7 +4100,7 @@ def read_calls(
                 or fresh_runtime.get("version") != recorded["version"]
             ):
                 raise RoundEvidenceError(
-                    "launcher differs from catalogue execution runtime"
+                    f"launcher differs from catalogue execution runtime; {next_step(ROUTE_DECLARE)}"
                 )
         elif Path(binary).name != entry.binary_name:
             from tools.launch_preconditions import require_installed_cli_observation
@@ -3950,7 +4116,7 @@ def read_calls(
                     "toolkit_root"
                 ) != str(retained_toolkit.resolve()):
                     raise RoundEvidenceError(
-                        "retained launch is not bound to its original toolkit"
+                        f"retained launch is not bound to its original toolkit; {next_step(ROUTE_DECLARE)}"
                     )
                 client = retained_toolkit / "tools" / entry.thread_client
             valid = (
@@ -3961,20 +4127,20 @@ def read_calls(
             valid = False
         if not valid:
             raise RoundEvidenceError(
-                "recorded argv differs from the resolved launch route"
+                f"recorded argv differs from the resolved launch route; {next_step(ROUTE_DECLARE)}"
             )
         launch_pair(call)
         reason = launch_degradation_reason(call)
         if recorded.get("degradation_reason") != reason:
             raise RoundEvidenceError(
-                f"recorded {entry.label} degradation reason differs from the launch"
+                f"recorded {entry.label} degradation reason differs from the launch; {next_step(ROUTE_DECLARE)}"
             )
     for call in calls:
         if call.get("agent") is not None and not isinstance(
             call.get("writer_dispatch"), dict
         ):
             raise RoundEvidenceError(
-                "WRITER_TEST_SCOPE: transported writer call requires writer_dispatch"
+                f"WRITER_TEST_SCOPE: transported writer call requires writer_dispatch; {next_step(ROUTE_DECLARE)}"
             )
     return list(calls)
 
@@ -3998,29 +4164,35 @@ def wave_card_subset(
     """
     if cards is None:
         if closed:
-            raise RoundEvidenceError("closed-by requires an explicit card subset")
+            raise RoundEvidenceError(
+                f"closed-by requires an explicit card subset; {next_step(ROUTE_COLLECT_CLOSED_BY)}"
+            )
         return list(agents)
     wanted = {tier.normalise_card(card) for card in cards}
     if not wanted:
-        raise RoundEvidenceError("card subset names no card")
+        raise RoundEvidenceError(
+            f"card subset names no card; {next_step(ROUTE_PLAN_ADMISSION_CARDS)}"
+        )
     closed_norm = {
         tier.normalise_card(card): tier.normalise_card(sibling)
         for card, sibling in (closed or {}).items()
     }
     stray = sorted(set(closed_norm) - wanted)
     if stray:
-        raise RoundEvidenceError(f"closed-by names cards outside the subset: {stray}")
+        raise RoundEvidenceError(
+            f"closed-by names cards outside the subset: {stray}; {next_step(ROUTE_COLLECT_CLOSED_BY)}"
+        )
     owned = {tier.normalise_card(card) for agent in agents for card in agent.cards}
     direct = wanted - set(closed_norm)
     missing = sorted(direct - owned)
     if missing:
         raise RoundEvidenceError(
-            f"card subset names cards outside wave {wave}: {missing}"
+            f"card subset names cards outside wave {wave}: {missing}; {next_step(ROUTE_PLAN_ADMISSION_CARDS)}"
         )
     unresolved = sorted(set(closed_norm.values()) - owned)
     if unresolved:
         raise RoundEvidenceError(
-            f"closed-by sibling not owned in wave {wave}: {unresolved}"
+            f"closed-by sibling not owned in wave {wave}: {unresolved}; {next_step(ROUTE_COLLECT_CLOSED_BY)}"
         )
     reached = direct | set(closed_norm.values())
     return [
@@ -4040,13 +4212,19 @@ def parse_closed_by(values: Sequence[str]) -> dict[str, str]:
     closed: dict[str, str] = {}
     for value in values:
         if value.count("=") != 1:
-            raise RoundEvidenceError(f"malformed --closed-by entry: {value!r}")
+            raise RoundEvidenceError(
+                f"malformed --closed-by entry: {value!r}; {next_step(ROUTE_COLLECT_CLOSED_BY)}"
+            )
         raw_card, raw_sibling = value.split("=", 1)
         card, sibling = raw_card.strip(), raw_sibling.strip()
         if not card or not sibling:
-            raise RoundEvidenceError(f"malformed --closed-by entry: {value!r}")
+            raise RoundEvidenceError(
+                f"malformed --closed-by entry: {value!r}; {next_step(ROUTE_COLLECT_CLOSED_BY)}"
+            )
         if card in closed:
-            raise RoundEvidenceError(f"card closed by more than one sibling: {card!r}")
+            raise RoundEvidenceError(
+                f"card closed by more than one sibling: {card!r}; {next_step(ROUTE_COLLECT_CLOSED_BY)}"
+            )
         closed[card] = sibling
     return closed
 
@@ -4068,26 +4246,32 @@ def parse_integration_repairs(
         for value in values:
             if "=" not in value:
                 raise RoundEvidenceError(
-                    f"malformed --integration-repair entry: {value!r}"
+                    f"malformed --integration-repair entry: {value!r}; {next_step(ROUTE_COLLECT_INTEGRATION)}"
                 )
             raw_path, raw_reason = value.split("=", 1)
             pairs.append((raw_path, raw_reason))
     repairs: dict[str, str] = {}
     for raw_path, raw_reason in pairs:
         if not isinstance(raw_path, str) or not isinstance(raw_reason, str):
-            raise RoundEvidenceError("integration repair path and reason must be text")
+            raise RoundEvidenceError(
+                f"integration repair path and reason must be text; {next_step(ROUTE_COLLECT_INTEGRATION)}"
+            )
         path, reason = raw_path.strip(), raw_reason.strip()
         if not path:
-            raise RoundEvidenceError("integration repair requires a nonempty path")
+            raise RoundEvidenceError(
+                f"integration repair requires a nonempty path; {next_step(ROUTE_COLLECT_INTEGRATION)}"
+            )
         if not reason:
             raise RoundEvidenceError(
-                f"integration repair for {path!r} requires a nonempty reason"
+                f"integration repair for {path!r} requires a nonempty reason; {next_step(ROUTE_COLLECT_INTEGRATION)}"
             )
         if Path(path).is_absolute() or ".." in Path(path).parts:
-            raise RoundEvidenceError("integration repair escapes the target repository")
+            raise RoundEvidenceError(
+                f"integration repair escapes the target repository; {next_step(ROUTE_COLLECT_INTEGRATION)}"
+            )
         if path in repairs:
             raise RoundEvidenceError(
-                f"integration repair path declared more than once: {path!r}"
+                f"integration repair path declared more than once: {path!r}; {next_step(ROUTE_COLLECT_INTEGRATION)}"
             )
         repairs[path] = reason
     return repairs
@@ -4122,10 +4306,10 @@ def writer_budget_scope(
             message += (
                 f"; a verification feedback launches with --verification {feedback}"
             )
-        raise RoundEvidenceError(message)
+        raise RoundEvidenceError(f"{message}; {next_step(ROUTE_DECLARE_REPAIR)}")
     if request.get("kind") not in {"planned", "repair"}:
         raise RoundEvidenceError(
-            "INNER_REDISPATCH: card writers require planned or repair scope"
+            f"INNER_REDISPATCH: card writers require planned or repair scope; {next_step()}"
         )
 
 
@@ -4154,7 +4338,7 @@ def _swarm_writer_routing(
     claude_effort = claude.get("effort") if isinstance(claude, Mapping) else None
     if not isinstance(claude_model, str):
         raise RoundEvidenceError(
-            "SWARM_PAIR_SOURCE: an agy writer call has no Claude pair"
+            f"SWARM_PAIR_SOURCE: an agy writer call has no Claude pair; {next_step(ROUTE_DECLARE)}"
         )
     try:
         routing = validate_request(
@@ -4172,17 +4356,19 @@ def _swarm_writer_routing(
             claude_model, claude_effort, proof, at=time.time() * 1000
         )
     except (RoutingRefusal, ValueError) as error:
-        raise RoundEvidenceError(str(error)) from error
+        raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
     try:
         listing = agy_models.listing_text(Path(str(call.get("catalogue"))))
         translated = agy_models.resolve(claude_model, claude_effort or "", listing)
         plan, _digest = agy_models.load_plan(Path(str(swarm.get("plan"))))
     except (OSError, agy_models.AgyModelRefusal) as error:
-        raise RoundEvidenceError(f"SWARM_PAIR_SOURCE: {error}") from error
+        raise RoundEvidenceError(
+            f"SWARM_PAIR_SOURCE: {error}; {next_step(ROUTE_DECLARE)}"
+        ) from error
     if translated != pair[0]:
         raise RoundEvidenceError(
             f"SWARM_PAIR_DISAGREES: {claude_model}/{claude_effort} translates to "
-            f"{translated}, not the call's {pair[0]}"
+            f"{translated}, not the call's {pair[0]}; {next_step(ROUTE_DECLARE)}"
         )
     member = next(
         (
@@ -4200,7 +4386,7 @@ def _swarm_writer_routing(
     ):
         raise RoundEvidenceError(
             f"SWARM_PAIR_SOURCE: member {swarm.get('member')!r} of the writer plan "
-            f"{swarm.get('plan')} does not launch this call's brief at {pair[0]}"
+            f"{swarm.get('plan')} does not launch this call's brief at {pair[0]}; {next_step(ROUTE_DECLARE)}"
         )
     return {
         **routing,
@@ -4234,7 +4420,9 @@ def declare(
     """
     guide_text = guide.read_text()
     if attempt_context is not None and verification is None:
-        raise RoundEvidenceError("attempt context requires exact repair verification")
+        raise RoundEvidenceError(
+            f"attempt context requires exact repair verification; {next_step(ROUTE_DECLARE_REPAIR)}"
+        )
     if measurement_repairs is not None or verification is not None:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         guide_text = repair_guide_text(root, guide, measurement_repairs, verification)
@@ -4254,13 +4442,17 @@ def declare(
     if admission["refusals"]:
         refusal = admission["refusals"][0]
         message = refusal["reading"]
+        # A committed guide runs each overlapping agent as its own --cards run;
+        # one whose plan omits a scoped path is corrected by a successor guide.
+        route = ROUTE_DECLARE_CARDS
         if refusal["schema"] != PLAN_OWNERSHIP_OVERLAP_SCHEMA:
             message = (
                 "guide plan does not admit every path its final cards require: "
                 + message
             )
+            route = ROUTE_SUCCESSOR_GUIDE
         raise OwnershipRefusal(
-            message,
+            f"{message}; {next_step(route)}",
             refusal,
         )
     if "## Measurement corrections" in guide_text:
@@ -4269,19 +4461,21 @@ def declare(
             root, guide.resolve().relative_to(root).as_posix(), guide_text
         )
         if defects:
-            raise RoundEvidenceError("; ".join(defects))
+            raise RoundEvidenceError(
+                "; ".join(defects) + "; " + next_step(ROUTE_SUCCESSOR_GUIDE)
+            )
     plan = [agent for agent in tier.read_plan(guide_text) if agent.wave == wave]
     plan = wave_card_subset(plan, cards, wave)
     if not plan or {agent.name for agent in plan} != {
         call.get("agent") for call in calls
     }:
         raise RoundEvidenceError(
-            "launch calls do not cover the card subset exactly"
+            f"launch calls do not cover the card subset exactly; {next_step(ROUTE_DECLARE_CARDS)}"
             if cards is not None
-            else "launch calls do not cover the guide wave exactly; retry with --cards <card ids> to declare only the affected agents"
+            else f"launch calls do not cover the guide wave exactly; retry with --cards <card ids> to declare only the affected agents; {next_step(ROUTE_DECLARE_CARDS)}"
         )
     if len(calls) != len(plan):
-        raise RoundEvidenceError("duplicate launch call")
+        raise RoundEvidenceError(f"duplicate launch call; {next_step(ROUTE_DECLARE)}")
     native_calls = [call for call in calls if call.get("transport") == "native"]
     if native_calls:
         from tools import codex_native
@@ -4289,7 +4483,9 @@ def declare(
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         bases = {call["writer_dispatch"]["base"] for call in native_calls}
         if len(bases) != 1:
-            raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
+            raise RoundEvidenceError(
+                f"CODEX_NATIVE_HEAD: native calls differ in base; {next_step(ROUTE_DECLARE)}"
+            )
         codex_native.admit_workspace(
             root,
             bases.pop(),
@@ -4303,12 +4499,14 @@ def declare(
     for agent in plan:
         call = next(call for call in calls if call["agent"] == agent.name)
         if agent.assigned_tier is None or not agent.cards:
-            raise RoundEvidenceError("agent has no single assigned tier or cards")
+            raise RoundEvidenceError(
+                f"agent has no single assigned tier or cards; {next_step(ROUTE_SUCCESSOR_GUIDE)}"
+            )
         # A writer call is an implementation launch; a role label chooses no rung.
         role = call.get("task_class", "implementation")
         if role != "implementation":
             raise RoundEvidenceError(
-                f"ROUTING_ROLE_INVALID: a writer call is an implementation launch, not {role!r}"
+                f"ROUTING_ROLE_INVALID: a writer call is an implementation launch, not {role!r}; {next_step(ROUTE_DECLARE)}"
             )
         calibration: dict[str, str] | None = None
         # A declaration is an implementation launch, so the capability floor is
@@ -4321,7 +4519,7 @@ def declare(
                 guide=guide, tier=agent.assigned_tier, call=call
             )
         except RoutingRefusal as error:
-            raise RoundEvidenceError(str(error)) from error
+            raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
         model, effort = writer_launch_pair(call)
         routing: dict[str, Any] = {
             "requested_model": model,
@@ -4342,7 +4540,9 @@ def declare(
                     contract=contract_text or read_runtime_contract(),
                 )
             except RoutingRefusal as error:
-                raise RoundEvidenceError(str(error)) from error
+                raise RoundEvidenceError(
+                    f"{error}; {next_step(ROUTE_DECLARE)}"
+                ) from error
             from tools import claude_models
             import time
 
@@ -4351,7 +4551,9 @@ def declare(
                 claude_models.require_pair(model, effort, proof, at=time.time() * 1000)
                 routing["model_evidence"] = proof
             except ValueError as error:
-                raise RoundEvidenceError(str(error)) from error
+                raise RoundEvidenceError(
+                    f"{error}; {next_step(ROUTE_DECLARE)}"
+                ) from error
         elif entry.pair_source == "swarm":
             routing = _swarm_writer_routing(
                 guide, agent, call, (model, effort), contract_text
@@ -4386,12 +4588,14 @@ def declare(
                         contract=contract_text or read_runtime_contract(),
                     )
                 except RoutingRefusal as error:
-                    raise RoundEvidenceError(str(error)) from error
+                    raise RoundEvidenceError(
+                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                    ) from error
                 if (model, effort) != tuple(retry_pair):
                     raise RoundEvidenceError(
                         f"ROUTING_RUNG_MISMATCH: native retry pair {model}/{effort} "
                         f"differs from {rung_tier}/{rung_profile} "
-                        f"({retry_pair[0]}/{retry_pair[1]})"
+                        f"({retry_pair[0]}/{retry_pair[1]}); {next_step(ROUTE_DECLARE)}"
                     )
                 routing["routing_retry"] = dict(call["routing_retry"])
                 resolution_reason = (
@@ -4402,12 +4606,12 @@ def declare(
                 resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
             if (model, effort) != resolved and call.get("routing_retry") is None:
                 raise RoundEvidenceError(
-                    f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}"
+                    f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}; {next_step(ROUTE_DECLARE)}"
                 )
         elif entry.catalogue_probe is not None and entry.pair_source != "swarm":
             if effort is None:
                 raise RoundEvidenceError(
-                    "launch call has no explicit model/effort pair"
+                    f"launch call has no explicit model/effort pair; {next_step(ROUTE_DECLARE)}"
                 )
             catalogue_bytes = Path(call["catalogue"]).read_bytes()
             catalogue = json.loads(catalogue_bytes)
@@ -4428,7 +4632,7 @@ def declare(
             )
             if recorded and version != recorded["version"]:
                 raise RoundEvidenceError(
-                    f"recorded {entry.label} version changed before dispatch"
+                    f"recorded {entry.label} version changed before dispatch; {next_step(ROUTE_DECLARE)}"
                 )
             codex_preflight(version, catalogue, resolved_model, resolved_effort)
             reason = launch_degradation_reason(call)
@@ -4445,12 +4649,14 @@ def declare(
                         contract=contract_text,
                     )
                 except RoutingRefusal as error:
-                    raise RoundEvidenceError(str(error)) from error
+                    raise RoundEvidenceError(
+                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                    ) from error
                 if [model, effort] != retried:
                     raise RoundEvidenceError(
                         f"ROUTING_RUNG_MISMATCH: a failed {agent.assigned_tier}/"
                         f"{agent.start_profile} launch retries once on "
-                        f"{'/'.join(retried)}, not {model}/{effort}"
+                        f"{'/'.join(retried)}, not {model}/{effort}; {next_step(ROUTE_DECLARE)}"
                     )
                 codex_preflight(version, catalogue, model, effort)
                 routing["routing_retry"] = dict(call["routing_retry"])
@@ -4484,7 +4690,7 @@ def declare(
                     "DELEGATED_PAIR_DISAGREES: executed "
                     f"{model}/{effort} differs from resolved "
                     f"{resolved_model}/{resolved_effort} for "
-                    f"{agent.assigned_tier}/{agent.start_profile}"
+                    f"{agent.assigned_tier}/{agent.start_profile}; {next_step(ROUTE_DECLARE)}"
                 )
             else:
                 from tools.delegated_routing import RoutingRefusal, override_proof
@@ -4499,7 +4705,9 @@ def declare(
                         reference=call.get("routing_override"),
                     )
                 except RoutingRefusal as error:
-                    raise RoundEvidenceError(str(error)) from error
+                    raise RoundEvidenceError(
+                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                    ) from error
                 codex_preflight(version, catalogue, model, effort)
                 resolution_reason = f"degraded: {reason}"
         stated = call.get("resolution_reason")
@@ -4507,10 +4715,14 @@ def declare(
             # A Claude writer's pair comes from the contract; a within-row
             # alternative carries the named reason it was chosen for.
             if not isinstance(stated, str) or not stated.strip():
-                raise RoundEvidenceError("launch call resolution reason is empty")
+                raise RoundEvidenceError(
+                    f"launch call resolution reason is empty; {next_step(ROUTE_DECLARE)}"
+                )
             resolution_reason = stated.strip()
         if not call.get("record"):
-            raise RoundEvidenceError("launch call lacks runtime or native record path")
+            raise RoundEvidenceError(
+                f"launch call lacks runtime or native record path; {next_step(ROUTE_DECLARE)}"
+            )
         if call.get("workflow_executor"):
             from tools import workflow_codex
 
@@ -4518,7 +4730,7 @@ def declare(
             spec = workflow_codex.read_spec(Path(call["workflow_executor"]))
             if spec["calibration"] != calibration:
                 raise RoundEvidenceError(
-                    "LAUNCH_CALIBRATION_UNBOUND: executor stdin differs from declared calibration"
+                    f"LAUNCH_CALIBRATION_UNBOUND: executor stdin differs from declared calibration; {next_step(ROUTE_DECLARE)}"
                 )
         agents.append(
             {
@@ -4570,7 +4782,9 @@ def declare(
                         ),
                     }
                 except ValueError as error:
-                    raise RoundEvidenceError(str(error)) from error
+                    raise RoundEvidenceError(
+                        f"{error}; {next_step(ROUTE_DECLARE)}"
+                    ) from error
             try:
                 wave_driver.validate_writer_call(
                     guide,
@@ -4584,22 +4798,26 @@ def declare(
                     measurement_repairs=measurement_repairs,
                 )
             except wave_driver.WaveDriverError as error:
-                raise RoundEvidenceError(str(error)) from error
+                raise RoundEvidenceError(
+                    f"{error}; {next_step(ROUTE_DECLARE)}"
+                ) from error
     from tools import inner_redispatch
 
     budget_request = inner_redispatch.calls_budget(calls)
     native_cost_records: dict[str, str] | None = None
     if output.exists():
-        raise FileExistsError(f"declaration already exists: {output}")
+        raise FileExistsError(
+            f"declaration already exists: {output}; {next_step(ROUTE_DECLARE)}"
+        )
     if not output.parent.is_dir():
         raise RoundEvidenceError(
-            "declaration output must be new in an existing directory before budget reservation"
+            f"declaration output must be new in an existing directory before budget reservation; {next_step(ROUTE_DECLARE)}"
         )
     try:
         identity = inner_redispatch.read_guide_identity(guide)
         budget_required = inner_redispatch.requires_budget(identity)
     except inner_redispatch.InnerRedispatchError as error:
-        raise RoundEvidenceError(str(error)) from error
+        raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
     if budget_request is not None or budget_required:
         root = Path(git(guide.parent, "rev-parse", "--show-toplevel").decode().strip())
         writer_budget_scope(root, guide, identity, budget_request, verification)
@@ -4612,7 +4830,7 @@ def declare(
         } or {git(root, "rev-parse", "HEAD").decode().strip()}
         if len(bases) != 1 or not isinstance(base := next(iter(bases)), str):
             raise RoundEvidenceError(
-                "INNER_REDISPATCH: one wave's writers start from one reserved base"
+                f"INNER_REDISPATCH: one wave's writers start from one reserved base; {next_step(ROUTE_DECLARE)}"
             )
         try:
             reservation = inner_redispatch.reserved_at(
@@ -4624,7 +4842,7 @@ def declare(
                 agents=[agent.name for agent in plan],
             )
         except inner_redispatch.InnerRedispatchError as error:
-            raise RoundEvidenceError(str(error)) from error
+            raise RoundEvidenceError(f"{error}; {next_step(ROUTE_DECLARE)}") from error
         if native_calls:
             # The shared checkout's writers re-read this committed reservation
             # at their start; its event identity binds the exact row.
@@ -4663,7 +4881,7 @@ def start_native(
     selected = [call for call in calls if call.get("agent") == agent]
     if len(selected) != 1:
         raise RoundEvidenceError(
-            "CODEX_NATIVE_OWNERSHIP: agent is not uniquely declared"
+            f"CODEX_NATIVE_OWNERSHIP: agent is not uniquely declared; {next_step(ROUTE_DECLARE)}"
         )
     call = selected[0]
     dispatch = call["writer_dispatch"]
@@ -4707,17 +4925,19 @@ def start_native(
             )
             if declared_call["arguments"]["message"] != expected:
                 raise RoundEvidenceError(
-                    "CODEX_NATIVE_EVIDENCE: startup brief changed after declaration"
+                    f"CODEX_NATIVE_EVIDENCE: startup brief changed after declaration; {next_step(ROUTE_DECLARE)}"
                 )
             name = declared_call["agent"]
             if name in calls_by_agent:
                 raise RoundEvidenceError(
-                    "CODEX_NATIVE_OWNERSHIP: duplicate declared agent"
+                    f"CODEX_NATIVE_OWNERSHIP: duplicate declared agent; {next_step(ROUTE_DECLARE)}"
                 )
             calls_by_agent[name] = declared_dispatch["test_scope"]["owned_files"]
             bases.add(declared_dispatch["base"])
         if len(bases) != 1:
-            raise RoundEvidenceError("CODEX_NATIVE_HEAD: native calls differ in base")
+            raise RoundEvidenceError(
+                f"CODEX_NATIVE_HEAD: native calls differ in base; {next_step(ROUTE_DECLARE)}"
+            )
 
         history: list[dict[str, Any]] = []
         if admission_path.exists():
@@ -4729,7 +4949,7 @@ def start_native(
                 ]
             except (OSError, json.JSONDecodeError) as error:
                 raise RoundEvidenceError(
-                    "CODEX_NATIVE_EVIDENCE: first-admission ledger is unreadable"
+                    f"CODEX_NATIVE_EVIDENCE: first-admission ledger is unreadable; {next_step()}"
                 ) from error
         first_rows = [
             row
@@ -4741,7 +4961,7 @@ def start_native(
         ]
         if not continue_admission and first_rows:
             raise RoundEvidenceError(
-                "CODEX_NATIVE_EVIDENCE: this declaration already has a first admission; use --continue"
+                f"CODEX_NATIVE_EVIDENCE: this declaration already has a first admission; use --continue; {next_step(ROUTE_START_NATIVE_CONTINUE)}"
             )
         if continue_admission:
             identity = {
@@ -4758,11 +4978,11 @@ def start_native(
             ]
             if len(matching) != 1:
                 raise RoundEvidenceError(
-                    "CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission"
+                    f"CODEX_NATIVE_EVIDENCE: --continue requires the matching first admission; {next_step(ROUTE_START_NATIVE)}"
                 )
             if inner_redispatch._git(root, "rev-parse", "HEAD").strip() != base:
                 raise ValueError(
-                    "CODEX_NATIVE_HEAD: shared checkout differs from expected base"
+                    f"CODEX_NATIVE_HEAD: shared checkout differs from expected base; {next_step()}"
                 )
             reserved = codex_native.admit_workspace(
                 root,
@@ -4821,16 +5041,18 @@ def _capture_unadmitted(
 
     if integration_owner or lost is not None:
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_ROLE: --unadmitted cannot combine with --lost or --integration-owner"
+            f"UNADMITTED_WRITER_ROLE: --unadmitted cannot combine with --lost or --integration-owner; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     if not agent or runtime not in RUNTIME_REGISTRY:
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_ROLE: a writer agent and runtime are required"
+            f"UNADMITTED_WRITER_ROLE: a writer agent and runtime are required; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     try:
         admit_capability(runtime, "implementation")
     except (ValueError, ProtectedAdmissionError) as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_ROLE: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_ROLE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        ) from error
 
     root = root.resolve()
     head = git(root, "rev-parse", "HEAD").decode().strip()
@@ -4839,22 +5061,28 @@ def _capture_unadmitted(
     except RoundEvidenceError:
         raise
     except (OSError, ValueError, KeyError) as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_ACT: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_ACT: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        ) from error
     if git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"):
-        raise RoundEvidenceError("UNADMITTED_WRITER_RANGE: capture root must be clean")
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_RANGE: capture root must be clean; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        )
 
     try:
         planned = {item.name: item for item in tier.read_plan(act["guide_text"])}
     except ValueError as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_ROLE: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_ROLE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        ) from error
     plan_agent = planned.get(agent)
     if plan_agent is None:
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_ROLE: {agent!r} is not a writer agent in {act['guide']}"
+            f"UNADMITTED_WRITER_ROLE: {agent!r} is not a writer agent in {act['guide']}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     if sorted(act["cards"]) != sorted(plan_agent.cards):
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_CARDS: act Cards differ from the named agent's guide plan"
+            f"UNADMITTED_WRITER_CARDS: act Cards differ from the named agent's guide plan; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
 
     try:
@@ -4867,7 +5095,7 @@ def _capture_unadmitted(
         round_base = round_close._adding_commit(root, "HEAD", round_base_source)
     except (OSError, ValueError, KeyError) as error:
         raise RoundEvidenceError(
-            f"UNADMITTED_WRITER_RANGE: cannot derive the round base: {error}"
+            f"UNADMITTED_WRITER_RANGE: cannot derive the round base: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         ) from error
 
     commits = act["commits"]
@@ -4913,7 +5141,9 @@ def _capture_unadmitted(
         if first_parent is None:
             raise ValueError("the act names no commits")
     except (OSError, ValueError, KeyError, RoundEvidenceError) as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_RANGE: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_RANGE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        ) from error
 
     try:
         report_chain = chain
@@ -4929,17 +5159,19 @@ def _capture_unadmitted(
                 for deviation in unadmitted_writer_deviations(report_text)
             ):
                 raise RoundEvidenceError(
-                    "UNADMITTED_WRITER_REPEAT: this guide already has an unadmitted-writer deviation for an act card"
+                    f"UNADMITTED_WRITER_REPEAT: this guide already has an unadmitted-writer deviation for an act card; {next_step()}"
                 )
     except RoundEvidenceError:
         raise
     except (OSError, ValueError, KeyError) as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_REPEAT: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_REPEAT: {error}; {next_step()}"
+        ) from error
 
     sections = card_sections(act["guide_text"])
     if any(card not in sections for card in act["cards"]):
         raise RoundEvidenceError(
-            "UNADMITTED_WRITER_CARDS: act names a card absent from its guide"
+            f"UNADMITTED_WRITER_CARDS: act names a card absent from its guide; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
         )
     scope = sorted(
         {path for card in act["cards"] for path in card_scope_paths(sections[card])}
@@ -4966,17 +5198,19 @@ def _capture_unadmitted(
                 changed_paths.add(path)
                 if _protected_unadmitted_path(path):
                     raise RoundEvidenceError(
-                        f"UNADMITTED_WRITER_ROLE: commit {commit} changes protected evidence path {path}"
+                        f"UNADMITTED_WRITER_ROLE: commit {commit} changes protected evidence path {path}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
                     )
                 if outside_ownership(scope, [path]) and path not in adopted:
                     raise RoundEvidenceError(
-                        f"UNADMITTED_WRITER_SCOPE: commit {commit} changes {path} outside the named cards' Scope and Adopted paths"
+                        f"UNADMITTED_WRITER_SCOPE: commit {commit} changes {path} outside the named cards' Scope and Adopted paths; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
                     )
         unused = sorted(set(adopted) - changed_paths)
         if unused:
             raise RoundEvidenceError(
                 "UNADMITTED_WRITER_ACT: Adopted paths are not changed by the named commits: "
                 + ", ".join(unused)
+                + "; "
+                + next_step(ROUTE_CAPTURE_UNADMITTED)
             )
         in_scope = sorted(
             set(adopted)
@@ -4989,6 +5223,8 @@ def _capture_unadmitted(
             raise RoundEvidenceError(
                 "UNADMITTED_WRITER_ACT: Adopted paths must name only changed paths outside Scope: "
                 + ", ".join(in_scope)
+                + "; "
+                + next_step(ROUTE_CAPTURE_UNADMITTED)
             )
         if any(_protected_unadmitted_path(path) for path in adopted):
             protected = sorted(
@@ -4997,11 +5233,15 @@ def _capture_unadmitted(
             raise RoundEvidenceError(
                 "UNADMITTED_WRITER_ROLE: protected evidence paths cannot be adopted: "
                 + ", ".join(protected)
+                + "; "
+                + next_step(ROUTE_CAPTURE_UNADMITTED)
             )
     except RoundEvidenceError:
         raise
     except (OSError, ValueError, KeyError) as error:
-        raise RoundEvidenceError(f"UNADMITTED_WRITER_SCOPE: {error}") from error
+        raise RoundEvidenceError(
+            f"UNADMITTED_WRITER_SCOPE: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
+        ) from error
 
     before, after = tree(root, first_parent), tree(root, commits[-1])
     entries = {
@@ -5021,7 +5261,7 @@ def _capture_unadmitted(
             native_digest = hashlib.sha256(record.read_bytes()).hexdigest()
         except OSError as error:
             raise RoundEvidenceError(
-                f"UNADMITTED_WRITER_ACT: --record: {error}"
+                f"UNADMITTED_WRITER_ACT: --record: {error}; {next_step(ROUTE_CAPTURE_UNADMITTED)}"
             ) from error
     owner_suffix = re.sub(
         r"[^A-Za-z0-9_.:@/-]+", "-", f"{decision.partition('#')[2]}:{agent}"
@@ -5093,20 +5333,22 @@ def capture(
     if lost is not None:
         if integration_owner or not agent or runtime not in RUNTIME_REGISTRY:
             raise RoundEvidenceError(
-                "DECLARED_LOSS: a declared loss names its writer's agent and runtime"
+                f"DECLARED_LOSS: a declared loss names its writer's agent and runtime; {next_step(ROUTE_CAPTURE_LOST)}"
             )
         if not lost.strip():
-            raise RoundEvidenceError("DECLARED_LOSS: a declared loss states its reason")
+            raise RoundEvidenceError(
+                f"DECLARED_LOSS: a declared loss states its reason; {next_step(ROUTE_CAPTURE_LOST)}"
+            )
         admit_capability(runtime, "implementation")
         if dirty:
             raise RoundEvidenceError(
                 f"DECLARED_LOSS_DIRTY: writer workspace {root} is not clean; archive "
-                "its partial edits as a patch and discard them before declaring the loss"
+                f"its partial edits as a patch and discard them before declaring the loss; {next_step(ROUTE_CAPTURE_LOST)}"
             )
         if head != base:
             raise RoundEvidenceError(
                 f"DECLARED_LOSS_NOT_AT_BASE: writer workspace {root} holds commits "
-                f"beyond its expected base {base} (HEAD {head})"
+                f"beyond its expected base {base} (HEAD {head}); {next_step(ROUTE_CAPTURE)}"
             )
         owner = "declared-loss:" + re.sub(r"[^A-Za-z0-9_.:@/-]+", "-", agent)
         state = "blocked"
@@ -5119,7 +5361,7 @@ def capture(
     elif integration_owner:
         if agent or dirty:
             raise RoundEvidenceError(
-                "integration capture requires its own clean committed action"
+                f"integration capture requires its own clean committed action; {next_step(ROUTE_CAPTURE_INTEGRATION)}"
             )
         owner, state = integration_owner, "complete"
     if lost is None and (
@@ -5132,7 +5374,7 @@ def capture(
             or record is None
         ):
             raise RoundEvidenceError(
-                "worker capture requires agent, runtime and native return"
+                f"worker capture requires agent, runtime and native return; {next_step(ROUTE_CAPTURE)}"
             )
         # A capture reads what a writer implemented, so it is admitted as one.
         adapter = admit_capability(runtime, "implementation").adapter
@@ -5150,14 +5392,14 @@ def capture(
                 )
                 if agent != binding["agent"] or base != call["writer_dispatch"]["base"]:
                     raise RoundEvidenceError(
-                        "CODEX_NATIVE_HEAD: capture agent/base differs from declaration"
+                        f"CODEX_NATIVE_HEAD: capture agent/base differs from declaration; {next_step(ROUTE_CAPTURE)}"
                     )
                 codex_native.validate_call(call, root)
                 native_ownership = call["writer_dispatch"]["test_scope"]["owned_files"]
                 if head != base:
                     raise RoundEvidenceError(
                         "CODEX_NATIVE_HEAD: capture must precede commits; "
-                        "retain the original native capture"
+                        f"retain the original native capture; {next_step(ROUTE_COLLECT)}"
                     )
         writers = adapter.read_writers(record)["writers"]
         if runtime == "codex" and len(writers) > 1:  # bound children: provenance
@@ -5165,12 +5407,12 @@ def capture(
             writers = [row for row in writers if row["owner"] == root_owner]
         if len(writers) != 1:
             raise RoundEvidenceError(
-                "native return must identify exactly one terminal writer"
+                f"native return must identify exactly one terminal writer; {next_step(ROUTE_CAPTURE)}"
             )
         owner, state = writers[0]["owner"], writers[0]["terminal_state"]
         if integration_owner and owner != integration_owner:
             raise RoundEvidenceError(
-                "integration owner differs from native terminal record"
+                f"integration owner differs from native terminal record; {next_step(ROUTE_CAPTURE_INTEGRATION)}"
             )
     paths = git_changed_paths(root, base)
     if native_ownership is not None:
@@ -5202,7 +5444,9 @@ def capture(
             entries[relative] = None
             continue
         else:
-            raise RoundEvidenceError(f"unsupported output type: {relative}")
+            raise RoundEvidenceError(
+                f"unsupported output type: {relative}; {next_step()}"
+            )
         oid = git(root, "hash-object", "-w", "--stdin", data=data).decode().strip()
         entries[relative] = f"{mode} blob {oid}"
     # A staged edit whose working bytes reverted is not delivered output.
@@ -5263,7 +5507,7 @@ def resolve_produced_commit(
         if changed == entries:
             return str(commit)
     raise RoundEvidenceError(
-        f"writer {snapshot['owner']!r} has no commit matching its captured output"
+        f"writer {snapshot['owner']!r} has no commit matching its captured output; {next_step(ROUTE_COLLECT)}"
     )
 
 
@@ -5296,13 +5540,15 @@ def native_producing_interval(
         and list(expected_cards) != call["writer_dispatch"]["test_scope"]["cards"]
     ):
         raise RoundEvidenceError(
-            "native collection cards differ from declared writer scope"
+            f"native collection cards differ from declared writer scope; {next_step(ROUTE_COLLECT_CARDS)}"
         )
     if (
         snapshot["expected_base"] != launch_base
         or snapshot["agent"] != binding["agent"]
     ):
-        raise RoundEvidenceError("native capture differs from its declared agent/base")
+        raise RoundEvidenceError(
+            f"native capture differs from its declared agent/base; {next_step(ROUTE_CAPTURE)}"
+        )
     git(root, "merge-base", "--is-ancestor", launch_base, admitted)
     entries = snapshot["produced_entries"]
     if not entries:
@@ -5331,7 +5577,7 @@ def native_producing_interval(
         if changed == entries:
             return base, commit
     raise RoundEvidenceError(
-        "native writer needs its own byte-verbatim producing commit"
+        f"native writer needs its own byte-verbatim producing commit; {next_step(ROUTE_COLLECT)}"
     )
 
 
@@ -5353,7 +5599,7 @@ def generate_round(
         cards is not None or any(snapshot.get("agent") for snapshot in snapshots)
     ):
         raise RoundEvidenceError(
-            f"integration wave {wave} does not admit named writer captures or --cards"
+            f"integration wave {wave} does not admit named writer captures or --cards; {next_step(ROUTE_COLLECT_INTEGRATION_ONLY)}"
         )
     integration_ownership = (
         _all_plan_ownership(guide) if integration_wave else ownership
@@ -5375,7 +5621,7 @@ def generate_round(
     )
     if integration_only and any(snapshot.get("agent") for snapshot in snapshots):
         raise RoundEvidenceError(
-            "integration-only collection cannot include card writers"
+            f"integration-only collection cannot include card writers; {next_step(ROUTE_COLLECT)}"
         )
     closed_norm = {
         tier.normalise_card(card): tier.normalise_card(sibling)
@@ -5387,9 +5633,9 @@ def generate_round(
     named = [snapshot.get("agent") for snapshot in snapshots if snapshot.get("agent")]
     if set(named) != set(agents):
         raise RoundEvidenceError(
-            "captures do not cover the card subset exactly once"
+            f"captures do not cover the card subset exactly once; {next_step(ROUTE_COLLECT_CARDS)}"
             if cards is not None
-            else "captures do not cover every wave agent exactly once; retry with --cards <card ids> to collect only the affected agents"
+            else f"captures do not cover every wave agent exactly once; retry with --cards <card ids> to collect only the affected agents; {next_step(ROUTE_COLLECT_CARDS)}"
         )
     conflicted = sorted(
         {
@@ -5401,11 +5647,13 @@ def generate_round(
     if conflicted:
         raise RoundEvidenceError(
             "DECLARED_LOSS_CONFLICT: a declared-loss capture and another capture "
-            f"name the same agent: {', '.join(conflicted)}; collect only one of them"
+            f"name the same agent: {', '.join(conflicted)}; collect only one of them; {next_step(ROUTE_COLLECT)}"
         )
     owners = [snapshot["owner"] for snapshot in snapshots]
     if len(owners) != len(set(owners)):
-        raise RoundEvidenceError("duplicate terminal writer")
+        raise RoundEvidenceError(
+            f"duplicate terminal writer; {next_step(ROUTE_COLLECT)}"
+        )
     manifests, records, receipts = [], [], []
     unadmitted_blocks: list[Mapping[str, Any]] = []
     adoptions: list[dict[str, str]] = []
@@ -5424,7 +5672,7 @@ def generate_round(
             )
             if actual_cards != expected_cards:
                 raise RoundEvidenceError(
-                    "UNADMITTED_WRITER_CARDS: capture block Cards differ from the agent's collected scope"
+                    f"UNADMITTED_WRITER_CARDS: capture block Cards differ from the agent's collected scope; {next_step(ROUTE_COLLECT)}"
                 )
             unadmitted_blocks.append(unadmitted)
         if name:
@@ -5434,7 +5682,9 @@ def generate_round(
                 for closed_card in closes_via.get(tier.normalise_card(own_card), ())
             ]
         elif not snapshot["committed"]:
-            raise RoundEvidenceError("integration writer has uncommitted output")
+            raise RoundEvidenceError(
+                f"integration writer has uncommitted output; {next_step(ROUTE_CAPTURE_INTEGRATION)}"
+            )
         # Ownership is measured for every writer, named or not. While this check
         # sat inside the named branch, the integration writer carried any path at
         # all into the admitted diff: identical bytes refused under an agent's
@@ -5454,7 +5704,7 @@ def generate_round(
             ]
             if unrecorded:
                 raise OwnershipRefusal(
-                    f"writer {owner!r} changed outside guide ownership: {unrecorded}",
+                    f"writer {owner!r} changed outside guide ownership: {unrecorded}; {next_step(ROUTE_COLLECT_INTEGRATION)}",
                     ownership_diagnosis(guide, wave, owner, name, unrecorded),
                 )
             boundaries = integration_boundary(integration_ownership, declared)
@@ -5482,12 +5732,14 @@ def generate_round(
             outside = [path for path in outside if path not in adopted]
         if outside:
             raise OwnershipRefusal(
-                f"writer {owner!r} changed outside guide ownership: {outside}",
+                f"writer {owner!r} changed outside guide ownership: {outside}; {next_step(ROUTE_COLLECT_INTEGRATION)}",
                 ownership_diagnosis(guide, wave, owner, name, outside),
             )
         if "native_binding" in snapshot:
             if name is None:
-                raise RoundEvidenceError("native capture requires a declared agent")
+                raise RoundEvidenceError(
+                    f"native capture requires a declared agent; {next_step(ROUTE_DECLARE)}"
+                )
             produced_base, final = native_producing_interval(
                 root, snapshot, admitted_head, agents[name].cards
             )
@@ -5514,7 +5766,7 @@ def generate_round(
             raise RoundEvidenceError(
                 f"writer {owner!r} workspace closeout is not clean"
                 " — make the producing commit in the writer's workspace from the "
-                "captured bytes, then re-capture"
+                f"captured bytes, then re-capture; {next_step(ROUTE_CAPTURE)}"
             )
         state = snapshot["terminal_state"]
         record = {
@@ -5530,7 +5782,9 @@ def generate_round(
             else "no-op",
         }
         if _instant(snapshot.get("captured_at")) is None:
-            raise RoundEvidenceError(f"writer {owner!r} capture time is not RFC 3339")
+            raise RoundEvidenceError(
+                f"writer {owner!r} capture time is not RFC 3339; {next_step(ROUTE_CAPTURE)}"
+            )
         manifest = {"owner": owner, "cards": cards, "owned_paths": paths}
         if snapshot.get("agent") is None:
             manifest["role"] = "integration"
@@ -5557,7 +5811,10 @@ def generate_round(
         if stray:
             details.append(f"reasons without --integration-path: {stray}")
         raise RoundEvidenceError(
-            "integration declaration and repair paths differ: " + "; ".join(details)
+            "integration declaration and repair paths differ: "
+            + "; ".join(details)
+            + "; "
+            + next_step(ROUTE_COLLECT_INTEGRATION)
         )
     # The existing consumer, not this generator, decides whether the union and
     # the delivered bytes are complete. Integration paths receive no exemption.
@@ -5590,6 +5847,8 @@ def generate_round(
                     raise RoundEvidenceError(
                         f"ownership overlap: {path!r} is claimed by more than one worker: "
                         + ", ".join(sorted(manifests[i]["owner"] for i in claimants))
+                        + "; "
+                        + next_step(ROUTE_COLLECT_CARDS)
                     )
     validate_writer_provenance(
         root,
@@ -5652,7 +5911,10 @@ def admission_cards(guide: str, cards: Sequence[str] | None = None) -> list[str]
     outside = selected - planned
     if outside:
         raise RoundEvidenceError(
-            "required cards are outside the guide plan: " + ", ".join(sorted(outside))
+            "required cards are outside the guide plan: "
+            + ", ".join(sorted(outside))
+            + "; "
+            + next_step(ROUTE_ADMITTED_STATE_CARDS)
         )
     return sorted(selected)
 
@@ -5664,16 +5926,20 @@ def required_card_ids(cards: Sequence[str]) -> set[str]:
     for card in cards:
         identifier = card.rsplit("#", 1)[-1] if isinstance(card, str) else ""
         if not re.fullmatch(r"IMPL-\d+", identifier):
-            raise RoundEvidenceError(f"invalid required card: {card!r}")
+            raise RoundEvidenceError(
+                f"invalid required card: {card!r}; {next_step(ROUTE_ADMITTED_STATE_CARDS)}"
+            )
         if "#" in card:
             guides.add(card.rsplit("#", 1)[0])
         result.add(tier.normalise_card(identifier))
     if len(guides) > 1:
         raise RoundEvidenceError(
-            "card coverage cannot combine different guide identities"
+            f"card coverage cannot combine different guide identities; {next_step(ROUTE_ADMITTED_STATE_CARDS)}"
         )
     if not result:
-        raise RoundEvidenceError("card coverage needs a nonempty execution scope")
+        raise RoundEvidenceError(
+            f"card coverage needs a nonempty execution scope; {next_step(ROUTE_ADMITTED_STATE_CARDS)}"
+        )
     return result
 
 
@@ -5682,7 +5948,7 @@ def _commit_delta(
     root_path: str, before: str, after: str
 ) -> tuple[tuple[str, tuple[str | None, str | None]], ...]:
     if not FULL_SHA.fullmatch(before) or not FULL_SHA.fullmatch(after):
-        raise RoundEvidenceError("commit must be a full lowercase SHA")
+        raise RoundEvidenceError(f"commit must be a full lowercase SHA; {next_step()}")
     changes: dict[str, tuple[str | None, str | None]] = {}
     records = git(
         Path(root_path), "diff-tree", "-r", "-z", "--no-renames", before, after
@@ -5725,7 +5991,9 @@ def _writer_precedes(
             check=False,
         )
         if result.returncode not in {0, 1}:
-            raise RoundEvidenceError("cannot establish sequential writer ancestry")
+            raise RoundEvidenceError(
+                f"cannot establish sequential writer ancestry; {next_step()}"
+            )
         return result.returncode == 0
 
     base, head, next_base = (
@@ -5802,26 +6070,37 @@ def collection_card_coverage(
     manifest = collected.get("manifest", {})
     entries = manifest.get("workers") if isinstance(manifest, Mapping) else None
     if not isinstance(entries, list) or not entries:
-        raise RoundEvidenceError("card coverage needs the collected ownership manifest")
+        raise RoundEvidenceError(
+            f"card coverage needs the collected ownership manifest; {next_step(ROUTE_COLLECT)}"
+        )
     attribution: dict[str, dict[str, list[str]]] = {}
     integration: set[str] = set()
     for entry in entries:
         normalized, errors = normalize_ownership([entry])
         if errors:
-            raise RoundEvidenceError("card attribution: " + "; ".join(errors))
+            raise RoundEvidenceError(
+                "card attribution: "
+                + "; ".join(errors)
+                + "; "
+                + next_step(ROUTE_COLLECT)
+            )
         owner = next(iter(normalized))
         if owner in attribution:
-            raise RoundEvidenceError(f"duplicate card manifest owner: {owner!r}")
+            raise RoundEvidenceError(
+                f"duplicate card manifest owner: {owner!r}; {next_step(ROUTE_COLLECT)}"
+            )
         attribution[owner] = normalized[owner]
         if entry.get("role") == "integration":
             integration.add(owner)
             if normalized[owner]["cards"]:
                 raise RoundEvidenceError(
-                    f"integration writer {owner!r} cannot supply card receipts"
+                    f"integration writer {owner!r} cannot supply card receipts; {next_step(ROUTE_CAPTURE)}"
                 )
     receipts = collected["receipts"]
     if {row["owner"] for row in receipts} != set(attribution):
-        raise RoundEvidenceError("card manifest owners differ from terminal receipts")
+        raise RoundEvidenceError(
+            f"card manifest owners differ from terminal receipts; {next_step(ROUTE_COLLECT)}"
+        )
     covered: dict[str, list[Mapping[str, Any]]] = {}
     for receipt in receipts:
         owner = receipt["owner"]
@@ -5830,7 +6109,7 @@ def collection_card_coverage(
             receipt["actual_changed_paths"]
         ) != sorted(own["owned_paths"]):
             raise RoundEvidenceError(
-                f"writer {owner!r} card/path attribution differs from collected manifest"
+                f"writer {owner!r} card/path attribution differs from collected manifest; {next_step(ROUTE_COLLECT)}"
             )
         if owner in integration:
             continue
@@ -5847,7 +6126,7 @@ def collection_card_coverage(
                 raise RoundEvidenceError(
                     f"card {card} is attributed to more than one writer: "
                     f"{[row['owner'] for row in previous]!r}, {owner!r}; "
-                    "sequential delivery before the next writer base is unproven"
+                    f"sequential delivery before the next writer base is unproven; {next_step(ROUTE_COLLECT)}"
                 )
             previous.append(receipt)
     missing = required - covered.keys()
@@ -5856,6 +6135,8 @@ def collection_card_coverage(
             "missing card receipts: "
             + ", ".join(sorted(missing))
             + MISSING_CARD_RECEIPT_ROUTES
+            + "; "
+            + next_step(ROUTE_CAPTURE)
         )
     if cache_key is not None:
         _collection_coverage_successes[cache_key] = None
@@ -5889,7 +6170,7 @@ def collection_reaches(
         collected["receipts"], key=lambda row: row["owner"]
     ):
         raise RoundEvidenceError(
-            "collected writer projection differs from terminal receipts"
+            f"collected writer projection differs from terminal receipts; {next_step(ROUTE_COLLECT)}"
         )
     validate_writer_provenance(
         root,
@@ -5916,7 +6197,9 @@ def merge_collections(
     """
     collections = [collected] if isinstance(collected, Mapping) else list(collected)
     if not collections:
-        raise RoundEvidenceError("admission needs at least one collection")
+        raise RoundEvidenceError(
+            f"admission needs at least one collection; {next_step(ROUTE_ADMITTED_PROBE)}"
+        )
     writers: list[Any] = []
     receipts: list[Any] = []
     manifests: list[Any] = []
@@ -5927,7 +6210,7 @@ def merge_collections(
             owner = writer["owner"]
             if owner in seen:
                 raise RoundEvidenceError(
-                    f"writer {owner!r} is admitted by more than one collection"
+                    f"writer {owner!r} is admitted by more than one collection; {next_step(ROUTE_ADMITTED_PROBE)}"
                 )
             seen.add(owner)
             writers.append(writer)
@@ -5968,7 +6251,7 @@ def admitted_probe(
     checkout = git(root, "rev-parse", "HEAD").decode().strip()
     if head != checkout:
         raise RoundEvidenceError(
-            f"admitted head {head} is not the checkout's HEAD {checkout}"
+            f"admitted head {head} is not the checkout's HEAD {checkout}; {next_step(ROUTE_ADMITTED_PROBE)}"
         )
     return {
         "admission_kind": "probe",
@@ -6004,11 +6287,11 @@ def gap_collection(
     checkout = output.with_name(artifact_stem)
     if output.exists() or capture_path.exists() or checkout.exists():
         raise RoundEvidenceError(
-            f"refusing to replace existing gap collection artifact at {output}"
+            f"refusing to replace existing gap collection artifact at {output}; {next_step(ROUTE_GAP)}"
         )
     if not owner.startswith("orchestrator:"):
         raise RoundEvidenceError(
-            "gap collection owner must be an orchestrator identity"
+            f"gap collection owner must be an orchestrator identity; {next_step(ROUTE_GAP)}"
         )
     git(root, "merge-base", "--is-ancestor", base, head)
     changed = (
@@ -6025,7 +6308,9 @@ def gap_collection(
     )
     if cloned.returncode:
         detail = (cloned.stderr or cloned.stdout).strip()
-        raise RoundEvidenceError(f"gap collection clone failed: {detail}")
+        raise RoundEvidenceError(
+            f"gap collection clone failed: {detail}; {next_step()}"
+        )
     try:
         checked = subprocess.run(
             ["git", "-C", str(checkout), "checkout", "--detach", head],
@@ -6035,7 +6320,9 @@ def gap_collection(
         )
         if checked.returncode:
             detail = (checked.stderr or checked.stdout).strip()
-            raise RoundEvidenceError(f"gap collection checkout failed: {detail}")
+            raise RoundEvidenceError(
+                f"gap collection checkout failed: {detail}; {next_step()}"
+            )
         snapshot = capture(checkout, base, integration_owner=owner)
         capture_path.write_text(canonical_json(snapshot) + "\n", encoding="utf-8")
         # An integration-only collection reads no plan; the terminal names no guide.
@@ -6044,9 +6331,11 @@ def gap_collection(
                 committed_guide = committed_physical_path(root, head, guide_ref)
                 guide_text = blob_at(root, head, committed_guide).decode()
             except GitReadFailed as error:
-                raise RoundEvidenceError(f"Git show refused: {error.detail}") from error
+                raise RoundEvidenceError(
+                    f"Git show refused: {error.detail}; {next_step()}"
+                ) from error
             except LifecyclePathError as error:
-                raise RoundEvidenceError(str(error)) from error
+                raise RoundEvidenceError(f"{error}; {next_step()}") from error
         else:
             guide_text = ""
         result = generate_round(
@@ -6430,7 +6719,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             and getattr(args, "verification", None) is None
         ):
             raise RoundEvidenceError(
-                "attempt context requires exact repair verification"
+                f"attempt context requires exact repair verification; {next_step(ROUTE_DECLARE_REPAIR)}"
             )
         if args.command == "bind-native":
             from tools import codex_native
@@ -6530,7 +6819,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.root.resolve(), guide_path, guide_text
                 )
                 if correction_errors:
-                    raise RoundEvidenceError("; ".join(correction_errors))
+                    raise RoundEvidenceError(
+                        "; ".join(correction_errors)
+                        + "; "
+                        + next_step(ROUTE_PLAN_ADMISSION)
+                    )
             if result["refusals"]:
                 print(canonical_json(result), end="")
                 readings = []
@@ -6544,7 +6837,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                     if reading not in readings:
                         readings.append(reading)
-                print(f"round evidence blocked: {'; '.join(readings)}", file=sys.stderr)
+                print(
+                    f"round evidence blocked: {'; '.join(readings)}; "
+                    f"{next_step(ROUTE_PLAN_ADMISSION)}",
+                    file=sys.stderr,
+                )
                 return 1
         elif args.command == "gate-reuse":
             flags = (
@@ -6556,7 +6853,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if len(missing) not in {0, len(flags)}:
                 raise RoundEvidenceError(
                     "gate-reuse identity mode needs --implementation-report, "
-                    f"--gate and --command; missing {', '.join(missing)}"
+                    f"--gate and --command; missing {', '.join(missing)}; {next_step(ROUTE_GATE_REUSE)}"
                 )
             result = full_gate_reuse(
                 args.root,

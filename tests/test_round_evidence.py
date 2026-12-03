@@ -33,6 +33,7 @@ from tools import report_preflight
 from tests.claude_model_fixture import evidence as model_evidence
 from tools import tier_honouring as tier
 from tools.launch_preconditions import resolve_codex_pair
+from tools.refusal_route import next_step
 from tools.protected_runtime_record import (
     ProtectedAdmissionError,
     _cli as protected_cli,
@@ -129,6 +130,11 @@ def _agent_files_cell(guide: str) -> str:
     return line.split("files: ", 1)[1].split(" — ", 1)[0]
 
 
+def routed(message: str, route: str | None) -> str:
+    """``message`` ending with the `Next:` tail naming ``route``."""
+    return f"{message}; {next_step(route)}"
+
+
 class WriterBudgetScopeTests(unittest.TestCase):
     def test_a_verification_feedback_without_its_verification_names_the_flag(
         self,
@@ -142,15 +148,21 @@ class WriterBudgetScopeTests(unittest.TestCase):
             with self.assertRaises(evidence.RoundEvidenceError) as refused:
                 evidence.writer_budget_scope(root, guide, "", request, None)
             self.assertEqual(
-                "INNER_REDISPATCH: feedback differs from the admitted attempt; "
-                f"a verification feedback launches with --verification {feedback}",
+                routed(
+                    "INNER_REDISPATCH: feedback differs from the admitted attempt; "
+                    f"a verification feedback launches with --verification {feedback}",
+                    evidence.ROUTE_DECLARE_REPAIR,
+                ),
                 str(refused.exception),
             )
 
             with self.assertRaises(evidence.RoundEvidenceError) as unnamed:
                 evidence.writer_budget_scope(root, guide, "", {"kind": "planned"}, None)
             self.assertEqual(
-                "INNER_REDISPATCH: feedback differs from the admitted attempt",
+                routed(
+                    "INNER_REDISPATCH: feedback differs from the admitted attempt",
+                    evidence.ROUTE_DECLARE_REPAIR,
+                ),
                 str(unnamed.exception),
             )
             self.assertIsNone(
@@ -1321,7 +1333,7 @@ class RoundEvidenceTests(unittest.TestCase):
                 declare(refused, name)
             self.assertEqual(
                 (str(raised.exception), (directory / f"{name}.json").exists()),
-                (refusal, False),
+                (routed(refusal, evidence.ROUTE_DECLARE), False),
             )
 
     def test_a_retry_from_the_top_codex_rung_stays_failed(self) -> None:
@@ -2192,9 +2204,14 @@ class RoundEvidenceTests(unittest.TestCase):
             (
                 1,
                 "",
-                "round evidence blocked: UNADMITTED_WRITER_RANGE: --expected-base "
-                f"{fixture['writer_commit']} differs from the derived round base "
-                f"{fixture['round_base']}\n",
+                "round evidence blocked: "
+                + routed(
+                    "UNADMITTED_WRITER_RANGE: --expected-base "
+                    f"{fixture['writer_commit']} differs from the derived round base "
+                    f"{fixture['round_base']}",
+                    evidence.ROUTE_CAPTURE_UNADMITTED,
+                )
+                + "\n",
             ),
             self.cli(*arguments),
         )
@@ -2575,7 +2592,9 @@ class RoundEvidenceTests(unittest.TestCase):
         message = str(caught.exception)
         self.assertTrue(message.startswith("missing card receipts: IMPL-1"))
         self.assertEqual(
-            "missing card receipts: IMPL-1" + expected_tail,
+            routed(
+                "missing card receipts: IMPL-1" + expected_tail, evidence.ROUTE_CAPTURE
+            ),
             message,
         )
         recovery_index = message.index("--unadmitted")
@@ -2956,9 +2975,12 @@ class RoundEvidenceTests(unittest.TestCase):
             preflight(f"{register}#D-02", cards=("IMPL-1", "IMPL-2"))
         self.assertEqual(
             str(refused.exception),
-            "implementation attempt must equal the repair selection; "
-            f"expected {[f'{plan}#IMPL-1']}, "
-            f"got {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}",
+            routed(
+                "implementation attempt must equal the repair selection; "
+                f"expected {[f'{plan}#IMPL-1']}, "
+                f"got {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}",
+                evidence.ROUTE_REPAIR_PREFLIGHT_PARKED,
+            ),
         )
         # Uncommitted, naming another card or carrying no question or re-test
         # command, an entry parks nothing; the refusal names the omitted card.
@@ -2991,10 +3013,13 @@ class RoundEvidenceTests(unittest.TestCase):
                 preflight(reference)
             self.assertEqual(
                 str(refused.exception),
-                "implementation attempt must equal the repair selection; "
-                f"expected {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}, "
-                f"got {[f'{plan}#IMPL-1']}; omitted and not parked: {plan}#IMPL-2; "
-                f"{reference} parks nothing: {reason}",
+                routed(
+                    "implementation attempt must equal the repair selection; "
+                    f"expected {[f'{plan}#IMPL-1', f'{plan}#IMPL-2']}, "
+                    f"got {[f'{plan}#IMPL-1']}; omitted and not parked: {plan}#IMPL-2; "
+                    f"{reference} parks nothing: {reason}",
+                    evidence.ROUTE_REPAIR_PREFLIGHT_PARKED,
+                ),
             )
 
     def test_repair_dispatch_rederives_the_act_named_by_its_context(self) -> None:
@@ -3165,7 +3190,10 @@ class RoundEvidenceTests(unittest.TestCase):
             self.assertEqual(1, owner.call_count)
             return result
 
-        differs = "invalid attempt context: attempt context differs from dispatch"
+        differs = routed(
+            "invalid attempt context: attempt context differs from dispatch",
+            evidence.ROUTE_REPAIR_PREFLIGHT,
+        )
         for name, value, same, expected in (
             ("the dispatch's attempt", admitted, True, ()),
             (
@@ -3212,7 +3240,12 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.repair_dispatch_context(
                 self.root, guide, verification, None, ["IMPL-1"], context_path
             )
-        self.assertEqual("invalid attempt context: 'ledger'", str(refused.exception))
+        self.assertEqual(
+            routed(
+                "invalid attempt context: 'ledger'", evidence.ROUTE_REPAIR_PREFLIGHT
+            ),
+            str(refused.exception),
+        )
 
     def test_global_gate_resumption_is_a_repair_preflight_option_only(self) -> None:
         commands = (
@@ -3408,8 +3441,11 @@ class RoundEvidenceTests(unittest.TestCase):
             )
         self.assertEqual(
             str(raised.exception),
-            "writer 'worker:A' workspace closeout is not clean — make the producing "
-            "commit in the writer's workspace from the captured bytes, then re-capture",
+            routed(
+                "writer 'worker:A' workspace closeout is not clean — make the producing "
+                "commit in the writer's workspace from the captured bytes, then re-capture",
+                evidence.ROUTE_CAPTURE,
+            ),
         )
 
     def test_declare_records_a_promoted_high_launch_as_it_records_default(
@@ -3589,8 +3625,11 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.generate_round(self.root, plan, 1, snapshots, admitted)
         self.assertEqual(
             str(raised.exception),
-            "writer 'orchestrator:integration' changed outside guide ownership:"
-            " ['README.md']",
+            routed(
+                "writer 'orchestrator:integration' changed outside guide ownership:"
+                " ['README.md']",
+                evidence.ROUTE_COLLECT_INTEGRATION,
+            ),
         )
         diagnosis = raised.exception.diagnosis
         self.assertEqual(diagnosis["unadmitted_paths"], ["README.md"])
@@ -3649,8 +3688,11 @@ class RoundEvidenceTests(unittest.TestCase):
                 collected["receipts"][1]["actual_changed_paths"],
             ),
             (
-                "writer 'orchestrator:integration' changed outside guide ownership:"
-                " ['README.md']",
+                routed(
+                    "writer 'orchestrator:integration' changed outside guide ownership:"
+                    " ['README.md']",
+                    evidence.ROUTE_COLLECT_INTEGRATION,
+                ),
                 [{"path": path, "reason": reason}],
                 ["README.md", "code/a.py", "docs/audits/report.md"],
             ),
@@ -3671,8 +3713,11 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.generate_round(self.root, plan, 1, [snapshot], head)
         self.assertEqual(
             str(raised.exception),
-            "writer 'orchestrator:integration' changed outside guide ownership:"
-            " ['b.py']",
+            routed(
+                "writer 'orchestrator:integration' changed outside guide ownership:"
+                " ['b.py']",
+                evidence.ROUTE_COLLECT_INTEGRATION,
+            ),
         )
         reason = "repair after integration"
         collected = evidence.generate_round(
@@ -3711,8 +3756,11 @@ class RoundEvidenceTests(unittest.TestCase):
             )
         self.assertEqual(
             str(raised.exception),
-            "writer 'orchestrator:integration' changed outside guide ownership:"
-            " ['docs/audits/relabel.md']",
+            routed(
+                "writer 'orchestrator:integration' changed outside guide ownership:"
+                " ['docs/audits/relabel.md']",
+                evidence.ROUTE_COLLECT_INTEGRATION,
+            ),
         )
 
     def test_a_dirty_card_s_path_outside_its_agent_line_is_adopted_not_scoped(
@@ -3764,8 +3812,12 @@ class RoundEvidenceTests(unittest.TestCase):
             ),
             (
                 [],
-                "writer 'worker:B' changed outside guide ownership:"
-                f" ['{stay}', '{moved}'] | "
+                routed(
+                    "writer 'worker:B' changed outside guide ownership:"
+                    f" ['{stay}', '{moved}']",
+                    evidence.ROUTE_COLLECT_INTEGRATION,
+                )
+                + " | "
                 + " | ".join(
                     f"add `{path}` to Agent 2's files cell in the execution plan and "
                     "to the `#### Scope` of the card whose instruction requires it; a "
@@ -3773,8 +3825,11 @@ class RoundEvidenceTests(unittest.TestCase):
                     f"--integration-repair {path}=<reason> to close or close-round"
                     for path in (stay, moved)
                 ),
-                "writer 'worker:B' changed outside guide ownership:"
-                f" ['{moved}'] | "
+                routed(
+                    f"writer 'worker:B' changed outside guide ownership: ['{moved}']",
+                    evidence.ROUTE_COLLECT_INTEGRATION,
+                )
+                + " | "
                 f"add `{moved}` to Agent 2's files cell in the execution plan and "
                 "to the `#### Scope` of the card whose instruction requires it; a "
                 f"committed guide instead: pass --integration-path {moved} and "
@@ -3947,8 +4002,11 @@ class RoundEvidenceTests(unittest.TestCase):
 
         self.assertEqual(
             str(raised.exception),
-            "writer 'orchestrator:integration' changed outside guide ownership: "
-            "['docs/plumbrule/README.md']",
+            routed(
+                "writer 'orchestrator:integration' changed outside guide ownership: "
+                "['docs/plumbrule/README.md']",
+                evidence.ROUTE_COLLECT_INTEGRATION,
+            ),
         )
 
     DECLARED_ONLY = "ops/declared-only.txt"
@@ -5320,7 +5378,10 @@ class RoundEvidenceTests(unittest.TestCase):
                 ["plan-admission", "--guide", str(plan), "--wave", "1"]
             )
         self.assertEqual(status, 1)
-        self.assertEqual(err.getvalue(), f"round evidence blocked: {reading}\n")
+        self.assertEqual(
+            err.getvalue(),
+            f"round evidence blocked: {routed(reading, evidence.ROUTE_PLAN_ADMISSION)}\n",
+        )
         self.assertEqual(
             json.loads(out.getvalue())["refusals"][0]["schema"],
             "guide-plan-ownership-overlap-v1",
@@ -5359,7 +5420,9 @@ class RoundEvidenceTests(unittest.TestCase):
             self.assertRaises(evidence.OwnershipRefusal) as raised,
         ):
             evidence.declare(plan, 1, calls, output)
-        self.assertEqual(str(raised.exception), reading)
+        self.assertEqual(
+            str(raised.exception), routed(reading, evidence.ROUTE_DECLARE_CARDS)
+        )
         self.assertEqual(launch.call_count, 0)
         self.assertEqual(output.exists(), False)
 
@@ -5449,6 +5512,41 @@ class RoundEvidenceTests(unittest.TestCase):
             )
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(out.getvalue())["refusals"], [])
+
+    def test_the_dry_run_cli_refusal_ends_with_its_re_run(self) -> None:
+        # OP-03 (IMPL-15): an agent line omitting its card's scoped path refuses
+        # while the guide is editable, and the line ends with the lawful next step.
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = evidence.main(
+                ["plan-admission", "--guide", str(plan), "--wave", "1"]
+            )
+        self.assertEqual(
+            (status, err.getvalue()),
+            (
+                1,
+                "round evidence blocked: the guide's own plan does not admit every "
+                "path its cards require; Next: python3 tools/round_evidence.py "
+                "plan-admission --guide <guide> --wave <N>\n",
+            ),
+        )
+
+    def test_declare_names_a_successor_guide_for_a_committed_plan_omission(
+        self,
+    ) -> None:
+        # OP-03 (IMPL-15): declare reads a committed guide, so the plan omission
+        # plan-admission names as an edit is corrected by a successor guide.
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        output = Path(self.directory.name) / "omission-declaration.json"
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.declare(plan, 1, [{"agent": "Agent 1"}], output)
+        self.assertEqual(
+            (str(raised.exception).rpartition("; ")[2], output.exists()),
+            ("Next: /impl-guide <source report>", False),
+        )
 
     def test_an_admission_refusal_appends_one_complete_failure_row(self) -> None:
         # (c): the loop's own correction is recorded rather than remembered, by the
@@ -9958,6 +10056,86 @@ class FullGateBlockSweepTests(GateRunFixture, unittest.TestCase):
                 )
         self.assertEqual(1, self.gate_runs())
         self.assertEqual(0, self.runs(self.sweep_counter))
+
+
+class RefusalRouteTests(unittest.TestCase):
+    """OP-03 (IMPL-15): every refusal of this file names its lawful next step."""
+
+    def test_every_site_is_tailed_or_classified_and_the_table_is_complete(
+        self,
+    ) -> None:
+        from tests import refusal_routes_round_evidence as table
+        from tests.test_refusal_route_census import refusal_route_census
+
+        unswept = [
+            site
+            for site in refusal_route_census(ROOT)
+            if site.startswith("tools/round_evidence.py:")
+        ]
+        self.assertEqual((unswept, table.COMPLETE), ([], True))
+
+    def test_each_consumer_hit_ends_with_an_exact_command(self) -> None:
+        from tests.test_refusal_route_census import CONSUMER_HITS, raise_sites
+
+        sites = raise_sites(ROOT)["tools/round_evidence.py"]
+        routes = [
+            (
+                hit.function,
+                site.tailed,
+                re.findall(r"next_step\((ROUTE_\w+)\)", site.message),
+            )
+            for hit in CONSUMER_HITS["tools/round_evidence.py"]
+            for site in sites
+            if site.function == hit.function and site.message.startswith(hit.message)
+        ]
+        self.assertEqual(
+            routes,
+            [
+                ("generate_round", True, ["ROUTE_COLLECT_CARDS"]),
+                ("declare", True, ["ROUTE_SUCCESSOR_GUIDE"]),
+                (
+                    "repair_feasibility.exact_selection",
+                    True,
+                    ["ROUTE_REPAIR_PREFLIGHT"],
+                ),
+            ],
+        )
+
+    def test_a_host_gate_refusal_keeps_its_label_and_status_and_ends_with_the_lock(
+        self,
+    ) -> None:
+        from tools import host_gate_lock
+
+        refusals = []
+        for raised in (
+            host_gate_lock.HostGateInterrupted("interrupted"),
+            host_gate_lock.HostGateBusy("held"),
+            host_gate_lock.HostGateUnavailable("unavailable"),
+        ):
+
+            @contextlib.contextmanager
+            def refusing(purpose: str, error: Exception = raised) -> Iterator[None]:
+                raise error
+                yield
+
+            with (
+                patch.object(host_gate_lock, "hold", refusing),
+                self.assertRaises(evidence.HostGateRefusal) as caught,
+                evidence._host_gate("fixture gate"),
+            ):
+                pass
+            refusals.append(
+                (caught.exception.label, caught.exception.status, str(caught.exception))
+            )
+        tail = "gate-run recorded nothing; Next: python3 tools/host_gate_lock.py status"
+        self.assertEqual(
+            refusals,
+            [
+                ("HOST_GATE_INTERRUPTED", 130, f"interrupted; {tail}"),
+                ("HOST_GATE_BUSY", 75, f"held; {tail}"),
+                ("HOST_GATE_UNAVAILABLE", 78, f"unavailable; {tail}"),
+            ],
+        )
 
 
 class RuntimeRegistryTests(unittest.TestCase):
