@@ -5,10 +5,14 @@ role launched through its swarm plan: the writers, the report signer, the
 verifier, the outcome owner and the terminal owner. No agy member runs. Each
 role's coordinator work is replayed as agy records rendered in the shape of
 IMPL-2's committed fixtures (`tests/fixtures/agy/e11`), with values bound to the
-cell's own plan: brief digests, conversation IDs, each role's resolved model and,
-for a writer, its commit in a stand-in `share` worktree. IMPL-1's `collect_heads`
-runs before the stand-in `kill` and `retain` after it, into a temporary records
-root; `HOME` points into a temporary directory, so nothing reads `~/.gemini`.
+cell's own plan: brief digests, conversation IDs and each role's resolved model.
+A writer is added under the name its plan's `add` call gives it, which must pass
+agy's own name rule, and does only what the board brief it receives says: it
+reads the brief file that names, works where that file sends it or else in the
+`share` worktree agy assigned, and leaves its bytes uncommitted. IMPL-1's
+`collect_heads` runs before the stand-in `kill` and `retain` after it, into a
+temporary records root; `HOME` points into a temporary directory, so nothing
+reads `~/.gemini`.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import site
 import sqlite3
 import subprocess
@@ -39,6 +44,7 @@ from tests.test_agy_native_records import (
     executor_metadata,
     jsonl,
 )
+from tests.test_agy_routes import agy_accepts
 from tools import agy_models, report_preflight
 
 FLOOR_ID = "gemini-4-neon-xhigh"
@@ -52,6 +58,61 @@ INSTANT = "%Y-%m-%dT%H:%M:%SZ"
 TEMPLATE = FIXTURES / "e11"
 #: The E-11 member whose records each workspace kind is rendered from.
 TEMPLATE_MEMBERS = {"share": ("alpha", ALPHA), "inherit": ("beta", BETA)}
+#: agy's `swarm add` refusal of a member name, as the live G-441 run recorded it.
+AGY_NAME_REFUSAL = (
+    'name "{name}" must be lowercase letters, digits, - or _, '
+    "starting with a letter or digit"
+)
+#: The board brief's pointer to the brief file, as a live member reads it.
+BOARD_BRIEF = re.compile(
+    r"Read (\S+) in full before anything else\. Verify its SHA-256 is ([0-9a-f]{64});"
+)
+BRIEF_WORKDIR = re.compile(r"^(?:Work in|Your working directory is) `([^`]+)`", re.M)
+BRIEF_BASE = re.compile(r"Expected base commit: `([0-9a-f]{40})`")
+BRIEF_OWNED = re.compile(
+    r"^## Files you own — create or modify NOTHING else\n```\n(.*?)\n```$",
+    re.M | re.S,
+)
+
+
+def _found(pattern: re.Pattern[str], text: str, what: str) -> re.Match[str]:
+    match = pattern.search(text)
+    if match is None:
+        raise AssertionError(f"the writer's brief names no {what}")
+    return match
+
+
+def follow_brief(
+    board_brief: str, assigned: Path, value: str
+) -> tuple[Path, list[str]]:
+    """Do what a `share` writer does with *board_brief*, in agy's *assigned* worktree.
+
+    It reads the brief file the board brief names and blocks on a digest
+    mismatch, works in the directory that file names or else in *assigned*,
+    stops unless that directory's HEAD is the expected base, writes *value* to
+    every file it owns and commits nothing. Returns the directory it worked in
+    and the files it wrote.
+    """
+
+    path, digest = _found(BOARD_BRIEF, board_brief, "brief file").groups()
+    data = Path(path).read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise AssertionError(f"brief {path} does not hash to {digest}")
+    brief = data.decode("utf-8")
+    named = BRIEF_WORKDIR.search(brief)
+    workdir = Path(named.group(1)) if named else assigned
+    expected = _found(BRIEF_BASE, brief, "expected base").group(1)
+    head = base.git(workdir, "rev-parse", "HEAD")
+    if head != expected:
+        raise AssertionError(
+            f"HEAD precondition: {workdir} is at {head}, not {expected}"
+        )
+    owned = _found(BRIEF_OWNED, brief, "owned files").group(1).splitlines()
+    for relative in owned:
+        target = workdir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"VALUE = {value!r}\n", encoding="utf-8")
+    return workdir, owned
 
 
 def _template_json(relative: str) -> Any:
@@ -435,6 +496,8 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         self.writer_collections: list[Path] = []
         #: (role, member, the model its plan names, the model its records carry).
         self.admitted_models: list[tuple[str, str, str, str]] = []
+        #: Each file a writer wrote by following its brief, and the value it wrote.
+        self.written: dict[str, str] = {}
 
     # --- the runtime arguments ------------------------------------------------------
 
@@ -582,16 +645,25 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         cards: tuple[str, ...] | None = None,
         suffix: str = "",
     ) -> list[str]:
-        """Each writer commits in its stand-in `share` worktree, as an agy member would."""
+        """Each plan member is added as agy adds it and works as its board brief says.
+
+        The stand-in `swarm add` refuses a name agy's swarm refuses and gives the
+        member a `share` worktree at the plan's base; the member then does only
+        what `follow_brief` reads from the board brief its `add` call carries.
+        """
 
         launch = json.loads(
             (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
         )
         plan_path = Path(launch["agy"]["plan"])
+        plan, _digest = agy_models.load_plan(plan_path)
         agents = {agent["agy_member"]: agent for agent in launch["agents"]}
         shares: dict[str, Path] = {}
         posts: dict[str, str] = {}
-        for name, agent in agents.items():
+        for member in plan["members"]:
+            name = member["name"]
+            if not agy_accepts(name):
+                raise AssertionError(AGY_NAME_REFUSAL.format(name=name))
             share = self.directory / "agy-share" / f"{run_id}-{name}"
             branch = f"swarm-{name}-{hashlib.sha256(name.encode()).hexdigest()[:8]}"
             base.git(
@@ -602,18 +674,12 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
                 "-b",
                 branch,
                 str(share),
-                launch["base"],
+                plan["base"],
             )
-            for relative in dict.fromkeys(agent["files"]):
-                target = share / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(
-                    f"VALUE = {agent['name'] + suffix!r}\n", encoding="utf-8"
-                )
-                base.git(share, "add", "--", relative)
-            base.git(share, "commit", "--quiet", "--message", f"writer {agent['name']}")
+            workdir, owned = follow_brief(member["add_brief"], share, name + suffix)
+            self.written.update(dict.fromkeys(owned, name + suffix))
             shares[name] = share
-            posts[name] = f"HEAD={base.git(share, 'rev-parse', 'HEAD')} PWD={share}"
+            posts[name] = f"HEAD={base.git(workdir, 'rev-parse', 'HEAD')} PWD={workdir}"
         records_dir = Path(launch["agy"]["records_dir"])
         self.swarm(
             plan_path,
@@ -826,6 +892,23 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             [self.admitted_pair(report) for report in (verification, outcome)],
         )
         self.assertEqual([], self.started_binaries())
+        # Each writer's uncommitted bytes were carried in and committed by close-round.
+        self.assertEqual(
+            (
+                sorted(card.file for card in self.package_cards),
+                {
+                    relative: f"VALUE = {value!r}"
+                    for relative, value in self.written.items()
+                },
+            ),
+            (
+                sorted(self.written),
+                {
+                    relative: base.git(self.root, "show", f"HEAD:{relative}")
+                    for relative in self.written
+                },
+            ),
+        )
 
     def admitted_pair(self, report: str) -> tuple[str, str]:
         """The model and effort a published report's protected admission accepted."""
