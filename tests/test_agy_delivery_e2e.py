@@ -9,7 +9,10 @@ cell's own plan: brief digests, conversation IDs and each role's resolved model.
 A writer is added under the name its plan's `add` call gives it, which must pass
 agy's own name rule, and does only what the board brief it receives says: it
 reads the brief file that names, works where that file sends it or else in the
-`share` worktree agy assigned, and leaves its bytes uncommitted. IMPL-1's
+`share` worktree agy assigned, and leaves its bytes uncommitted. Every member
+recovered from rejected tool calls, as the live G-441 run-1 writer did: its
+conversation database records those steps as errors (IV-03), and the proof
+before that repair reproduces the live refusal of each one. IMPL-1's
 `collect_heads` runs before the stand-in `kill` and `retain` after it, into a
 temporary records root; `HOME` points into a temporary directory, so nothing
 reads `~/.gemini`.
@@ -54,8 +57,8 @@ from tests.test_agy_native_records import (
     executor_metadata,
     jsonl,
 )
-from tests.test_agy_routes import agy_accepts
-from tools import agy_models, report_preflight, wave_driver
+from tests.test_agy_routes import RECORDED_ERROR, agy_accepts
+from tools import agy_models, protected_runtime_record, report_preflight, wave_driver
 
 FLOOR_ID = "gemini-4-neon-xhigh"
 #: The agy version a stand-in `retain` records; no `agy --version` runs.
@@ -93,6 +96,16 @@ PRE_ADMISSION_DEADLOCK = (
 )
 #: Each judgment member and the report role it drafts.
 JUDGMENT_REPORTS = {"verification": "verifier", "outcome": "outcome-owner"}
+#: The tool-call result steps each template member reaches before its post (alpha's
+#: `write_file` and `run_command`, beta's `run_command`), stored as agy stores a
+#: call it rejected and the member retried: status 7 with `error_details`.
+RECOVERED_STEPS = {"share": (3, 5), "inherit": (3,)}
+RECORDED_ERROR_STATUS = 7
+#: The live run-1 close-round refusal of a writer that posted `[done]` (IV-03).
+UNFINISHED_STEP = (
+    "ProtectedAdmissionError: Antigravity collection: "
+    "conversation database holds an unfinished step"
+)
 
 
 def _found(pattern: re.Pattern[str], text: str, what: str) -> re.Match[str]:
@@ -344,6 +357,7 @@ def render_swarm(
             records_root / "conversations" / f"{conversation}.db",
             old_conversation,
             model,
+            RECOVERED_STEPS[mode],
         )
         summaries.append(
             {
@@ -434,8 +448,13 @@ def _member_transcript(
     return rows
 
 
-def _conversation_database(path: Path, old_conversation: str, model: str) -> None:
-    """A member's `<cid>.db`: its template's rows, field 10.1.28 naming *model*."""
+def _conversation_database(
+    path: Path, old_conversation: str, model: str, recovered: tuple[int, ...]
+) -> None:
+    """A member's `<cid>.db`: its template's rows, field 10.1.28 naming *model*.
+
+    Each step in *recovered* holds a recorded error instead of its template status.
+    """
 
     stored = json.loads(
         (TEMPLATE / "conversations" / f"{old_conversation}.rows.json").read_text(
@@ -447,7 +466,9 @@ def _conversation_database(path: Path, old_conversation: str, model: str) -> Non
     connection = sqlite3.connect(path)
     try:
         connection.execute("create table executor_metadata (idx integer, data blob)")
-        connection.execute("create table steps (idx integer, status integer)")
+        connection.execute(
+            "create table steps (idx integer, status integer, error_details blob)"
+        )
         connection.executemany(
             "insert into executor_metadata values (?, ?)",
             [
@@ -456,12 +477,33 @@ def _conversation_database(path: Path, old_conversation: str, model: str) -> Non
             ],
         )
         connection.executemany(
-            "insert into steps values (?, ?)",
-            [(row["idx"], row["status"]) for row in stored["steps"]],
+            "insert into steps values (?, ?, ?)",
+            [
+                (row["idx"], RECORDED_ERROR_STATUS, RECORDED_ERROR)
+                if row["idx"] in recovered
+                else (row["idx"], row["status"], None)
+                for row in stored["steps"]
+            ],
         )
         connection.commit()
     finally:
         connection.close()
+
+
+def status_three_everywhere(collection: Path) -> str:
+    """*collection*'s member state under the proof before IV-03's repair, or its refusal.
+
+    That proof read every step status but DONE (3) as unfinished; with the
+    recorded-error status disarmed, the repaired proof is exactly it.
+    """
+
+    with patch.object(protected_runtime_record, "_AGY_STEP_ERROR", None):
+        try:
+            return protected_runtime_record.agy_member_return(collection)[
+                "terminal_state"
+            ]
+        except protected_runtime_record.ProtectedAdmissionError as error:
+            return f"{type(error).__name__}: {error}"
 
 
 def _summaries_database(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -565,6 +607,8 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         #: Judgment members whose board return differs from their post by one byte.
         self.altered: frozenset[str] = frozenset()
         self.writer_collections: list[Path] = []
+        #: Every collection record a stand-in `retain` wrote, in launch order.
+        self.retained: list[Path] = []
         #: (role, member, the model its plan names, the model its records carry).
         self.admitted_models: list[tuple[str, str, str, str]] = []
         #: Each file a writer wrote by following its brief, and the value it wrote.
@@ -704,6 +748,7 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             heads_path=heads,
             agy_version=AGY_VERSION,
         )
+        self.retained.extend(written)
         for member, record in zip(plan["members"], written, strict=True):
             applied = json.loads(record.read_text(encoding="utf-8"))["member"]
             self.admitted_models.append(
@@ -990,6 +1035,21 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             [self.admitted_pair(report) for report in (verification, outcome)],
         )
         self.assertEqual([], self.started_binaries())
+        # Every member admitted with recorded errors in its database; the proof
+        # before IV-03's repair refuses each one as it refused the live writer.
+        self.assertEqual(
+            (
+                ["complete"] * len(self.retained),
+                [UNFINISHED_STEP] * len(self.retained),
+            ),
+            (
+                [
+                    protected_runtime_record.agy_member_return(record)["terminal_state"]
+                    for record in self.retained
+                ],
+                [status_three_everywhere(record) for record in self.retained],
+            ),
+        )
         # Each writer's uncommitted bytes were carried in and committed by close-round.
         self.assertEqual(
             (
