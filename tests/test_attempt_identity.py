@@ -451,6 +451,69 @@ class ReportRevisionTests(unittest.TestCase):
         )
 
 
+class CombinedCardsTests(unittest.TestCase):
+    #: runs' declared cards -> the attempt's cards at the planning base.
+    CASES = (
+        ([], ()),
+        ([["IMPL-2", "IMPL-1"]], ("IMPL-2", "IMPL-1")),
+        ([["IMPL-2", "IMPL-1"], ["IMPL-1", "IMPL-3"]], ("IMPL-2", "IMPL-1", "IMPL-3")),
+        ([["IMPL-1", "IMPL-1"]], ("IMPL-1",)),
+        ([["IMPL-1"], None], ()),
+        ([["IMPL-1"], []], ()),
+        ([None, ["IMPL-1"]], ()),
+    )
+
+    def test_combined_cards_cases(self) -> None:
+        for declared, cards in self.CASES:
+            with self.subTest(declared=declared):
+                self.assertEqual(attempt_identity.combined_cards(declared), cards)
+
+    def test_wave_driver_returns_the_owners_value(self) -> None:
+        for declared, _cards in self.CASES:
+            with self.subTest(declared=declared):
+                runs = [
+                    (f"r{index}", {"cards": cards})
+                    for index, cards in enumerate(declared)
+                ]
+                self.assertEqual(
+                    wave_driver._combined_round_cards((), runs),
+                    attempt_identity.combined_cards(declared),
+                )
+
+
+class DispatchHolderTests(unittest.TestCase):
+    RUNS = (
+        (Path("a/calls.json"), [{"execution_budget": {"dispatch": "d1"}}]),
+        (Path("b/calls.json"), [{"execution_budget": {"dispatch": "d2"}}]),
+        (Path("c/calls.json"), None),
+        (Path("d/calls.json"), [{"execution_budget": "d1"}]),
+        (Path("e/calls.json"), [{"execution_budget": None}]),
+        (Path("f/calls.json"), []),
+    )
+
+    def test_dispatch_holder_cases(self) -> None:
+        for dispatch, holders in (
+            ("d1", ["a", "c", "d"]),
+            ("d2", ["b", "c", "d"]),
+            ("d3", ["c", "d"]),
+            (None, ["c", "d", "e"]),
+        ):
+            with self.subTest(dispatch=dispatch):
+                self.assertEqual(
+                    [
+                        path.parent.name
+                        for path in attempt_identity.dispatch_holders(
+                            self.RUNS, dispatch
+                        )
+                    ],
+                    holders,
+                )
+
+    def test_an_unhashable_dispatch_is_refused_as_before(self) -> None:
+        with self.assertRaises(TypeError):
+            list(attempt_identity.dispatch_holders(self.RUNS[2:3], {}))
+
+
 class OwnerBoundaryTests(unittest.TestCase):
     def test_the_owner_imports_none_of_its_callers(self) -> None:
         tree = ast.parse((ROOT / "tools" / "attempt_identity.py").read_text("utf-8"))

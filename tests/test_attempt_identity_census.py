@@ -156,14 +156,7 @@ CLASSIFIED: dict[str, str] = {
     ),
 }
 
-NOT_ROUTED: dict[str, str] = {
-    "tools/wave_driver.py:_unspent_reservation": (
-        "another prepared run already holding the budget's dispatch label"
-    ),
-    "tools/wave_driver.py:_combined_round_cards": (
-        "ordered union of declared cards; report_identity sorts"
-    ),
-}
+NOT_ROUTED: dict[str, str] = {}
 
 
 def _function_names(tree: ast.AST) -> dict[int, str]:
@@ -463,19 +456,23 @@ class AttemptIdentityCensusTests(unittest.TestCase):
                     "stale CLASSIFIED key: tools/a.py:deleted_attempt",
                 )
 
-    def test_open_wave_driver_sites_remain_not_routed(self) -> None:
+    def test_the_once_open_wave_driver_sites_call_the_owner(self) -> None:
+        owner_functions, _modules = _owner_sites(ROOT)
+        self.assertEqual(NOT_ROUTED, {})
         self.assertEqual(
-            NOT_ROUTED,
-            {
-                "tools/wave_driver.py:_unspent_reservation": (
-                    "another prepared run already holding the budget's dispatch label"
-                ),
-                "tools/wave_driver.py:_combined_round_cards": (
-                    "ordered union of declared cards; report_identity sorts"
-                ),
-            },
+            sorted(
+                key
+                for key in (
+                    "tools/wave_driver.py:_unspent_reservation",
+                    "tools/wave_driver.py:_combined_round_cards",
+                )
+                if key in owner_functions and key not in CLASSIFIED
+            ),
+            [
+                "tools/wave_driver.py:_combined_round_cards",
+                "tools/wave_driver.py:_unspent_reservation",
+            ],
         )
-        self.assertEqual(set(CLASSIFIED) & set(NOT_ROUTED), set())
 
 
 if __name__ == "__main__":

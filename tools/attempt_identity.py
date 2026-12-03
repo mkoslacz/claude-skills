@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -91,6 +91,37 @@ def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
 def same_dispatch(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
     """Whether two launch inputs dispatch one attempt."""
     return not compare(dispatch_identity(other), dispatch_identity(declared))
+
+
+def dispatch_holders(
+    runs: Iterable[tuple[Path, Any]], dispatch: object
+) -> Iterator[Path]:
+    """The runs whose parsed Workflow calls already carry *dispatch*, lazily, in order.
+
+    A run's calls hold a dispatch through their `execution_budget`. Calls that
+    could not be read (``None``) or are malformed hold every dispatch, so such a
+    run is never taken to be free.
+    """
+    for run, calls in runs:
+        try:
+            labels = {
+                (call.get("execution_budget") or {}).get("dispatch") for call in calls
+            }
+        except (AttributeError, TypeError):
+            labels = {dispatch}
+        if dispatch in labels:
+            yield run
+
+
+def combined_cards(declared: Sequence[Iterable[str] | None]) -> tuple[str, ...]:
+    """One attempt's attempted cards over its runs' declarations, in first-declared order.
+
+    Empty when any run declares none, because that run's cards are then unknown.
+    Unlike `report_identity`, the order is kept: the records written from it keep it.
+    """
+    if any(not cards for cards in declared):
+        return ()
+    return tuple(dict.fromkeys(card for cards in declared for card in cards or ()))
 
 
 def report_identity(

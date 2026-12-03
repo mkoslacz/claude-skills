@@ -7018,3 +7018,166 @@ class AttemptContextIdentityTests(unittest.TestCase):
             )
         self.assertEqual((({}, [1, 2]), []), (collections, runs))
         self.assertEqual(6, owner.call_count)
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(subject.attempt_identity, "same_dispatch", return_value=False),
+        ):
+            records = Path(temporary)
+            declared = self.attempt_waves(records)
+            named = subject._attempt_earlier_runs(
+                records,
+                "wave3",
+                3,
+                declared,
+                self.GUIDE_TEXT,
+                [
+                    records / "wave1" / "collect.json",
+                    records / "wave2" / "collect.json",
+                ],
+            )
+        self.assertEqual([], named)
+
+
+def _base_combined_round_cards(
+    requested: Sequence[str], runs: Sequence[tuple[str, Any]]
+) -> tuple[str, ...]:
+    """`_combined_round_cards` at the planning base, verbatim, for the differential."""
+    if requested:
+        return tuple(requested)
+    if any(not declared.get("cards") for _run_id, declared in runs):
+        return ()
+    return tuple(
+        dict.fromkeys(
+            card for _run_id, declared in runs for card in declared.get("cards") or ()
+        )
+    )
+
+
+def _base_dispatch_holders(records_root: Path, dispatch: object) -> list[Path]:
+    """`_unspent_reservation`'s holder loop at the planning base, verbatim."""
+    holders = []
+    for calls_path in sorted(records_root.glob(f"*/{subject.CALLS_NAME}")):
+        try:
+            calls = json.loads(calls_path.read_text(encoding="utf-8"))
+            dispatches = {
+                (call.get("execution_budget") or {}).get("dispatch") for call in calls
+            }
+        except (OSError, ValueError, AttributeError, TypeError):
+            dispatches = {dispatch}
+        if dispatch not in dispatches:
+            continue
+        holders.append(calls_path)
+    return holders
+
+
+class AttemptOwnerRoutingTests(unittest.TestCase):
+    """OP-01 IMPL-3: the attempted-card union and the dispatch holder read the owner."""
+
+    RUNS: tuple[tuple[tuple[str, ...], tuple[tuple[str, dict[str, Any]], ...]], ...] = (
+        ((), ()),
+        ((), (("r1", {"cards": ["IMPL-2", "IMPL-1"]}),)),
+        (
+            (),
+            (
+                ("r1", {"cards": ["IMPL-2", "IMPL-1"]}),
+                ("r2", {"cards": ["IMPL-1", "IMPL-3"]}),
+            ),
+        ),
+        ((), (("r1", {"cards": ["IMPL-1"]}), ("r2", {}))),
+        ((), (("r1", {"cards": ["IMPL-1"]}), ("r2", {"cards": []}))),
+        (("IMPL-9",), (("r1", {}),)),
+        (("IMPL-3", "IMPL-1"), (("r1", {"cards": ["IMPL-1"]}),)),
+    )
+
+    def test_the_round_cards_are_the_owners_union_and_the_base_value(self) -> None:
+        for requested, runs in self.RUNS:
+            with self.subTest(requested=requested, runs=runs):
+                owner = subject.attempt_identity.combined_cards(
+                    [declared.get("cards") for _run_id, declared in runs]
+                )
+                self.assertEqual(
+                    subject._combined_round_cards(requested, runs),
+                    _base_combined_round_cards(requested, runs),
+                )
+                self.assertEqual(
+                    subject._combined_round_cards(requested, runs),
+                    tuple(requested) or owner,
+                )
+
+    def test_the_round_cards_keep_first_declared_order(self) -> None:
+        self.assertEqual(
+            subject._combined_round_cards(
+                (),
+                (
+                    ("r1", {"cards": ["IMPL-2", "IMPL-1"]}),
+                    ("r2", {"cards": ["IMPL-1", "IMPL-3"]}),
+                ),
+            ),
+            ("IMPL-2", "IMPL-1", "IMPL-3"),
+        )
+
+    def test_the_dispatch_holders_equal_the_base_loop(self) -> None:
+        bodies = {
+            "a-holds": json.dumps(
+                [{"execution_budget": {"dispatch": "d1"}}, {"execution_budget": None}]
+            ),
+            "b-other": json.dumps([{"execution_budget": {"dispatch": "d2"}}]),
+            "c-unparsable": "{not json",
+            "d-null": "null",
+            "e-mapping": json.dumps({"execution_budget": {"dispatch": "d2"}}),
+            "f-strings": json.dumps(["d1"]),
+            "g-budget-text": json.dumps([{"execution_budget": "d1"}]),
+            "h-empty": "[]",
+            "i-unlabelled": json.dumps([{"execution_budget": {}}]),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            records = Path(temporary)
+            for run, body in bodies.items():
+                (records / run).mkdir()
+                (records / run / subject.CALLS_NAME).write_text(body, encoding="utf-8")
+            (records / "j-unreadable").mkdir()
+            (records / "j-unreadable" / subject.CALLS_NAME).mkdir()
+            observed = {}
+            for dispatch in ("d1", "d2", None):
+                runs = []
+                for path in sorted(records.glob(f"*/{subject.CALLS_NAME}")):
+                    try:
+                        calls = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        calls = None
+                    runs.append((path, calls))
+                observed[dispatch] = (
+                    [
+                        path.parent.name
+                        for path in subject.attempt_identity.dispatch_holders(
+                            runs, dispatch
+                        )
+                    ],
+                    [
+                        path.parent.name
+                        for path in _base_dispatch_holders(records, dispatch)
+                    ],
+                )
+        malformed = [
+            "c-unparsable",
+            "d-null",
+            "e-mapping",
+            "f-strings",
+            "g-budget-text",
+        ]
+        self.assertEqual(
+            observed,
+            {
+                "d1": (["a-holds", *malformed, "j-unreadable"],) * 2,
+                "d2": (["b-other", *malformed, "j-unreadable"],) * 2,
+                None: (["a-holds", *malformed, "i-unlabelled", "j-unreadable"],) * 2,
+            },
+        )
+
+    def test_the_holders_are_read_one_run_at_a_time(self) -> None:
+        def runs() -> Any:
+            yield Path("r1/calls.json"), [{"execution_budget": {"dispatch": "d1"}}]
+            raise AssertionError("the second run was read before the first holder")
+
+        holders = subject.attempt_identity.dispatch_holders(runs(), "d1")
+        self.assertEqual(next(holders), Path("r1/calls.json"))

@@ -614,17 +614,15 @@ def _unspent_reservation(
     except inner_redispatch.InnerRedispatchError:
         return None
     reservation = inner_redispatch._rows(_git(root, "show", f"{head}:{record}"))[-1]
-    renewed = False
+    runs: list[tuple[Path, Any]] = []
     for calls_path in sorted(records_root.glob(f"*/{CALLS_NAME}")):
         try:
             calls = json.loads(calls_path.read_text(encoding="utf-8"))
-            dispatches = {
-                (call.get("execution_budget") or {}).get("dispatch") for call in calls
-            }
-        except (OSError, ValueError, AttributeError, TypeError):
-            dispatches = {request.get("dispatch")}
-        if request.get("dispatch") not in dispatches:
-            continue
+        except (OSError, ValueError):
+            calls = None
+        runs.append((calls_path, calls))
+    renewed = False
+    for calls_path in attempt_identity.dispatch_holders(runs, request.get("dispatch")):
         if (
             calls_path.parent.resolve() != run_dir.resolve()
             or inner_redispatch._launch_evidence(run_dir, reservation, record)
@@ -6368,12 +6366,8 @@ def _combined_round_cards(
 ) -> tuple[str, ...]:
     if requested:
         return tuple(requested)
-    if any(not declared.get("cards") for _run_id, declared in runs):
-        return ()
-    return tuple(
-        dict.fromkeys(
-            card for _run_id, declared in runs for card in declared.get("cards") or ()
-        )
+    return attempt_identity.combined_cards(
+        [declared.get("cards") for _run_id, declared in runs]
     )
 
 
