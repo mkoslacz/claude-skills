@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -1100,6 +1101,12 @@ class PrunedWriterResumeTests(unittest.TestCase):
         )
 
 
+def replan_route(head: str) -> str:
+    """The replan a refused target-IV replan without dirty cards names (v102)."""
+
+    return f"/impl-guide {head} medium --goal"
+
+
 class RoundCloseReplanResumeTests(unittest.TestCase):
     """Public resume across an authorized target-IV replan (Asystent rounds 17 → 18)."""
 
@@ -1197,7 +1204,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [
                 f"resume: target-IV replan {paths['g1']} from {paths['v5']}: target IV "
                 "replan target-card sources must cover every emitted target IV"
-                f"{tail()}"
+                f"{tail(replan_route(paths['v5']))}"
             ],
         )
         self.assertIsNone(subject._PROSPECTIVE_GUIDE.get())
@@ -1236,7 +1243,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
                         expected = [
                             f"resume: target-IV replan {guide} from {paths['v5']}: "
                             "target IV replan target-card sources must cover every emitted target IV"
-                            f"{tail()}"
+                            f"{tail(replan_route(paths['v5']))}"
                         ]
                     else:
                         expected = []
@@ -1391,7 +1398,7 @@ class RoundCloseReplanResumeTests(unittest.TestCase):
             [
                 f"resume: target-IV replan {guide} from {paths['v5']}: "
                 "target IV replan target-card sources must cover every emitted target IV"
-                f"{tail()}"
+                f"{tail(replan_route(paths['v5']))}"
             ],
             discovered,
         )
@@ -4994,6 +5001,47 @@ class ReplanSourceDecisionAfterStallTests(unittest.TestCase):
         self.decide()
         self.append_to_early()
         self.assertEqual((1, "", self.not_after(stop, self.EARLY_REF)), self.resume())
+
+
+class TargetIVReplanRouteTests(unittest.TestCase):
+    """v102 and v153 (`OP-03`): a refused target-IV replan names its lawful step."""
+
+    GUIDE = "docs/impl-guides/g-impl-guide-20260101-1200.md"
+    HEAD = "docs/impl-guides/g-impl-guide-20260101-1200-verify-report-20260101-1300.md"
+
+    def setUp(self) -> None:
+        self.contract = subject._phase_contract()
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "docs/impl-guides").mkdir(parents=True)
+        for path in (self.GUIDE, self.HEAD):
+            (self.root / path).write_text("fixture\n", encoding="utf-8")
+
+    def route(self, *dirty: str) -> str:
+        machine = SimpleNamespace(
+            phase=self.contract.Phase.VERIFY_DIRTY,
+            _target_iv_replan_due=lambda: not dirty,
+            required_implementation_cards=lambda: frozenset(
+                f"{self.GUIDE}#{card}" for card in dirty
+            ),
+            pointers=SimpleNamespace(
+                severity_floor=self.contract.SeverityFloor.LOW,
+                verification_chain_head=self.HEAD,
+                current_guide=self.GUIDE,
+            ),
+        )
+        return subject._target_iv_replan_route(
+            self.contract, self.root, machine, self.HEAD
+        )
+
+    def test_dirty_cards_name_the_same_guide_repair_first(self) -> None:
+        self.assertEqual(
+            f"/start-impl {self.GUIDE} IMPL-1,IMPL-2 {self.HEAD}",
+            self.route("IMPL-2", "IMPL-1"),
+        )
+
+    def test_a_clean_guide_names_the_replan_at_the_package_floor(self) -> None:
+        self.assertEqual(f"/impl-guide {self.HEAD} low --goal", self.route())
 
 
 if __name__ == "__main__":

@@ -7310,6 +7310,49 @@ def _admitted_repair_selection(machine: Any) -> frozenset[str]:
     return frozenset(machine.required_implementation_cards())
 
 
+def _repair_invocation(contract: Any, root: Path, machine: Any) -> str | None:
+    """The one same-guide `/start-impl` command admission accepts, if any.
+
+    Rendered by the contract from physical paths, the arguments a caller
+    actually passes: `_dirty_target_cards` stays the cumulative routing set, and
+    this names `_admitted_repair_selection`.
+    """
+    selection = _admitted_repair_selection(machine)
+    head = machine.pointers.verification_chain_head
+    if not selection or head is None:
+        return None
+    physical_guide = (
+        artifact_file(root, machine.pointers.current_guide).relative_to(root).as_posix()
+    )
+    return str(
+        contract.plan_implementation_invocation(
+            route="repair",
+            guide=physical_guide,
+            repair_cards=frozenset(
+                f"{physical_guide}#{card.rpartition('#')[2]}" for card in selection
+            ),
+            verification_feedback=artifact_file(root, head)
+            .relative_to(root)
+            .as_posix(),
+            interface_gate_open=True,
+        ).command
+    )
+
+
+def _target_iv_replan_route(
+    contract: Any, root: Path, machine: Any, head: str | None
+) -> str:
+    """The lawful step a refused target-IV replan names (`OP-03`, v102, v153).
+
+    Dirty cards come first: the same-guide repair the contract demands before
+    any replan. Otherwise the replan is planned again from its source head at
+    the package floor, the route `review-cycle` names for a target-IV replan.
+    """
+    return _repair_invocation(contract, root, machine) or (
+        f"/impl-guide {head} {machine.pointers.severity_floor} --goal"
+    )
+
+
 def _prospective_ledger_text(
     root: Path, ledger: Path, cells: tuple[str, ...] | None
 ) -> str:
@@ -8163,7 +8206,12 @@ def resume_machine(
                         decision_closures=closures,
                     )
                 except contract.ContractViolation as error:
-                    detail, next_route = untail(error)
+                    detail, next_route = untail(
+                        error,
+                        _target_iv_replan_route(
+                            contract, root, machine, segment.source_head_physical
+                        ),
+                    )
                     raise RoundCloseError(
                         f"resume: target-IV replan {segment.physical} from {segment.source_head_physical}: {detail}"
                         f"; {next_step(next_route)}"
@@ -8471,28 +8519,13 @@ def resume_machine(
     dirty = sorted(machine._dirty_target_cards())
     selection = sorted(_admitted_repair_selection(machine))
     head = machine.pointers.verification_chain_head
-    repair_invocation = None
-    if selection and head is not None and not stopped and spent < bound:
-        # Rendered by the contract from physical paths, the arguments a caller
-        # actually passes: `dirty` stays the cumulative routing set, and this is
-        # the one command admission accepts. A spent bound admits no attempt, so
-        # it gets no command beside `next_attempt: null`; the selection stays.
-        physical_guide = (
-            artifact_file(root, machine.pointers.current_guide)
-            .relative_to(root)
-            .as_posix()
-        )
-        repair_invocation = contract.plan_implementation_invocation(
-            route="repair",
-            guide=physical_guide,
-            repair_cards=frozenset(
-                f"{physical_guide}#{card.rpartition('#')[2]}" for card in selection
-            ),
-            verification_feedback=artifact_file(root, head)
-            .relative_to(root)
-            .as_posix(),
-            interface_gate_open=True,
-        ).command
+    # A spent bound admits no attempt, so it gets no command beside
+    # `next_attempt: null`; the selection stays.
+    repair_invocation = (
+        _repair_invocation(contract, root, machine)
+        if not stopped and spent < bound
+        else None
+    )
     replan_due = (
         spent < bound
         and str(machine.phase) == str(contract.Phase.VERIFY_DIRTY)
