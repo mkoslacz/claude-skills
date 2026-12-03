@@ -94,6 +94,11 @@ floor `gemini-4-neon-xhigh`, briefed by the protected dispatch payload's path an
 | the protected outcome owner | `wave_driver.py launch-outcome --runtime antigravity --agy-models <listing>` | the same producer |
 | the terminal owner | `round_close.py terminal --context <context>` whose runtime is `antigravity`, whose `catalogue` is the listing and whose `record` is `<records-dir>/terminal-owner/collection.json` | `round_close.py terminal --context <context> --collect`, after `retain --records-dir <records-dir>` |
 
+A writer member is named by its brief's agent slug in agy's lowercase grammar
+(`agent1-workstream-a`). Its brief is the Claude route's, at the same path, less the provisioned
+worktree: the `share` member works where agy puts it, and `collect-heads` carries that work into
+the provisioned worktree before `kill`.
+
 A judgment member's collection must name the plan bytes its launch wrote and that member's
 `add_brief_sha256`; a later plan, another brief, or a model below the floor refuses by name.
 

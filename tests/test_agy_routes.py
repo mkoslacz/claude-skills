@@ -245,6 +245,25 @@ class AgyWriterFixture(base.GitFixture):
         )
 
 
+def agy_accepts(name: str) -> bool:
+    """agy's `swarm add` name rule, restated from its own refusal independently of
+    the subject: lowercase letters, digits, - or _, starting with a letter or digit."""
+
+    allowed = set("abcdefghijklmnopqrstuvwxyz0123456789-_")
+    return name[:1].isalnum() and set(name) <= allowed
+
+
+def without_worktree(brief: str, worktree: str) -> str:
+    """*brief* with the provisioned-worktree lines the Claude route renders taken out."""
+
+    head, rest = brief.split("## Working directory\n", 1)
+    _section, tail = rest.split("## Mandatory HEAD precondition\n", 1)
+    return (head + "## Mandatory HEAD precondition\n" + tail).replace(
+        f"Work in `{worktree}`.\n",
+        "Use the workspace assigned by the launch runtime.\n",
+    )
+
+
 class AgyWriterPlanTests(AgyWriterFixture):
     def test_the_writer_plan_carries_the_claude_route_s_briefs(self) -> None:
         claude = self.prepare(run_id="run-1")
@@ -252,9 +271,8 @@ class AgyWriterPlanTests(AgyWriterFixture):
         claude_briefs = [
             (
                 call["writer_dispatch"]["brief"],
-                hashlib.sha256(
-                    Path(call["writer_dispatch"]["brief"]).read_bytes()
-                ).hexdigest(),
+                Path(call["writer_dispatch"]["brief"]).read_text(encoding="utf-8"),
+                call["worktree"],
             )
             for call in calls
         ]
@@ -270,6 +288,12 @@ class AgyWriterPlanTests(AgyWriterFixture):
         result = json.loads(out)
         run_dir = self.records_root / "run-1"
         plan, plan_sha = agy_models.load_plan(Path(result["launch_script"]))
+        briefs = [
+            Path(member["brief"]["path"]).read_text(encoding="utf-8")
+            for member in plan["members"]
+        ]
+        # The same rendering as the Claude route, at the same path, less only the
+        # provisioned worktree: a `share` member works where agy puts it.
         self.assertEqual(
             (
                 Path(result["launch_script"]),
@@ -279,21 +303,42 @@ class AgyWriterPlanTests(AgyWriterFixture):
                     (member["brief"]["path"], member["brief"]["sha256"])
                     for member in plan["members"]
                 ],
+                briefs,
+                [False, False],
                 [member["model"] for member in plan["members"]],
                 [member["workspace"] for member in plan["members"]],
-                ["agent1-workstream-A", "agent2-workstream-B"],
+                ["agent1-workstream-a", "agent2-workstream-b"],
+                [True, True],
             ),
             (
                 run_dir / "agy-writer-plan.json",
                 (run_dir / "launch.workflow.js").exists(),
                 plan["role"],
-                claude_briefs,
+                [
+                    (path, hashlib.sha256(text.encode()).hexdigest())
+                    for path, text in zip(
+                        [path for path, _text, _worktree in claude_briefs],
+                        briefs,
+                        strict=True,
+                    )
+                ],
+                [
+                    without_worktree(text, worktree)
+                    for _path, text, worktree in claude_briefs
+                ],
+                [
+                    worktree in brief
+                    for brief, (_path, _text, worktree) in zip(
+                        briefs, claude_briefs, strict=True
+                    )
+                ],
                 [
                     agy_models.resolve(model, effort, LIVE_LISTING)
                     for model, effort in claude_pairs
                 ],
                 ["share", "share"],
                 [member["name"] for member in plan["members"]],
+                [agy_accepts(member["name"]) for member in plan["members"]],
             ),
         )
         self.assertEqual(
@@ -304,6 +349,31 @@ class AgyWriterPlanTests(AgyWriterFixture):
                 "models_file": str(self.listing.resolve()),
             },
             self.launch()["agy"],
+        )
+
+    def test_the_rendered_agy_calls_are_admitted_as_generated_bytes(self) -> None:
+        code, out, err = self.agy_prepare()
+        self.assertEqual(0, code, err)
+        calls = json.loads(Path(json.loads(out)["calls"]).read_text(encoding="utf-8"))
+        guide = self.root / GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        for call in calls:
+            wave_driver.validate_writer_call(guide, text, 1, call)
+        pinned = dict(calls[0])
+        brief = Path(pinned["writer_dispatch"]["brief"])
+        brief.write_text(
+            brief.read_text(encoding="utf-8").replace(
+                "Use the workspace assigned by the launch runtime.\n",
+                f"Work in `{pinned['worktree']}`.\n",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaises(wave_driver.WaveDriverError) as raised:
+            wave_driver.validate_writer_call(guide, text, 1, pinned)
+        self.assertEqual(
+            "WRITER_TEST_SCOPE: brief differs from generated instructions "
+            "(prefix, cards or suffix)",
+            str(raised.exception),
         )
 
     def test_the_declaration_records_the_agy_pair_and_its_claude_pair(self) -> None:
@@ -527,7 +597,7 @@ class AgyCloseRoundTests(AgyWriterFixture):
         )
 
     def test_a_missing_collection_refuses_naming_the_writer(self) -> None:
-        missing = self.collections["agent2-workstream-B"]
+        missing = self.collections["agent2-workstream-b"]
         missing.unlink()
         result = self.close_round()
         self.assertEqual(
@@ -535,7 +605,7 @@ class AgyCloseRoundTests(AgyWriterFixture):
                 "failed",
                 "retain",
                 "WaveDriverError: WAVE_DRIVER_AGY_COLLECTION: writer Agent 2 — "
-                "Workstream B: beta (member agent2-workstream-B) has no collection "
+                "Workstream B: beta (member agent2-workstream-b) has no collection "
                 f"record {missing}; run `agy_models.py retain` after kill",
             ),
             (

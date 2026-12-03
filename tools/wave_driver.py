@@ -1020,9 +1020,12 @@ def validate_writer_call(
         prefix=context_packet.full_worker_prefix(TOOLKIT_ROOT).decode("utf-8"),
         brief=Path(brief),
         workspace_mode="shared" if call.get("transport") == "native" else "isolated",
+        # An agy `share` writer's brief names no worktree: agy gives it one.
         workspace_path=(
             Path(call["worktree"])
-            if call.get("worktree") and not call.get("workflow_executor")
+            if call.get("worktree")
+            and not call.get("workflow_executor")
+            and call.get("runtime") != agy_models.ANTIGRAVITY_RUNTIME
             else None
         ),
         install_command=call.get("install_command"),
@@ -1669,9 +1672,12 @@ def prepare(
     ``session_effort_override`` is the launching session's effort setting, which
     the CLI reads from its own environment; this function reads none.
     ``orchestrator_runtime`` ``antigravity`` with ``agy_listing``, a saved
-    `agy models` listing, is the agy writer route: the same briefs and worktrees,
-    each Claude pair translated once, and an `agy-swarm-launch-plan-v1` in place
-    of the Workflow script.
+    `agy models` listing, is the agy writer route: the same brief paths and
+    worktrees, each Claude pair translated once, and an `agy-swarm-launch-plan-v1`
+    in place of the Workflow script. Its member names are the brief slugs in
+    agy's lowercase grammar, and each brief names no working directory: a `share`
+    member works in the worktree agy gives it, which `collect-heads` carries into
+    the provisioned one.
     """
 
     if FULL_SHA.fullmatch(base) is None:
@@ -2151,7 +2157,7 @@ def prepare(
                     prefix=prefix,
                     brief=brief_path,
                     workspace_mode="shared" if native is not None else "isolated",
-                    workspace_path=worktree,
+                    workspace_path=worktree if listing is None else None,
                     install_command=install_command,
                     native_declaration=run_dir / tier.RESOLUTION_FILENAME,
                     verification=root / verification
@@ -2265,7 +2271,7 @@ def prepare(
                 assert agy_listing is not None
                 member = _agy_writer_member(
                     calls[-1],
-                    name=slug,
+                    name=slug.lower(),
                     tier_name=assigned_tier,
                     model=agy_ids[agent.plan.name],
                     plan=plan_path,
@@ -2273,7 +2279,10 @@ def prepare(
                 )
                 plan_members.append(member)
                 rendered[-1].update(
-                    {"agy_member": slug, "agy_model": agy_ids[agent.plan.name]}
+                    {
+                        "agy_member": member["name"],
+                        "agy_model": agy_ids[agent.plan.name],
+                    }
                 )
             if agent.plan.name in delegated:
                 assert model_evidence is not None
