@@ -17,6 +17,7 @@
 | docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1110.md | initial | 1 | 0 | planned | 4 | Agent 7 | c30-v165-w4 | launch:9d336d291ec60b8a542c330d6a0d86ee41da775ef813e7bc3c0a6aea261c36ff |
 | docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1110.md | initial | 1 | 0 | planned | 4 | Agent 7 | c30-v165-w4b | launch:dbf5d6677c4d791a00bf21ff3d2e64101b6ca373c415d7ec391400783e711a1c |
 | docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1110.md | initial | 1 | 1 | repair | 4 | Agent 7 | c30-v165-w4c | launch:a8633270ef7b5881aaa79a27b70b410d283c994bbccec6e354d25df8d69005be |
+| docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1950.md | docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1110-verify-report-20261204-1925.md | 1 | 0 | planned | 1 | Agent 1 | c30-v165-iv-w1 | launch:7db6ffe7366556f6b97821f8e156d176a13f9771e3b8c79415199d162120205a |
 
 ## Planned dispatch abandonments
 
