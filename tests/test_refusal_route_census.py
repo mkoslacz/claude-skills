@@ -114,7 +114,8 @@ def message_text(node: ast.expr | None) -> str:
 
 
 def ends_with_tail(text: str) -> bool:
-    """A literal ending: `Next: <command>`, or exactly the "none" form, at the end."""
+    """A command tail cannot continue with a sentence or semicolon clause;
+    "none" must be exact."""
 
     match = TAIL.search(text.rstrip())
     if match is None:
@@ -122,7 +123,7 @@ def ends_with_tail(text: str) -> bool:
     route = match["route"]
     if route.startswith("none"):
         return NONE_ROUTE.fullmatch(route) is not None
-    return ". " not in route
+    return ". " not in route and "; " not in route
 
 
 def _is_tail_call(node: ast.AST) -> bool:
@@ -881,9 +882,18 @@ class RefusalRouteCensusUnitTests(unittest.TestCase):
     def test_a_mid_message_next_is_no_tail(self) -> None:
         found = self.census(
             "def integrate():\n"
-            f'    raise RoundCloseError("x; {NONE_TAIL}; then the reason")\n'
+            f'    raise RoundCloseError("x; {NONE_TAIL}; then the reason")\n\n'
+            "def same_line_command():\n"
+            '    raise RoundCloseError("x; Next: python3 tools/round_close.py '
+            'observe; then the reason")\n\n'
+            "def next_line_command():\n"
+            '    raise RoundCloseError("x; Next: python3 tools/round_close.py '
+            'observe\\nthen the reason")\n'
         )
-        self.assertEqual(found, [f"{ROUND_CLOSE}:6"])
+        self.assertEqual(
+            [f"{ROUND_CLOSE}:6", f"{ROUND_CLOSE}:9", f"{ROUND_CLOSE}:12"],
+            found,
+        )
 
     def test_an_unreachable_site_needs_its_reason(self) -> None:
         planted = 'def integrate():\n    raise RoundCloseError("x")\n'
