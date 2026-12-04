@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.68] - 2026-12-04
+
+The `toolkit-repair` package (`docs/audits/operator-findings-20261203-1439-toolkit-repair.md` OP-01..OP-07, decisions G-444 D1–D9 = A, P14, P17; guide `…-impl-guide-20261203-1447.md`, two rounds, the target-IV replan `…-impl-guide-20261204-0205.md`, then the EFF-01 effect guide `…-0406-impl-guide-20261204-0415.md`, two rounds). Every card was verified, the closing outcomes measured OP-01..OP-06 and then EFF-01 (OP-07's v164 sites) achieved, and the cycle reached `cycle_complete` in 5 of 20 rounds.
+
+### Added
+- **`/toolkit-repair`** (OP-02, OP-06, G-444): one owner for a toolkit defect, from report to release in ten steps — consumer copy under `.plumbrule/tmp.noindex`, a scoped class-form `/pragmatic-review`, admission, delivery through G-162, a two-layout chain cell to `terminal`, replay, release, and the consumer's resume commands. `references/continuous-mode.md`, `references/guardian-mode.md` §8 and `start-impl` point to it; continuous mode no longer skips a blocked step.
+- **One attempt-identity owner** (OP-01): `tools/attempt_identity.py` derives the delivery round, budget cycle and dispatch; every other site calls it or is classified (`tests/test_attempt_identity_census.py`), and abdiag's attempt shape reaches `terminal` in both layouts.
+- **Every chain refusal names its route** (OP-03, P17): the seven lifecycle files' refusals end with one `Next:` (`tools/refusal_route.py`), a refusal of committed bytes is mirrored or correctable, and `tests/test_refusal_route_census.py` fails a new unswept raise; abdiag's refused cycle followed through its route reaches `terminal` in both layouts.
+- A `Prior fix:` clause for class findings (OP-04) and the repair-cycle counting rule stated where a consumer reads it (OP-05).
+
+### Fixed
+- OP-07 / v164 CR-01..CR-04 (EFF-01): model refusals print `python3 <resolved-toolkit>/tools/claude_models.py …` recipes, with a census of target-relative recipes; `contract_identity` refuses a contract the identity reader would not admit; the final close refreshes the Claude model catalogue only for the registered Claude runtime family (agy and Codex rounds start no `claude`); `_reader_visible` keeps comment and strike text inside code spans and treats a backslash-escaped backtick as literal.
+
+### Decisions
+- G-445 and G-446 are coordinator defaults recorded for Mateusz's review: IMPL-4 repaired `references/finding_guard.py` now, and BC-8's two byte-pinned clauses are ruled against its criterion (`docs/audits/operator-decisions-20261204-0546-toolkit-repair-eff-bc8.md`).
+- v164 CR-05..CR-07 stay queued under the cycle's `D-01`.
+
 ## [16.12.67] - 2026-12-03
 
 Full plumbrule delivery under Antigravity (`docs/audits/operator-findings-20261202-2109-antigravity-delivery.md` OP-01..OP-04; guide `…-impl-guide-20261202-2202.md`, four rounds, then the target-IV replan `…-impl-guide-20261203-0937.md`, round 5). Every card was verified, the four carried IVs closed, the closing outcome measured OP-01..OP-04 achieved, and the cycle reached `cycle_complete`. The verifier's live acceptance (G-441) ran a sample `/review-cycle` under agy to `cycle_complete` twice, with every protected role admitted at its plan's Google model.
