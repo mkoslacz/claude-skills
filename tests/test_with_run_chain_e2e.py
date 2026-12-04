@@ -7,6 +7,8 @@ import json
 import os
 import shlex
 import subprocess
+import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -70,9 +72,23 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         finally:
             del self._workflow_prepare
 
+    @staticmethod
+    def _test_modules_by_layout(
+        launch: dict[str, Any], agent: str
+    ) -> dict[str, list[str]]:
+        call = next(
+            row
+            for row in json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+            if row["agent"] == agent
+        )
+        scope: dict[str, list[str]] = call["writer_dispatch"]["test_scope"][
+            "test_modules_by_layout"
+        ]
+        return scope
+
     def _delegated_delivery(self, run_id: str) -> tuple[str, Path, str, str]:
-        launcher_prompt, _returned, model, effort = self._delegated_measure_only_return(
-            run_id
+        launcher_prompt, _returned, _stage_model, _stage_effort = (
+            self._delegated_measure_only_return(run_id)
         )
         launch = json.loads(
             (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
@@ -83,6 +99,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             if row["agent"] == "Agent 1"
         )
         spec = json.loads(Path(call["workflow_executor"]).read_text(encoding="utf-8"))
+        model, effort = spec["model"], spec["effort"]
         worktree = Path(spec["worktree"])
         delivered = "tests/test_lightweight_contract.py"
         target = worktree / delivered
@@ -114,7 +131,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         measured = subprocess.run(
             shlex.split(command),
             cwd=worktree,
-            env=base.child_environment(None),
+            env={**base.child_environment(None), "PYTHONDONTWRITEBYTECODE": "1"},
             capture_output=True,
             text=True,
             check=False,
@@ -210,44 +227,52 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 receipts.refusals[0]["reason"].startswith(
                     "DELEGATED_REMEASUREMENT_REQUIRED:"
                 ),
+                receipts.refusals[0]["reason"],
             )
         valid.write_text(valid_text, encoding="utf-8")
         return commit, launcher_dir, command, digest
 
-    def _native_delivery(self, run_id: str) -> tuple[Path, str, str]:
+    def _writer_delivery(self, run_id: str) -> tuple[Path, str]:
+        """Commit the sibling writer's module and its `_2` shard, retain its transcript."""
         launch = json.loads(
             (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
         )
-        _record, call = self._native_child(run_id, "Agent 2")
-        target = "tests/test_with_run_chain_e2e_2.py"
-        (self.root / target).write_text("VALUE = 'native shard'\n", encoding="utf-8")
-        capture = self.directory / f"{run_id}-native-capture.json"
-        result = self.auxiliary_step(
-            run_id,
-            "capture",
-            "round_evidence.py",
-            "capture",
-            "--root",
-            str(self.root),
-            "--expected-base",
-            launch["base"],
-            "--agent",
-            "Agent 2",
-            "--runtime",
-            "codex",
-            "--record",
-            str(call["record"]),
-        )
-        capture.write_text(json.dumps(result), encoding="utf-8")
-        base.git(self.root, "add", "--", target)
+        agent = launch["agents"][0]
+        worktree = Path(agent["worktree"])
+        for target, text in (
+            ("tests/test_with_run_chain_e2e.py", "VALUE = 'writer module'\n"),
+            ("tests/test_with_run_chain_e2e_2.py", "VALUE = 'writer shard'\n"),
+        ):
+            (worktree / target).parent.mkdir(parents=True, exist_ok=True)
+            (worktree / target).write_text(text, encoding="utf-8")
+            base.git(worktree, "add", "--", target)
         base.git(
-            self.root,
+            worktree,
             "commit",
             "--quiet",
             "--message",
-            "test: update chain module shard [IMPL-2]",
+            "test: update chain module and its shard [IMPL-2]",
         )
-        return capture, base.git(self.root, "rev-parse", "HEAD"), str(launch["base"])
+        directory = self.directory / "workflow-writer"
+        self._workflow_transcript(
+            agent["prompt"],
+            directory,
+            "with-run-writer",
+            assistant_text="fixture writer complete",
+            model=agent["model"],
+            effort=agent["effort"],
+        )
+        transcript = directory / "agent-with-run-writer.jsonl"
+        rows = [
+            json.loads(line)
+            for line in transcript.read_text(encoding="utf-8").splitlines()
+        ]
+        rows[-1]["agentId"] = f"{agent['name'].lower().replace(' ', '-')}/writer"
+        rows[-1]["timestamp"] = datetime.now(UTC).isoformat()
+        transcript.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        return directory, str(launch["base"])
 
     def _assert_unowned_collect_refusal(self, guide: str, wave: int) -> None:
         negative = self.directory / "unowned-collect"
@@ -336,32 +361,21 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 encoding="utf-8"
             )
         )
+        delegated_scope = self._test_modules_by_layout(delegated_launch, "Agent 1")
         self.assertEqual(
-            ["tests/test_lightweight_contract.py"],
-            delegated_launch["agents"][0]["writer_dispatch"]["test_scope"][
-                "test_modules_by_layout"
-            ]["default"],
+            ["tests/test_lightweight_contract.py"], delegated_scope["default"]
         )
         self.assertEqual(
             ["tests/test_lightweight_contract.py"],
-            delegated_launch["agents"][0]["writer_dispatch"]["test_scope"][
-                "test_modules_by_layout"
-            ]["PLUMBRULE_TEST_ARTIFACT_LAYOUT=new"],
+            delegated_scope["PLUMBRULE_TEST_ARTIFACT_LAYOUT=new"],
         )
         delegated_base = delegated_launch["base"]
 
-        self._native_prepare = True
-        try:
-            self.prepare(path, native_id, cards="IMPL-2")
-        finally:
-            del self._native_prepare
+        self.prepare(path, native_id, cards="IMPL-2")
         native_launch = json.loads(
             (self.records / native_id / "launch-input.json").read_text(encoding="utf-8")
         )
-        native_agent = native_launch["agents"][0]
-        native_scope = native_agent["writer_dispatch"]["test_scope"][
-            "test_modules_by_layout"
-        ]
+        native_scope = self._test_modules_by_layout(native_launch, "Agent 2")
         self.assertEqual(["tests/test_with_run_chain_e2e.py"], native_scope["default"])
         self.assertEqual(
             ["tests/test_with_run_chain_e2e.py"],
@@ -372,7 +386,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             self.root, "rev-list", "--reverse", f"{delegated_base}..{native_base}"
         ).splitlines()
         self.assertEqual(1, len(reservations))
-        capture, native_commit, captured_base = self._native_delivery(native_id)
+        writer_dir, captured_base = self._writer_delivery(native_id)
         self.assertEqual(native_base, captured_base)
         self.assertEqual(False, delegated_base == native_base)
 
@@ -386,31 +400,39 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             str(launcher_dir),
             "--workflow-dir",
             str(self.directory / "workflow-delegated-integrator"),
-            "--capture",
-            str(capture),
-            "--writer",
-            native_commit,
-            "--workspace-mode",
-            "shared",
-            "--shared-serial",
+            "--workflow-dir",
+            str(writer_dir),
         )
-        refused = self.step(
-            path,
-            "close-round-unowned",
-            "wave_driver.py",
-            "close-round",
-            "1",
-            native_id,
-            "--root",
-            str(self.root),
-            "--records-root",
-            str(self.records),
-            "--toolkit",
-            str(base.ROOT),
-            *close_extra,
-            refusal=(1, "integrate/dirty:"),
+        refused = subprocess.run(
+            [
+                sys.executable,
+                str(base.ROOT / "tools/wave_driver.py"),
+                "close-round",
+                "1",
+                native_id,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records),
+                "--toolkit",
+                str(base.ROOT),
+                *close_extra,
+            ],
+            cwd=self.root,
+            env=base.child_environment(None),
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        self.assertEqual(True, "refusal" in refused)
+        self.assertEqual(
+            (1, "failed", True),
+            (
+                refused.returncode,
+                json.loads(refused.stdout)["status"],
+                "integrate/dirty:" in refused.stdout,
+            ),
+            refused.stdout + refused.stderr,
+        )
         unowned.unlink()
 
         integration_path = "src/integrator.py"
@@ -457,9 +479,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
 
         report = self.stub_implementation_report(
             path,
-            (delegated_id, native_id),
+            (native_id,),
             cards=("IMPL-1", "IMPL-2"),
-            wave_status="wave 1: 0 (fixture integration and sibling receipts admitted)",
+            wave_status="wave 1: 0 (marker present, log 13B)",
         )
         report_kit = self.records / f"{path}-{native_id}-report-kit"
         card_section = (
@@ -472,7 +494,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             (report_kit / "signer-run/signer-route.json").read_text(encoding="utf-8")
         )["basis"]["outcomes"]
         self.assertEqual(
-            [f"{self.guide}#IMPL-1", f"{self.guide}#IMPL-2"],
+            [identity(f"{self.guide}#IMPL-1"), identity(f"{self.guide}#IMPL-2")],
             [identity(item) for item in basis],
         )
         self.assertEqual(
@@ -491,11 +513,10 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             ("ok", "launch-verify"), (verified["status"], verified["command"])
         )
         verify_dir = self.records / f"verify-{path}"
-        before_verifier = json.loads(
-            (verify_dir / "before-verifier.json").read_text(encoding="utf-8")
-        )
         self.assertEqual(
-            True, "orchestrator:integration" in json.dumps(before_verifier)
+            True,
+            "orchestrator:integration"
+            in (verify_dir / "merged-collection.json").read_text(encoding="utf-8"),
         )
         within = list(
             (verify_dir / "integration-collections").glob(
@@ -507,10 +528,13 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         within_record = within_collection["terminal_records"][0]
         self.assertEqual(
             (delegated_base, native_base),
-            (within_record["expected_base"], within_record["observed_head"]),
+            (within_record["expected_base"], within_record["final_head"]),
         )
         gap_owner = within_record["owner"]
-        self.assertEqual(True, gap_owner in json.dumps(before_verifier))
+        self.assertEqual(
+            True,
+            gap_owner in (verify_dir / "readiness.json").read_text(encoding="utf-8"),
+        )
         verifier_report = self._verification_report(
             report,
             card_outcomes={"IMPL-1": "verified", "IMPL-2": "verified"},
@@ -523,7 +547,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         launched = self.launch_outcome(
             path,
             verifier_report,
-            collections=(collection, within[0], verify_dir / "collect-final.json"),
+            collections=(collection, verify_dir / "collect-final.json"),
             include_ledger=False,
         )
         self.assertEqual(
@@ -536,8 +560,12 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             )
         )
         self.assertEqual(
-            True,
-            gap_owner in {writer["owner"] for writer in outcome_collection["writers"]},
+            sorted((delegated_base, native_base)),
+            sorted(
+                writer["terminal_receipt"]["expected_base"]
+                for writer in outcome_collection["writers"]
+                if writer["owner"] in {"agent-2/writer", "fixture-executor"}
+            ),
         )
         self.finish_closing_outcome(
             path,
