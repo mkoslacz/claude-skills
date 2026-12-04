@@ -3669,6 +3669,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
     ) -> None:
         run_id = "declared_integration_path"
         self.prepare("declared_integration_path", run_id, cards="IMPL-1")
+        reserved_head = git(self.root, "rev-parse", "HEAD")
         self.writer_commits(run_id)
         path = "src/integrator.py"
         target = self.root / path
@@ -3693,9 +3694,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         self.assertEqual("ok", result["status"])
         self.assertEqual(
             ["chore: integrate declared path", "writer Agent 1"],
-            git(
-                self.root, "log", "--format=%s", f"{self.base_head}..HEAD"
-            ).splitlines(),
+            git(self.root, "log", "--format=%s", f"{reserved_head}..HEAD").splitlines(),
         )
         self.assertEqual("VALUE = 'integrator'", git(self.root, "show", f"HEAD:{path}"))
 
