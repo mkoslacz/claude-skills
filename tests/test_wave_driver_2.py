@@ -1290,6 +1290,58 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
         refresh.assert_called_once_with()
 
+    def test_close_round_antigravity_readings_skip_model_refresh(self) -> None:
+        launch_path = self.run_dir / "launch-input.json"
+        launch = json.loads(launch_path.read_text(encoding="utf-8"))
+        launch["orchestrator_runtime"] = "antigravity"
+        launch_path.write_text(json.dumps(launch), encoding="utf-8")
+
+        with (
+            patch.object(claude_models, "capture") as capture,
+            patch.object(claude_models, "refresh") as refresh,
+        ):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(0, capture.call_count)
+        self.assertEqual(0, refresh.call_count)
+        readings = next(row for row in result["steps"] if row["step"] == "readings")
+        readings_file = (
+            self.run_dir / subject.CLOSE_ROUND_DIRNAME / "required-readings.json"
+        )
+        reading_rows = json.loads(readings_file.read_text(encoding="utf-8"))
+        self.assertEqual(3, len(reading_rows))
+        self.assertEqual("ok", readings["status"])
+        self.assertEqual(
+            f"Claude model refresh skipped for runtime antigravity; {len(reading_rows)} reading(s) in {readings_file}",
+            readings["detail"],
+        )
+
+    def test_close_round_delegated_claude_readings_keep_model_refresh(self) -> None:
+        launch_path = self.run_dir / "launch-input.json"
+        launch = json.loads(launch_path.read_text(encoding="utf-8"))
+        launch.pop("orchestrator_runtime", None)
+        launch["executor_context"] = {"orchestrator_runtime": subject.LAUNCH_RUNTIME}
+        launch_path.write_text(json.dumps(launch), encoding="utf-8")
+
+        with (
+            patch.object(
+                claude_models,
+                "capture",
+                side_effect=claude_models.ModelRefusal("cache too close"),
+            ) as capture,
+            patch.object(
+                claude_models,
+                "refresh",
+                side_effect=claude_models.ModelRefusal("refresh unavailable"),
+            ) as refresh,
+        ):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(1, capture.call_count)
+        self.assertEqual(1, refresh.call_count)
+
     def test_close_round_captures_inter_wave_operator_commits_and_hands_off_collections(
         self,
     ) -> None:

@@ -6896,6 +6896,13 @@ def close_round(
     tools = toolkit / "tools"
     evidence = [sys.executable, str(tools / "round_evidence.py")]
     agy_run = isinstance(declared.get("agy"), Mapping)
+    declared_runtime = declared.get("orchestrator_runtime")
+    if declared_runtime is None:
+        executor_context = declared.get("executor_context")
+        if isinstance(executor_context, Mapping):
+            declared_runtime = executor_context.get("orchestrator_runtime")
+    if declared_runtime is None:
+        declared_runtime = LAUNCH_RUNTIME
     native_codex_wave = False
     if not workflow_dir and not any(
         isinstance(agent, Mapping) and agent.get("workflow_executor")
@@ -7217,19 +7224,26 @@ def close_round(
                     )
                 )
                 return
-            try:
-                from tools import claude_models
+            if declared_runtime == LAUNCH_RUNTIME:
+                try:
+                    from tools import claude_models
 
-                claude_models.require_launch_margin(claude_models.capture())
-            except claude_models.ModelRefusal:
-                with suppress(claude_models.ModelRefusal):
-                    claude_models.refresh()
+                    claude_models.require_launch_margin(claude_models.capture())
+                except claude_models.ModelRefusal:
+                    with suppress(claude_models.ModelRefusal):
+                        claude_models.refresh()
             rows, transcript = final_readings(clone, guide, attempt_cards)
             readings_file.write_text(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )
+            detail = f"{len(rows)} reading(s) in {readings_file}"
+            if declared_runtime != LAUNCH_RUNTIME:
+                detail = (
+                    f"Claude model refresh skipped for runtime {declared_runtime}; "
+                    f"{detail}"
+                )
             log.keep(
-                StepResult(name, "ok", 0, f"{len(rows)} reading(s) in {readings_file}"),
+                StepResult(name, "ok", 0, detail),
                 "\n".join(transcript) + "\n",
             )
         elif name in writer_steps:

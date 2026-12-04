@@ -47,7 +47,6 @@ from unittest.mock import patch
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
-from tests.claude_model_fixture import write_cache
 from tests.test_agy_models import LIVE_LISTING
 from tests.test_agy_native_records import (
     ALPHA,
@@ -574,15 +573,6 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
                 base._restore_environment, variable, os.environ.get(variable)
             )
             os.environ[variable] = value
-        # close-round's final `readings` step reads the Claude catalogue under
-        # CLAUDE_CONFIG_DIR on every runtime and refreshes a stale one with a
-        # headless `claude -p` call; a fresh one here means it starts none.
-        write_cache(
-            Path(os.environ["CLAUDE_CONFIG_DIR"])
-            / "cache"
-            / "model-catalog"
-            / "fixture.json"
-        )
         super().setUpClass()
         cls.listing = cls.temporary_root / "agy-models.txt"
         cls.listing.write_text(LIVE_LISTING, encoding="utf-8")
