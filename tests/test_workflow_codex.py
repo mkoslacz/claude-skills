@@ -86,6 +86,9 @@ if os.environ.get('FIXTURE_CREATE_DELIVERY'):
     tracked=pathlib.Path(cwd)/'docs/cycle-state/decisions.md'
     tracked.write_text(tracked.read_text()+'\n# executor delivery\n')
     (pathlib.Path(cwd)/'executor-delivery.txt').write_text('delivered\n')
+    if os.environ.get('FIXTURE_TOUCH_CORPUS'):
+        corpus=pathlib.Path(cwd)/'tests/test_lightweight_contract.py'
+        corpus.write_text(corpus.read_text()+'# executor delivery\n')
 (home/'executor-process.json').write_text(json.dumps({'pid':os.getpid(),'sid':os.getsid(0),'cwd':os.getcwd(),'delegated':os.environ.get('PLUMBRULE_DELEGATED_SESSION')}))
 base=subprocess.check_output(['git','-C',cwd,'rev-parse','HEAD'],text=True).strip()
 stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1071,14 +1074,16 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(subject.close_receipts(launch).refusals, [])
 
     def test_delegated_close_admits_an_environment_prefixed_corpus_row(self):
+        # A base holding the corpus module, whose executor delivery touches tests/.
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tests/test_lightweight_contract.py").write_text("")
+        fixtures.git(self.root, "add", "-A")
+        fixtures.git(self.root, "commit", "-qm", "corpus module")
+        self.base = fixtures.git(self.root, "rev-parse", "HEAD")
         prepared = self.prepare()
-        spec_path = Path(prepared["agents"][0]["workflow_executor"])
-        spec = subject.read_spec(spec_path)
-        test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
-        test_module.parent.mkdir(parents=True, exist_ok=True)
-        test_module.write_text("class Fixture: pass\n", encoding="utf-8")
-
-        spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
+        spec_path, spec, result = self.execute(
+            prepared, FIXTURE_CREATE_DELIVERY="1", FIXTURE_TOUCH_CORPUS="1"
+        )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
         worktree = Path(spec["worktree"])
