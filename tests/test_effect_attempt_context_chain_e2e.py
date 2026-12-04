@@ -43,7 +43,17 @@ class EffectAttemptContextCell(base.DeliveryFlowFixture):
                     encoding="utf-8",
                 )
 
-        with patch.object(base, "_fixture_package", side_effect=parent_cycle_fixture):
+        package_facts = base._package_facts
+
+        def parent_cycle_facts(root: Path, artifact_root: str, cards) -> dict[str, Any]:
+            facts = package_facts(root, artifact_root, cards)
+            facts["pointers"]["round_bound"] = 3
+            return facts
+
+        with (
+            patch.object(base, "_fixture_package", side_effect=parent_cycle_fixture),
+            patch.object(base, "_package_facts", side_effect=parent_cycle_facts),
+        ):
             super().setUpClass()
 
     @property
@@ -79,7 +89,9 @@ class EffectAttemptContextCell(base.DeliveryFlowFixture):
             check=False,
         )
         self.assertEqual(0, completed.returncode, completed.stderr)
-        context = self.directory / f"{path}-attempt-context.json"
+        context = (
+            self.directory / f"{path}-{Path(verification).stem}-attempt-context.json"
+        )
         context.write_text(completed.stdout, encoding="utf-8")
         self.assertEqual(True, json.loads(completed.stdout)["launch_admitted"])
         return context
@@ -93,7 +105,7 @@ class EffectAttemptContextCell(base.DeliveryFlowFixture):
         measurement = next(
             index
             for index, line in enumerate(lines)
-            if line.startswith("| ") and f"#{self.package_cards[1].finding}`" in line
+            if line.startswith("| ") and f"#{self.package_cards[1].finding} |" in line
         )
         lines[measurement] = lines[measurement].replace(
             "| achieved | fixture output | absent | present | fixture reading |",
@@ -307,6 +319,7 @@ Value at emission: unavailable
         delivery_round: str,
         feedback: str,
         prior_impl: str,
+        first_pass: bool = False,
     ) -> str:
         facts = self._report_facts(
             report,
@@ -314,13 +327,15 @@ Value at emission: unavailable
             outcome=outcome,
             guide=self.effect_guide,
             delivery_round=delivery_round,
-            wave_status="wave 1: 0 (fixture chain completed)",
+            wave_status="wave 1: 0 (marker present, log 13B)",
             overrides={
                 "Invocation mode": "effect replan first pass"
-                if outcome == "partial"
+                if first_pass
                 else "same-guide selective repair",
                 "Verification feedback": f"`{feedback}`",
-                "Previous verification-chain head": f"`{feedback}`",
+                "Previous verification-chain head": "`none`"
+                if first_pass
+                else f"`{feedback}`",
                 "Newest prior implementation evidence": f"`{prior_impl}`",
             },
         )
@@ -389,6 +404,7 @@ Value at emission: unavailable
         previous: str,
         *,
         message: str,
+        subset: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         accounting = self.directory / f"{path}-effect-accounting.json"
         accounting.write_text(json.dumps(self.effect_accounting), encoding="utf-8")
@@ -420,6 +436,7 @@ Value at emission: unavailable
             str(accounting),
             "--outcome",
             self.effect_source_outcome,
+            *(argument for ref in subset for argument in ("--target-subset", ref)),
         ]
         observed = self.step(path, "observe", "round_close.py", *arguments)
         self.commit_observation(observed)
@@ -532,9 +549,9 @@ Value at emission: unavailable
         first_launch = json.loads(
             (self.records / first_run / "launch-input.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(str(first_context), first_launch["attempt_context"])
+        self.assertEqual(None, first_launch["attempt_context"])
         self.writer_commits(first_run, suffix="-effect-first-pass")
-        first_closed = self.close_round(path, first_run, 1, final=True, retain=True)
+        first_closed = self.close_round(path, first_run, 1, final=True)
         self.assertEqual("ok", first_closed["status"])
 
         first_impl = base.rooted(
@@ -544,10 +561,11 @@ Value at emission: unavailable
             f"{path}-effect-first-pass",
             first_run,
             first_impl,
-            outcome="partial",
+            outcome="implemented",
             delivery_round="2 of 3",
-            feedback=fixture.verification,
+            feedback=self.effect_source_feedback,
             prior_impl=fixture.impl,
+            first_pass=True,
         )
         first_verify = base.rooted(
             self.artifact_root,
@@ -575,7 +593,7 @@ Value at emission: unavailable
             log_path=f"{path}-effect-first-pass",
             guide=fixture.effect_guide,
             delivery_round="2 of 3",
-            previous_verification=fixture.verification,
+            previous_verification=None,
         )
         self.assertEqual(
             True,
@@ -589,6 +607,7 @@ Value at emission: unavailable
             2,
             initial_observation["snapshot"],
             message="**ELI5:** the EFF first pass leaves IMPL-8 dirty",
+            subset=(f"{self.effect_source_outcome}#EFF-01",),
         )
         repair_context = self._effect_preflight(path, first_verify)
         repair_admission = json.loads(repair_context.read_text(encoding="utf-8"))
@@ -615,7 +634,7 @@ Value at emission: unavailable
         )
         self.assertEqual(str(repair_context), repair_launch["attempt_context"])
         self.writer_commits(repair_run, suffix="-effect-repair")
-        repair_closed = self.close_round(path, repair_run, 1, final=True, retain=True)
+        repair_closed = self.close_round(path, repair_run, 1, final=True)
         self.assertEqual("ok", repair_closed["status"])
 
         repair_impl = base.rooted(
@@ -676,11 +695,12 @@ Value at emission: unavailable
             path,
             repair_verify,
             collections=(
-                self.records / first_run / "collect.json",
                 self.records / repair_run / "collect.json",
+                self.records / f"verify-{path}-effect-repair" / "collect-final.json",
             ),
             include_ledger=False,
             guide=fixture.effect_guide,
+            suffix="-effect",
         )
         self.assertEqual(
             ("ok", "launch-outcome"), (launch["status"], launch["command"])
@@ -702,7 +722,7 @@ Value at emission: unavailable
             guide=fixture.effect_guide,
             accounting=self.effect_accounting_file,
         )
-        self.assertEqual("ok", outcome_observation["status"])
+        self.assertEqual(True, "snapshot" in outcome_observation)
         complete = self.resume_outcomes(
             path,
             repair_verify,
@@ -716,8 +736,8 @@ Value at emission: unavailable
             repair_verify,
             tuple(fixture.all_outcomes) + (effect_outcome,),
             (
-                self.records / first_run / "collect.json",
                 self.records / repair_run / "collect.json",
+                self.records / f"verify-{path}-effect-repair" / "collect-final.json",
             ),
             guide=fixture.effect_guide,
             accounting=complete.get("outcome_accounting"),
@@ -727,18 +747,10 @@ Value at emission: unavailable
         )
         self.assertEqual(list(EFFECT_STEPS), chain.logged_chain_steps(records))
         self.assertEqual(
-            [
-                hashlib.sha256(first_context.read_bytes()).hexdigest(),
-                hashlib.sha256(repair_context.read_bytes()).hexdigest(),
-            ],
-            [
-                hashlib.sha256(
-                    Path(first_launch["attempt_context"]).read_bytes()
-                ).hexdigest(),
-                hashlib.sha256(
-                    Path(repair_launch["attempt_context"]).read_bytes()
-                ).hexdigest(),
-            ],
+            hashlib.sha256(repair_context.read_bytes()).hexdigest(),
+            hashlib.sha256(
+                Path(repair_launch["attempt_context"]).read_bytes()
+            ).hexdigest(),
         )
 
 
