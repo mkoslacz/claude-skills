@@ -345,6 +345,66 @@ class DispatchTests(unittest.TestCase):
                 )
 
 
+class AttemptRunsTests(unittest.TestCase):
+    def test_includes_same_wave_first_pass_and_excludes_current_and_other_context(
+        self,
+    ) -> None:
+        declared = {
+            **DispatchTests.BASE,
+            "attempt_context": "attempt.json",
+            "wave": 4,
+        }
+        runs = [
+            (
+                run_id,
+                {**declared, "wave": wave, "attempt_context": context},
+                Path(run_id) / "collection.json",
+            )
+            for run_id, wave, context in (
+                ("w1", 1, "attempt.json"),
+                ("w2", 2, "attempt.json"),
+                ("w3", 3, "attempt.json"),
+                ("w4b", 4, "attempt.json"),
+                ("w4c", 4, "attempt.json"),
+                ("w5", 5, "attempt.json"),
+                ("other-context", 3, "other.json"),
+            )
+        ]
+
+        selected = attempt_identity.attempt_runs("w4c", declared, runs)
+
+        self.assertEqual(
+            [run_id for run_id, _launch, _path in selected], ["w1", "w2", "w3", "w4b"]
+        )
+
+
+class RecordReaderTests(unittest.TestCase):
+    def test_record_value_reads_attempt_fields(self) -> None:
+        record = {
+            "cards": ["IMPL-1"],
+            "wave": 4,
+            "attempt_context": "attempt.json",
+            "feedback": "verification.md",
+            "dispatch": "attempt1-wave1",
+        }
+        self.assertEqual(
+            {key: attempt_identity.record_value(record, key) for key in record}, record
+        )
+
+    def test_same_dispatch_label_compares_record_fields(self) -> None:
+        self.assertTrue(
+            attempt_identity.same_dispatch_label(
+                {"dispatch": "attempt1-wave1"},
+                {"dispatch": "attempt1-wave1"},
+            )
+        )
+        self.assertFalse(
+            attempt_identity.same_dispatch_label(
+                {"dispatch": "attempt1-wave1"}, {"dispatch": "attempt1-wave2"}
+            )
+        )
+
+
 class ReportRevisionTests(unittest.TestCase):
     OLD = AttemptIdentity("g", ("h",), [], None, ("IMPL-1",))
 
@@ -501,6 +561,21 @@ class CombinedCardsTests(unittest.TestCase):
         for declared, cards in self.CASES:
             with self.subTest(declared=declared):
                 self.assertEqual(attempt_identity.combined_cards(declared), cards)
+
+    def test_combined_record_cards_matches_declared_card_lists(self) -> None:
+        records = [
+            {"cards": ["IMPL-2", "IMPL-1"]},
+            {"cards": ["IMPL-1", "IMPL-3"]},
+        ]
+        self.assertEqual(
+            attempt_identity.combined_record_cards(records),
+            attempt_identity.combined_cards([record["cards"] for record in records]),
+        )
+
+    def test_a_record_without_cards_means_the_union_is_unknown(self) -> None:
+        self.assertEqual(
+            attempt_identity.combined_record_cards([{"cards": ["IMPL-1"]}, {}]), ()
+        )
 
     def test_wave_driver_returns_the_owners_value(self) -> None:
         for declared, _cards in self.CASES:

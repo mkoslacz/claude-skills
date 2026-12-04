@@ -399,7 +399,11 @@ def generate(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
             ) from error
-        context = launch.get("attempt_context") if isinstance(launch, dict) else None
+        context = (
+            attempt_identity.record_value(launch, "attempt_context")
+            if isinstance(launch, dict)
+            else None
+        )
         if context is not None:
             if not isinstance(context, str) or not context:
                 raise round_close.RoundCloseError(
@@ -480,7 +484,7 @@ def generate(
             if not isinstance(receipt, dict):
                 continue
             state = receipt.get("terminal_state")
-            for card in receipt.get("cards") or ():
+            for card in attempt_identity.record_value(receipt, "cards") or ():
                 if state == "complete":
                     predicted.setdefault(f"{guide_ref}#{card}", "implemented")
                 else:

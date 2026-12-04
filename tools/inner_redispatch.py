@@ -973,7 +973,10 @@ def amend(*, root: Path, guide: Path, request: object) -> dict[str, Any]:
     # Any attempt whose recorded cap is spent: the initial one, or a later one
     # keyed by its exact (guide, feedback) pair, read as its dispatch reads it.
     feedback, own_head, _first_pass = _attempt_feedback(
-        root, guide_path, guide_text, request["feedback"]
+        root,
+        guide_path,
+        guide_text,
+        attempt_identity.record_value(request, "feedback"),
     )
     record = _relative(root, request["record"])
     committed = _git(root, "show", f"HEAD:{record}")
@@ -1412,11 +1415,15 @@ def admit(
         )
     record = _relative(root, request["record"])
     feedback, own_head, replan_first_pass = _attempt_feedback(
-        root, guide_path, guide_text, request["feedback"]
+        root,
+        guide_path,
+        guide_text,
+        attempt_identity.record_value(request, "feedback"),
     )
     from tools import round_close
 
-    kind, cycle, dispatch = request["kind"], request["cycle"], request["dispatch"]
+    kind, cycle = request["kind"], request["cycle"]
+    dispatch = attempt_identity.record_value(request, "dispatch")
     if kind not in KINDS or type(cycle) is not int or cycle < 0:
         raise InnerRedispatchError(
             "INNER_REDISPATCH: invalid dispatch kind or cycle"
@@ -1431,12 +1438,17 @@ def admit(
             f"; {next_step(prepare_command())}"
         )
     claim = request.get("abandons")
+    claim_dispatch = (
+        attempt_identity.record_value(claim, "dispatch")
+        if isinstance(claim, Mapping)
+        else None
+    )
     if "abandons" in request and (
         kind != "planned"
         or not isinstance(claim, Mapping)
         or set(claim) != ABANDON_FIELDS
-        or not isinstance(claim["dispatch"], str)
-        or re.fullmatch(r"[A-Za-z0-9_.:-]+", claim["dispatch"]) is None
+        or not isinstance(claim_dispatch, str)
+        or re.fullmatch(r"[A-Za-z0-9_.:-]+", claim_dispatch) is None
         or not isinstance(claim["run"], str)
         or not Path(claim["run"]).is_absolute()
         # The resolved path is the recorded cell.
@@ -1449,7 +1461,7 @@ def admit(
             "run directory and a one-line reason"
             f"; {next_step(prepare_command())}"
         )
-    if claim is not None and claim["dispatch"] == dispatch:
+    if claim is not None and attempt_identity.same_dispatch_label(claim, request):
         raise InnerRedispatchError(
             "INNER_REDISPATCH: a relaunch takes a new dispatch identity; abandons names "
             "the reservation it replaces"
@@ -1703,7 +1715,7 @@ def admit(
                     f"; {next_step(prepare_command())}"
                 )
             if claim is not None:
-                if [row[7] for row in conflicts] != [claim["dispatch"]]:
+                if [row[7] for row in conflicts] != [claim_dispatch]:
                     raise InnerRedispatchError(
                         "INNER_REDISPATCH: abandons must name the one live planned "
                         "reservation of this writer batch"
@@ -1728,11 +1740,11 @@ def admit(
                 refusal = _launch_evidence(run, conflicts[0], record, since=since)
                 if refusal is not None:
                     raise InnerRedispatchError(
-                        f"INNER_REDISPATCH: {claim['dispatch']} stays spent: {refusal}"
+                        f"INNER_REDISPATCH: {claim_dispatch} stays spent: {refusal}"
                         f"; {next_step(prepare_command('<request with kind repair>'))}"
                     )
                 abandonment_values.append(
-                    (claim["dispatch"], dispatch, str(run.resolve()), claim["reason"])
+                    (claim_dispatch, dispatch, str(run.resolve()), claim["reason"])
                 )
         elif kind == "integration":
             if any(row[4] == "integration" and int(row[3]) == cycle for row in same):
@@ -1928,13 +1940,16 @@ def reserved_at(
         str(request["kind"]),
         str(wave),
         ",".join(sorted(agents)),
-        str(request["dispatch"]),
+        str(attempt_identity.record_value(request, "dispatch")),
     )
     row = after[-1]
     if (
         attempt_identity.compare(
             _pair_identity(*row[:2]),
-            _pair_identity(_relative(root, guide), request["feedback"]),
+            _pair_identity(
+                _relative(root, guide),
+                attempt_identity.record_value(request, "feedback"),
+            ),
         )
         or (row[3], row[4], row[5], row[6], row[7]) != expected
     ):

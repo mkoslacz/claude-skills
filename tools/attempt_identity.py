@@ -72,13 +72,18 @@ def attempt_context_digest(context: object) -> str | None:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def record_value(record: Mapping[str, Any], key: str) -> Any:
+    """Read a field from a launch, collection or reservation record."""
+    return record.get(key)
+
+
 def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
     """The attempt one launch input declares: guide, verification, supplement, context.
 
     The context is its content, never its path; an unreadable one keeps its value.
     A launch input names no attempted cards, so a dispatch identity carries none.
     """
-    value = launch.get("attempt_context")
+    value = record_value(launch, "attempt_context")
     return AttemptIdentity(
         guide=launch.get("guide"),
         feedback=launch.get("verification"),
@@ -91,6 +96,33 @@ def dispatch_identity(launch: Mapping[str, Any]) -> AttemptIdentity:
 def same_dispatch(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
     """Whether two launch inputs dispatch one attempt."""
     return not compare(dispatch_identity(other), dispatch_identity(declared))
+
+
+def same_dispatch_label(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Whether two records carry the same dispatch label."""
+    return record_value(left, "dispatch") == record_value(right, "dispatch")
+
+
+def attempt_runs(
+    current_run: str,
+    declared: Mapping[str, Any],
+    runs: Iterable[tuple[str, dict[str, Any], Path]],
+) -> list[tuple[str, dict[str, Any], Path]]:
+    """Return this attempt's runs through the current wave, excluding itself."""
+    current_wave = record_value(declared, "wave")
+    if type(current_wave) is not int:
+        return []
+    selected: list[tuple[str, dict[str, Any], Path]] = []
+    for run_id, launch, collection in runs:
+        wave = record_value(launch, "wave")
+        if (
+            run_id != current_run
+            and type(wave) is int
+            and wave <= current_wave
+            and same_dispatch(launch, declared)
+        ):
+            selected.append((run_id, launch, collection))
+    return selected
 
 
 def dispatch_holders(
@@ -122,6 +154,11 @@ def combined_cards(declared: Sequence[Iterable[str] | None]) -> tuple[str, ...]:
     if any(not cards for cards in declared):
         return ()
     return tuple(dict.fromkeys(card for cards in declared for card in cards or ()))
+
+
+def combined_record_cards(records: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
+    """Return a record set's cards using the same completeness rule as combined_cards."""
+    return combined_cards([record_value(record, "cards") for record in records])
 
 
 def report_identity(
