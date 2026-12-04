@@ -40,6 +40,11 @@ from collections.abc import Iterator
 
 from tests.artifact_layout import install_selected_layout
 
+_git_config_count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+os.environ[f"GIT_CONFIG_KEY_{_git_config_count}"] = ".".join(("maintenance", "auto"))
+os.environ[f"GIT_CONFIG_VALUE_{_git_config_count}"] = "false"
+os.environ["GIT_CONFIG_COUNT"] = str(_git_config_count + 1)
+
 # The shim directory names itself so a child can recognise the one it inherited on `PATH`
 # instead of resolving the toolchain and building a second directory of its own.
 GIT_SHIM_PREFIX = "plumbrule-suite-git-"

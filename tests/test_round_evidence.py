@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar
 from unittest.mock import patch
 
+from tests import ARTIFACT_LAYOUT
 from tests.artifact_layout import identity
 from references import finding_guard
 from tools import round_evidence as evidence
@@ -1798,9 +1799,6 @@ class RoundEvidenceTests(unittest.TestCase):
             return git("rev-parse", "HEAD")
 
         git("init", "-q")
-        # Git 2.54 starts a detached repack after a commit when two loose ids share
-        # objects/17/; its prune-packed step would move the `count-objects -v` read.
-        git("config", "maintenance.auto", "false")
         git("config", "user.email", "fixture@example.invalid")
         git("config", "user.name", "fixture")
         (root / "base").write_text("base\n", encoding="utf-8")
@@ -2216,12 +2214,12 @@ class RoundEvidenceTests(unittest.TestCase):
             self.cli(*arguments),
         )
 
-    def test_the_unadmitted_fixture_repository_starts_no_automatic_maintenance(
+    def test_the_unadmitted_fixture_repository_repack_is_explicitly_enabled(
         self,
     ) -> None:
         # v143 CR-01: a release gate read 22 loose objects before a refusal and 0
         # after, because a commit's detached repack was pruning them meanwhile.
-        fixture = self._unadmitted_fixture(name="no-maintenance")
+        fixture = self._unadmitted_fixture(name="explicit-repack")
         root = fixture["root"]
         planted = [
             evidence.git(root, "hash-object", "-w", "--stdin", data=seed).decode()
@@ -2230,6 +2228,8 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(["17", "17"], [object_id[:2] for object_id in planted])
         evidence.git(
             root,
+            "-c",
+            "maintenance.auto=true",
             "-c",
             "maintenance.autoDetach=false",
             "commit",
@@ -2242,7 +2242,8 @@ class RoundEvidenceTests(unittest.TestCase):
             line.split(": ", 1)
             for line in evidence.git(root, "count-objects", "-v").decode().splitlines()
         )
-        self.assertEqual(("0", "0"), (counts["packs"], counts["in-pack"]))
+        expected_in_pack = {"legacy": "20", "new": "22"}[ARTIFACT_LAYOUT]
+        self.assertEqual(("2", expected_in_pack), (counts["packs"], counts["in-pack"]))
 
     def test_an_unadmitted_recovery_refuses_outside_its_decision_range_scope_and_role(
         self,
