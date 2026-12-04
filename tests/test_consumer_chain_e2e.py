@@ -152,6 +152,20 @@ REPLAN_THROUGH_TERMINAL = (
     "launch-outcome",
     *THROUGH_TERMINAL[9:],
 )
+EFFECT_ATTEMPT_CONTEXT_STEPS = (
+    "package",
+    "prepare",
+    "close-round",
+    "report",
+    "launch-verify",
+    "verify-publication",
+    "observe",
+    "launch-outcome",
+    "outcome-publication",
+    "observe-outcome",
+    "resume-cycle-complete",
+    "terminal",
+)
 
 CHAIN_MATRIX = (
     ChainCell(
@@ -382,6 +396,22 @@ CHAIN_MATRIX = (
             identity(f"docs/audits/pragmatic-review-report-v164.md#{finding}")
             for finding in ("CR-05", "CR-06")
         ),
+    ),
+    ChainCell(
+        "legacy",
+        "effect-attempt-context",
+        EFFECT_ATTEMPT_CONTEXT_STEPS,
+        "tests.test_effect_attempt_context_chain_e2e",
+        "LegacyEffectAttemptContextChainTests.test_effect_attempt_context",
+        (identity("docs/audits/pragmatic-review-report-v165.md#CR-04"),),
+    ),
+    ChainCell(
+        "new",
+        "effect-attempt-context",
+        EFFECT_ATTEMPT_CONTEXT_STEPS,
+        "tests.test_effect_attempt_context_chain_e2e_2",
+        "NewEffectAttemptContextChainTests.test_effect_attempt_context",
+        (identity("docs/audits/pragmatic-review-report-v165.md#CR-04"),),
     ),
 )
 
@@ -619,7 +649,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_twenty_two_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_twenty_four_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -637,6 +667,7 @@ class ChainCensusTests(unittest.TestCase):
                 "refusal-route",
                 "global-gate-floor",
                 "with-run",
+                "effect-attempt-context",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
