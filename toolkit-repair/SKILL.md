@@ -80,7 +80,9 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    an em dash, the relation letter (`a` the fix did not fix, `b` the fix introduced this defect,
    `c` a new instance the fix did not sweep), a colon and the quote that shows the relation — or
    exactly one `Prior fix: none found —` followed by the census command that found none, in
-   backticks. A card citing such a finding scopes the prior fix's sites as well. Stops when: no
+   backticks. A card citing such a finding scopes the prior fix's sites as well. The census seed in
+   `tests/class_history.py` is proof of that class's own pre-fix history; follow
+   `references/finding-class.md` for the writer and verifier rule. Stops when: no
    bounded sweep exists — the finding is `Class: singular — {reason}` per
    `references/finding-class.md`, and the census ends at that one instance.
 4. **Scoped `/pragmatic-review`.** Owner: `/pragmatic-review`, run by the resolved judgment owner,

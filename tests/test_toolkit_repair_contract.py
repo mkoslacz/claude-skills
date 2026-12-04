@@ -124,6 +124,7 @@ STEP_OBLIGATIONS = {
     "class census": (
         "prior fixes of the class",
         "tools/first_found_by.py",
+        "tests/class_history.py",
         "`prior fix:` clause",
         "`prior fix: none found —`",
         "census command",
