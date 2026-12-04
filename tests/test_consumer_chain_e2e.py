@@ -353,6 +353,36 @@ CHAIN_MATRIX = (
             ),
         ),
     ),
+    ChainCell(
+        "legacy",
+        "with-run",
+        THROUGH_TERMINAL,
+        "tests.test_with_run_chain_e2e",
+        "LegacyWithRunChainTests.test_with_run",
+        tuple(
+            identity(f"docs/audits/pragmatic-review-report-v165.md#{finding}")
+            for finding in ("CR-03", "CR-05", "CR-06")
+        )
+        + tuple(
+            identity(f"docs/audits/pragmatic-review-report-v164.md#{finding}")
+            for finding in ("CR-05", "CR-06")
+        ),
+    ),
+    ChainCell(
+        "new",
+        "with-run",
+        THROUGH_TERMINAL,
+        "tests.test_with_run_chain_e2e_2",
+        "NewWithRunChainTests.test_with_run",
+        tuple(
+            identity(f"docs/audits/pragmatic-review-report-v165.md#{finding}")
+            for finding in ("CR-03", "CR-05", "CR-06")
+        )
+        + tuple(
+            identity(f"docs/audits/pragmatic-review-report-v164.md#{finding}")
+            for finding in ("CR-05", "CR-06")
+        ),
+    ),
 )
 
 
@@ -589,7 +619,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_twenty_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_twenty_two_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -606,6 +636,7 @@ class ChainCensusTests(unittest.TestCase):
                 "attempt-context",
                 "refusal-route",
                 "global-gate-floor",
+                "with-run",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})

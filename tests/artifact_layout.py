@@ -266,6 +266,8 @@ NOT_IN_LANE: dict[str, str] = {
     "test_terminal_owner_2": _OUTSIDE_THE_LANE,
     "test_terminal_owner_3": _OUTSIDE_THE_LANE,
     "test_verification_checks": _OUTSIDE_THE_LANE,
+    "test_with_run_chain_e2e": _OUTSIDE_THE_LANE,
+    "test_with_run_chain_e2e_2": _OUTSIDE_THE_LANE,
     "test_worker_terminal_record": _OUTSIDE_THE_LANE,
 }
 
