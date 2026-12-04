@@ -3188,6 +3188,7 @@ def repair_preflight(
     parked: Sequence[str] = (),
     global_gate_resumption: str | None = None,
     evidence_only: bool = False,
+    pending_attempt: attempt_identity.AttemptIdentity | None = None,
 ) -> dict[str, Any]:
     """Reconstruct and price the real attempt before any execution is dispatched.
 
@@ -3207,6 +3208,7 @@ def repair_preflight(
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
         global_gate_resumption=global_gate_resumption,
+        _pending_attempt=pending_attempt,
     )
     if state["stop_reason"] is not None:
         # The replay's own stop ends the cycle under its real reason, even
@@ -3603,6 +3605,14 @@ def repair_dispatch_context(
                 isinstance(card, str) for card in attempt_cards
             ):
                 raise ValueError("attempt context has no exact card set")
+            pending_attempt = attempt_identity.report_identity(
+                (
+                    canonical_ref(inputs["guide"]),
+                    canonical_ref(inputs["verification"]),
+                ),
+                inputs["supplement"],
+                (canonical_ref(card) for card in attempt_cards),
+            )
             fresh = repair_preflight(
                 root,
                 guide,
@@ -3616,6 +3626,7 @@ def repair_dispatch_context(
                 parked=parked,
                 global_gate_resumption=global_gate_resumption,
                 evidence_only=bool(evidence_inputs),
+                pending_attempt=pending_attempt,
             )
             if not fresh["launch_admitted"]:
                 raise ValueError(f"attempt is no longer admitted: {fresh['reason']}")

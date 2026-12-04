@@ -7096,6 +7096,7 @@ def _guide_segments(
     *,
     guide: str,
     verification: str,
+    pending_attempt: attempt_identity.AttemptIdentity | None,
     package: Mapping[str, str],
     roots: tuple[str, ...],
     bound: int,
@@ -7126,6 +7127,11 @@ def _guide_segments(
                 and canonical_ref(head_physical) == predecessor[0]
             ):
                 # Admission only: the requested guide has no completed attempt yet.
+                admits_pending_effect_attempt = (
+                    pending_attempt is not None
+                    and pending_attempt.guide == guide_id
+                    and predecessor[3] is not None
+                )
                 for candidate in _tracked(
                     root,
                     "docs/impl-guides/*-impl-report-*.md",
@@ -7136,7 +7142,11 @@ def _guide_segments(
                             root, lifecycle_paths.physical_path(root, candidate)
                         )
                     )
-                    if sources and canonical_ref(sources[0]) == guide_id:
+                    if (
+                        sources
+                        and canonical_ref(sources[0]) == guide_id
+                        and not admits_pending_effect_attempt
+                    ):
                         raise RoundCloseError(
                             f"resume: the replanned guide's first attempt {candidate} is "
                             "committed; resume from its verification once that is committed"
@@ -7162,7 +7172,16 @@ def _guide_segments(
                     f"; {next_step()}"
                 )
         if predecessor is not None and predecessor[3] is not None:
-            _refuse_effect_report_forks(root, guide_id=guide_id, links=links)
+            _refuse_effect_report_forks(
+                root,
+                guide_id=guide_id,
+                links=links,
+                pending_attempt=(
+                    pending_attempt
+                    if pending_attempt is not None and pending_attempt.guide == guide_id
+                    else None
+                ),
+            )
         segments.append(
             _GuideSegment(
                 physical=physical,
@@ -7194,6 +7213,7 @@ def _refuse_effect_report_forks(
     *,
     guide_id: str,
     links: Sequence[tuple[str, str, str, str, int]],
+    pending_attempt: attempt_identity.AttemptIdentity | None,
 ) -> None:
     """Every committed EFF-guide report must belong to its reconstructed chain.
 
@@ -7203,6 +7223,7 @@ def _refuse_effect_report_forks(
     """
     texts = _head_texts(root, LIFECYCLE_MARKDOWN)
     implementations: list[str] = []
+    implementation_identities: dict[str, attempt_identity.AttemptIdentity] = {}
     verifications: set[str] = set()
     for path, text in texts.items():
         visible = "\n".join(report_preflight._visible(text))
@@ -7234,6 +7255,13 @@ def _refuse_effect_report_forks(
             )
         if is_implementation:
             implementations.append(path)
+            implementation_identities[canonical_ref(path)] = (
+                attempt_identity.report_identity(
+                    tuple(canonical_ref(ref) for ref in sources[0]),
+                    _visible_fields(text, "Measurement repair supplement"),
+                    (canonical_ref(ref) for ref in CARD_REF_ROW.findall(visible)),
+                )
+            )
         else:
             verifications.add(canonical_ref(path))
     # A proven `Source reports` correction is its original's, never a parallel report.
@@ -7260,6 +7288,42 @@ def _refuse_effect_report_forks(
         while implementation in successors:
             implementation = successors[implementation]
         selected.add(canonical_ref(implementation))
+    if pending_attempt is not None:
+        feedback = ("none",) if not links else tuple(pending_attempt.feedback)
+        expected = attempt_identity.report_identity(
+            (guide_id, *feedback),
+            (
+                []
+                if pending_attempt.supplement is None
+                else [f"`{pending_attempt.supplement}`"]
+            ),
+            pending_attempt.cards,
+        )
+        matching = [
+            path
+            for path in effective
+            if not attempt_identity.compare(implementation_identities[path], expected)
+        ]
+        if len(matching) == 1:
+            selected.add(canonical_ref(matching[0]))
+        elif not matching:
+            card_mismatches = [
+                path
+                for path in effective
+                if implementation_identities[path].guide == expected.guide
+                and implementation_identities[path].feedback == expected.feedback
+                and implementation_identities[path].supplement == expected.supplement
+                and implementation_identities[path].cards != expected.cards
+            ]
+            if card_mismatches:
+                path = sorted(card_mismatches)[0]
+                committed_cards = sorted(implementation_identities[path].cards)
+                context_cards = sorted(expected.cards)
+                raise RoundCloseError(
+                    "resume: effect chain omits an unsuperseded implementation report: "
+                    f"{path}; committed attempt cards {committed_cards} differ from "
+                    f"context cards {context_cards}; {next_step()}"
+                )
     if effective != selected:
         raise RoundCloseError(
             "resume: effect chain omits an unsuperseded implementation report: "
@@ -7498,6 +7562,7 @@ def resume_machine(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
+    _pending_attempt: attempt_identity.AttemptIdentity | None = None,
     _prospective_observation: tuple[str, ...] | None = None,
     _prospective_open_set: frozenset[str] | None = None,
     _prospective_correction: Mapping[str, Any] | None = None,
@@ -7547,6 +7612,7 @@ def resume_machine(
         root,
         guide=guide,
         verification=verification,
+        pending_attempt=_pending_attempt,
         package=package,
         roots=roots,
         bound=bound,

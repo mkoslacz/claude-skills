@@ -3247,6 +3247,39 @@ class RoundEvidenceTests(unittest.TestCase):
             str(refused.exception),
         )
 
+    def test_repair_dispatch_context_threads_the_pending_report_identity(self) -> None:
+        guide = "docs/impl-guides/guide.md"
+        verification = "docs/impl-guides/guide-verify-report-20261009-1201.md"
+        context_path = Path(self.directory.name) / "attempt-context.json"
+        context = {
+            "launch_admitted": True,
+            "attempted_cards": [f"{identity(guide)}#IMPL-1"],
+            "inputs": {
+                "guide": guide,
+                "verification": verification,
+                "ledger": "ledger.md",
+                "supplement": None,
+            },
+        }
+        context_path.write_text(evidence.canonical_json(context))
+        with (
+            patch.object(evidence, "repair_preflight", return_value=context) as replay,
+            patch.object(evidence, "repair_feasibility", return_value=()),
+        ):
+            result = evidence.repair_dispatch_context(
+                self.root, guide, verification, None, ["IMPL-1"], context_path
+            )
+
+        self.assertEqual((), result)
+        self.assertEqual(
+            evidence.attempt_identity.report_identity(
+                (identity(guide), identity(verification)),
+                None,
+                [f"{identity(guide)}#IMPL-1"],
+            ),
+            replay.call_args.kwargs["pending_attempt"],
+        )
+
     def test_global_gate_resumption_is_a_repair_preflight_option_only(self) -> None:
         commands = (
             [
