@@ -308,6 +308,9 @@ CHAIN_MATRIX = (
             identity(
                 "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-05"
             ),
+            identity(
+                "docs/audits/outcome-review-operator-findings-20261203-1439-toolkit-repair-20261204-0406.md#EFF-01"
+            ),
         ),
     ),
     ChainCell(
@@ -322,6 +325,9 @@ CHAIN_MATRIX = (
             ),
             identity(
                 "docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-05"
+            ),
+            identity(
+                "docs/audits/outcome-review-operator-findings-20261203-1439-toolkit-repair-20261204-0406.md#EFF-01"
             ),
         ),
     ),

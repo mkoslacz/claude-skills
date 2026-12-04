@@ -985,8 +985,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "se
         self.assertEqual(1, status)
         self.assertEqual(
             "round close blocked: CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; "
-            "run `python3 tools/claude_models.py refresh` or "
-            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`\n",
+            "run `python3 <resolved-toolkit>/tools/claude_models.py refresh` or "
+            "`python3 <resolved-toolkit>/tools/claude_models.py record-probes "
+            "--workflow-dir <dir>`\n",
             errors.getvalue(),
         )
         self.assertFalse((self.records / "calls.json").exists())

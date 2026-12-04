@@ -57,6 +57,19 @@ NONE_ROUTE = re.compile(
 )
 # The last `Next: ` not inside a word, running to the end of the message.
 TAIL = re.compile(r"(?<!\w)Next: (?P<route>[^\n]+)\Z")
+TARGET_RELATIVE_RECIPE = re.compile(r"python3 tools/[A-Za-z0-9_.-]+\.py\b")
+TARGET_RELATIVE_RECIPE_EXCEPTIONS = {
+    "final-close quality gate": (
+        "tools/wave_driver.py",
+        "python3 tools/skill_payload_budget.py",
+        "the final close runs this inside its toolkit clone",
+    ),
+    "codex_thread launch-inventory identity": (
+        "tools/wave_driver.py",
+        "python3 tools/codex_thread.py --task-class verification",
+        "the launch inventory stores this identity and does not print it as a route",
+    ),
+}
 
 RouteKey = str | tuple[str, str]
 RouteTable = Mapping[RouteKey, tuple[str, str]]
@@ -78,6 +91,55 @@ class ConsumerHit(NamedTuple):
 
 def table_module_name(path: str) -> str:
     return "tests.refusal_routes_" + Path(path).stem.replace("-", "_")
+
+
+def target_relative_recipe_census(root: Path = ROOT) -> list[str]:
+    sites: list[str] = []
+    constants_by_path: dict[str, set[str]] = {}
+    exceptions = {
+        (path, literal)
+        for path, literal, _reason in TARGET_RELATIVE_RECIPE_EXCEPTIONS.values()
+    }
+    for folder in ("tools", "references"):
+        for path in sorted((root / folder).glob("*.py")):
+            relative = path.relative_to(root).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+            docstrings = {
+                id(node.body[0].value)
+                for node in ast.walk(tree)
+                if isinstance(
+                    node,
+                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                )
+                and node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            }
+            constants = {
+                node.value
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstrings
+            }
+            constants_by_path[relative] = constants
+            sites.extend(
+                f"{relative}:{node.lineno}"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstrings
+                and TARGET_RELATIVE_RECIPE.search(node.value)
+                and (relative, node.value) not in exceptions
+            )
+
+    missing_exceptions = [
+        f"{path}: missing exception {name!r} ({reason}): {literal!r}"
+        for name, (path, literal, reason) in TARGET_RELATIVE_RECIPE_EXCEPTIONS.items()
+        if path in constants_by_path and literal not in constants_by_path[path]
+    ]
+    return sorted([*sites, *missing_exceptions])
 
 
 def load_route_tables() -> dict[str, tuple[RouteTable, bool]]:
@@ -987,6 +1049,49 @@ class ProspectiveRuleTests(unittest.TestCase):
 
 class RefusalRouteCensusTests(unittest.TestCase):
     """The whole tree, its tables and its consumer-hit set."""
+
+    def test_no_target_relative_toolkit_recipe(self) -> None:
+        self.assertEqual([], target_relative_recipe_census(ROOT))
+
+    def test_target_relative_recipe_census_ignores_resolved_docstring_and_comment(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "routes.py").write_text(
+                'ROUTE = "python3 tools/x.py run"\n'
+                'RESOLVED = f"python3 {ROOT}/tools/x.py run"\n'
+                "def usage():\n"
+                '    """python3 tools/y.py run"""\n'
+                "    return None\n"
+                "# python3 tools/z.py run\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(["tools/routes.py:1"], target_relative_recipe_census(root))
+
+    def test_a_missing_exception_literal_is_named_by_the_census(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "tools"
+            tools.mkdir()
+            (tools / "wave_driver.py").write_text(
+                'ROUTE = "python3 tools/x.py run"\n', encoding="utf-8"
+            )
+            expected = sorted(
+                [
+                    "tools/wave_driver.py:1",
+                    "tools/wave_driver.py: missing exception 'final-close quality gate' "
+                    "(the final close runs this inside its toolkit clone): "
+                    "'python3 tools/skill_payload_budget.py'",
+                    "tools/wave_driver.py: missing exception "
+                    "'codex_thread launch-inventory identity' "
+                    "(the launch inventory stores this identity and does not print it as "
+                    "a route): 'python3 tools/codex_thread.py --task-class verification'",
+                ]
+            )
+            self.assertEqual(expected, target_relative_recipe_census(root))
 
     def test_the_whole_tree_follows_the_prospective_rule(self) -> None:
         self.assertEqual(prospective_rule_defects(ROOT), [])

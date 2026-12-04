@@ -138,7 +138,8 @@ class ReportRouteLaunchMarginTests(unittest.TestCase):
             str(refused.exception),
             "CLAUDE_CATALOGUE_EXPIRING: model evidence is stale at "
             "2026-01-01T00:09:59Z, 599 s after resolution, under the 600 s launch "
-            "margin; run `python3 tools/claude_models.py refresh`, then resolve again",
+            "margin; run `python3 <resolved-toolkit>/tools/claude_models.py refresh`, "
+            "then resolve again",
         )
 
     def test_report_route_subprocess_refuses_short_window_and_records_long_window(self):

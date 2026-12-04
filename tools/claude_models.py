@@ -27,6 +27,8 @@ if __package__ in {None, ""}:
 SCHEMA = "claude-model-evidence-v1"
 PROBE_LIFETIME_MS = 3_600_000
 LAUNCH_MARGIN_SECONDS = 600
+REFRESH_COMMAND = "python3 <resolved-toolkit>/tools/claude_models.py refresh"
+RECORD_PROBES_COMMAND = "python3 <resolved-toolkit>/tools/claude_models.py record-probes --workflow-dir <dir>"
 
 
 class ModelRefusal(ValueError):
@@ -209,8 +211,7 @@ def capture(
     if probes is None:
         raise ModelRefusal(
             "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
-            "`python3 tools/claude_models.py refresh` or "
-            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`"
+            f"`{REFRESH_COMMAND}` or `{RECORD_PROBES_COMMAND}`"
         )
     try:
         lines = [
@@ -261,7 +262,7 @@ def require_launch_margin(evidence: Mapping[str, Any]) -> None:
         raise ModelRefusal(
             f"CLAUDE_CATALOGUE_EXPIRING: model evidence is stale at {stale_at}, "
             f"{seconds_left} s after resolution, under the {LAUNCH_MARGIN_SECONDS} s "
-            "launch margin; run `python3 tools/claude_models.py refresh`, then resolve again"
+            f"launch margin; run `{REFRESH_COMMAND}`, then resolve again"
         )
 
 

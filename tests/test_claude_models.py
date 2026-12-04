@@ -360,6 +360,23 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.cache = write_cache(self.root / "catalogue.json")
 
+    def test_every_toolkit_route_names_the_resolved_toolkit(self) -> None:
+        routes = {
+            name: value
+            for name, value in vars(subject).items()
+            if name.endswith("_COMMAND") and isinstance(value, str)
+        }
+        self.assertEqual(
+            {
+                "REFRESH_COMMAND": "python3 <resolved-toolkit>/tools/claude_models.py refresh",
+                "RECORD_PROBES_COMMAND": (
+                    "python3 <resolved-toolkit>/tools/claude_models.py record-probes "
+                    "--workflow-dir <dir>"
+                ),
+            },
+            routes,
+        )
+
     def test_refresh_starts_one_headless_claude_and_captures_the_fresh_cache(
         self,
     ) -> None:
@@ -474,8 +491,9 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
         capture_error = subject.ModelRefusal(
             "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
-            "`python3 tools/claude_models.py refresh` or "
-            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`"
+            "`python3 <resolved-toolkit>/tools/claude_models.py refresh` or "
+            "`python3 <resolved-toolkit>/tools/claude_models.py record-probes "
+            "--workflow-dir <dir>`"
         )
         with (
             patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
@@ -497,7 +515,7 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
         capture_error = subject.ModelRefusal(
             "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
-            "`python3 tools/claude_models.py refresh`"
+            "`python3 <resolved-toolkit>/tools/claude_models.py refresh`"
         )
         stderr = io.StringIO()
         with (
@@ -585,8 +603,9 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
             subject.capture(self.cache, now=10)
         self.assertEqual(
             "CLAUDE_MODEL_EVIDENCE_REQUIRED: no fresh cache; run "
-            "`python3 tools/claude_models.py refresh` or "
-            "`python3 tools/claude_models.py record-probes --workflow-dir <dir>`",
+            "`python3 <resolved-toolkit>/tools/claude_models.py refresh` or "
+            "`python3 <resolved-toolkit>/tools/claude_models.py record-probes "
+            "--workflow-dir <dir>`",
             str(error.exception),
         )
 
