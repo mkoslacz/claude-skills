@@ -26,7 +26,7 @@ from tests.test_version_consistency import (
     read_version_sources,
     write_version_fixture,
 )
-from tools import lifecycle_gate_dispatch as dispatch
+from tools import gate_depth, lifecycle_gate_dispatch as dispatch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -839,8 +839,6 @@ class CycleStateHookTests(unittest.TestCase):
         `tests.test_integrator_brief_rows` imports no tool itself: it is reached
         only through `tests.test_workflow_codex`, so a direct-only walk misses it.
         """
-        importers = dispatch.importers_in_tests(ROOT)
-        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
         cases = {
             "006ecb19": (
                 ("tests/test_launch_outcome_routes.py", "tools/wave_driver.py"),
@@ -860,64 +858,39 @@ class CycleStateHookTests(unittest.TestCase):
         }
         for commit, (paths, reader) in cases.items():
             with self.subTest(commit=commit):
-                self.assertIn(
-                    reader, dispatch.targeted_gate_modules(paths, modules, importers)
-                )
-        self.assertNotIn(
-            "tests.test_integrator_brief_rows", importers["tools.workflow_codex"]
-        )
+                self.assertIn(reader, gate_depth.test_reach(ROOT, paths)["default"])
         # The prose sweep follows a path under `tests/`, and nothing follows prose.
         self.assertEqual(
             ["tests.test_lightweight_contract"],
-            dispatch.targeted_gate_modules(
-                ("tests/fixtures/data.json",), modules, importers
-            ),
+            gate_depth.test_reach(ROOT, ("tests/fixtures/data.json",))["default"],
         )
-        self.assertEqual(
-            [], dispatch.targeted_gate_modules(("README.md",), modules, importers)
-        )
+        self.assertEqual([], gate_depth.test_reach(ROOT, ("README.md",))["default"])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_targeted_selection_follows_a_staged_module_through_two_test_modules(
         self,
     ) -> None:
-        importers = dispatch.importers_in_tests(ROOT)
-        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
         reader = "tests.test_integrator_brief_rows"
-        self.assertNotIn(reader, importers["tools.workflow_codex"])
         staged = ("tools/workflow_codex.py",)
-        self.assertIn(
-            reader, dispatch.targeted_gate_modules(staged, modules, importers)
-        )
+        self.assertIn(reader, gate_depth.test_reach(ROOT, staged)["default"])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_staged_guard_selects_the_suite_that_loads_it_by_path(self) -> None:
         """`tests.test_finding_guard` loads the guard through `tests.support`'s file loader."""
-        importers = dispatch.importers_in_tests(ROOT)
-        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
-        self.assertNotIn(
-            "tests.test_finding_guard", importers["references.finding_guard"]
-        )
         self.assertIn(
             "tests.test_finding_guard",
-            dispatch.targeted_gate_modules(
-                ("references/finding_guard.py",), modules, importers
-            ),
+            gate_depth.test_reach(ROOT, ("references/finding_guard.py",))["default"],
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_staged_hyphenated_reference_selects_its_loaders_and_their_importers(
         self,
     ) -> None:
-        importers = dispatch.importers_in_tests(ROOT)
-        modules = [f"tests.{path.stem}" for path in (ROOT / "tests").glob("test_*.py")]
-        selected = dispatch.targeted_gate_modules(
-            ("references/review-cycle-phase-contract.py",), modules, importers
-        )
+        selected = gate_depth.test_reach(
+            ROOT, ("references/review-cycle-phase-contract.py",)
+        )["default"]
         loader = "tests.test_review_cycle_phase_contract"
         self.assertIn(loader, selected)
-        self.assertTrue(importers[loader])
-        self.assertLessEqual(importers[loader] & set(modules), set(selected))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_inline_form_refuses_a_staged_module_no_test_reaches(self) -> None:
@@ -1869,7 +1842,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.git(target, "config", "user.email", "test@example.com")
         self.git(target, "config", "user.name", "Test")
         self.git(target, "commit", "--allow-empty", "-qm", "base")
-        report = target / "docs" / "audits" / "review.md"
+        report = target / "docs/audits/review.md"
         report.parent.mkdir(parents=True)
         report.write_text(SOURCE_WITH_MARKER, encoding="utf-8")
         self.git(target, "add", "--", "docs/audits/review.md")
@@ -4127,14 +4100,11 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_measured_miss_runs_the_test_its_release_gate_failed(self) -> None:
-        importers = dispatch.importers_in_tests(ROOT)
         modules = sorted(f"tests.{path.stem}" for path in ROOT.glob("tests/test_*.py"))
         for release, (staged, failed) in self.MISSED.items():
             with self.subTest(release=release):
                 # The negative control: the import reach still leaves it out ...
-                self.assertNotIn(
-                    failed, dispatch.targeted_gate_modules(staged, modules, importers)
-                )
+                self.assertNotIn(failed, gate_depth.test_reach(ROOT, staged)["default"])
                 # ... and the targeted gate runs it anyway, with every other module.
                 ran = self.run_modules(ROOT, staged)
                 self.assertIn(failed, ran)
@@ -4150,9 +4120,7 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
         # On this tree too: a staged tool runs its importers, never every module.
         staged = ("tools/claude_models.py",)
         modules = sorted(f"tests.{path.stem}" for path in ROOT.glob("tests/test_*.py"))
-        reach = dispatch.targeted_gate_modules(
-            staged, modules, dispatch.importers_in_tests(ROOT)
-        )
+        reach = gate_depth.test_reach(ROOT, staged)["default"]
         ran = self.run_modules(ROOT, staged)
         self.assertEqual(reach, ran)
         self.assertTrue(ran)
@@ -4163,14 +4131,13 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
         every = ["tests.test_alpha", "tests.test_widget"]
         with tempfile.TemporaryDirectory() as directory:
             root = self.planted_root(directory)
-            importers = dispatch.importers_in_tests(root)
             for init in ("tests/__init__.py", "tools/__init__.py"):
                 with self.subTest(init=init):
                     staged = ("tools/widget.py", init)
                     # The negative control: the import reach leaves `test_alpha` out.
                     self.assertNotIn(
                         "tests.test_alpha",
-                        dispatch.targeted_gate_modules(staged, every, importers),
+                        gate_depth.test_reach(root, staged)["default"],
                     )
                     self.assertEqual(every, self.run_modules(root, staged))
 
@@ -4208,11 +4175,7 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
             )
             self.assertEqual(
                 [],
-                dispatch.targeted_gate_modules(
-                    ("notes.md",),
-                    ["tests.test_alpha", "tests.test_future_reader"],
-                    dispatch.importers_in_tests(root),
-                ),
+                gate_depth.test_reach(root, ("notes.md",))["default"],
             )
             self.assertEqual(
                 ["tests.test_alpha", "tests.test_future_reader"],

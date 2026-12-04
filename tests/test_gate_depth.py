@@ -129,7 +129,69 @@ class GateDepthReaderTests(unittest.TestCase):
             (root / "tests" / "test_fixture.py").write_text("", encoding="utf-8")
             before = sorted(root.rglob("*"))
             gate_depth.members_for_depth("full", root)
+            gate_depth.test_reach(root, ())
             self.assertEqual(sorted(root.rglob("*")), before)
+
+
+class TestReachTests(unittest.TestCase):
+    def test_r1_reach_keeps_delivery_flow_in_default_and_out_of_new(self) -> None:
+        reach = gate_depth.test_reach(
+            ROOT, ("tools/wave_driver.py", "tests/test_wave_driver_2.py")
+        )
+        self.assertIn("tests.test_delivery_flow_e2e", reach["default"])
+        self.assertNotIn("tests.test_delivery_flow_e2e", reach["new"])
+
+    def test_a_spelled_message_selects_its_test_module_alone(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "test_message.py").write_text(
+                'REFUSAL = "TARGETED_GATE_SELECTS_NOTHING"\n', encoding="utf-8"
+            )
+            (tests / "test_other.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+            self.assertEqual(
+                {"default": ["tests.test_message"], "new": ["tests.test_message"]},
+                gate_depth.test_reach(
+                    root, (), messages=("TARGETED_GATE_SELECTS_NOTHING",)
+                ),
+            )
+            self.assertEqual(
+                {"default": [], "new": []},
+                gate_depth.test_reach(root, (), messages=("not spelled",)),
+            )
+
+    def test_new_layout_reads_not_in_lane_as_syntax_and_excludes_the_selector(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "artifact_layout.py").write_text(
+                'raise RuntimeError("must not import")\n'
+                'NOT_IN_LANE: dict[str, str] = {"test_outside": "outside reason"}\n',
+                encoding="utf-8",
+            )
+            (tests / "test_outside.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (tests / "test_artifact_layout.py").write_text(
+                "VALUE = 2\n", encoding="utf-8"
+            )
+
+            reach = gate_depth.test_reach(
+                root,
+                ("tests/test_outside.py", "tests/test_artifact_layout.py"),
+            )
+            self.assertIn("tests.test_outside", reach["default"])
+            self.assertIn("tests.test_artifact_layout", reach["default"])
+            self.assertNotIn("tests.test_outside", reach["new"])
+            self.assertNotIn("tests.test_artifact_layout", reach["new"])
+
+    def test_a_lane_module_stays_in_both_layouts(self) -> None:
+        reach = gate_depth.test_reach(ROOT, ("tests/test_round_close.py",))
+        self.assertIn("tests.test_round_close", reach["default"])
+        self.assertIn("tests.test_round_close", reach["new"])
 
 
 class RunnerDepthContractTests(unittest.TestCase):
@@ -261,7 +323,7 @@ class AdmittedGateDepthTests(unittest.TestCase):
             set(ADMITTED_SHALLOW_GATE_DEPTHS.values()) - set(gate_depth.SHALLOW_DEPTHS),
         )
 
-    def test_the_reader_neither_reads_nor_writes_a_stored_gate_outcome(self) -> None:
+    def test_the_reader_does_not_store_a_gate_outcome(self) -> None:
         tree = ast.parse((ROOT / "tools" / "gate_depth.py").read_text(encoding="utf-8"))
         names = {
             node.func.id
@@ -276,18 +338,20 @@ class AdmittedGateDepthTests(unittest.TestCase):
         self.assertEqual(set(), names & {"open"})
         self.assertEqual(
             set(),
-            attributes
-            & {
-                "read_text",
-                "read_bytes",
-                "write_text",
-                "write_bytes",
-                "open",
-                "load",
-                "loads",
-                "dump",
-                "dumps",
-            },
+            attributes & {"write_text", "write_bytes", "open", "dump", "dumps"},
+        )
+        imports = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            node.module
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module is not None
+        }
+        self.assertFalse(
+            any(name == "tests" or name.startswith("tests.") for name in imports)
         )
 
 

@@ -23,7 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
@@ -32,7 +32,7 @@ from typing import Any, Protocol
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import host_gate_lock, round_evidence
+from tools import gate_depth, host_gate_lock, round_evidence
 from tools.worker_terminal_record import FULL_SHA, canonical_json
 
 
@@ -1673,9 +1673,6 @@ def admitted_commit(
     return str(head.stdout).strip()
 
 
-#: Its prose-assertion sweep (`ProseAssertionSubjectTests`) reads every test module,
-#: so the targeted gate runs it whole once any staged path is under `tests/`.
-PROSE_SWEEP_MODULE = "tests.test_lightweight_contract"
 #: A targeted test module runs whole: a selector inherited from a calling gate
 #: would narrow it onto that gate's subject instead.
 _GATE_SELECTORS = (
@@ -1683,114 +1680,6 @@ _GATE_SELECTORS = (
     STAGED_SUBJECT_ENVIRONMENT,
     ARTIFACT_TARGET_ROOT_ENVIRONMENT,
 )
-
-
-#: A repository-relative Python path inside a test's string, e.g. the
-#: `references/finding_guard.py` a test hands `spec_from_file_location`.
-_REPOSITORY_PY_PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)+[\w.-]+\.py)\b")
-#: The calls that execute a module from its file; only a test source making one
-#: reaches the paths it names, so a path merely quoted in prose selects nothing.
-_FILE_LOADERS = frozenset({"spec_from_file_location", "SourceFileLoader", "run_path"})
-
-
-def _loads_by_path(tree: ast.AST) -> bool:
-    return any(
-        isinstance(node, ast.Call)
-        and (
-            node.func.attr
-            if isinstance(node.func, ast.Attribute)
-            else getattr(node.func, "id", None)
-        )
-        in _FILE_LOADERS
-        for node in ast.walk(tree)
-    )
-
-
-def _path_strings(node: ast.AST) -> list[str]:
-    """The strings ``node`` spells a path with: a literal, or `a / "b" / "c.py"`."""
-
-    parts: list[str] = []
-    while (
-        isinstance(node, ast.BinOp)
-        and isinstance(node.op, ast.Div)
-        and isinstance(node.right, ast.Constant)
-        and isinstance(node.right.value, str)
-    ):
-        parts.append(node.right.value)
-        node = node.left
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        parts.append(node.value)
-    return _REPOSITORY_PY_PATH.findall("/".join(reversed(parts)))
-
-
-def importers_in_tests(root: Path) -> dict[str, set[str]]:
-    """Each module the `tests/*.py` modules reach, mapped to the ones reaching it.
-
-    The reverse-import map of the retired `integration_modules`, read over the
-    test package alone, because a test reaches a staged module directly or
-    through the test modules it imports. Every dotted prefix counts: importing
-    `tools.x` imports `tools` as well. A test source that loads a module from
-    its file (`_FILE_LOADERS`) also reaches every repository `.py` path it
-    names, so `references/review-cycle-phase-contract.py` counts as
-    `references.review-cycle-phase-contract`, the key a staged path maps to.
-    """
-
-    importers: dict[str, set[str]] = {}
-    for path in sorted((root / "tests").glob("*.py")):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
-            continue
-        module = f"tests.{path.stem}"
-        by_path = _loads_by_path(tree)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                names = [f"{node.module}.{alias.name}" for alias in node.names]
-            else:
-                for named in _path_strings(node) if by_path else ():
-                    key = ".".join(PurePosixPath(named).with_suffix("").parts)
-                    importers.setdefault(key, set()).add(module)
-                continue
-            for name in names:
-                parts = name.split(".")
-                for end in range(1, len(parts) + 1):
-                    importers.setdefault(".".join(parts[:end]), set()).add(module)
-    return importers
-
-
-def targeted_gate_modules(
-    staged_paths: Sequence[str],
-    test_modules: Iterable[str],
-    importers: Mapping[str, set[str]],
-) -> list[str]:
-    """The test modules ``staged_paths`` reach by import.
-
-    The targeted gate runs them for a staged set of only Python paths none of
-    which is a package `__init__.py` (`runs_every_test_module`), and the inline
-    form refuses a staged Python path they leave empty. Derived from the paths,
-    never from a written list: each staged test module, each test module
-    reaching a staged Python module (``importers``) directly or through the
-    test modules it imports, and `PROSE_SWEEP_MODULE` once a staged path is
-    under `tests/`. A module the tree does not carry is never selected.
-    """
-
-    reached: set[str] = set()
-    for path in staged_paths:
-        pure = PurePosixPath(path)
-        if pure.suffix == ".py":
-            parts = pure.with_suffix("").parts
-            reached.add(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
-    pending = list(reached)
-    while pending:
-        for importer in importers.get(pending.pop(), ()):
-            if importer not in reached:
-                reached.add(importer)
-                pending.append(importer)
-    if any(path.startswith("tests/") for path in staged_paths):
-        reached.add(PROSE_SWEEP_MODULE)
-    return sorted(reached & set(test_modules))
 
 
 def runs_every_test_module(staged_paths: Sequence[str]) -> bool:
@@ -1841,7 +1730,7 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     The selected test modules run whole through `tools/concurrent_test_run.py
     --module`: every test module of the target once a staged path is not a
     `.py` file or is a package `__init__.py` (`runs_every_test_module`), else
-    the staged Python paths' import reach (`targeted_gate_modules`). Then the
+    `gate_depth.test_reach`'s `default` half. Then the
     readers the staged paths select run, their corpus sweeps narrowed to those
     paths through `STAGED_SUBJECT_ENVIRONMENT`. Returns the first non-zero
     status, else 0; a plan that selects nothing passes and says so, except for
@@ -1860,13 +1749,12 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
 
     staged = tuple(item.path for item in plan.evidence)
     tests = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))
-    importers = importers_in_tests(root)
     if inline:
         unreached = [
             path
             for path in staged
             if path.endswith(".py")
-            and not targeted_gate_modules((path,), tests, importers)
+            and not gate_depth.test_reach(root, (path,))["default"]
         ]
         if unreached:
             raise DispatchRefused(
@@ -1876,7 +1764,7 @@ def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     modules = (
         tests
         if runs_every_test_module(staged)
-        else targeted_gate_modules(staged, tests, importers)
+        else gate_depth.test_reach(root, staged)["default"]
     )
     readers = _reader_gates(plan)
     print(

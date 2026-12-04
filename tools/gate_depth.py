@@ -12,8 +12,10 @@ and never records a gate outcome.
 
 from __future__ import annotations
 
+import ast
+import re
 from collections.abc import Iterable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 
@@ -82,6 +84,43 @@ PYTHON_DEPTH_MEMBERS: Mapping[str, frozenset[str]] = MappingProxyType(
 
 class GateDepthRefused(ValueError):
     """A malformed depth name or stale/ambiguous membership declaration."""
+
+
+#: Repository-relative Python paths inside a test's string, such as a path
+#: passed to `spec_from_file_location`.
+_REPOSITORY_PY_PATH = re.compile(r"(?<![\w./-])((?:[\w.-]+/)+[\w.-]+\.py)\b")
+_FILE_LOADERS = frozenset({"spec_from_file_location", "SourceFileLoader", "run_path"})
+PROSE_SWEEP_MODULE = "tests.test_lightweight_contract"
+
+
+def _loads_by_path(tree: ast.AST) -> bool:
+    return any(
+        isinstance(node, ast.Call)
+        and (
+            node.func.attr
+            if isinstance(node.func, ast.Attribute)
+            else getattr(node.func, "id", None)
+        )
+        in _FILE_LOADERS
+        for node in ast.walk(tree)
+    )
+
+
+def _path_strings(node: ast.AST) -> list[str]:
+    """The repository paths `node` spells with a literal or `a / "b" / "c.py"`."""
+
+    parts: list[str] = []
+    while (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Div)
+        and isinstance(node.right, ast.Constant)
+        and isinstance(node.right.value, str)
+    ):
+        parts.append(node.right.value)
+        node = node.left
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        parts.append(node.value)
+    return _REPOSITORY_PY_PATH.findall("/".join(reversed(parts)))
 
 
 def _validate_depth(depth: str) -> None:
@@ -197,6 +236,115 @@ def modules_for_depth(
         for module in modules
         if depth_for_module(module, declaration=selected) in included
     ]
+
+
+def test_reach(
+    root: Path,
+    changed_paths: Iterable[str],
+    messages: Iterable[str] = (),
+) -> dict[str, list[str]]:
+    """Return the test modules reached by changed paths and source messages.
+
+    `default` follows imports, file-loader paths and the tests prose sweep. It
+    also includes each test module whose source spells a requested message.
+    `new` drops modules listed in `tests/artifact_layout.py`'s `NOT_IN_LANE`
+    AST and `tests.test_artifact_layout`: the former have an explicit reason
+    for staying outside the new-layout lane, and the latter tests this selector.
+    The declaration is read as syntax; this tool never imports a test module.
+    """
+
+    paths = tuple(changed_paths)
+    requested_messages = tuple(message for message in messages if message)
+    tests = sorted(f"tests.{path.stem}" for path in (root / "tests").glob("test_*.py"))
+    test_set = set(tests)
+    importers: dict[str, set[str]] = {}
+    reached: set[str] = set()
+
+    for path in sorted((root / "tests").glob("*.py")):
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        module = f"tests.{path.stem}"
+        if any(message in source for message in requested_messages):
+            reached.add(module)
+        try:
+            tree = ast.parse(source, filename=str(path))
+        except (SyntaxError, ValueError):
+            continue
+        by_path = _loads_by_path(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            else:
+                for named in _path_strings(node) if by_path else ():
+                    key = ".".join(PurePosixPath(named).with_suffix("").parts)
+                    importers.setdefault(key, set()).add(module)
+                continue
+            for name in names:
+                parts = name.split(".")
+                for end in range(1, len(parts) + 1):
+                    importers.setdefault(".".join(parts[:end]), set()).add(module)
+
+    for changed_path in paths:
+        pure = PurePosixPath(changed_path)
+        if pure.suffix == ".py":
+            path_parts = pure.with_suffix("").parts
+            reached.add(
+                ".".join(
+                    path_parts[:-1] if path_parts[-1] == "__init__" else path_parts
+                )
+            )
+    pending = list(reached)
+    while pending:
+        for importer in importers.get(pending.pop(), ()):
+            if importer not in reached:
+                reached.add(importer)
+                pending.append(importer)
+    if any(path.startswith("tests/") for path in paths):
+        reached.add(PROSE_SWEEP_MODULE)
+
+    default = sorted(reached & test_set)
+    not_in_lane: set[str] = set()
+    layout_path = root / "tests" / "artifact_layout.py"
+    try:
+        layout_tree = ast.parse(
+            layout_path.read_text(encoding="utf-8"), filename=str(layout_path)
+        )
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        layout_tree = None
+    if layout_tree is not None:
+        for statement in layout_tree.body:
+            value: ast.expr | None = None
+            if isinstance(statement, ast.Assign):
+                if not any(
+                    isinstance(target, ast.Name) and target.id == "NOT_IN_LANE"
+                    for target in statement.targets
+                ):
+                    continue
+                value = statement.value
+            elif isinstance(statement, ast.AnnAssign):
+                if not (
+                    isinstance(statement.target, ast.Name)
+                    and statement.target.id == "NOT_IN_LANE"
+                ):
+                    continue
+                value = statement.value
+            else:
+                continue
+            if isinstance(value, ast.Dict):
+                not_in_lane = {
+                    key.value
+                    for key in value.keys
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                }
+            break
+
+    excluded = {f"tests.{stem}" for stem in not_in_lane}
+    excluded.add("tests.test_artifact_layout")
+    return {"default": default, "new": sorted(set(default) - excluded)}
 
 
 def all_members(root: Path) -> list[str]:
