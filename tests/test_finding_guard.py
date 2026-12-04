@@ -3925,6 +3925,58 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(verification.verifications, {identity(target): "verified"})
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_inline_hidden_verification_with_escaped_backticks_closes_nothing(
+        self,
+    ) -> None:
+        def report(row: str, scope: str) -> str:
+            return f"""# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+{row}
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`
+- Scope: {scope}
+- State: `verified`
+- Evidence: `test:reader-visible`
+- Next: `none`
+"""
+
+        target = "docs/impl-guides/guideA.md#IMPL-01"
+        finding = "docs/audits/review.md#CR-01"
+        escaped_tick = "\\" + "`"
+        hidden_comment = "<" + "!-- " + target + " --" + ">"
+        hidden_cell = escaped_tick + hidden_comment + escaped_tick
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guideA.md", GUIDE_A)
+            self.write(
+                root,
+                "docs/impl-guides/verify.md",
+                report(
+                    f"| {hidden_cell} | verified | hidden |",
+                    "`hidden verification fixture`",
+                ),
+            )
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                self.open_refs(analysis),
+                [identity(finding), identity("docs/audits/review.md#CR-02")],
+            )
+            verification = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/verify.md"
+            )
+            self.assertEqual(verification.verifications, {})
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_backslash_does_not_escape_a_pipe_in_a_lifecycle_row(self) -> None:
         """IV-01: the row parser splits on every pipe and unescapes nothing.
 
@@ -5408,6 +5460,41 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         document = f"A {code} stays visible."
 
         source, visible, _quoted = GUARD._reader_visible(document)
+
+        self.assertEqual(visible, source)
+        self.assertEqual(len(visible[0]), len(source[0]))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_masks_constructs_between_escaped_backticks(self) -> None:
+        escaped_tick = "\\" + "`"
+        comment = "<" + "!-- IMPL-9 --" + ">"
+        pair = "~" * 2
+        struck = pair + "IMPL-9" + pair
+        document = "\n".join(
+            (
+                "a " + escaped_tick + comment + escaped_tick + " b",
+                "c " + escaped_tick + struck + escaped_tick + " d",
+            )
+        )
+
+        source, visible, _quoted = GUARD._reader_visible(document)
+
+        expected = [
+            "a " + escaped_tick + " " * len(comment) + escaped_tick + " b",
+            "c " + escaped_tick + " " * len(struck) + escaped_tick + " d",
+        ]
+        self.assertEqual(visible, expected)
+        self.assertEqual(
+            [len(line) for line in visible], [len(line) for line in source]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_keeps_a_span_after_even_backslashes(self) -> None:
+        even_backslashes = "\\" * 2
+        comment = "<" + "!-- IMPL-9 --" + ">"
+        code = even_backslashes + "`" + comment + "`"
+
+        source, visible, _quoted = GUARD._reader_visible(code)
 
         self.assertEqual(visible, source)
         self.assertEqual(len(visible[0]), len(source[0]))

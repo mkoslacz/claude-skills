@@ -861,13 +861,15 @@ def _reader_visible(
     CommonMark still owns block structure: `_read_markdown` first decides which
     source lines belong to fences, indented code, and HTML blocks, and supplies
     inline-token ranges from that same pass. A backtick run opens a code span
-    only when the next run of the same length closes it inside that inline
-    block; HTML comments and strikethrough inside the span stay literal. This
-    step masks only HTML comments and Markdown strikethrough outside code spans,
-    replacing every non-newline character with a space. Joining and splitting
-    uses only the `\n` boundaries `StateBlock` already produced, and the
-    equality assertion makes preserving source-line positions part of the
-    function's contract.
+    only when it is not escaped by an odd run of preceding backslashes and the
+    next run of the same length closes it inside that inline block. Inside a
+    code span, backslashes are literal. HTML comments and strikethrough inside
+    the span stay literal. This step masks
+    only HTML comments and Markdown strikethrough outside code spans, replacing
+    every non-newline character with a space. Joining and splitting uses only
+    the `\n` boundaries `StateBlock` already produced, and the equality
+    assertion makes preserving source-line positions part of the function's
+    contract.
 
     Every parser below receives this same `visible` line array. A hidden ref
     therefore cannot mint or close state through a table parser while the
@@ -914,6 +916,12 @@ def _reader_visible(
         position = 0
         while position < len(paragraph):
             if paragraph[position] == "`":
+                backslash_start = position
+                while backslash_start > 0 and paragraph[backslash_start - 1] == "\\":
+                    backslash_start -= 1
+                if (position - backslash_start) % 2:
+                    position += 1
+                    continue
                 run_end = position
                 while run_end < len(paragraph) and paragraph[run_end] == "`":
                     run_end += 1
