@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.69] - 2026-12-04
+
+The v165 package, delivered through `/toolkit-repair` (G-447: `docs/audits/pragmatic-review-report-v165.md` CR-01..CR-06 with `docs/audits/pragmatic-review-report-v164.md` CR-01..CR-07 as the second root; guide `docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1110.md`, 16 cards in four waves plus one in-round redispatch). All 16 cards verified (`…-verify-report-20261204-1925.md`); the low IV-01 (a test strength of IMPL-9) and the closing outcomes continue in the same cycle after this release (operator D28-A).
+
+### Fixed
+- **The szallas global-gate block** (CR-01, IMPL-1..3): a global-gate resumption whose blocked verification has no kept verdicts classifies that verification's IV rows by the package floor, so a below-floor IV no longer stops `resume` at the scope gate. Replayed on a copy of the consumer at `9d9ff299`: 16.12.68 read `SCOPE GATE`; 16.12.69 reads `verify dirty`, next attempt 2, the IV under `open_below_floor_ivs`, and `repair-preflight` admits the repair; no protected owner started (shims exit 97).
+- **Target-subset refusals name their route** (CR-02, IMPL-2): `observe` names the exact `--target-subset` list the replay admits, and `correct-observation --restore <IV ref>` restores a committed target IV a subset omitted.
+- **Within-collection gaps** (CR-03, IMPL-4): both gap derivers read every writer base of a collection, so a range inside a `--with-run` collection is captured; `launch-verify` no longer needs a patched toolkit.
+- **Attempt context** (CR-04, IMPL-5): only the steps that take it receive it; an effect-branch attempt's own committed report is admitted at `launch-verify`.
+- **Delegated lightweight rows** (CR-05, IMPL-6): the delegated close reads a corpus row behind an environment-only prefix and refuses `LIFECYCLE_GATE_*` names in it.
+- **report-kit's signer brief** (CR-06, IMPL-7) lists every card of the basis it binds, `--with-run` siblings included.
+- **Writer test scope** (v164 CR-05, IMPL-8) names the tests that pin a changed refusal text and each owned module in both layouts; **the close admits declared integration paths and `_2` shards** (v164 CR-06, IMPL-9).
+- Three in-cycle regressions caught before verification and repaired out of wave (`cc60cce5`): the inner-gap check honours receipt-covered ranges, a derived `_2` shard is owned but never required, and a mypy type error in `resume`.
+
+### Added
+- `CHAIN_MATRIX` cells for the global-gate floor, the `with-run` round and the effect-branch attempt, each to `cycle_complete` and `terminal` in both layouts (IMPL-3, IMPL-10, IMPL-11); v164 CR-01..CR-04 and CR-07 re-measured at target (IMPL-12..16).
+
+### Decisions
+- G-447 and G-448 are coordinator defaults recorded for Mateusz's review (`docs/audits/operator-decisions-20261204-1057-v165-admission-and-szallas-handback.md`); the szallas hand-back is a plain resume from `9d9ff299`.
+
 ## [16.12.68] - 2026-12-04
 
 The `toolkit-repair` package (`docs/audits/operator-findings-20261203-1439-toolkit-repair.md` OP-01..OP-07, decisions G-444 D1–D9 = A, P14, P17; guide `…-impl-guide-20261203-1447.md`, two rounds, the target-IV replan `…-impl-guide-20261204-0205.md`, then the EFF-01 effect guide `…-0406-impl-guide-20261204-0415.md`, two rounds). Every card was verified, the closing outcomes measured OP-01..OP-06 and then EFF-01 (OP-07's v164 sites) achieved, and the cycle reached `cycle_complete` in 5 of 20 rounds.
