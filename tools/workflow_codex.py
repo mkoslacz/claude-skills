@@ -806,6 +806,9 @@ def _owned_files_section(files: Sequence[str]) -> str:
 def _corpus_sweep_run(command: str, interpreter: str = "python3") -> bool:
     """A `python3 -m unittest` run naming the whole corpus module, positionally.
 
+    A leading assignment prefix, or an `env` prefix (including `/usr/bin/env`)
+    with only assignments and `-u NAME`, does not change the command being
+    measured. Gate-scope variables and other `env` options remain refused.
     unittest exits 0 only when every loaded test passed, so further module names
     cannot hide a corpus failure; an option such as `-k` could narrow it. A note
     after the backticked command (`cmd` (fix stage: ...)) is not part of it.
@@ -814,12 +817,33 @@ def _corpus_sweep_run(command: str, interpreter: str = "python3") -> bool:
         argv = shlex.split(command.split("`", 1)[0])
     except ValueError:
         return False
+    if not argv:
+        return False
+    env_prefix = argv[0] in ("env", "/usr/bin/env")
+    if env_prefix:
+        argv.pop(0)
+    while argv:
+        if env_prefix and argv[0] == "-u":
+            if len(argv) < 2 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", argv[1]):
+                return False
+            if argv[1].startswith("LIFECYCLE_GATE_"):
+                return False
+            del argv[:2]
+            continue
+        assignment = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", argv[0])
+        if assignment is None:
+            break
+        if assignment.group(1).startswith("LIFECYCLE_GATE_"):
+            return False
+        argv.pop(0)
+    if not argv or (env_prefix and argv[0].startswith("-")):
+        return False
     expected = shlex.split(CORPUS_CHECK)
     names = argv[len(expected) - 1 :]
     return (
         argv[: len(expected) - 1] in (expected[:-1], [interpreter, *expected[1:-1]])
         and expected[-1] in names
-        and not any(name.startswith("-") for name in names)
+        and not any(name.startswith("-") or "=" in name for name in names)
     )
 
 

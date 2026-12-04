@@ -1070,6 +1070,63 @@ class WorkflowCodexTests(DelegatedRunFixture):
         table_path.write_text(table(self.base, commit))
         self.assertEqual(subject.close_receipts(launch).refusals, [])
 
+    def test_delegated_close_admits_an_environment_prefixed_corpus_row(self):
+        prepared = self.prepare()
+        spec_path = Path(prepared["agents"][0]["workflow_executor"])
+        spec = subject.read_spec(spec_path)
+        test_module = Path(spec["worktree"]) / "tests/test_lightweight_contract.py"
+        test_module.parent.mkdir(parents=True, exist_ok=True)
+        test_module.write_text("class Fixture: pass\n", encoding="utf-8")
+
+        spec_path, spec, result = self.execute(prepared, FIXTURE_CREATE_DELIVERY="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        Path(spec["prefix"] + ".launcher-return.txt").write_text(result.stdout)
+        worktree = Path(spec["worktree"])
+        fixtures.git(worktree, "add", "tests/test_lightweight_contract.py")
+
+        commit = self.card_commit(
+            spec,
+            "IMPL-1",
+            trailer=(
+                f"Executed-by: codex {spec['model']} {spec['effort']} (delegated)"
+            ),
+        )
+        table_path = Path(spec["prefix"] + ".integration.md")
+
+        def write_corpus_row(command):
+            table_path.write_text(
+                self.integration_table(
+                    "IMPL-1",
+                    commit,
+                    extra_rows=[
+                        f"| IMPL-1 | test | `{command}` (fix stage: remeasured) "
+                        f"| 0 | PASS | {commit} | {commit} |"
+                    ],
+                )
+            )
+
+        write_corpus_row(
+            "env TMPDIR=/private/tmp python3 -m unittest "
+            "tests.test_lightweight_contract"
+        )
+        admitted = subject.close_receipts({"agents": prepared["agents"][:1]})
+        self.assertEqual((len(admitted), admitted.refusals), (1, []))
+
+        for command in (
+            "python3 -m unittest "
+            "tests.test_lightweight_contract.AllowlistContractTests",
+            "env LIFECYCLE_GATE_SCOPE=staged-artifact python3 -m unittest "
+            "tests.test_lightweight_contract",
+        ):
+            with self.subTest(command=command):
+                write_corpus_row(command)
+                refused = subject.close_receipts({"agents": prepared["agents"][:1]})
+                self.assertEqual(len(refused), 0)
+                self.assertIn(
+                    "DELEGATED_REMEASUREMENT_REQUIRED",
+                    refused.refusals[0]["reason"],
+                )
+
     def test_a_fix_stage_commit_is_attributed_to_its_claude_stage_not_the_executor(
         self,
     ):
@@ -2647,6 +2704,71 @@ class WorkflowStatusTests(unittest.TestCase):
             (0, "codex-A: result ready\ncodex-B: result ready\n", ""),
             (result.returncode, result.stdout, result.stderr),
         )
+
+
+class CorpusSweepPredicateTests(unittest.TestCase):
+    def test_environment_prefixes_preserve_only_the_complete_corpus_run(self):
+        reading = (
+            (
+                "env TMPDIR=/private/tmp python3 -m unittest "
+                "tests.test_lightweight_contract",
+                True,
+            ),
+            (
+                "PATH=/opt/runtime/bin:/usr/bin python3 -m unittest "
+                "tests.test_lightweight_contract",
+                True,
+            ),
+            (
+                "/usr/bin/env -u TMUX TMPDIR=/private/tmp python3 -m unittest "
+                "tests.test_lightweight_contract",
+                True,
+            ),
+            (
+                "env LIFECYCLE_GATE_SCOPE=staged-artifact python3 -m unittest "
+                "tests.test_lightweight_contract",
+                False,
+            ),
+            (
+                "python3 -m unittest "
+                "tests.test_lightweight_contract.AllowlistContractTests",
+                False,
+            ),
+        )
+        for command, expected in reading:
+            with self.subTest(command=command):
+                self.assertEqual(
+                    subject._corpus_sweep_run(command, "python3"), expected
+                )
+
+        interpreter = "/recorded/runtime/python3"
+        self.assertEqual(
+            subject._corpus_sweep_run(
+                f"env TMPDIR=/private/tmp {interpreter} -m unittest "
+                "tests.test_lightweight_contract",
+                interpreter,
+            ),
+            True,
+        )
+        for command in (
+            "env -i TMPDIR=/private/tmp python3 -m unittest "
+            "tests.test_lightweight_contract",
+            "env -- python3 -m unittest tests.test_lightweight_contract",
+            "env LIFECYCLE_GATE_STAGED_PATHS=staged-artifact python3 -m unittest "
+            "tests.test_lightweight_contract",
+            "env -u LIFECYCLE_GATE_SCOPE python3 -m unittest "
+            "tests.test_lightweight_contract",
+            "python3 -m unittest tests.test_lightweight_contract TMPDIR=/private/tmp",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(subject._corpus_sweep_run(command, "python3"), False)
+
+        row = subject._table_rows(
+            "| IMPL-1 | test | `env TMPDIR=/private/tmp python3 -m unittest "
+            "tests.test_lightweight_contract` (fix stage: remeasured) | 0 | PASS | "
+            "1 | 1 |"
+        )[0]
+        self.assertEqual(subject._corpus_sweep_run(row[2], "python3"), True)
 
 
 if __name__ == "__main__":
