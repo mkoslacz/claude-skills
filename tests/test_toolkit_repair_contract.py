@@ -110,6 +110,7 @@ HAND_BACK_PARTS = (
 
 # What each step's own text must state, per card: IMPL-9 for step 3, IMPL-10 for 2, 6, 8.
 STEP_OBLIGATIONS = {
+    "intake": ("second sighting",),
     "copy and reproduce": (
         "consumer-copy",
         "shared clone at its blocked head",
@@ -409,6 +410,10 @@ def continuous_pointer_defects(text: str) -> list[str]:
     carded = flat.split("**Carded.**", 1)[-1].split("- **Continues.**", 1)[0]
     if "toolkit-repair" not in carded:
         defects.append("the Carded clause does not point to `toolkit-repair`")
+    if "second sighting" not in carded or "step 1" not in carded:
+        defects.append(
+            "the Carded clause does not point to the second-sighting intake trigger"
+        )
     return defects
 
 
@@ -674,6 +679,7 @@ class MutationTests(unittest.TestCase):
                 f"continuous mode still says {ROUTED_AROUND_REMOVED!r}",
                 "the Routed around clause does not point to `toolkit-repair`",
                 "the Carded clause does not point to `toolkit-repair`",
+                "the Carded clause does not point to the second-sighting intake trigger",
             ],
         )
 

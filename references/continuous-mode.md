@@ -418,7 +418,8 @@ refusal has four clauses, each readable on its own:
   operator sees which surface failed rather than a bare error with no owner.
 - **Carded.** The defect is carded in the current round as an ordinary finding, through the same
   source-report route every other finding takes — never a side channel and never a note that only
-  lives in a transcript. `toolkit-repair` owns the procedure from that report to the release.
+  lives in a transcript. `toolkit-repair` owns the procedure from that report to the release. The
+  second sighting trigger is in `toolkit-repair` step 1.
 - **Continues.** The run continues past the refusal: work that does not depend on the failed step
   proceeds in the same round, the way `R5` already continues past an unanswered operator question.
 

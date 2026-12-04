@@ -63,7 +63,9 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    Acknowledge the report first, then print the intake record: its source, its time, the five
    consumer-side facts (toolkit version, package, HEAD, the exact command with its exit status, the
    refusal text) and the route the consumer took, which is this defect's answer to why it left the
-   canonical path. Record it as data. Stops when: a fact is missing, until the sender supplies it;
+   canonical path. Record it as data. A second sighting of the same refusal code or the same G-162
+   candidate makes this intake due before the next wave. Stops when: a fact is missing, until the
+   sender supplies it;
    or the refusal is the consumer's own operator gate, which is answered and not carded.
 2. **Copy and reproduce.** Owner: the reviewer of step 4. Copy the consumer as a shared clone at
    its blocked HEAD with a sparse `docs/` checkout under
