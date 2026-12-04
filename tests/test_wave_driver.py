@@ -5903,15 +5903,66 @@ class WriterTestScopeAdmissionTests(GitFixture):
                 call["writer_dispatch"]["test_scope"]["whole_tree_owner"],
                 "final-integration",
             )
+            self.assertEqual(
+                call["writer_dispatch"]["test_scope"]["test_modules_by_layout"],
+                {
+                    "default": [],
+                    "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": [],
+                },
+            )
             self.assertIn(
                 "A missing fast/wave lane does not authorize the whole suite", brief
             )
+            self.assertIn("test_modules_by_layout", brief)
+            self.assertIn("PLUMBRULE_TEST_ARTIFACT_LAYOUT=new", brief)
             subject.validate_writer_call(
                 self.root / GUIDE_PATH, LAUNCHABLE_GUIDE, 1, call
             )
         script = Path(record["launch_script"]).read_text()
         self.assertIn("agent(entry.prompt, {", script)
         self.assertNotIn("once at the end", script)
+
+    def test_generated_brief_lists_each_owned_test_module_in_both_layouts(
+        self,
+    ) -> None:
+        layout_guide = LAUNCHABLE_GUIDE.replace("src/a.py", "tests/test_alpha.py")
+        guide = self.root / GUIDE_PATH
+        guide.write_text(layout_guide, encoding="utf-8")
+        test_module = self.root / "tests" / "test_alpha.py"
+        test_module.parent.mkdir(parents=True, exist_ok=True)
+        test_module.write_text("VALUE = 1\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "own one test module")
+        self.base = git(self.root, "rev-parse", "HEAD")
+
+        record = self.prepare(run_id="layout-test-scope")
+        calls = json.loads(Path(record["calls"]).read_text())
+        scopes = [call["writer_dispatch"]["test_scope"] for call in calls]
+
+        self.assertEqual(
+            [
+                {
+                    "default": ["tests/test_alpha.py"],
+                    "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": ["tests/test_alpha.py"],
+                },
+                {
+                    "default": [],
+                    "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": [],
+                },
+            ],
+            [scope["test_modules_by_layout"] for scope in scopes],
+        )
+        for call in calls:
+            brief = Path(call["writer_dispatch"]["brief"]).read_text()
+            self.assertIn("test_modules_by_layout", brief)
+            self.assertIn("leave `PLUMBRULE_TEST_ARTIFACT_LAYOUT` unset", brief)
+            self.assertIn("`PLUMBRULE_TEST_ARTIFACT_LAYOUT=new`", brief)
+            subject.validate_writer_call(
+                self.root / GUIDE_PATH,
+                layout_guide,
+                1,
+                call,
+            )
 
     def test_every_writer_is_handed_its_own_checks_ledger_and_pending_owner(
         self,

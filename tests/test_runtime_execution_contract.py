@@ -77,6 +77,7 @@ from typing import Any, NamedTuple
 from markdown_it import MarkdownIt
 
 from references import scratch_workspace
+from tests import artifact_layout
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
     PROSE_CONTRACT_SUBJECT,
@@ -3393,6 +3394,81 @@ def guide_subject_text(root: Path, path: str) -> str:
     return committed.stdout.decode("utf-8")
 
 
+def guide_pinned_test_scope_defects(
+    guide: str, guide_path: str, *, root: Path | None = None
+) -> tuple[str, ...]:
+    """Find tests pinning each declared old refusal message at the guide's base."""
+    target = root or ROOT
+    additions = tracked_guide_additions(target)
+    if additions is None or guide_path not in additions:
+        return (f"{guide_path}: cannot resolve its adding commit",)
+    adding_commit = additions[guide_path]
+    base_record = git_lines(
+        "rev-parse",
+        "HEAD"
+        if adding_commit is None or guide_path in (staged_subject_paths() or ())
+        else f"{adding_commit}^",
+        root=target,
+    )
+    if not base_record:
+        return (f"{guide_path}: cannot resolve its guide base",)
+    base = base_record[0].strip()
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        scope_match = re.search(r"(?ms)^#### Scope\s*\n(.*?)(?=^#### |\Z)", block)
+        if scope_match is None:
+            continue
+        scope = scope_match.group(1)
+        pinned_lines = re.findall(r"(?m)^- Pinned text:\s*(.*)$", scope)
+        if not pinned_lines:
+            continue
+        files_match = re.search(r"(?m)^- Files:\s*(.*)$", scope)
+        declared_files = (
+            set(re.findall(r"`([^`]+)`", files_match.group(1)))
+            if files_match is not None
+            else set()
+        )
+        for pinned_line in pinned_lines:
+            for message in re.findall(r"`([^`]+)`", pinned_line):
+                result = subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(target),
+                        "grep",
+                        "-l",
+                        "-F",
+                        "-e",
+                        message,
+                        base,
+                        "--",
+                        "tests",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode not in {0, 1}:
+                    defects.append(
+                        f"card {identifier} cannot grep pinned text at {base}: "
+                        f"{result.stderr.strip()}"
+                    )
+                    continue
+                found = {
+                    line.partition(":")[2]
+                    if re.fullmatch(r"[0-9a-f]{40}", line.partition(":")[0])
+                    else line
+                    for line in result.stdout.splitlines()
+                }
+                missing = sorted(found - declared_files)
+                if missing:
+                    defects.append(
+                        f"card {identifier} omits pinned-text tests {missing} "
+                        f"for {message!r}"
+                    )
+    return tuple(defects)
+
+
 def cut_reading_cards(guide_text: str) -> list[str]:
     import tools.wave_driver
     from tools.round_evidence import card_sections
@@ -6577,6 +6653,115 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     (ROOT / record).read_text(encoding="utf-8")
                 )[2]
                 self.assertEqual(defects, [], "\n".join(defects))
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_the_newest_guide_lists_tests_pinning_its_old_refusal_text(self) -> None:
+        target = artifact_target_root()
+        defects = []
+        for record in newest_guide_subjects(
+            GUIDE_START_PROFILE_BOUNDARY_COMMIT, root=target
+        ):
+            guide = guide_subject_text(target, record)
+            defects.extend(
+                f"{record}: {defect}"
+                for defect in guide_pinned_test_scope_defects(
+                    guide, record, root=target
+                )
+            )
+        self.assertEqual([], defects, "\n".join(defects))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_pinned_text_scope_reader_refuses_omissions_at_the_guide_base(
+        self,
+    ) -> None:
+        from tests import artifact_layout
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+
+            def git(*arguments: str) -> str:
+                result = subprocess.run(
+                    ["git", "-C", str(target), *arguments],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return result.stdout.strip()
+
+            git("init", "--quiet", "--initial-branch", "main")
+            git("config", "user.email", "reader@example.com")
+            git("config", "user.name", "Guide reader")
+            test_path = target / "tests" / "test_x.py"
+            test_path.parent.mkdir(parents=True)
+            test_path.write_text('MESSAGE = "old refusal"\n', encoding="utf-8")
+            (target / "README.md").write_text("README-only refusal\n", encoding="utf-8")
+            git("add", "--all", "--")
+            git("commit", "--quiet", "--message", "pin refusal in test")
+
+            guide_path = "docs/impl-guides/pinned-text-impl-guide-20990101-0000.md"
+            self.assertEqual(
+                artifact_layout.identity(guide_path),
+                artifact_layout.identity(
+                    "docs/impl-guides/pinned-text-impl-guide-20990101-0000.md"
+                ),
+            )
+            guide = (
+                "### IMPL-1: Pinned refusal\n\n"
+                "**Wave:** 1\n\n"
+                "#### Scope\n"
+                "- Files: `src/example.py`\n"
+                "- Pinned text: `old refusal`\n\n"
+                "#### Definition of Done\n"
+                "- [ ] Preserve the refusal\n"
+            )
+            guide_file = target / guide_path
+            guide_file.parent.mkdir(parents=True)
+            guide_file.write_text(guide, encoding="utf-8")
+            git("add", "--", guide_path)
+            git("commit", "--quiet", "--message", "add guide")
+
+            self.assertEqual(
+                (
+                    "card IMPL-1 omits pinned-text tests "
+                    "['tests/test_x.py'] for 'old refusal'",
+                ),
+                guide_pinned_test_scope_defects(guide, guide_path, root=target),
+            )
+            listed = guide.replace(
+                "- Files: `src/example.py`",
+                "- Files: `src/example.py`, `tests/test_x.py`",
+                1,
+            )
+            self.assertEqual(
+                (), guide_pinned_test_scope_defects(listed, guide_path, root=target)
+            )
+            non_test_pin = guide.replace("old refusal", "README-only refusal", 1)
+            self.assertEqual(
+                (),
+                guide_pinned_test_scope_defects(non_test_pin, guide_path, root=target),
+            )
+
+            staged_message = "staged refusal"
+            staged_test = target / "tests" / "test_y.py"
+            staged_test.write_text(f'MESSAGE = "{staged_message}"\n', encoding="utf-8")
+            git("add", "--all", "--")
+            git("commit", "--quiet", "--message", "add staged pin test")
+            staged_guide = guide.replace("old refusal", staged_message, 1)
+            guide_file.write_text(staged_guide, encoding="utf-8")
+            git("add", "--", guide_path)
+            with mock.patch.dict(
+                os.environ,
+                {STAGED_SUBJECT_ENVIRONMENT: json.dumps([guide_path])},
+            ):
+                self.assertEqual(
+                    (
+                        "card IMPL-1 omits pinned-text tests "
+                        "['tests/test_y.py'] for 'staged refusal'",
+                    ),
+                    guide_pinned_test_scope_defects(
+                        staged_guide, guide_path, root=target
+                    ),
+                )
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guide_declares_no_inverted_wave_dependency(self) -> None:
@@ -10374,12 +10559,10 @@ class ExecutionPlanTierTests(unittest.TestCase):
     # and a clause outside it fails by construction. It carries the same
     # presence-plus-mutation pair here instead.
     SCOPE_MODIFICATION_CLAUSES = (
-        "A tracked path a card's own `#### What to do` requires it to change is "
-        "derived from that instruction and unioned into the card's `#### Scope` and "
-        "its agent line too",
-        "where a scoped file's target bytes are asserted by a test module, that "
-        "module is unioned in as well, derived by reading which tracked `tests/*.py` "
-        "name that path, never from a written list",
+        "A tracked path required by a card's `#### What to do` joins its "
+        "`#### Scope` and agent line",
+        "It also includes each tracked `tests/*.py` module that asserts a scoped "
+        "file's bytes",
     )
 
     def assert_agent_line_derives_a_modification(self, planner: str) -> None:
@@ -12217,7 +12400,9 @@ SOURCE_FLOOR_GUIDE_TEMPLATE = """# Implementation Guide
 class GuideTimeSourceFindingFloorTests(unittest.TestCase):
     """IV-08: coverage is frozen at the guide's own source/open moment."""
 
-    SOURCE = "docs/audits/operator-findings-20990101-0000-source.md"
+    SOURCE = artifact_layout.identity(
+        "docs/audits/operator-findings-20990101-0000-source.md"
+    )
     MEDIUM_ONE = f"{SOURCE}#OP-01"
     MEDIUM_TWO = f"{SOURCE}#OP-02"
     LOW = f"{SOURCE}#OP-03"

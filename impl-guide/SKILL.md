@@ -331,12 +331,7 @@ the tree drops the path the card exists to create, as one round's wave-3 collect
 a file its `#### Scope` and agent line both omitted. A required path absent from either is a plan
 defect naming the card and the path.
 
-A tracked path a card's own `#### What to do` requires it to change is derived from that
-instruction and unioned into the card's `#### Scope` and its agent line too — that Scope floor is
-derived, never typed: it covers every tracked path the card's `**Source:**` finding's own `Area`
-cell names, one left out named with its reason; and where a scoped file's target bytes are asserted
-by a test module, that module is unioned in as well, derived by reading which tracked `tests/*.py`
-name that path, never from a written list.
+A tracked path required by a card's `#### What to do` joins its `#### Scope` and agent line. The derived Scope floor covers every tracked path in its source finding's `Area` cell; justify omissions. It also includes each tracked `tests/*.py` module that asserts a scoped file's bytes. A card changing a refusal's text names each old refusal message exactly in a separate backtick span on a `- Pinned text:` Scope line and lists in `- Files:` each test file that pins it, as found by `git grep -l -F` at the guide's base commit.
 
 A card delivering a prospective guide reader runs it first against the guide its boundary commit
 skips — the round's own — and records those defects; a boundary may not be that commit without the

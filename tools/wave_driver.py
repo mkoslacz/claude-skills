@@ -998,10 +998,21 @@ def writer_test_scope(agent: WaveAgent, brief: Path) -> dict[str, Any]:
     writer's `tools/writer_checks.py` ledger names it for ``pending_owner``.
     """
 
+    test_modules = list(
+        dict.fromkeys(
+            path
+            for path in agent.files
+            if path.startswith("tests/") and path.endswith(".py")
+        )
+    )
     return {
         "role": "card-writer",
         "cards": list(agent.plan.cards),
         "owned_files": list(agent.files),
+        "test_modules_by_layout": {
+            "default": test_modules,
+            "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": list(test_modules),
+        },
         "selection": "owned-modules-and-targeted-reproductions",
         "whole_tree_owner": "final-integration",
         "checks_ledger": str(
@@ -1653,7 +1664,9 @@ def render_brief(
         + "\n```\n"
         "This is the sole test assignment. Run targeted reproductions and the tests of "
         "your cards and owned modules; the final close's full gate runs every other "
-        "test. Select those tests from "
+        "test. Run each path in `test_modules_by_layout` once: leave "
+        "`PLUMBRULE_TEST_ARTIFACT_LAYOUT` unset for `default` and set it to `new` for "
+        "`PLUMBRULE_TEST_ARTIFACT_LAYOUT=new`. Select those tests from "
         "the repository; report their exact commands and results. A missing fast/wave lane "
         "does not authorize the whole suite. Run each targeted check as "
         f"`{checks} run --family <fixture or bootstrap it depends on> "
