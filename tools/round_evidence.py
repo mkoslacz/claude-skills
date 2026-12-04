@@ -1617,6 +1617,8 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
     A boundary admits an exact path, a directory ending in a slash, or the
     ``none`` cell for no owned paths. Minute-stamped artifacts use a directory
     boundary rather than a placeholder no writer can produce before stamping.
+    An owned `tests/<m>.py` also owns its `tests/<m>_2.py` shard
+    (`with_test_shards`), exactly as a card's Scope does.
     """
     plan = tier.plan_section(guide)
     declared_waves = {
@@ -1657,7 +1659,7 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
             raise RoundEvidenceError(
                 f"ownership escapes the target repository; {next_step(ROUTE_PLAN_ADMISSION)}"
             )
-        result[name.group(1)] = paths
+        result[name.group(1)] = with_test_shards(paths)
     if not result:
         if wave in integration_waves:
             return {}
@@ -1798,8 +1800,29 @@ def card_sections(guide: str) -> dict[str, str]:
     }
 
 
-def card_scope_paths(body: str) -> list[str]:
-    """Scope paths under Files and New files, plus a named test module's `_2` shard."""
+def with_test_shards(paths: Sequence[str]) -> list[str]:
+    """*paths* in order, each named `tests/<m>.py` followed by its `_2` shard.
+
+    Owning a test module owns the shard that reaches it by attribute, on both
+    sides of the plan: a card's Scope (`card_scope_paths`) and an agent line's
+    files cell (`plan_ownership`). Applying it to one side only turns a derived
+    shard into a path the other side must name, which refuses every plan whose
+    Scope names a test module (v165 wave 4).
+    """
+    owned: list[str] = []
+    for path in paths:
+        if path not in owned:
+            owned.append(path)
+        module = re.fullmatch(r"tests/([^/]+)\.py", path)
+        if module is not None and not module.group(1).endswith("_2"):
+            shard = f"tests/{module.group(1)}_2.py"
+            if shard not in owned:
+                owned.append(shard)
+    return owned
+
+
+def card_declared_paths(body: str) -> list[str]:
+    """The exact paths one card's own `#### Scope` names under Files and New files."""
     scope = SCOPE_SECTION.search(body)
     if scope is None:
         return []
@@ -1808,12 +1831,16 @@ def card_scope_paths(body: str) -> list[str]:
         for path in re.findall(r"`([^`]+)`", line):
             if path not in paths:
                 paths.append(path)
-            module = re.fullmatch(r"tests/([^/]+)\.py", path)
-            if module is not None and not module.group(1).endswith("_2"):
-                shard = f"tests/{module.group(1)}_2.py"
-                if shard not in paths:
-                    paths.append(shard)
     return paths
+
+
+def card_scope_paths(body: str) -> list[str]:
+    """The paths one card owns: its declared Scope plus a named test module's `_2` shard.
+
+    Ownership, never a requirement: a reader that needs every path the guide
+    names to appear somewhere reads `card_declared_paths` instead.
+    """
+    return with_test_shards(card_declared_paths(body))
 
 
 UNADMITTED_WRITER_DEVIATION_LINE = re.compile(
@@ -2152,7 +2179,9 @@ def plan_admission(
             raise RoundEvidenceError(f"{reason}; {next_step(ROUTE_PLAN_ADMISSION)}")
         required: list[str] = []
         for card in agent.cards:
-            for path in card_scope_paths(bodies.get(tier.normalise_card(card), "")):
+            # Required: the paths the Scope names. A derived `_2` shard is owned,
+            # never required, and the agent line owns it with its module.
+            for path in card_declared_paths(bodies.get(tier.normalise_card(card), "")):
                 if path not in required:
                     required.append(path)
         outside = outside_ownership(ownership.get(agent.name, []), required)

@@ -5404,6 +5404,45 @@ def _ordered_collection_bases(
     return ordered
 
 
+def _receipt_covered_start(root: Path, path: Path, start: str, end: str) -> str:
+    """Advance *start* across the spans *path*'s own receipts record before *end*.
+
+    A range between two writer bases of one collection is a gap only where no
+    receipt of that same collection reaches it: a receipt whose expected base
+    precedes *start* and whose final head lies on the way to *end* records its
+    own commits, which `collect` already measured against that writer's
+    ownership.  The approved unadmitted-writer recovery is one such span (its
+    card commit runs from the writer's base to the act's base).  What no
+    receipt reaches stays a gap under the ordinary gap and admission rules.
+    """
+    try:
+        collection = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return start
+    receipts = collection.get("receipts") if isinstance(collection, Mapping) else None
+    spans = [
+        (str(row["expected_base"]), str(row["final_head"]))
+        for row in receipts or ()
+        if isinstance(row, Mapping)
+        and isinstance(row.get("expected_base"), str)
+        and isinstance(row.get("final_head"), str)
+        and FULL_SHA.fullmatch(row["expected_base"]) is not None
+        and FULL_SHA.fullmatch(row["final_head"]) is not None
+    ]
+    advanced = True
+    while advanced and start != end:
+        advanced = False
+        for base, head in spans:
+            if (
+                head != start
+                and _is_ancestor(root, base, start)
+                and _is_ancestor(root, start, head)
+                and _is_ancestor(root, head, end)
+            ):
+                start, advanced = head, True
+    return start
+
+
 def _collection_expected_base(root: Path, path: Path) -> str | None:
     """The collection's starting base, while `_collection_bases` retains every base."""
     bases = _ordered_collection_bases(root, path, _collection_bases(path))
@@ -5597,6 +5636,7 @@ def _collect_between_collections(
                             + "; "
                             + next_step()
                         )
+                start = _receipt_covered_start(root, path, start, later)
                 append_gap(start, later, base_index, within_collection=True)
         collected.append(path)
     return collected
@@ -9884,6 +9924,7 @@ def _outcome_collections_with_gaps(
                         + "; "
                         + next_step()
                     )
+            gap_start = _receipt_covered_start(root, path, gap_start, later)
             append_gap(gap_start, later, next_internal_index)
             next_internal_index += 1
         result.append(path)

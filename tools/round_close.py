@@ -4298,7 +4298,7 @@ def _replay_scoped_outcome(
                 ]
                 evidence_end = min(next_positions, default=len(card_evidence))
                 card_claim = card_evidence[position:evidence_end]
-                declared_paths = round_evidence.card_scope_paths(
+                declared_paths = round_evidence.card_declared_paths(
                     card_sections.get(
                         tier_honouring.normalise_card(card.rpartition("#")[2]), ""
                     )
@@ -4919,7 +4919,7 @@ def _replay_outcome_group(
                     or any(
                         declared not in row[3]
                         for card in expected_reuse.cards
-                        for declared in round_evidence.card_scope_paths(
+                        for declared in round_evidence.card_declared_paths(
                             scope_sections.get(
                                 tier_honouring.normalise_card(card.rpartition("#")[2]),
                                 "",
@@ -7307,7 +7307,17 @@ def _refuse_effect_report_forks(
             implementation = successors[implementation]
         selected.add(canonical_ref(implementation))
     if pending_attempt is not None:
-        feedback = ("none",) if not links else tuple(pending_attempt.feedback)
+        raw_feedback = pending_attempt.feedback
+        feedback = (
+            ("none",)
+            if not links
+            else tuple(
+                str(item)
+                for item in (
+                    raw_feedback if isinstance(raw_feedback, tuple) else (raw_feedback,)
+                )
+            )
+        )
         expected = attempt_identity.report_identity(
             (guide_id, *feedback),
             (

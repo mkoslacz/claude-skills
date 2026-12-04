@@ -5506,6 +5506,45 @@ class RoundEvidenceTests(unittest.TestCase):
             ],
         )
 
+    def test_an_agent_line_owning_a_test_module_admits_its_cards_shard(self) -> None:
+        # v165 wave 4: `card_scope_paths` owned the `_2` shard and `plan_admission`
+        # required it, while the agent line owned only what it named, so every
+        # plan whose Scope named `tests/<m>.py` refused. The shard is owned on both
+        # sides and required on neither.
+        text = self.carded_guide(("Agent 1", "IMPL-1", "tests/x.py", "tests/x.py"))
+        self.assertEqual([], evidence.plan_admission(text, 1)["refusals"])
+        self.assertEqual(
+            {"Agent 1": ["tests/x.py", "tests/x_2.py"]},
+            evidence.plan_ownership(text, 1),
+        )
+        body = evidence.card_sections(text)["IMPL-1"]
+        self.assertEqual(["tests/x.py"], evidence.card_declared_paths(body))
+        self.assertEqual(
+            ["tests/x.py", "tests/x_2.py"], evidence.card_scope_paths(body)
+        )
+        # A module the agent line does not own still refuses, by its own name.
+        unowned = self.carded_guide(("Agent 1", "IMPL-1", "src/a.py", "tests/x.py"))
+        self.assertEqual(
+            [["tests/x.py"]],
+            [
+                refusal["unadmitted_paths"]
+                for refusal in evidence.plan_admission(unowned, 1)["refusals"]
+            ],
+        )
+
+    def test_an_agent_owning_a_module_overlaps_one_naming_only_its_shard(self) -> None:
+        text = self.carded_guide(
+            ("Agent 1", "IMPL-1", "tests/test_x.py", "tests/test_x.py"),
+            ("Agent 2", "IMPL-2", "tests/test_x_2.py", "tests/test_x_2.py"),
+        )
+        self.assertEqual(
+            [(["Agent 1", "Agent 2"], ["tests/test_x_2.py"])],
+            [
+                (refusal["agents"], refusal["shared_paths"])
+                for refusal in evidence.plan_admission(text, 1)["refusals"]
+            ],
+        )
+
     def test_review_added_product_callsite_requires_recomposed_agent_ownership(
         self,
     ) -> None:

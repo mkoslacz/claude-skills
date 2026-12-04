@@ -4326,6 +4326,78 @@ class LaunchVerifyTests(base.StubToolkitFixture):
 
         self.assertEqual(expected, str(raised.exception))
 
+    def test_an_inner_range_a_collection_receipt_spans_is_no_gap(self) -> None:
+        # The approved unadmitted-writer recovery: the writer's receipt runs from
+        # its base to the act's base, so the range between the two writer bases
+        # is that receipt's own commit, not an unadmitted gap. A commit beyond
+        # what any receipt reaches is still refused.
+        start = self.head
+        (self.root / "src" / "recovered.py").write_text("VALUE = 1\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/recovered.py")
+        git(self.root, "commit", "--quiet", "--message", "card bytes IMPL-1")
+        card_commit = git(self.root, "rev-parse", "HEAD")
+
+        def collection(name: str, end: str) -> Path:
+            path = self.directory / f"{name}.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "terminal_records": [
+                            {"expected_base": start},
+                            {"expected_base": end},
+                        ],
+                        "receipts": [
+                            {
+                                "owner": "unadmitted-writer:UW-01:Agent-1",
+                                "expected_base": start,
+                                "final_head": card_commit,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return path
+
+        covered = collection("receipt-spans-inner-range", card_commit)
+        output = self.directory / "receipt-spanned-inner-range"
+        self.assertEqual(
+            [covered],
+            subject._collect_between_collections(
+                root=self.root,
+                collections=(covered,),
+                guide=GUIDE_PATH,
+                wave=1,
+                admitted_head=card_commit,
+                output=output,
+                toolkit=subject.TOOLKIT_ROOT,
+                attempt_base=start,
+            ),
+        )
+        self.assertEqual([], sorted(output.glob("collection-within-collection-*")))
+
+        (self.root / "src" / "unowned.py").write_text("VALUE = 2\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/unowned.py")
+        git(self.root, "commit", "--quiet", "--message", "unadopted product")
+        end = git(self.root, "rev-parse", "HEAD")
+        beyond = collection("receipt-stops-short", end)
+        with self.assertRaises(subject.WaveDriverError) as raised:
+            subject._collect_between_collections(
+                root=self.root,
+                collections=(beyond,),
+                guide=GUIDE_PATH,
+                wave=1,
+                admitted_head=end,
+                output=self.directory / "receipt-stops-short",
+                toolkit=subject.TOOLKIT_ROOT,
+                attempt_base=start,
+            )
+        self.assertEqual(
+            f"WAVE_DRIVER_VERIFY: commits between collection writer bases {card_commit} "
+            f"and {end} change non-lifecycle paths no admission covers: src/unowned.py",
+            str(raised.exception).split("; ", 1)[0],
+        )
+
     def test_launch_verify_uses_the_writer_only_collection_head(self) -> None:
         integration_head = self.head
         target = self.root / "src" / "writer.py"
