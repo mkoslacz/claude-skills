@@ -705,6 +705,59 @@ class RoundCloseIntegrateTests(GitFixture):
             ),
         )
 
+    def test_declared_pending_integration_paths_land_in_the_integration_commit(
+        self,
+    ) -> None:
+        paths = ("src/c.py", "src/d.py")
+        contents = {path: f"# integrator {path}\n" for path in paths}
+        for path, content in contents.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        result = succeeds(
+            self,
+            *self.arguments(
+                "--integration-path",
+                paths[0],
+                "--integration-path",
+                paths[1],
+                "--integration-path",
+                "src/absent.py",
+                "--message-file",
+                str(self.message),
+            ),
+        )
+        self.assertEqual(
+            [
+                "chore: the round's integration",
+                "feat: writer-2 produced b.py",
+                "feat: writer-1 produced a.py",
+            ],
+            git(self.root, "log", "--format=%s", f"{self.base}..HEAD").splitlines(),
+        )
+        self.assertEqual(
+            [contents[path].strip() for path in paths],
+            [
+                git(self.root, "show", f"{result['integration_commit']}:{path}")
+                for path in paths
+            ],
+        )
+        self.assertFalse((self.root / "src/absent.py").exists())
+
+    def test_a_pending_integration_path_a_writer_touches_is_refused(self) -> None:
+        path = "src/a.py"
+        (self.root / path).write_text("# integrator edit\n", encoding="utf-8")
+        git(self.root, "add", "--", path)
+        self.assertEqual(
+            f"round close blocked: integrate/records: writer {self.writers[0]} "
+            f"touches the pending record {path}{tail(subject.NEXT_COMMIT_THEN_INTEGRATE)}\n",
+            refuses(
+                self,
+                *self.arguments("--integration-path", path),
+            ),
+        )
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD"))
+
     def test_a_writer_touching_an_appended_register_refuses_by_name(self) -> None:
         # The cost rows' proof holds for a register: no writer commit touches it.
         self.with_registers()

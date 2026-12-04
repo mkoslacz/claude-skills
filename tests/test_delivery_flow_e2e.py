@@ -3664,6 +3664,74 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         self.assertEqual("ok", result["status"])
         self.assertEqual("src/adopted.py", adoptions[0]["path"])
 
+    def test_close_round_integrates_a_declared_pending_path_without_a_gap_commit(
+        self,
+    ) -> None:
+        run_id = "declared_integration_path"
+        self.prepare("declared_integration_path", run_id, cards="IMPL-1")
+        self.writer_commits(run_id)
+        path = "src/integrator.py"
+        target = self.root / path
+        target.write_text("VALUE = 'integrator'\n", encoding="utf-8")
+        message = self.directory / "integration-message.txt"
+        message.write_text("chore: integrate declared path\n", encoding="utf-8")
+
+        result = self.close_round(
+            "declared_integration_path",
+            run_id,
+            1,
+            extra=(
+                "--message-file",
+                str(message),
+                "--integration-path",
+                path,
+                "--integration-repair",
+                f"{path}=approved fixture integration",
+            ),
+        )
+
+        self.assertEqual("ok", result["status"])
+        self.assertEqual(
+            ["chore: integrate declared path", "writer Agent 1"],
+            git(
+                self.root, "log", "--format=%s", f"{self.base_head}..HEAD"
+            ).splitlines(),
+        )
+        self.assertEqual("VALUE = 'integrator'", git(self.root, "show", f"HEAD:{path}"))
+
+    def test_collect_admits_a_writer_change_to_a_scoped_test_module_shard(self) -> None:
+        module, shard = "tests/test_scope.py", "tests/test_scope_2.py"
+        (self.root / "tests").mkdir()
+        (self.root / module).write_text("VALUE = 'base'\n", encoding="utf-8")
+        (self.root / shard).write_text("VALUE = 'shard'\n", encoding="utf-8")
+        guide = self.root / self.guide
+        text = guide.read_text(encoding="utf-8")
+        text = text.replace("- Files: `src/a.py`", f"- Files: `{module}`", 1)
+        text = text.replace(
+            "files: `src/a.py`",
+            f"files: `{module}`, `{shard}`",
+            1,
+        )
+        guide.write_text(text, encoding="utf-8")
+        git(self.root, "add", "--", self.guide, module, shard)
+        git(
+            self.root, "commit", "--quiet", "--message", "fixture: scope a split module"
+        )
+
+        run_id = "scoped_module_shard"
+        self.prepare("scoped_module_shard", run_id, cards="IMPL-1")
+        self.writer_commits(run_id)
+        result = self.close_round("scoped_module_shard", run_id, 1)
+        collected = json.loads((self.records / run_id / "collect.json").read_text())
+        writer = next(
+            row
+            for row in collected["manifest"]["workers"]
+            if row.get("agent") == "Agent 1"
+        )
+
+        self.assertEqual("ok", result["status"])
+        self.assertEqual({module, shard}, set(writer["owned_paths"]))
+
     def test_an_adopted_path_another_agent_owns_closes_the_wave(self) -> None:
         # v91 (NOP Flutter parity, run fu2-w1): Agent 1 rewrote a row of a register
         # Agent 2 owns, the integration owner adopted it, and collect refused the

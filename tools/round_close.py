@@ -508,7 +508,7 @@ def _appended_registers(root: Path) -> list[str]:
 def _suspended(
     root: Path, records: Sequence[str], writers: Sequence[str]
 ) -> Iterator[None]:
-    """Hold appended record bytes through the writer picks, then restage them.
+    """Hold pending register and integration paths through writer picks.
 
     Rows appended to the cycle's own registers (`OP-18`): no writer commit
     touches one, its bytes are unchanged across the picks, and it is restaged
@@ -536,7 +536,11 @@ def _suspended(
                 + ", ".join(sorted(touched))
                 + f"; {next_step(NEXT_COMMIT_THEN_INTEGRATE)}"
             )
-    snapshots = {path: (root / path).read_bytes() for path in records}
+    snapshots = {
+        path: (root / path).read_bytes() if (root / path).exists() else None
+        for path in records
+    }
+    git(root, "integrate/records", "add", "--", *records)
     git(root, "integrate/records", "restore", "--staged", "--", *records)
     try:
         yield
@@ -544,7 +548,7 @@ def _suspended(
         changed = sorted(
             path
             for path, data in snapshots.items()
-            if (root / path).read_bytes() != data
+            if ((root / path).read_bytes() if (root / path).exists() else None) != data
         )
         if changed:
             raise RoundCloseError(
@@ -593,15 +597,16 @@ def integrate(
     capture_output: Path | None,
     capture_owner: str = INTEGRATION_CAPTURE_OWNER,
     wave: int | None = None,
+    integration_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Cherry-pick the writers in order, commit the integrator, take its capture.
 
     The primary checkout must still contain the wave base before the first pick, so
-    unrelated commits can be preserved while a writer's bytes are integrated, and
-    the picks run on a clean checkout so the integrator stages its own bytes only afterwards; only
-    reserved cost rows and rows appended to the cycle's own registers may stay
-    pending, and they are restaged after the picks.  A writer whose patch HEAD
-    already carries, and an integration commit whose index is empty, are both
+    unrelated commits can be preserved while a writer's bytes are integrated. The
+    picks run on a clean checkout, then the integrator's pending paths are restaged.
+    Only reserved cost rows, rows appended to the cycle's own registers, and declared
+    integration paths may stay pending. A writer whose patch HEAD already carries,
+    and an integration commit whose index is empty, are both
     reported ``done`` instead of repeated — which is what makes the two passes of an
     ordinary round idempotent — and a record-only writer commit, which carries no
     bytes, is reported without a pick. With ``wave`` and the default owner, the
@@ -631,19 +636,32 @@ def integrate(
             f"; {next_step(NEXT_INTEGRATE)}"
         )
     records: list[str] = []
-    if pending and git(root, "integrate/status", "status", "--porcelain"):
-        registers = _appended_registers(root)
+    integration_pending: list[str] = []
+    if git(root, "integrate/status", "status", "--porcelain"):
         from tools.worker_terminal_record import git_changed_paths
 
-        unrelated = git_changed_paths(root, "HEAD") - set(registers)
-        if unrelated:
-            raise RoundCloseError(
-                "integrate/dirty: only rows appended to the cycle's own registers may "
-                "be pending while writer commits are picked ("
-                + ", ".join(sorted(unrelated))
-                + f"); {next_step(NEXT_GAP_COMMIT)}"
-            )
-        records = registers
+        changed_paths = git_changed_paths(root, "HEAD")
+        integration_pending = [
+            path for path in integration_paths if path in changed_paths
+        ]
+        if pending:
+            registers = _appended_registers(root)
+            unrelated = changed_paths - set(registers) - set(integration_paths)
+            if unrelated:
+                allowed_pending = (
+                    "rows appended to the cycle's own registers"
+                    if not integration_paths
+                    else "rows appended to the cycle's own registers or declared integration paths"
+                )
+                raise RoundCloseError(
+                    f"integrate/dirty: only {allowed_pending} may be pending while "
+                    "writer commits are picked ("
+                    + ", ".join(sorted(unrelated))
+                    + f"); {next_step(NEXT_GAP_COMMIT)}"
+                )
+            records = list(dict.fromkeys([*registers, *integration_pending]))
+        elif integration_pending:
+            git(root, "integrate/paths", "add", "--", *integration_pending)
     with _suspended(root, records, pending):
         for writer in writers:
             if writer in record_only or writer not in pending:
@@ -10593,6 +10611,7 @@ def _parser() -> argparse.ArgumentParser:
     wave.add_argument("--root", type=Path, default=Path.cwd())
     wave.add_argument("--base", required=True)
     wave.add_argument("--writer", action="append", dest="writers", default=[])
+    wave.add_argument("--integration-path", action="append", default=[], metavar="PATH")
     wave.add_argument("--message-file", type=Path)
     wave.add_argument("--capture-base")
     wave.add_argument("--capture-output", type=Path)
@@ -10997,6 +11016,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_output=args.capture_output,
                 capture_owner=args.capture_owner,
                 wave=args.wave,
+                integration_paths=args.integration_path,
             )
         elif args.command == "report-kit":
             from tools import report_kit

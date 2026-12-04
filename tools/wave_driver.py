@@ -4796,6 +4796,8 @@ def close(
                 ]
                 for writer in writers:
                     arguments += ["--writer", writer]
+                for path in inputs.integration_paths:
+                    arguments += ["--integration-path", path]
                 arguments += ["--capture-base", capture_base]
                 if inputs.message_file is not None:
                     arguments += ["--message-file", str(inputs.message_file)]

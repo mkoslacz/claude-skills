@@ -1799,7 +1799,7 @@ def card_sections(guide: str) -> dict[str, str]:
 
 
 def card_scope_paths(body: str) -> list[str]:
-    """The exact paths one card's own `#### Scope` names under Files and New files."""
+    """Scope paths under Files and New files, plus a named test module's `_2` shard."""
     scope = SCOPE_SECTION.search(body)
     if scope is None:
         return []
@@ -1808,6 +1808,11 @@ def card_scope_paths(body: str) -> list[str]:
         for path in re.findall(r"`([^`]+)`", line):
             if path not in paths:
                 paths.append(path)
+            module = re.fullmatch(r"tests/([^/]+)\.py", path)
+            if module is not None and not module.group(1).endswith("_2"):
+                shard = f"tests/{module.group(1)}_2.py"
+                if shard not in paths:
+                    paths.append(shard)
     return paths
 
 

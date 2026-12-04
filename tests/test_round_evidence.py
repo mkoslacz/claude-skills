@@ -5476,6 +5476,36 @@ class RoundEvidenceTests(unittest.TestCase):
         # A card with no `#### Scope` requires nothing of its agent line.
         self.assertEqual(evidence.card_scope_paths("no scope here"), [])
 
+    def test_a_scope_naming_a_test_module_also_owns_its_shard(self) -> None:
+        scope = "#### Scope\n- Files: `tests/test_x.py`\n- New files: none\n"
+        self.assertEqual(
+            ["tests/test_x.py", "tests/test_x_2.py"],
+            evidence.card_scope_paths(scope),
+        )
+        self.assertEqual(
+            ["tests/test_x_2.py"],
+            evidence.card_scope_paths("#### Scope\n- Files: `tests/test_x_2.py`\n"),
+        )
+
+    def test_a_test_module_and_its_shard_cannot_be_separate_wave_owners(self) -> None:
+        text = self.carded_guide(
+            ("Agent 1", "IMPL-1", "tests/test_x.py", "tests/test_x.py"),
+            ("Agent 2", "IMPL-2", "tests/test_x_2.py", "tests/test_x_2.py"),
+        )
+        text = text.replace(
+            "files: `tests/test_x.py`",
+            "files: `tests/test_x.py`, `tests/test_x_2.py`",
+            1,
+        )
+        result = evidence.plan_admission(text, 1)
+        self.assertEqual(
+            [(["Agent 1", "Agent 2"], ["tests/test_x_2.py"])],
+            [
+                (refusal["agents"], refusal["shared_paths"])
+                for refusal in result["refusals"]
+            ],
+        )
+
     def test_review_added_product_callsite_requires_recomposed_agent_ownership(
         self,
     ) -> None:
