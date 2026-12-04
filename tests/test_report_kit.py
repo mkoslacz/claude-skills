@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.artifact_layout import identity
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tools import claude_models, report_kit, round_close, round_evidence
@@ -94,10 +95,27 @@ class ReportKitTests(unittest.TestCase):
             str(self.catalogue.relative_to(self.root)),
         ]
 
+    def _write_receipt(
+        self, cards: list[str], *, collection: Path | None = None
+    ) -> None:
+        target = self.collection if collection is None else collection
+        target.write_text(
+            json.dumps(
+                {
+                    "manifest": {"workers": []},
+                    "receipts": [
+                        {"cards": cards, "terminal_state": "complete", "owner": "w"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_report_kit_cli_writes_the_single_authors_brief_hash_and_route_script(
         self,
     ) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
         environment = os.environ.copy()
         search_paths = [
             value
@@ -161,8 +179,11 @@ class ReportKitTests(unittest.TestCase):
             self.assertIn(heading, brief)
             self.assertIn(table[0], brief)
             self.assertIn(table[1], brief)
+        basis = json.loads(
+            Path(result["roles"][role]["route"]).read_text(encoding="utf-8")
+        )["basis"]["outcomes"]
         route = round_close.implementation_authorship.resolve_route(
-            role, "codex", catalogue=self.catalogue
+            role, "codex", catalogue=self.catalogue, outcomes=basis
         )
         self.assertEqual(route["resolved"]["model"], result["roles"][role]["model"])
         self.assertEqual(route["resolved"]["effort"], result["roles"][role]["effort"])
@@ -231,8 +252,22 @@ class ReportKitTests(unittest.TestCase):
         )
         result, _ = self.claude_kit(report=draft, output="with-draft")
         brief = Path(result["roles"]["signer"]["brief"]).read_text(encoding="utf-8")
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(
+            [identity("docs/impl-guides/fixture.md#IMPL-2")],
+            [
+                identity(card)
+                for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+            ],
+        )
         lines = brief.splitlines()
-        guide_line = lines.index("- Guide: `docs/impl-guides/fixture.md`")
+        guide_line = next(
+            index
+            for index, line in enumerate(lines)
+            if line.startswith("- Guide: `")
+            and identity(line.removeprefix("- Guide: `").removesuffix("`"))
+            == identity("docs/impl-guides/fixture.md")
+        )
         self.assertEqual("- Draft: `draft-report.md`", lines[guide_line + 1])
         self.assertEqual(
             "Edit the draft's facts into facts-signed.json and keep their authorship value unchanged: round_close.py report-author --role signer reads it, and the signature excludes it.",
@@ -244,7 +279,13 @@ class ReportKitTests(unittest.TestCase):
             encoding="utf-8"
         )
         no_draft_lines = no_draft_brief.splitlines()
-        no_draft_guide = no_draft_lines.index("- Guide: `docs/impl-guides/fixture.md`")
+        no_draft_guide = next(
+            index
+            for index, line in enumerate(no_draft_lines)
+            if line.startswith("- Guide: `")
+            and identity(line.removeprefix("- Guide: `").removesuffix("`"))
+            == identity("docs/impl-guides/fixture.md")
+        )
         self.assertEqual(
             (lines[:guide_line], lines[guide_line + 3 :]),
             (no_draft_lines[:no_draft_guide], no_draft_lines[no_draft_guide + 1 :]),
@@ -314,6 +355,7 @@ class ReportKitTests(unittest.TestCase):
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_attempt_context_selects_its_cards_in_both_briefs(self) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
         context_path = self.root / "attempt-context.json"
         context_path.write_text(
             json.dumps(
@@ -354,14 +396,43 @@ class ReportKitTests(unittest.TestCase):
         card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
         self.assertEqual(
             [
-                "docs/impl-guides/fixture.md#IMPL-1",
-                "docs/impl-guides/fixture.md#IMPL-3",
+                identity("docs/impl-guides/fixture.md#IMPL-1"),
+                identity("docs/impl-guides/fixture.md#IMPL-3"),
             ],
-            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            [
+                identity(card)
+                for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+            ],
         )
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    def test_a_repair_launch_s_cards_select_the_brief_s_cards(self) -> None:
+    def test_attempt_context_without_guide_cards_is_refused(self) -> None:
+        context_path = self.root / "attempt-context.json"
+        context_path.write_text(
+            json.dumps({"attempted_cards": ["IMPL-99"]}), encoding="utf-8"
+        )
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"attempt_context": str(context_path)}), encoding="utf-8"
+        )
+
+        with self.assertRaisesRegex(
+            round_close.RoundCloseError, "attempt context names no card from"
+        ):
+            report_kit.generate(
+                root=self.root,
+                guide=self.guide.relative_to(self.root),
+                run_dirs=[self.run_dir.relative_to(self.root)],
+                collections=[self.collection.relative_to(self.root)],
+                output_dir=self.root / "invalid-attempt-report",
+                runtime="codex",
+                catalogue=self.catalogue,
+            )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_a_repair_collection_lists_only_its_attempted_cards_in_the_brief(
+        self,
+    ) -> None:
+        self._write_receipt(["IMPL-2"])
         (self.run_dir / "launch-input.json").write_text(
             json.dumps(
                 {
@@ -373,7 +444,7 @@ class ReportKitTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        report_kit.generate(
+        result = report_kit.generate(
             root=self.root,
             guide=self.guide.relative_to(self.root),
             run_dirs=[self.run_dir.relative_to(self.root)],
@@ -387,13 +458,71 @@ class ReportKitTests(unittest.TestCase):
             encoding="utf-8"
         )
         card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        basis = json.loads(
+            Path(result["roles"]["signer"]["route"]).read_text(encoding="utf-8")
+        )["basis"]["outcomes"]
+        basis_cards = [identity(card) for card in basis]
+        brief_cards = [
+            identity(card)
+            for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+        ]
         self.assertEqual(
-            ["docs/impl-guides/fixture.md#IMPL-2"],
-            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            [identity("docs/impl-guides/fixture.md#IMPL-2")],
+            basis_cards,
         )
+        self.assertEqual(basis_cards, brief_cards)
+
+    def test_with_run_sibling_receipts_match_the_bound_basis_in_the_brief(self) -> None:
+        self.guide.write_text(
+            "".join(
+                f"### IMPL-{number}: card {number}\n\n"
+                "#### Definition of Done\n- [ ] Complete.\n\n"
+                for number in range(1, 5)
+            ),
+            encoding="utf-8",
+        )
+        self._write_receipt(["IMPL-1", "IMPL-2"])
+        sibling_collection = self.root / "collections" / "sibling.json"
+        self._write_receipt(["IMPL-3", "IMPL-4"], collection=sibling_collection)
+        (self.run_dir / "launch-input.json").write_text(
+            json.dumps({"cards": ["IMPL-1", "IMPL-2"]}), encoding="utf-8"
+        )
+
+        result = report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root)],
+            collections=[
+                self.collection.relative_to(self.root),
+                sibling_collection.relative_to(self.root),
+            ],
+            output_dir=self.root / "with-run-report",
+            runtime="codex",
+            catalogue=self.catalogue,
+        )
+
+        brief = (self.root / "with-run-report" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        brief_cards = [
+            identity(card)
+            for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+        ]
+        basis = json.loads(
+            Path(result["roles"]["signer"]["route"]).read_text(encoding="utf-8")
+        )["basis"]["outcomes"]
+        basis_cards = [identity(card) for card in basis]
+        expected = [
+            identity(f"docs/impl-guides/fixture.md#IMPL-{number}")
+            for number in range(1, 5)
+        ]
+        self.assertEqual(expected, basis_cards)
+        self.assertEqual(basis_cards, brief_cards)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_attempt_context_selects_canonical_cards_for_plumbrule_guide(self) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
         guide = self.root / "docs" / "plumbrule" / "impl-guides" / "fixture.md"
         guide.parent.mkdir(parents=True)
         guide.write_text(
@@ -444,13 +573,17 @@ class ReportKitTests(unittest.TestCase):
         card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
         self.assertEqual(
             [
-                "docs/plumbrule/impl-guides/fixture.md#IMPL-1",
-                "docs/plumbrule/impl-guides/fixture.md#IMPL-3",
+                identity("docs/plumbrule/impl-guides/fixture.md#IMPL-1"),
+                identity("docs/plumbrule/impl-guides/fixture.md#IMPL-3"),
             ],
-            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            [
+                identity(card)
+                for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+            ],
         )
 
     def test_one_attempt_context_at_two_paths_is_one_context(self) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
         # `pragmatic-review-report-v163.md#CR-01`: a fresh repair-preflight result
         # beside the first, byte-identical, is the same attempt context.
         body = round_evidence.canonical_json(
@@ -490,13 +623,17 @@ class ReportKitTests(unittest.TestCase):
         card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
         self.assertEqual(
             [
-                "docs/impl-guides/fixture.md#IMPL-1",
-                "docs/impl-guides/fixture.md#IMPL-3",
+                identity("docs/impl-guides/fixture.md#IMPL-1"),
+                identity("docs/impl-guides/fixture.md#IMPL-3"),
             ],
-            re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+            [
+                identity(card)
+                for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+            ],
         )
 
     def test_one_attempt_context_formatted_twice_is_one_attempt(self) -> None:
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
         # OP-01: report-kit selects an attempt by the owner's context digest, the
         # content's canonical form; two paths, or two byte layouts, of one
         # repair-preflight result are one attempt, never two.
@@ -547,13 +684,16 @@ class ReportKitTests(unittest.TestCase):
             (
                 2,
                 [
-                    "docs/impl-guides/fixture.md#IMPL-1",
-                    "docs/impl-guides/fixture.md#IMPL-3",
+                    identity("docs/impl-guides/fixture.md#IMPL-1"),
+                    identity("docs/impl-guides/fixture.md#IMPL-3"),
                 ],
             ),
             (
                 owner.call_count,
-                re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE),
+                [
+                    identity(card)
+                    for card in re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+                ],
             ),
         )
 
@@ -682,9 +822,16 @@ class ReportKitTests(unittest.TestCase):
         routes = sorted((self.root / "kit").rglob("*-route.json"))
         self.assertEqual(["signer-route.json"], [path.name for path in routes])
         written = json.loads(routes[0].read_text(encoding="utf-8"))
+        basis_cards = {
+            identity(card): outcome
+            for card, outcome in written["basis"]["outcomes"].items()
+        }
         self.assertEqual(
-            (pinned, {"docs/impl-guides/fixture.md#IMPL-2": "implemented"}),
-            (written["route"]["resolved"], written["basis"]["outcomes"]),
+            (
+                pinned,
+                {identity("docs/impl-guides/fixture.md#IMPL-2"): "implemented"},
+            ),
+            (written["route"]["resolved"], basis_cards),
         )
         self.assertEqual("collections", written["basis"]["source"])
 

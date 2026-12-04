@@ -387,7 +387,7 @@ def generate(
     # One attempt reads one context, identified by its content, never its path
     # (`pragmatic-review-report-v163.md#CR-01`).
     attempt_contexts: dict[str, set[Path]] = {}
-    launched: list[set[str] | None] = []
+    attempt_context_cards: set[str] | None = None
     for run_path in run_paths:
         launch_path = run_path / "launch-input.json"
         if not launch_path.is_file():
@@ -399,12 +399,6 @@ def generate(
                 f"report-kit: launch input is not readable JSON: {launch_path}: {error}"
                 f"; {next_step()}"
             ) from error
-        cards = launch.get("cards") if isinstance(launch, dict) else None
-        launched.append(
-            {str(card).rpartition("#")[2] for card in cards}
-            if isinstance(cards, list)
-            else None
-        )
         context = launch.get("attempt_context") if isinstance(launch, dict) else None
         if context is not None:
             if not isinstance(context, str) or not context:
@@ -423,10 +417,6 @@ def generate(
                 ) from error
             digest = attempt_identity.attempt_context_digest(context_path)
             attempt_contexts.setdefault(str(digest), set()).add(context_path)
-    named = [ids for ids in launched if ids is not None]
-    if run_paths and len(named) == len(run_paths):
-        launched_ids = set[str]().union(*named)
-        card_ids = [c for c in card_ids if c.rpartition("#")[2] in launched_ids]
     if len(attempt_contexts) > 1:
         raise round_close.RoundCloseError(
             "report-kit: run directories name attempt contexts with different "
@@ -460,11 +450,11 @@ def generate(
                 f"report-kit: attempt context has no card list: {context_path}"
                 f"; {next_step(REPAIR_PREFLIGHT_COMMAND)}"
             )
-        selected = {round_close.canonical_ref(card) for card in attempted}
-        card_ids = [
-            card for card in card_ids if round_close.canonical_ref(card) in selected
-        ]
-        if not card_ids:
+        attempt_context_cards = {round_close.canonical_ref(card) for card in attempted}
+        if not any(
+            round_close.canonical_ref(card) in attempt_context_cards
+            for card in card_ids
+        ):
             raise round_close.RoundCloseError(
                 f"report-kit: attempt context names no card from {guide_ref}: {context_path}"
                 f"; {next_step(KIT_COMMAND)}"
@@ -512,6 +502,16 @@ def generate(
             "report": draft_display,
             "outcomes": implementation_authorship.card_outcomes(draft),
         }
+    basis_cards = {round_close.canonical_ref(card) for card in basis["outcomes"]}
+    card_ids = [
+        card for card in card_ids if round_close.canonical_ref(card) in basis_cards
+    ]
+    if attempt_context_cards is not None:
+        card_ids = [
+            card
+            for card in card_ids
+            if round_close.canonical_ref(card) in attempt_context_cards
+        ]
     template_path = round_close.TOOLKIT_ROOT / "start-impl" / "SKILL.md"
     template = round_close.report_template(template_path)
     summary_labels, sections = round_close.template_shape(template)
