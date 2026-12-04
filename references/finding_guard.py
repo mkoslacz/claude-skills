@@ -642,8 +642,8 @@ _MARKDOWN_READER_ROUTE = MarkdownReaderRoute.FULL_NO_CACHE_V2
 
 
 def _observed_reader(
-    reader: Callable[[str], tuple[list[str], dict[int, int]]],
-) -> Callable[[str], tuple[list[str], dict[int, int]]]:
+    reader: Callable[..., tuple[list[str], dict[int, int]]],
+) -> Callable[..., tuple[list[str], dict[int, int]]]:
     """Count canonical reads for the opt-in observer; retain nothing.
 
     A parser differential swaps ``_BLOCK_ONLY`` to another object.  Those reads
@@ -651,10 +651,12 @@ def _observed_reader(
     counted.
     """
 
-    def observed(content: str) -> tuple[list[str], dict[int, int]]:
+    def observed(
+        content: str, *args: object, **kwargs: object
+    ) -> tuple[list[str], dict[int, int]]:
         if _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY and _MARKDOWN_READ_OBSERVER is not None:
             _MARKDOWN_READ_OBSERVER.canonical_parser_calls += 1
-        return reader(content)
+        return reader(content, *args, **kwargs)
 
     return observed
 
@@ -776,7 +778,10 @@ Quoted = Mapping[int, int]
 
 
 @_observed_reader
-def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
+def _read_markdown(
+    content: str,
+    inline_blocks: list[tuple[int, int]] | None = None,
+) -> tuple[list[str], dict[int, int]]:
     """Split a document into lines and say which of them a reader sees as code.
 
     Both halves come from the parser, because keeping either one locally is
@@ -806,6 +811,9 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     Markdown for it: the block structure is the same block structure, measured
     file by file over the whole corpus.
 
+    When requested, `inline_blocks` receives the line ranges of the inline
+    tokens produced by this same block pass.
+
     `setdefault` and `min(end, len(lines))` are both **defensive**, and the
     honest reading is that neither branch has a reachable input here (`IV-17`):
     CommonMark gives these three token types no children, so none of them can
@@ -826,6 +834,12 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     ]
     quoted: dict[int, int] = {}
     for token in state.tokens:
+        if (
+            inline_blocks is not None
+            and token.type == "inline"
+            and token.map is not None
+        ):
+            inline_blocks.append((token.map[0], token.map[1]))
         if token.type not in QUOTED_BLOCKS or token.map is None:
             continue
         start, end = token.map
@@ -845,19 +859,23 @@ def _reader_visible(
     """One reader-facing representation for every identity-producing parser.
 
     CommonMark still owns block structure: `_read_markdown` first decides which
-    source lines belong to fences, indented code, and HTML blocks. This second
-    step only masks the two inline constructs the lifecycle contract treats as
-    non-identity — HTML comments and Markdown strikethrough — replacing every
-    non-newline character with a space. Joining and splitting uses only the
-    `\n` boundaries `StateBlock` already produced, and the equality assertion
-    makes preserving source-line positions part of the function's contract.
+    source lines belong to fences, indented code, and HTML blocks, and supplies
+    inline-token ranges from that same pass. A backtick run opens a code span
+    only when the next run of the same length closes it inside that inline
+    block; HTML comments and strikethrough inside the span stay literal. This
+    step masks only HTML comments and Markdown strikethrough outside code spans,
+    replacing every non-newline character with a space. Joining and splitting
+    uses only the `\n` boundaries `StateBlock` already produced, and the
+    equality assertion makes preserving source-line positions part of the
+    function's contract.
 
     Every parser below receives this same `visible` line array. A hidden ref
     therefore cannot mint or close state through a table parser while the
     visible ref beside it remains available, and `_naming_mentions` reuses this
     representation instead of maintaining a second masking rule.
     """
-    source, quoted = _read_markdown(content)
+    inline_blocks: list[tuple[int, int]] = []
+    source, quoted = _read_markdown(content, inline_blocks)
     if not source:
         return source, source, quoted
     # Remove quoted bytes from the inline-mask subject before looking for
@@ -868,10 +886,90 @@ def _reader_visible(
         " " * len(line) if index in quoted else line
         for index, line in enumerate(source)
     ]
-    masked = "\n".join(subject)
-    for pattern in (HTML_COMMENT, STRIKETHROUGH):
-        masked = pattern.sub(_mask_reader_invisible, masked)
-    visible = masked.split("\n")
+    masked = list("\n".join(subject))
+    line_starts: list[int] = []
+    offset = 0
+    for line in subject:
+        line_starts.append(offset)
+        offset += len(line) + 1
+
+    paragraphs: list[tuple[int, int]] = []
+    for block_start, block_end in inline_blocks:
+        paragraph_start: int | None = None
+        for line_index in range(max(block_start, 0), min(block_end, len(source))):
+            if line_index in quoted or not source[line_index].strip():
+                if paragraph_start is not None:
+                    paragraphs.append((paragraph_start, line_index))
+                    paragraph_start = None
+            elif paragraph_start is None:
+                paragraph_start = line_index
+        if paragraph_start is not None:
+            paragraphs.append((paragraph_start, min(block_end, len(source))))
+
+    for paragraph_start, paragraph_end in paragraphs:
+        paragraph = "\n".join(subject[paragraph_start:paragraph_end])
+        paragraph_offset = line_starts[paragraph_start]
+        code_spans: list[tuple[int, int]] = []
+        comment_matches: list[re.Match[str]] = []
+        position = 0
+        while position < len(paragraph):
+            if paragraph[position] == "`":
+                run_end = position
+                while run_end < len(paragraph) and paragraph[run_end] == "`":
+                    run_end += 1
+                run_length = run_end - position
+                candidate = run_end
+                closing_end: int | None = None
+                while candidate < len(paragraph):
+                    if paragraph[candidate] != "`":
+                        candidate += 1
+                        continue
+                    candidate_end = candidate
+                    while (
+                        candidate_end < len(paragraph)
+                        and paragraph[candidate_end] == "`"
+                    ):
+                        candidate_end += 1
+                    if candidate_end - candidate == run_length:
+                        closing_end = candidate_end
+                        break
+                    candidate = candidate_end
+                if closing_end is not None:
+                    code_spans.append((position, closing_end))
+                    position = closing_end
+                else:
+                    position = run_end
+                continue
+
+            if paragraph.startswith("<!--", position):
+                match = HTML_COMMENT.match(paragraph, position)
+                if match is not None:
+                    comment_matches.append(match)
+                    position = match.end()
+                else:
+                    position += 4
+                continue
+            position += 1
+
+        strike_subject = list(paragraph)
+        for start, end in code_spans:
+            for index in range(start, end):
+                if strike_subject[index] != "\n":
+                    strike_subject[index] = " "
+
+        for match in comment_matches:
+            start, end = match.span()
+            replacement = list(_mask_reader_invisible(match))
+            masked[paragraph_offset + start : paragraph_offset + end] = replacement
+            strike_subject[start:end] = replacement
+
+        for match in STRIKETHROUGH.finditer("".join(strike_subject)):
+            start, end = match.span()
+            masked[paragraph_offset + start : paragraph_offset + end] = list(
+                _mask_reader_invisible(match)
+            )
+
+    visible = "".join(masked).split("\n")
     assert len(visible) == len(source)
     return source, visible, quoted
 

@@ -5391,6 +5391,81 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_keeps_comment_text_inside_a_code_span(self) -> None:
+        comment = "<" + "!-- quoted --" + ">"
+        cell = "`" + comment + "`"
+        row = f"| {cell} | note |"
+
+        source, visible, _quoted = GUARD._reader_visible(row)
+
+        self.assertEqual(visible, source)
+        self.assertEqual(len(visible[0]), len(source[0]))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_keeps_strikethrough_text_inside_a_code_span(self) -> None:
+        pair = "~" * 2
+        code = "`" + pair + "x" + pair + "`"
+        document = f"A {code} stays visible."
+
+        source, visible, _quoted = GUARD._reader_visible(document)
+
+        self.assertEqual(visible, source)
+        self.assertEqual(len(visible[0]), len(source[0]))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_does_not_pair_comments_across_code_spans(self) -> None:
+        comment_open = "<" + "!--"
+        comment_close = "--" + ">"
+        opening = "`" + comment_open + " inside`"
+        heading = "### IMPL-1: Keep this live card"
+        closing = "`" + comment_close + "`"
+        document = "\n".join((opening, heading, closing))
+
+        source, visible, _quoted = GUARD._reader_visible(document)
+
+        self.assertEqual(visible, source)
+        self.assertEqual(visible[1], heading)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_still_masks_comments_and_strikes_outside_code(self) -> None:
+        pair = "~" * 2
+        comment = "<" + "!-- hidden " + pair + " --" + ">"
+        struck = pair + "withdrawn" + pair
+        document = "before " + comment + " between " + struck + " after"
+
+        source, visible, _quoted = GUARD._reader_visible(document)
+
+        expected = (
+            "before " + " " * len(comment) + " between " + " " * len(struck) + " after"
+        )
+        self.assertEqual(visible, [expected])
+        self.assertEqual(len(visible[0]), len(source[0]))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_reader_visible_matches_backtick_run_length_within_each_paragraph(
+        self,
+    ) -> None:
+        tick = "`"
+        comment = "<" + "!-- hidden --" + ">"
+        code = tick * 2 + "a" + tick + "b" + tick * 3 + "c" + tick * 2
+        document = code + " " + comment
+
+        source, visible, _quoted = GUARD._reader_visible(document)
+
+        self.assertEqual(visible, [code + " " + " " * len(comment)])
+        self.assertEqual(len(visible[0]), len(source[0]))
+
+        unmatched = "first " + tick + " unmatched\n\n" + comment
+        source, visible, _quoted = GUARD._reader_visible(unmatched)
+
+        self.assertEqual(
+            visible, ["first " + tick + " unmatched", "", " " * len(comment)]
+        )
+        self.assertEqual(
+            [len(line) for line in visible], [len(line) for line in source]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_tilde_fence_literals_do_not_mask_a_card_between_them(self) -> None:
         """Two inline `~~~` examples cannot become document-wide strike marks.
 
