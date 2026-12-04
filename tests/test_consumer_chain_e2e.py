@@ -1150,6 +1150,13 @@ class UnshapedConsumerReportTests(unittest.TestCase):
             [], unshaped_consumer_reports(base.ROOT, "16.12.51", terminal_pair)
         )
 
+        short_pair = tuple(
+            cell._replace(steps=THROUGH_TERMINAL[:5]) for cell in terminal_pair
+        )
+        self.assert_report_paths(
+            [report], unshaped_consumer_reports(base.ROOT, "16.12.51", short_pair)
+        )
+
         legacy_pair = tuple(
             cell._replace(provenance=(f"{report}#CR-01",))
             for cell in CHAIN_MATRIX
