@@ -4036,6 +4036,296 @@ class LaunchVerifyTests(base.StubToolkitFixture):
                 self.root, [self.earlier, writer_collection]
             )
 
+    def test_collection_bases_reads_terminal_records_then_receipt_fallback(
+        self,
+    ) -> None:
+        terminal_path = self.directory / "terminal-bases.json"
+        terminal_bases = ("a" * 40, "b" * 40)
+        terminal_path.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": terminal_bases[1]},
+                        {"expected_base": terminal_bases[0]},
+                    ],
+                    "receipts": [{"expected_base": "c" * 40}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(terminal_bases, subject._collection_bases(terminal_path))
+
+        receipt_path = self.directory / "receipt-bases.json"
+        receipt_bases = ("d" * 40, "e" * 40)
+        receipt_path.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [],
+                    "receipts": [
+                        {"expected_base": receipt_bases[1]},
+                        {"expected_base": receipt_bases[0]},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(receipt_bases, subject._collection_bases(receipt_path))
+
+        empty_path = self.directory / "no-bases.json"
+        empty_path.write_text(
+            json.dumps({"terminal_records": [], "receipts": []}), encoding="utf-8"
+        )
+        self.assertEqual((), subject._collection_bases(empty_path))
+        self.assertIsNone(subject._collection_expected_base(self.root, empty_path))
+
+        invalid_path = self.directory / "invalid-base.json"
+        invalid_path.write_text(
+            json.dumps({"terminal_records": [{"expected_base": "not-a-commit"}]}),
+            encoding="utf-8",
+        )
+        expected = (
+            f"WAVE_DRIVER_VERIFY: --collection {invalid_path} has an invalid writer base; "
+            f"{subject.next_step()}"
+        )
+        with self.assertRaises(subject.WaveDriverError) as raised:
+            subject._collection_bases(invalid_path)
+        self.assertEqual(expected, str(raised.exception))
+
+    def test_nonancestor_collection_bases_are_refused(self) -> None:
+        heads = []
+        for name in ("left", "right"):
+            checkout = self.directory / name
+            git(
+                self.root,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                str(checkout),
+                self.head,
+            )
+            (checkout / "src" / f"{name}.py").write_text(name, encoding="utf-8")
+            git(checkout, "add", "--", f"src/{name}.py")
+            git(checkout, "commit", "--quiet", "--message", name)
+            heads.append(git(checkout, "rev-parse", "HEAD"))
+
+        collection = self.directory / "forked-bases.json"
+        expected = (
+            f"WAVE_DRIVER_VERIFY: --collection {collection} has multiple writer bases; "
+            f"{subject.next_step()}"
+        )
+        with self.assertRaises(subject.WaveDriverError) as raised:
+            subject._ordered_collection_bases(self.root, collection, heads)
+
+        self.assertEqual(expected, str(raised.exception))
+
+    def test_single_base_collection_keeps_its_no_gap_result(self) -> None:
+        path = self.directory / "single-base.json"
+        path.write_text(
+            json.dumps({"terminal_records": [{"expected_base": self.head}]}),
+            encoding="utf-8",
+        )
+        output = self.directory / "single-base-gaps"
+
+        self.assertEqual(
+            [path],
+            subject._collect_between_collections(
+                root=self.root,
+                collections=(path,),
+                guide=GUIDE_PATH,
+                wave=1,
+                admitted_head=self.head,
+                output=output,
+                toolkit=subject.TOOLKIT_ROOT,
+            ),
+        )
+        self.assertFalse(output.exists())
+
+    def test_collect_between_collections_captures_inner_lifecycle_gap(self) -> None:
+        from tests import artifact_layout
+        from tools import round_evidence
+
+        start = self.head
+        ledger_path = artifact_layout.identity(
+            "docs/cycle-state/within-collection-gap.md"
+        )
+        ledger = self.root / ledger_path
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("reservation\n", encoding="utf-8")
+        git(self.root, "add", "--", ledger_path)
+        git(self.root, "commit", "--quiet", "--message", "sibling reservation")
+        end = git(self.root, "rev-parse", "HEAD")
+
+        collection = self.directory / "two-writer-bases.json"
+        collection.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": start},
+                        {"expected_base": end},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = self.directory / "verify-inner-gap"
+        gap = output / f"collection-within-collection-0-{end[:12]}.json"
+
+        ordered = subject._collect_between_collections(
+            root=self.root,
+            collections=(collection,),
+            guide=GUIDE_PATH,
+            wave=1,
+            admitted_head=end,
+            output=output,
+            toolkit=subject.TOOLKIT_ROOT,
+            attempt_base=start,
+        )
+
+        self.assertEqual(
+            [gap.resolve(), collection.resolve()], [path.resolve() for path in ordered]
+        )
+        captured = json.loads(gap.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [ledger_path], captured["terminal_records"][0]["actual_changed_paths"]
+        )
+        merged = round_evidence.merge_collections([captured])
+        writers = round_evidence.collection_reaches(self.root, merged, end)
+        self.assertEqual(
+            ["orchestrator:launch-verify-gap-0"],
+            [writer["owner"] for writer in writers],
+        )
+
+    def test_collect_between_collections_does_not_repeat_an_earlier_reach(self) -> None:
+        from tests import artifact_layout
+
+        commits = []
+        paths = []
+        for name in ("writer-base", "prior-reach", "inner-range", "last-base"):
+            path = artifact_layout.identity(f"docs/cycle-state/{name}.md")
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(name, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", name)
+            commits.append(git(self.root, "rev-parse", "HEAD"))
+            paths.append(path)
+        writer_base, prior_reach, _middle, last_base = commits
+
+        earlier = self.directory / "prior-reach.json"
+        earlier.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": self.head, "final_head": prior_reach}
+                    ],
+                    "manifest": {
+                        "workers": [{"owner": "integration", "role": "integration"}]
+                    },
+                    "receipts": [{"owner": "integration", "final_head": prior_reach}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        current = self.directory / "current-two-bases.json"
+        current.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": writer_base, "final_head": last_base},
+                        {"expected_base": prior_reach, "final_head": last_base},
+                        {"expected_base": last_base, "final_head": last_base},
+                    ],
+                    "manifest": {
+                        "workers": [
+                            {"owner": "integration", "role": "integration"},
+                            {"owner": "writer", "role": "writer"},
+                        ]
+                    },
+                    "receipts": [
+                        {"owner": "integration", "final_head": last_base},
+                        {
+                            "owner": "writer",
+                            "expected_base": writer_base,
+                            "final_head": writer_base,
+                            "collector_status": "no-op",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = self.directory / "verify-deduped-inner-range"
+        gap = output / f"collection-within-collection-1-{last_base[:12]}.json"
+
+        ordered = subject._collect_between_collections(
+            root=self.root,
+            collections=(earlier, current),
+            guide=GUIDE_PATH,
+            wave=1,
+            admitted_head=last_base,
+            output=output,
+            toolkit=subject.TOOLKIT_ROOT,
+            attempt_base=self.head,
+        )
+
+        self.assertEqual(
+            [earlier.resolve(), gap.resolve(), current.resolve()],
+            [path.resolve() for path in ordered],
+        )
+        captured = json.loads(gap.read_text(encoding="utf-8"))
+        self.assertEqual(
+            paths[2:], captured["terminal_records"][0]["actual_changed_paths"]
+        )
+
+    def test_collect_between_collections_refuses_unadmitted_inner_product_gap(
+        self,
+    ) -> None:
+        start = self.head
+        product = self.root / "src" / "unowned.py"
+        product.write_text("VALUE = 1\n", encoding="utf-8")
+        git(self.root, "add", "--", "src/unowned.py")
+        git(self.root, "commit", "--quiet", "--message", "unadopted product")
+        end = git(self.root, "rev-parse", "HEAD")
+        collection = self.directory / "unadmitted-two-bases.json"
+        collection.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": start},
+                        {"expected_base": end},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        route = subject._driver(
+            "close-round",
+            "<wave>",
+            "<run-id>",
+            "--integration-path P --integration-repair 'P=REASON naming the commit'",
+        )
+        expected = tailed(
+            f"WAVE_DRIVER_VERIFY: commits between collection writer bases {start} "
+            f"and {end} change non-lifecycle paths no admission covers: src/unowned.py; "
+            "adopt each at the close with --integration-path P "
+            "--integration-repair 'P=REASON naming the commit'",
+            route,
+        )
+
+        with self.assertRaises(subject.WaveDriverError) as raised:
+            subject._collect_between_collections(
+                root=self.root,
+                collections=(collection,),
+                guide=GUIDE_PATH,
+                wave=1,
+                admitted_head=end,
+                output=self.directory / "unadmitted-inner-gap",
+                toolkit=subject.TOOLKIT_ROOT,
+                attempt_base=start,
+            )
+
+        self.assertEqual(expected, str(raised.exception))
+
     def test_launch_verify_uses_the_writer_only_collection_head(self) -> None:
         integration_head = self.head
         target = self.root / "src" / "writer.py"
@@ -4436,6 +4726,201 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         self.assertIn("--collection", err)
         self.assertIn("--capture", err)
         self.assertEqual([], self.calls())
+
+    def test_outcome_collections_capture_an_inner_lifecycle_gap(self) -> None:
+        from tests import artifact_layout
+        from tools import round_evidence
+
+        start = self.head
+        ledger_path = artifact_layout.identity(
+            "docs/cycle-state/outcome-within-collection-gap.md"
+        )
+        ledger = self.root / ledger_path
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("reservation\n", encoding="utf-8")
+        git(self.root, "add", "--", ledger_path)
+        git(self.root, "commit", "--quiet", "--message", "outcome sibling reservation")
+        end = git(self.root, "rev-parse", "HEAD")
+
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        snapshot = round_evidence.capture(
+            self.root, end, integration_owner="orchestrator:outcome-current"
+        )
+        collection_data = round_evidence.generate_round(
+            self.root,
+            guide_text,
+            1,
+            [snapshot],
+            end,
+            integration_only=True,
+        )
+        collection_data["terminal_records"] = [
+            {"expected_base": start},
+            {"expected_base": end},
+        ]
+        collection = self.directory / "outcome-two-writer-bases.json"
+        collection.write_text(json.dumps(collection_data), encoding="utf-8")
+        output = self.directory / "outcome-inner-gap"
+        gap = output / "collection-outcome-gap-3.json"
+
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (collection,), end, GUIDE_PATH, 1, output
+        )
+
+        self.assertEqual(
+            [gap.resolve(), collection.resolve()], [path.resolve() for path in ordered]
+        )
+        captured = json.loads(gap.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [ledger_path], captured["terminal_records"][0]["actual_changed_paths"]
+        )
+        merged = round_evidence.merge_collections([captured])
+        writers = round_evidence.collection_reaches(self.root, merged, end)
+        self.assertEqual(
+            [f"orchestrator:outcome-gap-3-{end[:12]}"],
+            [writer["owner"] for writer in writers],
+        )
+
+    def test_outcome_skips_an_inner_gap_already_inside_an_earlier_reach(self) -> None:
+        from tests import artifact_layout
+
+        start = self.head
+        commits = []
+        for name in ("earlier-base", "current-base", "earlier-reach"):
+            path = artifact_layout.identity(f"docs/cycle-state/{name}.md")
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(name, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", name)
+            commits.append(git(self.root, "rev-parse", "HEAD"))
+        earlier_base, current_base, earlier_reach = commits
+
+        earlier = self.directory / "earlier-reach.json"
+        earlier.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": start, "final_head": earlier_reach}
+                    ],
+                    "manifest": {
+                        "workers": [{"owner": "integration", "role": "integration"}]
+                    },
+                    "receipts": [{"owner": "integration", "final_head": earlier_reach}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        current = self.directory / "current-inner-range.json"
+        current.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": earlier_base, "final_head": current_base},
+                        {"expected_base": current_base, "final_head": current_base},
+                    ],
+                    "manifest": {
+                        "workers": [
+                            {"owner": "integration", "role": "integration"},
+                            {"owner": "writer", "role": "writer"},
+                        ]
+                    },
+                    "receipts": [
+                        {"owner": "integration", "final_head": current_base},
+                        {
+                            "owner": "writer",
+                            "expected_base": earlier_base,
+                            "final_head": earlier_base,
+                            "collector_status": "no-op",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = self.directory / "already-covered-gap"
+
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (earlier, current), earlier_reach, GUIDE_PATH, 1, output
+        )
+
+        self.assertEqual(
+            [earlier.resolve(), current.resolve()], [path.resolve() for path in ordered]
+        )
+        self.assertEqual([], list(output.iterdir()))
+
+    def test_outcome_clips_an_inner_gap_to_the_earlier_reach(self) -> None:
+        from tests import artifact_layout
+
+        commits = []
+        paths = []
+        for name in ("writer-base", "prior-reach", "inner-range", "last-base"):
+            path = artifact_layout.identity(f"docs/cycle-state/{name}.md")
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(name, encoding="utf-8")
+            git(self.root, "add", "--", path)
+            git(self.root, "commit", "--quiet", "--message", name)
+            commits.append(git(self.root, "rev-parse", "HEAD"))
+            paths.append(path)
+        writer_base, prior_reach, _middle, last_base = commits
+
+        earlier = self.directory / "outcome-prior-reach.json"
+        earlier.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": self.head, "final_head": prior_reach}
+                    ],
+                    "manifest": {
+                        "workers": [{"owner": "integration", "role": "integration"}]
+                    },
+                    "receipts": [{"owner": "integration", "final_head": prior_reach}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        current = self.directory / "outcome-current-inner-range.json"
+        current.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": writer_base, "final_head": last_base},
+                        {"expected_base": prior_reach, "final_head": last_base},
+                        {"expected_base": last_base, "final_head": last_base},
+                    ],
+                    "manifest": {
+                        "workers": [
+                            {"owner": "integration", "role": "integration"},
+                            {"owner": "writer", "role": "writer"},
+                        ]
+                    },
+                    "receipts": [
+                        {"owner": "integration", "final_head": last_base},
+                        {
+                            "owner": "writer",
+                            "expected_base": writer_base,
+                            "final_head": writer_base,
+                            "collector_status": "no-op",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = self.directory / "outcome-clipped-inner-range"
+        gap = output / "collection-outcome-gap-4.json"
+
+        ordered = subject._outcome_collections_with_gaps(
+            self.root, (earlier, current), last_base, GUIDE_PATH, 1, output
+        )
+
+        self.assertEqual(
+            [earlier.resolve(), gap.resolve(), current.resolve()],
+            [path.resolve() for path in ordered],
+        )
+        captured = json.loads(gap.read_text(encoding="utf-8"))
+        self.assertEqual(
+            paths[2:], captured["terminal_records"][0]["actual_changed_paths"]
+        )
 
     def test_launch_outcome_derives_lifecycle_gaps_and_distinct_final_owners(
         self,

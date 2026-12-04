@@ -5337,9 +5337,8 @@ def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> li
     return [reached] if reached is not None else []
 
 
-def _collection_expected_base(root: Path, path: Path) -> str | None:
-    """The collection's starting base: the one writer base every other base descends from."""
-
+def _collection_bases(path: Path) -> tuple[str, ...]:
+    """Read every writer base recorded by a collection, preferring terminal records."""
     try:
         collection = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -5367,33 +5366,46 @@ def _collection_expected_base(root: Path, path: Path) -> str | None:
             for row in receipts or ()
             if isinstance(row, Mapping) and isinstance(row.get("expected_base"), str)
         }
-    named = sorted(str(value) for value in bases)
-    base = next(iter(named), None)
-    if len(named) > 1:
-        base = next(
-            (
-                candidate
-                for candidate in named
-                if all(
-                    other == candidate or _is_ancestor(root, candidate, other)
-                    for other in named
-                )
-            ),
-            None,
-        )
-        if base is None:
-            raise WaveDriverError(
-                f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
-                + "; "
-                + next_step()
-            )
-    if base is not None and FULL_SHA.fullmatch(base) is None:
+    named = tuple(sorted(str(value) for value in bases))
+    if any(FULL_SHA.fullmatch(base) is None for base in named):
         raise WaveDriverError(
             f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer base"
             + "; "
             + next_step()
         )
-    return base
+    return named
+
+
+def _ordered_collection_bases(
+    root: Path, path: Path, bases: Sequence[str]
+) -> tuple[str, ...]:
+    if not bases:
+        return ()
+    ordered = tuple(
+        sorted(
+            bases,
+            key=lambda base: (
+                int(_git(root, "rev-list", "--count", base)),
+                base,
+            ),
+        )
+    )
+    if any(
+        not _is_ancestor(root, earlier, later)
+        for earlier, later in zip(ordered, ordered[1:], strict=False)
+    ):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
+            + "; "
+            + next_step()
+        )
+    return ordered
+
+
+def _collection_expected_base(root: Path, path: Path) -> str | None:
+    """The collection's starting base, while `_collection_bases` retains every base."""
+    bases = _ordered_collection_bases(root, path, _collection_bases(path))
+    return bases[0] if bases else None
 
 
 def _lifecycle_overlap(root: Path, path: Path, base: str, reached: str) -> bool:
@@ -5433,26 +5445,131 @@ def _collect_between_collections(
     attempt_base: str | None = None,
     adopting: Sequence[Path] = (),
 ) -> list[Path]:
-    if not collections or (len(collections) < 2 and attempt_base is None):
+    if not collections:
         return list(collections)
+    if len(collections) == 1 and attempt_base is None:
+        path = collections[0]
+        bases = _ordered_collection_bases(root, path, _collection_bases(path))
+        if len(bases) <= 1:
+            return list(collections)
     from tools import round_evidence
 
     output.mkdir(parents=True, exist_ok=True)
     collected: list[Path] = []
+
+    def append_gap(
+        start: str, end: str, index: int, *, within_collection: bool
+    ) -> None:
+        if start == end:
+            return
+        changed = _git(
+            root, "diff", "--name-only", "--no-renames", "-z", start, end
+        ).split("\0")
+        changed_paths = sorted(path for path in changed if path)
+        if index == 0 and not within_collection:
+            changed_paths = [
+                changed_path
+                for changed_path in changed_paths
+                if not changed_path.startswith(round_evidence.LIFECYCLE_ROOTS)
+            ]
+        product = [
+            changed_path
+            for changed_path in changed_paths
+            if not worker_terminal_record.lifecycle_record(changed_path)
+        ]
+        if (
+            product
+            and (index or within_collection)
+            and not _gap_commits_admitted(
+                root,
+                start,
+                end,
+                (*collections, *adopting),
+                error_prefix="WAVE_DRIVER_VERIFY",
+            )
+        ):
+            range_name = (
+                "collection writer bases" if within_collection else "collections"
+            )
+            raise WaveDriverError(
+                f"WAVE_DRIVER_VERIFY: commits between {range_name} {start} and "
+                f"{end} change non-lifecycle paths no admission covers: "
+                + ", ".join(product)
+                + "; adopt each at the close with --integration-path P "
+                "--integration-repair 'P=REASON naming the commit'"
+                + "; "
+                + next_step(
+                    _driver(
+                        "close-round",
+                        "<wave>",
+                        "<run-id>",
+                        "--integration-path P --integration-repair 'P=REASON naming the commit'",
+                    )
+                )
+            )
+        if not changed_paths:
+            return
+        if within_collection:
+            collection_path = (
+                output
+                / f"collection-within-collection-{len(collected)}-{end[:12]}.json"
+            )
+        elif index == 0:
+            collection_path = output / "collection-leading-gap.json"
+        else:
+            collection_path = (
+                output / f"collection-between-collections-{len(collected)}.json"
+            )
+        owner = (
+            "orchestrator:launch-verify-leading-gap"
+            if index == 0 and not within_collection
+            else f"orchestrator:launch-verify-gap-{len(collected)}"
+        )
+        collected.append(
+            round_evidence.gap_collection(
+                root,
+                guide,
+                wave,
+                start,
+                end,
+                owner,
+                collection_path,
+            )
+        )
+
     for index, path in enumerate(collections):
         previous = (
             attempt_base if index == 0 else _collection_reached_head(root, collected)
         )
-        next_base = _collection_expected_base(root, path)
+        bases = _ordered_collection_bases(root, path, _collection_bases(path))
+        next_base = bases[0] if bases else None
+        overlapping = False
         if previous is not None and next_base is not None and previous != next_base:
             if not _is_ancestor(root, previous, next_base):
                 if index and _lifecycle_overlap(root, path, next_base, previous):
-                    collected.append(path)
-                    continue
-                if index == 0:
+                    overlapping = True
+                    reached = _collection_reached_head(root, (path,))
+                    if reached is None or _is_ancestor(root, reached, previous):
+                        collected.append(path)
+                        continue
+                if not overlapping:
+                    if index == 0:
+                        raise WaveDriverError(
+                            "WAVE_DRIVER_VERIFY: first collection does not descend from "
+                            f"attempt base {previous}"
+                            + "; "
+                            + next_step(
+                                _driver(
+                                    "prepare",
+                                    "<guide>",
+                                    f"<the wave of {path}>",
+                                    previous,
+                                )
+                            )
+                        )
                     raise WaveDriverError(
-                        "WAVE_DRIVER_VERIFY: first collection does not descend from "
-                        f"attempt base {previous}"
+                        "WAVE_DRIVER_VERIFY: collections have no sequential base "
+                        f"between {previous} and {next_base}"
                         + "; "
                         + next_step(
                             _driver(
@@ -5460,87 +5577,25 @@ def _collect_between_collections(
                             )
                         )
                     )
-                raise WaveDriverError(
-                    "WAVE_DRIVER_VERIFY: collections have no sequential base "
-                    f"between {previous} and {next_base}"
-                    + "; "
-                    + next_step(
-                        _driver("prepare", "<guide>", f"<the wave of {path}>", previous)
-                    )
-                )
-            changed = _git(
-                root,
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                previous,
-                next_base,
-            ).split("\0")
-            changed_paths = sorted(
-                changed_path for changed_path in changed if changed_path
-            )
-            if index == 0:
-                changed_paths = [
-                    changed_path
-                    for changed_path in changed_paths
-                    if not changed_path.startswith(round_evidence.LIFECYCLE_ROOTS)
-                ]
-            product = [
-                changed_path
-                for changed_path in changed_paths
-                if not worker_terminal_record.lifecycle_record(changed_path)
-            ]
-            # The gap rule launch-outcome and the terminal owner apply to the same
-            # range: refused here, before the verifier is paid for (v157 CR-01).
-            if (
-                index
-                and product
-                and not _gap_commits_admitted(
-                    root,
-                    previous,
-                    next_base,
-                    (*collections, *adopting),
-                    error_prefix="WAVE_DRIVER_VERIFY",
-                )
+            elif not overlapping:
+                append_gap(previous, next_base, index, within_collection=False)
+        if len(bases) > 1:
+            for base_index, (earlier, later) in enumerate(
+                zip(bases, bases[1:], strict=False)
             ):
-                raise WaveDriverError(
-                    f"WAVE_DRIVER_VERIFY: commits between collections {previous} and "
-                    f"{next_base} change non-lifecycle paths no admission covers: "
-                    + ", ".join(product)
-                    + "; adopt each at the close with --integration-path P "
-                    "--integration-repair 'P=REASON naming the commit'"
-                    + "; "
-                    + next_step(
-                        _driver(
-                            "close-round",
-                            "<wave>",
-                            "<run-id>",
-                            "--integration-path P --integration-repair 'P=REASON naming the commit'",
+                start = earlier
+                if previous is not None:
+                    if _is_ancestor(root, later, previous):
+                        continue
+                    if _is_ancestor(root, earlier, previous):
+                        start = previous
+                    elif not _is_ancestor(root, previous, earlier):
+                        raise WaveDriverError(
+                            f"WAVE_DRIVER_VERIFY: collection {path} has multiple writer bases"
+                            + "; "
+                            + next_step()
                         )
-                    )
-                )
-            if changed_paths:
-                if index == 0:
-                    collection_path = output / "collection-leading-gap.json"
-                    owner = "orchestrator:launch-verify-leading-gap"
-                else:
-                    gap_index = len(collected)
-                    collection_path = (
-                        output / f"collection-between-collections-{gap_index}.json"
-                    )
-                    owner = f"orchestrator:launch-verify-gap-{gap_index}"
-                collected.append(
-                    round_evidence.gap_collection(
-                        root,
-                        guide,
-                        wave,
-                        previous,
-                        next_base,
-                        owner,
-                        collection_path,
-                    )
-                )
+                append_gap(start, later, base_index, within_collection=True)
         collected.append(path)
     return collected
 
@@ -9698,40 +9753,42 @@ def _outcome_collections_with_gaps(
     wave: int,
     output: Path,
 ) -> list[Path]:
-    """Order round collections and add the uncovered lifecycle ranges between them."""
+    """Order round collections and capture uncovered ranges between their writer bases."""
     if not collections:
         return []
     from tools import round_evidence
 
-    records: list[tuple[int, Path, str, str]] = []
+    records: list[tuple[int, Path, tuple[str, ...], str]] = []
     for index, path in enumerate(collections):
-        base = _collection_expected_base(root, path)
+        bases = _ordered_collection_bases(root, path, _collection_bases(path))
         reached = _collection_reached_head(root, (path,))
-        if base is None or reached is None:
+        if not bases or reached is None:
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: --collection {path} has no readable base or head"
                 + "; "
                 + next_step()
             )
-        if not _is_ancestor(root, base, reached):
+        if not _is_ancestor(root, bases[-1], reached):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: --collection {path} does not reach its base"
                 + "; "
                 + next_step()
             )
-        records.append((index, path, base, reached))
+        records.append((index, path, bases, reached))
     records.sort(
         key=lambda row: (
-            int(_git(root, "rev-list", "--count", row[2])),
+            int(_git(root, "rev-list", "--count", row[2][0])),
             int(_git(root, "rev-list", "--count", row[3])),
             row[0],
         )
     )
     reach = records[0][3]
     starts: list[str | None] = [None]
+    previous_reaches: list[str | None] = [None]
     for current in records[1:]:
-        overlap = not _is_ancestor(root, reach, current[2]) and _lifecycle_overlap(
-            root, current[1], current[2], reach
+        previous_reaches.append(reach)
+        overlap = not _is_ancestor(root, reach, current[2][0]) and _lifecycle_overlap(
+            root, current[1], current[2][0], reach
         )
         starts.append(None if overlap else reach)
         if overlap and _is_ancestor(root, current[3], reach):
@@ -9742,7 +9799,7 @@ def _outcome_collections_with_gaps(
                 + "; "
                 + next_step()
             )
-        if not overlap and not _is_ancestor(root, reach, current[2]):
+        if not overlap and not _is_ancestor(root, reach, current[2][0]):
             raise WaveDriverError(
                 f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {reach}"
                 + "; "
@@ -9806,10 +9863,27 @@ def _outcome_collections_with_gaps(
                 f"WAVE_DRIVER_OUTCOME: {detail}" + "; " + next_step(route)
             ) from error
 
-    for index, (_original, path, base, _reached) in enumerate(records):
+    next_internal_index = len(records) + 2
+    for index, (_original, path, bases, _reached) in enumerate(records):
         start = starts[index]
         if start is not None:
-            append_gap(start, base, index)
+            append_gap(start, bases[0], index)
+        covered = previous_reaches[index]
+        for earlier, later in zip(bases, bases[1:], strict=False):
+            gap_start = earlier
+            if covered is not None:
+                if _is_ancestor(root, later, covered):
+                    continue
+                if _is_ancestor(root, earlier, covered):
+                    gap_start = covered
+                elif not _is_ancestor(root, covered, earlier):
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_OUTCOME: collection {path} writer bases do not align with previous reach {covered}"
+                        + "; "
+                        + next_step()
+                    )
+            append_gap(gap_start, later, next_internal_index)
+            next_internal_index += 1
         result.append(path)
     append_gap(reach, head, len(records) + 1)
     return result
