@@ -5922,6 +5922,7 @@ class WriterTestScopeAdmissionTests(GitFixture):
         self.assertIn("agent(entry.prompt, {", script)
         self.assertNotIn("once at the end", script)
 
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_generated_brief_lists_each_owned_test_module_in_both_layouts(
         self,
     ) -> None:
