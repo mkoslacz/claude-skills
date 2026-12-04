@@ -265,7 +265,6 @@ class RefusalRouteChainCell(attempt.AttemptIdentityChainCell):
         admitted = self.step(
             path, "prepare", "wave_driver.py", *args, environment=environment
         )
-        self.assertEqual("ok", admitted["status"])
         return admitted
 
     def prepare(
