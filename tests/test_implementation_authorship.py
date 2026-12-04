@@ -1271,6 +1271,22 @@ class SingleAuthorReportTests(unittest.TestCase):
         native.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
         return subject.record_author(role, route, native, report=report), route
 
+    def sign_directly(self, report, signer):
+        return subject.sign(
+            report,
+            author=signer,
+            decisions={
+                "signer_run_id": signer["launch_receipt"]["no_history_run_id"],
+                "card_outcomes": subject.card_outcomes(report),
+            },
+            admission={
+                "head": "a" * 40,
+                "preflight": 0,
+                "finding_guard": 0,
+                "report_sha256": subject.content_digest(report),
+            },
+        )
+
     def test_the_report_route_cli_reaches_the_class_through_its_report(self):
         """Integration repair of IMPL-5: `report-route --report` reads the draft's outcomes."""
 
@@ -1362,6 +1378,124 @@ class SingleAuthorReportTests(unittest.TestCase):
                 },
             )
         return signed, route
+
+    def test_sign_refuses_an_altered_contract_before_returning_a_report(self):
+        signer, _ = self.author("signer", "claude-code", REPORT)
+        altered_contract = _committed_runtime_contract() + "\n"
+        commit = _committed_contract_identity()["toolkit_commit"]
+        signed = None
+        with (
+            patch.object(
+                subject.routes, "read_runtime_contract", return_value=altered_contract
+            ),
+            self.assertRaises(subject.AuthorshipError) as error,
+        ):
+            signed = self.sign_directly(REPORT, signer)
+        route = (
+            "commit references/runtime-execution.md in the toolkit, then sign again "
+            f"with {round_close.NEXT_REPORT_SIGNER}"
+        )
+        self.assertEqual(
+            "REPORT_CONTRACT_IDENTITY: the toolkit's "
+            "references/runtime-execution.md differs from the commit the identity "
+            f"would record ({commit}); {next_step(route)}",
+            str(error.exception),
+        )
+        self.assertEqual(None, signed)
+
+    def test_committed_contract_signs_with_a_reader_admitted_identity(self):
+        signer, _ = self.author("signer", "claude-code", REPORT)
+        signed = self.sign_directly(REPORT, signer)
+        identity = subject.payload(signed)["contract"]
+        contract = _committed_runtime_contract()
+        self.assertEqual(_committed_contract_identity(), identity)
+        self.assertEqual(contract, subject._identity_contract(identity))
+
+    def test_uncommitted_toolkit_contract_refuses_until_it_is_committed(self):
+        toolkit = self.root / "toolkit"
+        toolkit.mkdir()
+        for args in (
+            ["init", "-q"],
+            ["config", "user.name", "Fixture"],
+            ["config", "user.email", "fixture@example.test"],
+        ):
+            subprocess.run(["git", *args], cwd=toolkit, check=True, capture_output=True)
+        contract = _committed_runtime_contract()
+        contract_path = toolkit / "references/runtime-execution.md"
+        contract_path.parent.mkdir()
+        contract_path.write_text(contract, encoding="utf-8")
+        subprocess.run(
+            ["git", "add", "references/runtime-execution.md"],
+            cwd=toolkit,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "commit", "-qm", "runtime contract"],
+            cwd=toolkit,
+            check=True,
+            capture_output=True,
+        )
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=toolkit,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        altered_contract = contract + "\n"
+        contract_path.write_text(altered_contract, encoding="utf-8")
+        signer, _ = self.author("signer", "claude-code", REPORT)
+        with (
+            patch.object(subject.routes, "TOOLKIT_ROOT", toolkit),
+            patch.object(
+                subject.routes,
+                "read_runtime_contract",
+                return_value=altered_contract,
+            ),
+        ):
+            signed = None
+            with self.assertRaises(subject.AuthorshipError) as error:
+                signed = self.sign_directly(REPORT, signer)
+            route = (
+                "commit references/runtime-execution.md in the toolkit, then sign again "
+                f"with {round_close.NEXT_REPORT_SIGNER}"
+            )
+            self.assertEqual(
+                "REPORT_CONTRACT_IDENTITY: the toolkit's "
+                "references/runtime-execution.md differs from the commit the identity "
+                f"would record ({commit}); {next_step(route)}",
+                str(error.exception),
+            )
+            self.assertEqual(None, signed)
+            subprocess.run(
+                ["git", "add", "references/runtime-execution.md"],
+                cwd=toolkit,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "commit", "-qm", "commit runtime contract"],
+                cwd=toolkit,
+                check=True,
+                capture_output=True,
+            )
+            signed = self.sign_directly(REPORT, signer)
+            identity = subject.payload(signed)["contract"]
+            self.assertEqual(altered_contract, subject._identity_contract(identity))
+
+    def test_contract_identity_still_refuses_a_toolkit_without_a_commit(self):
+        toolkit = self.root / "empty-toolkit"
+        toolkit.mkdir()
+        with (
+            patch.object(subject.routes, "TOOLKIT_ROOT", toolkit),
+            self.assertRaises(subject.AuthorshipError) as error,
+        ):
+            subject.contract_identity("contract")
+        self.assertEqual(
+            f"REPORT_CONTRACT_IDENTITY: the toolkit at {toolkit} has no commit",
+            str(error.exception),
+        )
 
     def test_a_report_of_any_size_or_outcome_admits_one_standard_author(self):
         cases = []

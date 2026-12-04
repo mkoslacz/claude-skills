@@ -304,7 +304,23 @@ def contract_identity(contract: str) -> dict[str, str]:
         raise AuthorshipError(
             f"REPORT_CONTRACT_IDENTITY: the toolkit at {routes.TOOLKIT_ROOT} has no commit"
         )
-    return {"toolkit_commit": commit, "runtime_execution_sha256": _digest(contract)}
+    identity = {"toolkit_commit": commit, "runtime_execution_sha256": _digest(contract)}
+    try:
+        _identity_contract(identity)
+    except AuthorshipError as error:
+        from tools.refusal_route import next_step
+        from tools.round_close import NEXT_REPORT_SIGNER
+
+        route = (
+            f"commit {routes.RUNTIME_CONTRACT_PATH} in the toolkit, then sign again with "
+            f"{NEXT_REPORT_SIGNER}"
+        )
+        raise AuthorshipError(
+            f"REPORT_CONTRACT_IDENTITY: the toolkit's {routes.RUNTIME_CONTRACT_PATH} "
+            f"differs from the commit the identity would record ({commit}); "
+            f"{next_step(route)}"
+        ) from error
+    return identity
 
 
 def _identity_contract(identity: object) -> str:
