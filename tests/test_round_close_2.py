@@ -278,9 +278,15 @@ class LandedTargetIVResumeTests(unittest.TestCase):
         # Kept in O(n), dropped only from the target subset.
         self.append_row({self.op, self.iv}, set(), {self.op})
         self.helper.commit()
+        # The committed row omitted a held target IV: correct-observation
+        # --restore is its route (pragmatic v165 CR-02).
+        restore = subject.NEXT_CORRECT_OBSERVATION.replace("<n>", "2")
         self.assertEqual(
             "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])!r}\n",
+            f"target ref; required {sorted([self.op, self.iv])!r}; a committed row "
+            "is corrected by correct-observation (--restore puts back an omitted "
+            "held target IV), and observe refuses any other such row before it "
+            f"writes it{tail(f'{restore} --restore {identity(self.iv)}')}\n",
             self.refused(),
         )
 
@@ -4594,8 +4600,12 @@ class BelowFloorTargetSubsetTests(unittest.TestCase):
                     1,
                     [
                         "round close blocked: observe: a target subset cannot name an IV "
-                        f"held below the package severity floor (medium): {iv}"
-                        f"{tail(subject.NEXT_OBSERVE)}"
+                        f"held below the package severity floor (medium): {iv}; the "
+                        "replay admits this --target-subset list"
+                        + tail(
+                            subject.NEXT_OBSERVE.replace("<n>", "1")
+                            + f" --target-subset {identity(f'{source_ref}#OP-02')}"
+                        )
                     ],
                     before,
                 ),

@@ -6,9 +6,12 @@ import json
 import unittest
 from unittest.mock import patch
 
+from tests import test_global_gate_resumption as gate
 from tests import test_round_close as fixture
+from tests.artifact_layout import identity
 from tools import observation_correction as correction
 from tools import round_close as close
+from tools.refusal_route import next_step
 
 
 class ObservationCorrectionTests(unittest.TestCase):
@@ -658,6 +661,146 @@ class BelowFloorDemotionTests(unittest.TestCase):
                 )
             )(self.observe("--demote", f"{source}#OP-02")),
         )
+
+
+class RestoreHeldTargetIVTests(unittest.TestCase):
+    """`correct-observation --restore` puts back a held target IV a row omitted.
+
+    16.12.68 admitted an O(1) omitting an at-floor IV of a GLOBAL_GATE-blocked
+    report; once the act holds that IV as target work, `resume` refuses the
+    committed row and names this route (pragmatic v165 CR-02).
+    """
+
+    def setUp(self) -> None:
+        self.chain = chain = gate.Chain(self)
+        # O(0) retained as `observe` retains it, so a correction can bind it.
+        refs = sorted(map(identity, chain.ops))
+        snapshot = chain.root / close.EVIDENCE_ROOT / "round-0"
+        (snapshot / f"{chain.ledger.stem}-open-refs-0.json").write_text(
+            close.canonical_json(
+                {
+                    "schema": "round-close-open-refs-v1",
+                    "iteration": 0,
+                    "delivery_round": 0,
+                    "digest": close.open_set_digest(refs),
+                    "cardinality": len(refs),
+                    "refs": refs,
+                }
+            )
+        )
+        chain.commit()
+
+    def stop(self, severity: str) -> str:
+        """The blocked round, its act, and an O(1) that omits the IV, committed."""
+        self.chain.dix({"IV-01": severity})
+        act = self.chain.act("1200", 1)
+        # Written as 16.12.68 admitted it, before the act held the IV.
+        with patch.object(close, "_validate_observation_targets"):
+            self.chain.observe(act, targets=self.chain.ops[:-1])
+        self.chain.commit()
+        return act
+
+    def evidence(self) -> dict[str, bytes]:
+        return {
+            path.relative_to(self.chain.root).as_posix(): path.read_bytes()
+            for path in sorted((self.chain.root / close.EVIDENCE_ROOT).rglob("*"))
+            if path.is_file()
+        }
+
+    def correct(self, act: str, *restore: str) -> tuple[int, str, str]:
+        return gate.cli(
+            close,
+            f"correct-observation --guide {gate.GUIDE} --verification {gate.VERIFY1}",
+            *("--root", self.chain.root, "--ledger", self.chain.ledger),
+            *("--iter", 1, "--reason", "O(1) omitted the held target IV"),
+            *("--global-gate-resumption", act),
+            *[part for ref in restore for part in ("--restore", ref)],
+        )
+
+    def test_the_committed_shape_is_restored_and_resumes_verify_dirty(self) -> None:
+        act = self.stop("medium")
+        chain, iv = self.chain, f"{gate.VERIFY1}#IV-01"
+        ledger, evidence = chain.ledger.read_bytes(), self.evidence()
+        code, out, err = gate.cli(
+            close,
+            f"resume --guide {gate.GUIDE} --verification {gate.VERIFY1}",
+            *("--root", chain.root, "--ledger", chain.ledger),
+            *("--global-gate-resumption", act),
+        )
+        route = (
+            close.NEXT_CORRECT_OBSERVATION.replace("<n>", "1")
+            + f" --global-gate-resumption {act} --restore {identity(iv)}"
+        )
+        required = sorted(map(identity, [*chain.ops[:-1], iv]))
+        self.assertEqual(
+            (
+                1,
+                "",
+                "round close blocked: ledger target subset must retain every "
+                f"still-open target ref; required {required}; a committed row is "
+                "corrected by correct-observation (--restore puts back an omitted "
+                "held target IV), and observe refuses any other such row before it "
+                f"writes it; {next_step(route)}\n",
+            ),
+            (code, out, err),
+        )
+        code, out, err = self.correct(act, iv)
+        self.assertEqual((0, ""), (code, err))
+        record = json.loads(out)["correction"]
+        self.assertEqual(
+            ([identity(iv)], sorted([*required])),
+            (record["restored"], record["target_subset"]),
+        )
+        self.assertEqual(
+            (True, evidence),
+            (chain.ledger.read_bytes().startswith(ledger), self.evidence()),
+        )
+        chain.commit()
+        machine, state = chain.resume(act)
+        self.assertEqual(
+            ("verify dirty", None, [identity(iv)], 1, 2),
+            (
+                state["phase"],
+                state["stop_reason"],
+                state["open_target_ivs"],
+                state["spent_rounds"],
+                state["next_attempt"],
+            ),
+        )
+        self.assertEqual(
+            (
+                1,
+                "round close blocked: observation-correction: a correction already exists\n",
+            ),
+            self.correct(act, iv)[::2],
+        )
+
+    def test_an_op_or_a_below_floor_iv_is_never_restored(self) -> None:
+        act = self.stop("low")
+        chain, iv = self.chain, f"{gate.VERIFY1}#IV-01"
+        ledger = chain.ledger.read_bytes()
+        code, _, err = self.correct(act, chain.ops[-1])
+        self.assertEqual(
+            (
+                1,
+                "round close blocked: observation-correction: only a held target IV "
+                f"is restored: {identity(chain.ops[-1])}; "
+                + next_step(close.NEXT_CORRECT_OBSERVATION + " --restore <IV ref>")
+                + "\n",
+            ),
+            (code, err),
+        )
+        code, _, err = self.correct(act, iv)
+        self.assertEqual(
+            (
+                1,
+                "round close blocked: observation-correction: correct-observation "
+                f"--restore names only a held target IV; not held: {identity(iv)}; "
+                f"{next_step(close.NEXT_RESUME)}\n",
+            ),
+            (code, err),
+        )
+        self.assertEqual(ledger, chain.ledger.read_bytes())
 
 
 if __name__ == "__main__":

@@ -297,6 +297,28 @@ CHAIN_MATRIX = (
     ),
     ChainCell(
         "legacy",
+        "global-gate-floor",
+        THROUGH_TERMINAL,
+        "tests.test_global_gate_floor_chain_e2e",
+        "LegacyGlobalGateFloorChainTests.test_global_gate_floor",
+        (
+            identity("docs/audits/pragmatic-review-report-v165.md#CR-01"),
+            identity("docs/audits/pragmatic-review-report-v165.md#CR-02"),
+        ),
+    ),
+    ChainCell(
+        "new",
+        "global-gate-floor",
+        THROUGH_TERMINAL,
+        "tests.test_global_gate_floor_chain_e2e_2",
+        "NewGlobalGateFloorChainTests.test_global_gate_floor",
+        (
+            identity("docs/audits/pragmatic-review-report-v165.md#CR-01"),
+            identity("docs/audits/pragmatic-review-report-v165.md#CR-02"),
+        ),
+    ),
+    ChainCell(
+        "legacy",
         "refusal-route",
         THROUGH_TERMINAL,
         "tests.test_refusal_route_chain_e2e",
@@ -567,7 +589,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_eighteen_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_twenty_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -583,6 +605,7 @@ class ChainCensusTests(unittest.TestCase):
                 "agy",
                 "attempt-context",
                 "refusal-route",
+                "global-gate-floor",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})

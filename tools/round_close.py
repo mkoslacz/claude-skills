@@ -206,6 +206,10 @@ NEXT_OBSERVE = (
     "--delivery-round <round> --phase <phase> --guide <guide> --round-cost <cost> "
     "--progress-render --gate <gate> --terminator <terminator> --previous <snapshot>"
 )
+NEXT_CORRECT_OBSERVATION = (
+    f"{_TOOL} correct-observation --root <target> --ledger <ledger> --guide <guide> "
+    "--verification <verification report> --iter <n> --reason <reason>"
+)
 NEXT_RETAIN = (
     f"{_TOOL} retain --root <target> --round <round> --from <records> --file <name>"
 )
@@ -1860,6 +1864,56 @@ def _observation_verification_head(
     return None
 
 
+def target_subset_route(
+    *,
+    iteration: int,
+    typed: frozenset[str],
+    open_set: frozenset[str],
+    prior_targets: frozenset[str] = frozenset(),
+    held_target_ivs: frozenset[str] = frozenset(),
+    decision_closed: frozenset[str] = frozenset(),
+    below_floor: frozenset[str] = frozenset(),
+    committed: bool = False,
+    global_gate_resumption: str | None = None,
+) -> str | None:
+    """The lawful route of a refused observation target subset, from the replay's sets.
+
+    A typed row's route is `observe` with one `--target-subset` per lawful ref:
+    the row's own refs, the open prior targets and the held target IVs, less refs
+    outside the open set, decision-closed refs and held below-floor refs. A
+    committed row's route is `correct-observation --restore` per held target IV
+    it omitted, plain `correct-observation` for a completely omitted subset whose
+    prior targets hold every omitted IV, or none: observe's pre-write replay
+    mirrors every other refusal of a committed row (pragmatic v165 CR-02). A
+    replay under a Global-gate resumption act names that act on either route.
+    """
+
+    act = (
+        ""
+        if global_gate_resumption is None
+        else f" --global-gate-resumption {global_gate_resumption}"
+    )
+    if committed:
+        correction = NEXT_CORRECT_OBSERVATION.replace("<n>", str(iteration)) + act
+        allowed = open_set - decision_closed - below_floor
+        restore = sorted((held_target_ivs & allowed) - typed)
+        if (prior_targets & allowed) - typed - held_target_ivs:
+            return None if typed or set(restore) - prior_targets else correction
+        if not restore:
+            return None
+        return correction + "".join(f" --restore {ref}" for ref in restore)
+    lawful = (
+        ((typed | prior_targets | held_target_ivs) & open_set)
+        - decision_closed
+        - below_floor
+    )
+    return (
+        NEXT_OBSERVE.replace("<n>", str(iteration))
+        + act
+        + "".join(f" --target-subset {ref}" for ref in sorted(lawful))
+    )
+
+
 def _validate_observation_targets(
     *,
     root: Path,
@@ -1934,17 +1988,26 @@ def _validate_observation_targets(
                 f"; {next_step(NEXT_IMPL_VERIFY)}"
             )
         targets |= frozenset(canonical_ref(ref) for ref in _ledger_refs(previous[0][6]))
-    snapshot = contract.IterationSnapshot.derive(
-        iteration=0,
-        previous_open=None,
-        current_open=current,
-        target_subset=frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6])),
-    )
-    contract.validate_observation_targets(
-        open_set=snapshot.open_set,
-        target_subset=snapshot.target_subset,
-        prior_targets=targets,
-    )
+    typed = frozenset(canonical_ref(ref) for ref in _ledger_refs(cells[6]))
+    try:
+        snapshot = contract.IterationSnapshot.derive(
+            iteration=0,
+            previous_open=None,
+            current_open=current,
+            target_subset=typed,
+        )
+        contract.validate_observation_targets(
+            open_set=snapshot.open_set,
+            target_subset=snapshot.target_subset,
+            prior_targets=targets,
+        )
+    except contract.ScopeViolation as error:
+        route = target_subset_route(
+            iteration=iteration, typed=typed, open_set=current, prior_targets=targets
+        )
+        raise RoundCloseError(
+            f"{error}; the replay admits this --target-subset list; {next_step(route)}"
+        ) from None
 
 
 def _recorded_observation(ledger: Path, iteration: int) -> str | None:
@@ -3477,8 +3540,13 @@ def _resume_observations(
     opened: frozenset[str],
     aliases: Mapping[str, str] | None = None,
     snapshots: Mapping[int, frozenset[str]] | None = None,
+    prospective: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Invert exact committed deltas from O(n), then validate every prior reading."""
+    """Invert exact committed deltas from O(n), then validate every prior reading.
+
+    ``prospective`` numbers the typed row `observe` holds in memory: the replay,
+    not this reading, refuses its targets with their lawful route.
+    """
     columns = _table_columns(ledger, LEDGER_HEADER, step="resume/ledger")
     records = [dict(zip(columns, cells, strict=True)) for _, cells in rows]
     records.sort(key=lambda row: int(row["Iter"]))
@@ -3538,19 +3606,28 @@ def _resume_observations(
                 )
                 route = NEXT_OBSERVE.replace("<n>", str(number + 1))
             raise RoundCloseError(f"{refusal}; {next_step(route)}")
+        typed = number == prospective
+        # A typed row's targets are refused by the replay, which composes their
+        # lawful route from the machine's sets; its deltas are still read here.
         if (
-            not target <= current
+            (not typed and not target <= current)
             or left & current
             or not entered <= current
             or left & entered
         ):
             outside = sorted((target | entered) - current)
             left_but_still_held = sorted(left & (current | entered))
+            # A committed row is mirrored by observe's pre-write replay.
+            route = (
+                target_subset_route(iteration=number, typed=target, open_set=current)
+                if typed
+                else None
+            )
             raise RoundCloseError(
                 f"resume: O({number}) target or deltas contradict the recorded set"
                 f"; outside the set: {outside}; left but still held: "
-                f"{left_but_still_held}"
-                f"; {next_step()}"
+                f"{left_but_still_held}; observe checks this --target-subset "
+                f"before it writes a row; {next_step(route)}"
             )
         if number == 0 and (left or entered):
             raise RoundCloseError(
@@ -7666,6 +7743,9 @@ def resume_machine(
     # it is kept with its real reason and nothing may follow it in the history.
     stopped: list[Any] = []
     late_refusal: RoundCloseError | None = None
+    prospective_iteration = (
+        None if _prospective_observation is None else int(_prospective_observation[0])
+    )
     try:
         observations = _resume_observations(
             ledger,
@@ -7675,6 +7755,7 @@ def resume_machine(
             None
             if snapshot_history is None
             else {key: value[0] for key, value in snapshot_history.items()},
+            prospective=prospective_iteration,
         )
     except RoundCloseError as refusal:
         # No O(n+1) may follow a terminal stop, so the newest row is read as it
@@ -7705,7 +7786,9 @@ def resume_machine(
                 raise
             stopping_set = historical_opened | late
         try:
-            observations = _resume_observations(ledger, rows, stopping_set, aliases)
+            observations = _resume_observations(
+                ledger, rows, stopping_set, aliases, prospective=prospective_iteration
+            )
         except RoundCloseError:
             raise refusal from None
         late_refusal = refusal
@@ -8009,6 +8092,86 @@ def resume_machine(
                         scoped_only=machine.phase is contract.Phase.VERIFY_DIRTY,
                     )
                 observation_commit = next_observation_commit
+            row_iteration = int(
+                observation.get("original_iteration", observation["iteration"])
+            )
+            prospective_row = (
+                _prospective_observation is not None
+                and row_iteration == int(_prospective_observation[0])
+            )
+            typed, opened = observation["target_subset"], observation["open_set"]
+            subset_sets: dict[str, Any] = {
+                "iteration": row_iteration,
+                "typed": typed,
+                "open_set": opened,
+                "prior_targets": machine.pointers.target_open_refs,
+                "held_target_ivs": frozenset(machine.open_target_ivs),
+                "decision_closed": frozenset(machine._decision_closures),
+                "below_floor": machine.below_floor_ivs,
+                "global_gate_resumption": global_gate_resumption,
+            }
+            # A typed row's targets are refused here, all at once, with the one
+            # lawful route the replay's own sets admit (pragmatic v165 CR-02).
+            # G-250 promotion stays for committed history only: nothing hands a
+            # verifier or a planner the IV a new row would promote (v117 CR-01).
+            refusals = []
+            if prospective_row:
+                held = (
+                    subset_sets["prior_targets"] | subset_sets["held_target_ivs"]
+                ) & opened
+                required = (
+                    held - subset_sets["decision_closed"] - machine.below_floor_ivs
+                )
+                if departed := sorted(typed - opened):
+                    refusals.append(
+                        f"resume: O({row_iteration}) target or deltas contradict the "
+                        f"recorded set; outside the set: {departed}; left but still "
+                        f"held: {sorted(observation['left'] & opened)}"
+                    )
+                if named := typed & machine.below_floor_ivs:
+                    refusals.append(
+                        "observe: a target subset cannot name an IV held below the "
+                        f"package severity floor ({machine.pointers.severity_floor}): "
+                        + ", ".join(sorted(named))
+                    )
+                if closed := typed & subset_sets["decision_closed"]:
+                    refusals.append(
+                        "observe: a target subset cannot name a ref a committed "
+                        "operator decision closed: " + ", ".join(sorted(closed))
+                    )
+                if required - typed:
+                    refusals.append(
+                        "ledger target subset must retain every still-open target "
+                        f"ref; required {sorted(required)}"
+                    )
+            if refusals:
+                raise RoundCloseError(
+                    "; ".join(refusals)
+                    + "; the replay admits this --target-subset list; "
+                    + next_step(target_subset_route(**subset_sets))
+                )
+            if restored := observation.get("restored", frozenset()) - frozenset(
+                machine.open_target_ivs
+            ):
+                raise RoundCloseError(
+                    "observation-correction: correct-observation --restore names "
+                    "only a held target IV; not held: "
+                    + ", ".join(sorted(restored))
+                    + "; "
+                    + next_step(
+                        target_subset_route(
+                            **{
+                                **subset_sets,
+                                "typed": typed - observation["restored"],
+                                "committed": True,
+                            }
+                        )
+                        # Nothing held is omitted: the ledger resumes uncorrected.
+                        or (
+                            NEXT_RESUME if _prospective_correction is not None else None
+                        )
+                    )
+                )
             snapshot = contract.IterationSnapshot.derive(
                 iteration=observation["iteration"],
                 previous_open=machine.pointers.global_open_set,
@@ -8056,20 +8219,6 @@ def resume_machine(
                 and ref not in outcome_history.consumed
                 and not member(ref)
             )
-            prospective_row = _prospective_observation is not None and observation.get(
-                "original_iteration", observation["iteration"]
-            ) == int(_prospective_observation[0])
-            # G-250 promotion stays for committed history only: nothing hands a
-            # verifier or a planner the IV a new row would promote (v117 CR-01).
-            if prospective_row and (
-                named := snapshot.target_subset & machine.below_floor_ivs
-            ):
-                raise RoundCloseError(
-                    "observe: a target subset cannot name an IV held below the package "
-                    f"severity floor ({machine.pointers.severity_floor}): "
-                    + ", ".join(sorted(named))
-                    + f"; {next_step(NEXT_OBSERVE)}"
-                )
             row_anchor: Callable[[str], str] = (
                 (lambda head: head)
                 if prospective_row
@@ -8089,43 +8238,68 @@ def resume_machine(
                 segment_sources[where] = {
                     card.key: card.sources for card in guide_cards.cards
                 }
-            handover = machine.record_iteration(
-                snapshot,
-                outside_cycle_refs=outside,
-                entering_ref_accounting=_entering_accounting(
-                    contract,
-                    root,
-                    snapshot.entered - outside,
-                    number,
-                    scoped_emitted=frozenset(outcome_history.scoped_emitted),
-                    closing_emitted=frozenset(
-                        outcome_history.consumed - outcome_history.scoped_emitted
+            try:
+                handover = machine.record_iteration(
+                    snapshot,
+                    outside_cycle_refs=outside,
+                    entering_ref_accounting=_entering_accounting(
+                        contract,
+                        root,
+                        snapshot.entered - outside,
+                        number,
+                        scoped_emitted=frozenset(outcome_history.scoped_emitted),
+                        closing_emitted=frozenset(
+                            outcome_history.consumed - outcome_history.scoped_emitted
+                        ),
+                        effect_accounting=outcome_history.typed,
                     ),
-                    effect_accounting=outcome_history.typed,
-                ),
-                repair_cards=_admitted_repair_selection(machine),
-                decision_closures=_decision_closures(
-                    contract,
-                    root,
-                    (frozenset(machine.open_target_ivs) | effect_pending_refs(machine))
-                    - observation["open_set"],
-                    decided,
-                    analysis,
-                    anchor=row_anchor,
-                    where=f"O({observation['iteration']})",
-                ),
-                card_closures=_card_closures(
-                    contract,
-                    root,
-                    machine,
-                    segment_sources[where],
-                    discharged,
-                    decided,
-                    analysis,
-                    open_set=observation["open_set"],
-                    anchor=row_anchor,
-                ),
-            )
+                    repair_cards=_admitted_repair_selection(machine),
+                    decision_closures=_decision_closures(
+                        contract,
+                        root,
+                        (
+                            frozenset(machine.open_target_ivs)
+                            | effect_pending_refs(machine)
+                        )
+                        - observation["open_set"],
+                        decided,
+                        analysis,
+                        anchor=row_anchor,
+                        where=f"O({observation['iteration']})",
+                    ),
+                    card_closures=_card_closures(
+                        contract,
+                        root,
+                        machine,
+                        segment_sources[where],
+                        discharged,
+                        decided,
+                        analysis,
+                        open_set=observation["open_set"],
+                        anchor=row_anchor,
+                    ),
+                )
+            except contract.ScopeViolation as error:
+                if not str(error).startswith(
+                    ("target subset must", "ledger target subset must")
+                ):
+                    raise
+                # A committed row is mirrored by observe's pre-write replay, or
+                # restored by correct-observation when it omitted a held target IV.
+                route = target_subset_route(
+                    **subset_sets, committed=not prospective_row
+                )
+                raise RoundCloseError(
+                    f"{error}; "
+                    + (
+                        "the replay admits this --target-subset list"
+                        if prospective_row
+                        else "a committed row is corrected by correct-observation "
+                        "(--restore puts back an omitted held target IV), and "
+                        "observe refuses any other such row before it writes it"
+                    )
+                    + f"; {next_step(route)}"
+                ) from None
             if handover is not None:
                 stopped.append(handover)
 
@@ -10625,6 +10799,16 @@ def _parser() -> argparse.ArgumentParser:
         help="original user message naming this ledger and both full commits",
     )
     observation_fix.add_argument(
+        "--global-gate-resumption",
+        help="the committed act the ledger's resume replays under",
+    )
+    observation_fix.add_argument(
+        "--restore",
+        action="append",
+        default=[],
+        help="a held target IV the committed row omitted; repeatable",
+    )
+    observation_fix.add_argument(
         "--confirm-no-execution",
         action="store_true",
         help="confirm the original duplicate had no separate attempt, measurement, or state change; requires immutable Git/provenance proof",
@@ -10977,6 +11161,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 confirm_no_execution=args.confirm_no_execution,
                 native=args.native,
                 message=args.message,
+                restore=args.restore,
+                global_gate_resumption=args.global_gate_resumption,
             )
         elif args.command == "progress":
             result = render_progress(args.root, args.guide)

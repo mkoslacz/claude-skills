@@ -17,6 +17,7 @@ from typing import Any, NoReturn
 from markdown_it import MarkdownIt
 
 from tools import lifecycle_paths, round_close as close
+from tools.refusal_route import next_step
 
 HEADING = "Observation metadata correction"
 SCHEMA = "round-close-observation-correction-v1"
@@ -257,8 +258,14 @@ def derive(
     message: str | None = None,
     _retained_authorization: Mapping[str, Any] | None = None,
     demote: Sequence[str] = (),
+    restore: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Reconstruct correction metadata solely from the observation's first write."""
+    """Reconstruct correction metadata solely from the observation's first write.
+
+    ``restore`` names held target IVs the committed row omitted: the sibling of
+    ``demote``, it adds them to that row's target subset and every later row's,
+    and the replay admits it only for an IV it holds as target work.
+    """
     if type(iteration) is not int or iteration < 1 or not reason.strip():
         _fail("a positive original iteration and nonempty reason are required")
     root, ledger = root.resolve(), ledger.resolve()
@@ -279,12 +286,34 @@ def derive(
         _fail("original observation or predecessor was rewritten")
     named = frozenset(close.canonical_ref(ref) for ref in close._ledger_refs(row[6]))
     demoted = frozenset(close.canonical_ref(ref) for ref in demote)
+    restored = frozenset(close.canonical_ref(ref) for ref in restore)
     newly = named - {close.canonical_ref(ref) for ref in close._ledger_refs(prior[6])}
     if demoted and (redundant_iteration is not None or not demoted <= newly):
         _fail("a demotion removes only IVs this observation newly named as targets")
-    if not demoted and row[6] not in {"**empty**", "none", "—"}:
-        _fail("only a completely omitted target subset can be restored")
-    deltas = not demoted and any(close._ledger_refs(row[i]) for i in (4, 5))
+    if any(not ref.rpartition("#")[2].startswith("IV-") for ref in restored):
+        _fail(
+            "only a held target IV is restored: "
+            + ", ".join(sorted(restored))
+            + "; "
+            + next_step(close.NEXT_CORRECT_OBSERVATION + " --restore <IV ref>")
+        )
+    if restored and (demoted or redundant_iteration is not None or restored & named):
+        _fail(
+            "a restoration only adds IVs this observation omitted, alone; "
+            + next_step(close.NEXT_CORRECT_OBSERVATION + " --restore <IV ref>")
+        )
+    if not demoted and not restored and row[6] not in {"**empty**", "none", "—"}:
+        _fail(
+            "only a completely omitted target subset can be restored; a row that "
+            "omitted a held target IV is corrected by correct-observation --restore; "
+            + next_step(
+                close.NEXT_CORRECT_OBSERVATION.replace("<n>", str(iteration))
+                + " --restore <IV ref>"
+            )
+        )
+    deltas = (
+        not demoted and not restored and any(close._ledger_refs(row[i]) for i in (4, 5))
+    )
     if row[7] != prior[7] or deltas:
         _fail("correction cannot change guide lineage or any measured departure/entry")
     if row[10:] != ["none", "none"]:
@@ -297,6 +326,13 @@ def derive(
     opened = frozenset(close.canonical_ref(ref) for ref in snapshot["refs"])
     if demoted:
         targets = named - demoted
+    elif restored:
+        if not restored <= opened:
+            _fail(
+                "a restored IV must be in the row's own open set: "
+                + ", ".join(sorted(restored - opened))
+            )
+        targets = named | restored
     elif not targets or previous["refs"] != snapshot["refs"] or not targets <= opened:
         _fail(
             "restoration requires the unchanged original open set and nonempty prior target"
@@ -317,6 +353,8 @@ def derive(
     }
     if demoted:
         record["demoted"] = sorted(demoted)
+    if restored:
+        record["restored"] = sorted(restored)
     if redundant_iteration is None:
         return record
     if not confirm_no_execution:
@@ -450,6 +488,7 @@ def project(
             message=None if authorization is None else authorization["message"],
             _retained_authorization=authorization,
             demote=evidence.get("demoted", ()),
+            restore=evidence.get("restored", ()),
         )
     except (KeyError, TypeError, AttributeError) as error:
         raise close.RoundCloseError(
@@ -468,10 +507,14 @@ def project(
             "original_iteration": original_iteration,
             "iteration": len(result),
         }
+        restored = frozenset(evidence.get("restored", ()))
         if original_iteration == evidence["iteration"]:
             item["target_subset"] = frozenset(evidence["target_subset"])
         elif original_iteration > evidence["iteration"]:
             item["target_subset"] -= frozenset(evidence.get("demoted", ()))
+            item["target_subset"] |= restored & item["open_set"]
+        if restored and original_iteration == evidence["iteration"]:
+            item["restored"] = restored
         result.append(item)
     return result
 
@@ -494,6 +537,8 @@ def correct(
     confirm_no_execution: bool = False,
     native: Path | None = None,
     message: str | None = None,
+    restore: Sequence[str] = (),
+    global_gate_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Validate ordinary replay before appending one reviewable correction."""
     root, ledger = root.resolve(), ledger.resolve()
@@ -509,12 +554,14 @@ def correct(
         confirm_no_execution=confirm_no_execution,
         native=native,
         message=message,
+        restore=restore,
     )
     _, state = close.resume_machine(
         root=root,
         ledger=ledger,
         guide=guide,
         verification=verification,
+        global_gate_resumption=global_gate_resumption,
         _prospective_correction=record,
     )
     append(ledger, record)

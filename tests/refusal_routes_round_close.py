@@ -39,6 +39,27 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
         "resume_machine over the staged replan guide before its commit "
         "(pragmatic v102 CR-01)",
     ),
+    ("_resume_observations", "resume: O({number}) target or deltas contradict"): (
+        "mirrored",
+        "observe runs _validate_observation_targets, which replays resume_machine "
+        "with the typed row in memory, before it writes the row (pragmatic v165 "
+        "CR-02); a typed row's own refusal names its --target-subset route",
+    ),
+    ("resume_machine.replay_observations", "{error}"): (
+        "mirrored",
+        "observe's pre-write replay refuses a typed row's target subset first; a "
+        "committed row omitting a held target IV names correct-observation "
+        "--restore, and any other committed row was written past that check "
+        "(pragmatic v165 CR-02)",
+    ),
+    (
+        "resume_machine.replay_observations",
+        "observation-correction: correct-observation --restore",
+    ): (
+        "mirrored",
+        "observation_correction.correct replays resume_machine with the "
+        "prospective correction before it appends the block (pragmatic v165 CR-02)",
+    ),
     ("correct_head", "correct-head: needs one implementation report"): (
         "correctable",
         "a committed verification named here is corrected by correct-source, which "

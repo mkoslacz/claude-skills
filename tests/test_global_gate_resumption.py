@@ -17,6 +17,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tests import test_review_cycle_phase_contract as phase
+from tests.artifact_layout import identity
 from tests.test_round_close import LEDGER, git
 from tools import global_gate_resumption, round_close, round_evidence
 from tools.refusal_route import next_step
@@ -87,6 +88,22 @@ HANDOFF = """
 - Evidence: `fixture`
 - Next: `none`
 """
+
+
+def observe_route(iteration: int, refs, act: str) -> str:
+    """The `Next:` tail naming the exact `--target-subset` list the replay admits."""
+    listed = "".join(f" --target-subset {ref}" for ref in sorted(map(identity, refs)))
+    command = round_close.NEXT_OBSERVE.replace("<n>", str(iteration))
+    return next_step(f"{command} --global-gate-resumption {act}{listed}")
+
+
+def routed_targets(refusal: str) -> list[str]:
+    """The `--target-subset` refs a refusal's `Next:` route names, in its order."""
+    route = refusal.rpartition("Next: ")[2].split()
+    return [route[i + 1] for i, part in enumerate(route) if part == "--target-subset"]
+
+
+ADMITS = "the replay admits this --target-subset list"
 
 
 def quiet():
@@ -185,8 +202,13 @@ class Chain:
             **self.fields(number, feedback, act), results=results
         ) + (HANDOFF.format(GUIDE, scope, "implemented"))
 
-    def round(self, number, *, failed, outcomes, iv=False, act=None) -> str:
-        """Commit one round's implementation and verification; return that commit."""
+    def round(self, number, *, failed, outcomes, iv=False, act=None, ivs=None) -> str:
+        """Commit one round's implementation and verification; return that commit.
+
+        ``ivs`` maps each holistic IV row to its Severity cell; ``iv`` is IV-01 at
+        ``medium``, the package floor.
+        """
+        ivs = ({"IV-01": "medium"} if iv else {}) if ivs is None else ivs
         (impl, verify), feedback = REPORTS[number], REPORTS.get(number - 1, [None])[-1]
         rows = "".join(
             f"| {name} | FAIL | {row.format(1, 1)} |\n"
@@ -205,16 +227,17 @@ class Chain:
             for card in self.cards
         )
         scope = ", ".join(f"`{card}`" for card in self.cards)
-        scope += ", IV-01" if iv else ""
+        scope += "".join(f", {finding}" for finding in ivs)
         verification = VERIFY_TEXT.format(
             **self.fields(number, feedback, act),
             impl=impl,
             rows=rows,
             audit="NOT RUN — min-free-bytes-reserve." if holistic else "Walk done.",
             verdicts=verdicts,
-            finding="| IV-01 | Regression | medium | holistic | tests/ | cost | fix |\n"
-            if iv
-            else "",
+            finding="".join(
+                f"| {finding} | Regression | {severity} | holistic | tests/ | cost | fix |\n"
+                for finding, severity in ivs.items()
+            ),
         )
         self.write(
             {
@@ -257,11 +280,11 @@ class Chain:
             self.commit()
         return ref
 
-    def dix(self) -> None:
-        """Round 1 fails regression and quality; one card verified, one holistic IV."""
+    def dix(self, ivs: dict[str, str] | None = None) -> None:
+        """Round 1 fails regression and quality; one card verified, holistic IVs."""
         last = {self.cards[-1]: "verified"}
         failed = ("full regression", "quality gates")
-        self.round(1, failed=failed, outcomes=last, iv=True)
+        self.round(1, failed=failed, outcomes=last, iv=True, ivs=ivs)
 
     def observe(self, act: str | None, targets: list[str] | None = None) -> dict:
         targets = [*self.ops[:-1], f"{VERIFY1}#IV-01"] if targets is None else targets
@@ -581,13 +604,28 @@ class ObservedGlobalGateTests(TestCase):
         self.chain.commit()
         machine, state = self.chain.resume(self.act)
         self.assertIsNone(state["stop_reason"])
-        entry = {i.ref: i for i in machine.pointers.entering_ref_accounting}[iv]
+        accounting = machine.pointers.entering_ref_accounting
+        entry = {i.ref: i for i in accounting}[identity(iv)]
         self.assertEqual((0, 1), (entry.prior_cycle_count, entry.current_cycle_cost))
-        self.assertIn(iv, machine.pointers.target_open_refs)
+        self.assertIn(identity(iv), machine.pointers.target_open_refs)
+        self.assertEqual([identity(iv)], state["open_target_ivs"])
         git(self.chain.root, "reset", "-q", "--hard", "HEAD~1")
-        self.chain.observe(self.act, targets=self.chain.ops[:-1])
-        self.chain.commit()
-        self.assertEqual("scope gate", self.chain.resume(self.act)[1]["stop_reason"])
+        # An at-floor IV of the blocked report is target work: a row omitting it
+        # is refused before any write, naming the list the replay admits.
+        before = self.chain.ledger.read_bytes()
+        with self.assertRaises(round_close.RoundCloseError) as refused:
+            self.chain.observe(self.act, targets=self.chain.ops[:-1])
+        required = [*self.chain.ops[:-1], iv]
+        self.assertEqual(
+            "ledger target subset must retain every still-open target ref; "
+            f"required {sorted(map(identity, required))}; {ADMITS}; "
+            + observe_route(1, required, self.act),
+            str(refused.exception),
+        )
+        self.assertEqual(before, self.chain.ledger.read_bytes())
+        self.assertFalse(
+            (self.chain.root / "docs/cycle-state/evidence/round-1").exists()
+        )
         old, _ = stopped()
         resumed = old.resume_global_gate(evidence())
         own = f"{phase.VERIFY_1}#IV-01"
@@ -630,6 +668,131 @@ class ObservedGlobalGateTests(TestCase):
         self.assertEqual([], errors(verification, chain.root))
         unbound = errors(verification.replace(IMPL2, IMPL1), chain.root)
         self.assertIn("must bind the same act", "".join(unbound))
+
+
+class FloorClassifiedResumptionTests(TestCase):
+    """A no-kept act classifies the blocked report's IVs by the package floor.
+
+    The stop came before `_accept_verification`'s floor split, so the act does it,
+    importing no verdict (pragmatic v165 CR-01): below the floor held, at the floor
+    target work.
+    """
+
+    def stopped(self, ivs: dict[str, str]) -> tuple[Chain, str]:
+        chain = Chain(self)
+        chain.dix(ivs)
+        return chain, chain.act("1200", 1)
+
+    def test_the_consumers_below_floor_iv_is_held_and_its_omitting_row_resumes(
+        self,
+    ) -> None:
+        chain, act = self.stopped({"IV-01": "low"})
+        iv = identity(f"{VERIFY1}#IV-01")
+        observed = chain.observe(act, targets=chain.ops[:-1])
+        self.assertEqual([iv], observed["entered"])
+        chain.commit()
+        machine, state = chain.resume(act)
+        self.assertEqual(
+            ("verify dirty", None, 2, frozenset({iv}), []),
+            (
+                state["phase"],
+                state["stop_reason"],
+                state["next_attempt"],
+                machine.below_floor_ivs,
+                state["open_target_ivs"],
+            ),
+        )
+        # No verdict is imported: every card stays unverified repair work.
+        self.assertEqual(
+            ([], sorted(map(identity, chain.cards)), {}),
+            (state["verified"], state["repair_selection"], machine.cumulative_outcomes),
+        )
+
+    def test_a_row_naming_the_below_floor_iv_is_refused_with_its_route(self) -> None:
+        chain, act = self.stopped({"IV-01": "low"})
+        iv = f"{VERIFY1}#IV-01"
+        before = chain.ledger.read_bytes()
+        with self.assertRaises(round_close.RoundCloseError) as refused:
+            chain.observe(act, targets=[*chain.ops[:-1], iv])
+        self.assertEqual(
+            "observe: a target subset cannot name an IV held below the package "
+            f"severity floor (medium): {identity(iv)}; {ADMITS}; "
+            + observe_route(1, chain.ops[:-1], act),
+            str(refused.exception),
+        )
+        self.assertEqual(before, chain.ledger.read_bytes())
+        route = routed_targets(str(refused.exception))
+        self.assertEqual(1, chain.observe(act, targets=route)["iteration"])
+
+    def test_floor_splits_the_blocked_reports_ivs(self) -> None:
+        chain, act = self.stopped({"IV-01": "low", "IV-02": "medium"})
+        low, med = (identity(f"{VERIFY1}#IV-0{n}") for n in (1, 2))
+        chain.observe(act, targets=[*chain.ops[:-1], f"{VERIFY1}#IV-02"])
+        chain.commit()
+        machine, state = chain.resume(act)
+        self.assertEqual(
+            (frozenset({low}), [med], "verify dirty", None),
+            (
+                machine.below_floor_ivs,
+                state["open_target_ivs"],
+                state["phase"],
+                state["stop_reason"],
+            ),
+        )
+        self.assertIn(med, machine.terminal_target_lineage)
+
+    def test_a_blocked_report_without_iv_rows_stores_nothing(self) -> None:
+        old, _ = stopped()
+        resumed = old.resume_global_gate(evidence())
+        self.assertEqual(
+            (frozenset(), {}, {}),
+            (
+                resumed.below_floor_ivs,
+                resumed.open_target_ivs,
+                resumed.cumulative_outcomes,
+            ),
+        )
+        self.assertEqual(
+            frozenset(phase.CARDS), resumed.required_implementation_cards()
+        )
+
+    def test_without_a_stored_floor_every_iv_stays_target_work(self) -> None:
+        machine = phase.machine(round_bound=5)
+        phase.admit_and_accept_implementation(
+            machine, phase.implementation(phase.IMPL_1, 1, phase.CARDS, None)
+        )
+        own = f"{phase.VERIFY_1}#IV-01"
+        handover = machine.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=phase.VERIFY_1,
+                guide=phase.GUIDE,
+                implementation_report=phase.IMPL_1,
+                implementation_order=1,
+                previous_verification_report=None,
+                outcomes={phase.CARD_A: "verified", phase.CARD_B: "partial"},
+                target_open_ivs={own: frozenset()},
+                holistic_ivs=frozenset({own}),
+                iv_severities=(
+                    CONTRACT.VerificationIVSeverity(
+                        ref=own, severity=CONTRACT.FindingSeverity.LOW
+                    ),
+                ),
+                global_checks=CONTRACT.GlobalChecks(False, False, True),
+            )
+        )
+        self.assertIs(CONTRACT.StopReason.GLOBAL_GATE, handover.stop_reason)
+        resumed = machine.resume_global_gate(evidence())
+        self.assertEqual(
+            ({own: frozenset()}, frozenset(), {}),
+            (
+                dict(resumed.open_target_ivs),
+                resumed.below_floor_ivs,
+                resumed.cumulative_outcomes,
+            ),
+        )
+        self.assertEqual(
+            frozenset(phase.CARDS), resumed.required_implementation_cards()
+        )
 
 
 NOT_RUN = "| quality gates | NOT RUN | The target declares no quality-gate block |\n"

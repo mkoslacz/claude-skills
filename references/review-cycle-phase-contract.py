@@ -6386,10 +6386,13 @@ class DeliveryPhaseMachine:
 
         Dirty cards come first.  An emitted target IV requires its replan once
         no card is dirty; an open historical IV once every card is verified or
-        discharge-closed.
+        discharge-closed. A global-gate act's recovery set is dirty work too: its
+        cards carry no imported verdict, so the union cannot count them.
         """
 
-        if self.open_target_ivs and not self._dirty_target_cards():
+        if self.open_target_ivs and not (
+            self._dirty_target_cards() or self._global_gate_recovery_cards
+        ):
             return True
         return bool(self._open_historical_ivs()) and self._cards_settled()
 
@@ -6523,6 +6526,32 @@ class DeliveryPhaseMachine:
                     "kept verdicts need dirty work, so a fresh verification follows"
                 )
             return resumed
+        # The stop came before `_accept_verification`'s floor split, so the
+        # blocked report's IV rows are classified here as it classifies them: below
+        # the floor held, the rest target work. No verdict is imported, so no card
+        # counts as downgraded (pragmatic v165 CR-01).
+        blocked_ivs = {
+            ref: cards
+            for ref, cards in _normalise_iv_cards(
+                blocked.target_open_ivs, blocked.holistic_ivs
+            ).items()
+            if ref not in resumed._decision_closures
+        }
+        below_floor = resumed._below_floor_iv_refs(
+            blocked,
+            blocked_ivs,
+            set(),
+            frozenset(resumed._below_floor_ivs),
+            frozenset(resumed.open_target_ivs),
+        )
+        target_ivs = {
+            ref: cards for ref, cards in blocked_ivs.items() if ref not in below_floor
+        }
+        resumed._below_floor_ivs.update({ref: blocked_ivs[ref] for ref in below_floor})
+        resumed.open_target_ivs.update(target_ivs)
+        resumed._cycle_target_lineage = frozenset(
+            resumed._cycle_target_lineage | frozenset(target_ivs)
+        )
         resumed._global_gate_recovery_cards = frozenset(
             card
             for card in resumed.target_cards

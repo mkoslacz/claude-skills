@@ -7,8 +7,24 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_round_close as fixture
+from tests.artifact_layout import identity
 from tools import round_close as subject
 from tools.refusal_route import next_step
+
+#: What a typed row's routed refusal says before its `Next:` (pragmatic v165 CR-02).
+ADMITS = "the replay admits this --target-subset list"
+
+
+def observe_route(iteration: int, *refs: str) -> str:
+    """The `Next:` tail naming the exact `--target-subset` list the replay admits."""
+    listed = "".join(f" --target-subset {ref}" for ref in sorted(map(identity, refs)))
+    return next_step(subject.NEXT_OBSERVE.replace("<n>", str(iteration)) + listed)
+
+
+def routed_targets(refusal: str) -> list[str]:
+    """The `--target-subset` refs a refusal's `Next:` route names, in its order."""
+    route = refusal.rstrip("\n").rpartition("Next: ")[2].split()
+    return [route[i + 1] for i, part in enumerate(route) if part == "--target-subset"]
 
 
 class ObservationTargetAdmissionTests(unittest.TestCase):
@@ -71,7 +87,8 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
     def test_omitted_or_incomplete_subset_refuses_before_any_write(self) -> None:
         expected = (
             "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])}\n"
+            f"target ref; required {sorted([self.op, self.iv])}; {ADMITS}; "
+            f"{observe_route(2, self.op, self.iv)}\n"
         )
         for targets in ((), (self.op,), (self.iv,)):
             with self.subTest(targets=targets):
@@ -82,8 +99,76 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual(
             "round close blocked: resume: O(2) target or deltas contradict the "
             f"recorded set; outside the set: ['{closed}']; left but still held: []; "
-            f"{next_step()}\n",
+            f"{ADMITS}; {observe_route(2, self.op, self.iv)}\n",
             self.refused_without_mutation(self.op, self.iv, closed),
+        )
+
+    def test_each_routed_subset_is_admitted(self) -> None:
+        """B5 and an omitted held IV each name the list the next observe admits."""
+        closed = f"{self.helper.fixture.SOURCE}#OP-01"
+        for refused in ((self.op, self.iv, closed), (self.op,)):
+            with self.subTest(refused=refused):
+                route = routed_targets(self.refused_without_mutation(*refused))
+                self.assertEqual(sorted(map(identity, [self.op, self.iv])), route)
+        result = fixture.succeeds(self, *self.arguments(*route))
+        self.assertEqual(
+            (2, [], []), (result["iteration"], result["left"], result["entered"])
+        )
+
+    def test_the_composer_lists_open_prior_targets_and_held_ivs(self) -> None:
+        """One departed OP and one omitted held IV: the route keeps the rest."""
+        departed, kept = f"{self.helper.fixture.SOURCE}#OP-01", self.op
+        self.assertEqual(
+            subject.NEXT_OBSERVE.replace("<n>", "3")
+            + f" --target-subset {kept} --target-subset {self.iv}",
+            subject.target_subset_route(
+                iteration=3,
+                typed=frozenset({departed, kept}),
+                open_set=frozenset({kept, self.iv}),
+                prior_targets=frozenset({departed, kept}),
+                held_target_ivs=frozenset({self.iv}),
+            ),
+        )
+
+    def test_four_kinds_at_once_are_refused_with_one_route(self) -> None:
+        """A departed target, an omitted held IV, a below-floor IV, a closed ref."""
+        departed, below, closed = (
+            f"{self.helper.fixture.SOURCE}#OP-01",
+            f"{self.helper.verification}#IV-02",
+            f"{self.helper.fixture.SOURCE}#OP-03",
+        )
+        self.assertEqual(
+            subject.NEXT_OBSERVE.replace("<n>", "2")
+            + f" --target-subset {self.op} --target-subset {self.iv}",
+            subject.target_subset_route(
+                iteration=2,
+                typed=frozenset({departed, self.op, below, closed}),
+                open_set=frozenset({self.op, self.iv, below, closed}),
+                prior_targets=frozenset({departed, self.op}),
+                held_target_ivs=frozenset({self.iv}),
+                decision_closed=frozenset({closed}),
+                below_floor=frozenset({below}),
+            ),
+        )
+        self.assertEqual(
+            subject.NEXT_CORRECT_OBSERVATION.replace("<n>", "2")
+            + f" --restore {self.iv}",
+            subject.target_subset_route(
+                iteration=2,
+                typed=frozenset({self.op}),
+                open_set=frozenset({self.op, self.iv}),
+                held_target_ivs=frozenset({self.iv}),
+                committed=True,
+            ),
+        )
+        self.assertIsNone(
+            subject.target_subset_route(
+                iteration=2,
+                typed=frozenset({self.op, self.iv}),
+                open_set=frozenset({self.op, self.iv}),
+                held_target_ivs=frozenset({self.iv}),
+                committed=True,
+            )
         )
 
     def test_recorded_deltas_are_named_in_the_contradiction_refusal(self) -> None:
@@ -108,7 +193,7 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         self.assertEqual(
             f"resume: O({len(rows)}) target or deltas contradict the recorded set; "
             f"outside the set: ['{closed}']; left but still held: ['{self.op}']; "
-            f"{next_step()}",
+            f"observe checks this --target-subset before it writes a row; {next_step()}",
             str(refused.exception),
         )
 
@@ -151,9 +236,15 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         with patch.object(subject, "_validate_observation_targets"):
             fixture.succeeds(self, *self.arguments())
         self.helper.commit()
+        # The committed row is corrected, never re-typed: plain correct-observation
+        # restores its completely omitted subset.
         self.assertEqual(
             "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])}\n",
+            f"target ref; required {sorted([self.op, self.iv])}; a committed row is "
+            "corrected by correct-observation (--restore puts back an omitted held "
+            "target IV), and observe refuses any other such row before it writes it; "
+            + next_step(subject.NEXT_CORRECT_OBSERVATION.replace("<n>", "2"))
+            + "\n",
             self.refused_without_mutation(),
         )
 
@@ -325,7 +416,8 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         with patch.object(subject, "open_refs", return_value=(self.op,)):
             self.assertEqual(
                 "round close blocked: ledger target subset must retain every still-open "
-                f"target ref; required {sorted([self.op, self.iv])}\n",
+                f"target ref; required {sorted([self.op, self.iv])}; {ADMITS}; "
+                f"{observe_route(2, self.op)}\n",
                 self.refused_without_mutation(self.op),
             )
 

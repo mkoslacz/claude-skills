@@ -217,6 +217,8 @@ NOT_IN_LANE: dict[str, str] = {
     "test_evidence_retention": _OUTSIDE_THE_LANE,
     "test_falsifiable_card_contract": _OUTSIDE_THE_LANE,
     "test_foreign_repo_gate": _OUTSIDE_THE_LANE,
+    "test_global_gate_floor_chain_e2e": _OUTSIDE_THE_LANE,
+    "test_global_gate_floor_chain_e2e_2": _OUTSIDE_THE_LANE,
     "test_global_gate_resumption": _OUTSIDE_THE_LANE,
     "test_goal_loop_contract": _OUTSIDE_THE_LANE,
     "test_historical_reader_corrections": _OUTSIDE_THE_LANE,
