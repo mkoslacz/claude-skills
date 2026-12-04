@@ -3708,7 +3708,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         text = text.replace("- Files: `src/a.py`", f"- Files: `{module}`", 1)
         text = text.replace(
             "files: `src/a.py`",
-            f"files: `{module}`, `{shard}`",
+            f"files: `{module}`",
             1,
         )
         guide.write_text(text, encoding="utf-8")
@@ -3719,7 +3719,22 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
 
         run_id = "scoped_module_shard"
         self.prepare("scoped_module_shard", run_id, cards="IMPL-1")
+        launch = json.loads(
+            (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
+        )
+        agent = next(row for row in launch["agents"] if row["name"] == "Agent 1")
+        self.assertEqual(["tests/test_scope.py"], agent["files"])
         self.writer_commits(run_id)
+        worktree = Path(agent["worktree"])
+        (worktree / shard).write_text("VALUE = 'writer shard'\n", encoding="utf-8")
+        git(worktree, "add", "--", shard)
+        git(
+            worktree,
+            "commit",
+            "--quiet",
+            "--message",
+            "writer Agent 1 shard [IMPL-1]",
+        )
         result = self.close_round("scoped_module_shard", run_id, 1)
         collected = json.loads((self.records / run_id / "collect.json").read_text())
         writer = next(
