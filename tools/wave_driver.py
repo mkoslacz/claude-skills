@@ -7224,7 +7224,16 @@ def close_round(
                     )
                 )
                 return
-            if declared_runtime == LAUNCH_RUNTIME:
+            from tools import round_evidence
+
+            try:
+                runtime_is_claude = (
+                    round_evidence.registered_runtime(declared_runtime).runtime_family
+                    == "claude"
+                )
+            except round_evidence.RoundEvidenceError:
+                runtime_is_claude = False
+            if runtime_is_claude:
                 try:
                     from tools import claude_models
 
@@ -7237,7 +7246,7 @@ def close_round(
                 json.dumps(rows, indent=2) + "\n", encoding="utf-8"
             )
             detail = f"{len(rows)} reading(s) in {readings_file}"
-            if declared_runtime != LAUNCH_RUNTIME:
+            if not runtime_is_claude:
                 detail = (
                     f"Claude model refresh skipped for runtime {declared_runtime}; "
                     f"{detail}"
