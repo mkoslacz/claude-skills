@@ -79,6 +79,7 @@ class ClassHistoryTests(unittest.TestCase):
             for seed in rows
             for failure in seed_failures(root, module, seed)
         ]
+        self.assertIn("tests.test_admission_parity_census", seeds)
         self.assertEqual([], failures)
 
     def test_expected_sites_pass_and_missing_sites_are_named(self) -> None:

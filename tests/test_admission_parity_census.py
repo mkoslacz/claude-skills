@@ -24,6 +24,7 @@ from __future__ import annotations
 import ast
 import importlib
 import unittest
+from pathlib import Path
 
 from tests import test_delivery_flow_e2e as base
 
@@ -138,11 +139,52 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
 }
 
 
-def derived_entry_points() -> set[tuple[str, str]]:
-    """Every literal subcommand of each admission tool, plus its bare invocation."""
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "8ddb7818c3601f1a1c1b0af4481942dd7591798c",
+        "paths": (
+            "tools/round_evidence.py",
+            "tools/wave_driver.py",
+            "tools/round_close.py",
+        ),
+        "sites": (
+            "tools/round_evidence.py:declare requires tests/class_history_probe_2.py",
+            "tools/round_evidence.py:plan-admission requires tests/class_history_probe_2.py",
+        ),
+    },
+)
+
+
+def _plan_admission_probe() -> list[str]:
+    from tools import round_evidence
+
+    module = "tests/class_history_probe.py"
+    guide = (
+        "**Start profile:** default\n\n"
+        "## Execution plan\n\n"
+        "### Guide execution wave 1 (parallel)\n"
+        "- **Agent 1 — Workstream C: fixture** — IMPL-1 — files: `"
+        f"{module}` — complexity: M — reasoning: standard\n\n"
+        "### IMPL-1: fixture\n\n"
+        "#### Scope\n"
+        f"- Files: `{module}`\n"
+        "- New files: none\n"
+        "- Dependencies: none\n"
+    )
+    admission = round_evidence.plan_admission(guide, 1)
+    return sorted(
+        {
+            path
+            for refusal in admission["refusals"]
+            for path in refusal.get("unadmitted_paths", [])
+        }
+    )
+
+
+def _derived_entry_points(root: Path) -> set[tuple[str, str]]:
     points: set[tuple[str, str]] = set()
     for tool in ADMISSION_TOOLS:
-        tree = ast.parse((base.ROOT / tool).read_text(encoding="utf-8"))
+        tree = ast.parse((root / tool).read_text(encoding="utf-8"))
         points.add((tool, ""))
         points.update(
             (tool, node.args[0].value)
@@ -154,12 +196,84 @@ def derived_entry_points() -> set[tuple[str, str]]:
             and isinstance(node.args[0], ast.Constant)
             and isinstance(node.args[0].value, str)
         )
+    tool = "tools/round_evidence.py"
+    subcommands = {"plan-admission", "declare"}
+    subcommands.intersection_update(
+        subcommand for entry_tool, subcommand in points if entry_tool == tool
+    )
+    unowned_paths = _plan_admission_probe()
+    points.update(
+        (tool, f"{subcommand} requires {path}")
+        for subcommand in subcommands
+        for path in unowned_paths
+    )
     return points
+
+
+def derived_entry_points() -> set[tuple[str, str]]:
+    """Derive literal CLI points and unowned paths from the admission probe."""
+    return _derived_entry_points(base.ROOT)
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """Return unclassified admission points, one readable site per difference."""
+    return sorted(
+        f"{tool}:{subcommand}"
+        for tool, subcommand in _derived_entry_points(root) ^ set(ADMISSION_POINTS)
+    )
 
 
 class AdmissionParityCensusTests(unittest.TestCase):
     def test_every_admission_entry_point_is_classified_once(self) -> None:
         self.assertEqual(derived_entry_points(), set(ADMISSION_POINTS))
+
+    def test_a_required_only_shard_derives_its_admission_points(self) -> None:
+        from unittest.mock import patch
+
+        from tools import round_evidence
+
+        original = round_evidence.card_declared_paths
+        ownership = round_evidence.plan_ownership
+        with (
+            patch.object(
+                round_evidence,
+                "card_declared_paths",
+                lambda body: round_evidence.with_test_shards(original(body)),
+            ),
+            patch.object(
+                round_evidence,
+                "plan_ownership",
+                lambda guide, wave: {
+                    agent: [
+                        path
+                        for path in paths
+                        if path != "tests/class_history_probe_2.py"
+                    ]
+                    for agent, paths in ownership(guide, wave).items()
+                },
+            ),
+        ):
+            self.assertEqual(
+                [
+                    "tools/round_evidence.py:declare requires "
+                    "tests/class_history_probe_2.py",
+                    "tools/round_evidence.py:plan-admission requires "
+                    "tests/class_history_probe_2.py",
+                ],
+                class_history_sites(base.ROOT),
+            )
+
+    def test_the_seed_finds_the_admission_parity_class(self) -> None:
+        from tests.class_history import seed_failures
+
+        self.assertEqual(
+            [],
+            seed_failures(
+                base.ROOT,
+                "tests.test_admission_parity_census",
+                CLASS_HISTORY_SEEDS[0],
+            ),
+        )
 
     def test_every_parity_entry_names_existing_parity_cells(self) -> None:
         missing = []
