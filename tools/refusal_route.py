@@ -31,6 +31,24 @@ def next_step(command: str | None = None, *, root: Path = TOOLKIT_ROOT) -> str:
     return f"Next: none at {version} — report it ({REPAIR_SKILL})"
 
 
+def handover_step(
+    handover: object, command: str | None, *, root: Path = TOOLKIT_ROOT
+) -> str:
+    """The tail of a refusal that renders a BLOCKED handover: the route it names.
+
+    ``command`` is the caller's exact rendering of ``handover.route``. Only a
+    handover naming no route ends with the "none" form; one naming a route its
+    caller left unrendered is a toolkit defect, refused here.
+    """
+
+    route = getattr(handover, "route", None)
+    if route is None:
+        return next_step(root=root)
+    if command is None:
+        raise ValueError(f"the handover names its {route} route; no command renders it")
+    return next_step(command, root=root)
+
+
 def untail(message: object, command: str | None = None) -> tuple[str, str | None]:
     """``message`` without its `Next:` tails, and the route its wrapper's tail names.
 

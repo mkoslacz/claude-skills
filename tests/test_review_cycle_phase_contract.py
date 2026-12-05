@@ -15583,5 +15583,87 @@ class BelowFloorIvTests(unittest.TestCase):
         self.assertIn(f"unclassified ['{other}']", str(caught.exception))
 
 
+def base_render(handover: object) -> str:
+    """`BlockedHandover.render()`'s bytes at `9c900289`, before a handover had a route."""
+
+    return "\n".join(
+        (
+            "state: BLOCKED",
+            f"stop_reason: {handover.stop_reason}",
+            f"phase_at_stop: {handover.phase_at_stop}",
+            f"triggering_evidence: {handover.triggering_evidence}",
+            f"failed_global_checks: {', '.join(handover.failed_global_checks) or 'none'}",
+            f"cycle_target_refs: {', '.join(sorted(handover.cycle_target_refs)) or 'none'}",
+            "unresolved_target_refs: "
+            + (", ".join(sorted(handover.unresolved_target_refs)) or "none"),
+            f"next_action: {handover.next_action}",
+            handover.snapshot.render(),
+        )
+    )
+
+
+class HandoverRouteTests(unittest.TestCase):
+    """A handover states its lawful route as data and renders the base's bytes."""
+
+    def verified_round(self, subject: object, checks: object) -> object:
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        return subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                checks=checks,
+            )
+        )
+
+    def test_each_stop_that_carries_a_route_states_it(self) -> None:
+        bound = machine(round_bound=1)
+        self.assertIsNone(self.verified_round(bound, CHECKS))
+        spent = bound.begin_implementation_attempt(
+            guide=GUIDE, attempted_cards=frozenset({CARD_B})
+        )
+        gated = self.verified_round(
+            machine(), CONTRACT.GlobalChecks(False, False, True)
+        )
+        stall = machine().stop(
+            CONTRACT.StopReason.STALL,
+            triggering_evidence="left(n) empty",
+            next_action="operator must re-scope or end the work",
+        )
+        self.assertEqual(
+            [
+                (CONTRACT.StopReason.BOUND, CONTRACT.HandoverRoute.BUDGET_AMENDMENT),
+                (
+                    CONTRACT.StopReason.GLOBAL_GATE,
+                    CONTRACT.HandoverRoute.GLOBAL_GATE_RESUMPTION,
+                ),
+                (CONTRACT.StopReason.STALL, None),
+            ],
+            [(h.stop_reason, h.route) for h in (spent, gated, stall)],
+        )
+        for handover in (spent, gated, stall):
+            with self.subTest(stop=str(handover.stop_reason)):
+                self.assertEqual(base_render(handover), handover.render())
+
+    def test_render_is_the_base_bytes_for_every_stop_reason(self) -> None:
+        for reason in CONTRACT.StopReason:
+            for route in (None, *CONTRACT.HandoverRoute):
+                with self.subTest(reason=str(reason), route=route):
+                    handover = machine().stop(
+                        reason,
+                        triggering_evidence="evidence",
+                        failed_global_checks=("quality gates",),
+                        next_action="act",
+                        route=route,
+                    )
+                    self.assertEqual(route, handover.route)
+                    self.assertEqual(base_render(handover), handover.render())
+                    self.assertEqual(
+                        replace(handover, route=None).render(), handover.render()
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

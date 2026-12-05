@@ -64,7 +64,7 @@ from tools.pre_admission_report import (
 )
 from tools.protected_runtime_record import validate_record_bytes
 from tools.reader_dependencies import checked_dependencies
-from tools.refusal_route import next_step, untail
+from tools.refusal_route import handover_step, next_step, untail
 from tools.worker_terminal_record import CommittedReport, read_scope, scoped_read
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -239,6 +239,20 @@ NEXT_PLAN_ADMISSION = (
     "--guide <guide> --root <target> --wave <wave>"
 )
 NEXT_START_IMPL = "/start-impl <guide>"
+#: A BLOCKED handover's own routes (`HandoverRoute`), each ending with the
+#: caller's exact command; `<act>` is the act the operator commits or picks.
+NEXT_BUDGET_AMENDMENT = (
+    "commit the operator's budget amendment of the Goal's and parent plan's "
+    "Round bound (references/package-intake.md), then {command}"
+)
+NEXT_GLOBAL_GATE_ACT = (
+    "commit one approved Global-gate resumption act binding {report} "
+    "(tools/global_gate_resumption.py), then {command} --global-gate-resumption <act>"
+)
+NEXT_GLOBAL_GATE_PICK = (
+    "the operator picks one of the approved Global-gate resumption acts binding "
+    "{report} ({acts}), then {command} --global-gate-resumption <act>"
+)
 
 
 class RoundCloseError(ValueError):
@@ -2955,8 +2969,14 @@ def replay(
         attempted_cards=frozenset(facts["attempted_cards"]),
     )
     if draft_root is not None and blocked is not None:
+        own = _own_command(
+            *("package-preflight", "--root", draft_root, "--facts", facts_file),
+            *("--ledger", ledger, "--stages", stages),
+        )
+        route = _handover_route(contract, blocked, own, root=root)
         raise RoundCloseError(
-            f"package: no executable next attempt: {blocked.render()}; {next_step()}"
+            f"package: no executable next attempt: {blocked.render()}\n"
+            f"{handover_step(blocked, route)}"
         )
     admission = machine.pointers.pending_implementation_attempt
     return {
@@ -7579,6 +7599,41 @@ def _late_reading_scope() -> Iterator[None]:
         _LATE_READING.reset(token)
 
 
+def _own_command(*arguments: object) -> str:
+    """This tool's exact command line, run with the caller's own values."""
+    tool = TOOLKIT_ROOT / "tools" / "round_close.py"
+    return shlex.join(["python3", str(tool), *map(str, arguments)])
+
+
+def _handover_route(
+    contract: Any,
+    blocked: Any,
+    command: str,
+    *,
+    root: Path,
+    report: str | None = None,
+) -> str | None:
+    """The exact command of the route ``blocked`` names, ``command`` the caller's own.
+
+    `BOUND` names the budget amendment, then ``command``. `GLOBAL_GATE` names
+    ``command`` with the one approved act binding ``report``; with none, or with
+    several, the operator act route, naming every such act.
+    """
+    if blocked.route == contract.HandoverRoute.BUDGET_AMENDMENT:
+        return NEXT_BUDGET_AMENDMENT.format(command=command)
+    if blocked.route != contract.HandoverRoute.GLOBAL_GATE_RESUMPTION or not report:
+        return None
+    from tools import global_gate_resumption as resumption
+
+    acts = resumption.binding_acts(root, report)
+    if len(acts) == 1:
+        return f"{command} {shlex.join(['--global-gate-resumption', acts[0]])}"
+    if acts:
+        listed = ", ".join(acts)
+        return NEXT_GLOBAL_GATE_PICK.format(report=report, acts=listed, command=command)
+    return NEXT_GLOBAL_GATE_ACT.format(report=report, command=command)
+
+
 @read_scope()
 @_late_reading_scope()
 def resume_machine(
@@ -7610,6 +7665,22 @@ def resume_machine(
     final current-open-set reconciliation to consumers that need a resume verdict.
     """
     root = root.resolve()
+    # A BLOCKED handover's route ends with the caller's own command: `observe`
+    # for its prospective row, which `resume` would refuse as unwritten.
+    caller_command = (
+        NEXT_OBSERVE.replace("<n>", _prospective_observation[0])
+        if _prospective_observation is not None
+        else _own_command(
+            *("resume", "--root", root, "--guide", guide),
+            *("--verification", verification, "--ledger", ledger),
+            *(part for outcome in outcomes for part in ("--outcome", outcome)),
+        )
+        + (
+            ""
+            if outcome_accounting is None
+            else " --outcome-accounting <accounting.json>"
+        )
+    )
     guard, contract = report_preflight._guard(), _phase_contract()
     guide, guide_text = _committed_text(root, guide)
     guide_id = canonical_ref(guide)
@@ -8564,8 +8635,9 @@ def resume_machine(
                 )
             )
             if blocked is not None:
+                route = _handover_route(contract, blocked, caller_command, root=root)
                 raise RoundCloseError(
-                    "resume: " + blocked.render() + f"; {next_step()}"
+                    "resume: " + blocked.render() + "\n" + handover_step(blocked, route)
                 )
             prior_head = machine.pointers.verification_chain_head
             if not remeasurement:
@@ -8637,8 +8709,14 @@ def resume_machine(
             else:
                 recovery_act = acts.pop(canonical_ref(report), None)
                 if recovery_act is None:
+                    route = _handover_route(
+                        contract, blocked, caller_command, root=root, report=report
+                    )
                     raise RoundCloseError(
-                        "resume: " + blocked.render() + f"; {next_step()}"
+                        "resume: "
+                        + blocked.render()
+                        + "\n"
+                        + handover_step(blocked, route)
                     )
                 machine = machine.resume_global_gate(
                     contract.GlobalGateResumption(

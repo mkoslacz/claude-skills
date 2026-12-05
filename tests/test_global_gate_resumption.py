@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -549,6 +550,64 @@ class GlobalGateResumptionTests(TestCase):
         _, handover = stopped()
         self.assertEqual(NEXT_ACTION, handover.next_action)
         self.assertEqual("global gate", str(handover.stop_reason))
+
+
+class PlainResumeRouteTests(TestCase):
+    """A GLOBAL_GATE refusal ends with the route its handover names (v166 CR-02)."""
+
+    def setUp(self) -> None:
+        self.chain = Chain(self)
+        self.chain.dix()
+        tool = str(round_close.TOOLKIT_ROOT / "tools" / "round_close.py")
+        self.resume = ["python3", tool, "resume", "--root", str(self.chain.root)]
+        self.resume += ["--guide", GUIDE, "--verification", VERIFY1]
+        self.resume += ["--ledger", str(self.chain.ledger)]
+
+    def plain(self) -> str:
+        """Plain `resume`, with no act: refused, its last line returned."""
+        code, out, err = cli(round_close, *self.resume[2:])
+        self.assertEqual((1, ""), (code, out))
+        return err.splitlines()[-1]
+
+    def test_one_approved_act_names_the_exact_resume_and_that_command_runs(
+        self,
+    ) -> None:
+        act = self.chain.act("1200", 1)
+        self.chain.observe(act)
+        self.chain.commit()
+        command = shlex.join([*self.resume, "--global-gate-resumption", act])
+        self.assertEqual(f"Next: {command}", self.plain())
+        argv = shlex.split(command)
+        self.assertEqual(self.resume[:2], argv[:2])
+        code, out, err = cli(round_close, *argv[2:])
+        self.assertEqual((0, "", "verify dirty"), (code, err, json.loads(out)["phase"]))
+
+    def test_no_counted_act_names_the_operator_act_route(self) -> None:
+        with self.assertRaises(round_close.RoundCloseError) as refused:
+            self.chain.observe(None)
+        observe = round_close.NEXT_OBSERVE.replace("<n>", "1")
+        route = round_close.NEXT_GLOBAL_GATE_ACT.format(report=VERIFY1, command=observe)
+        self.assertEqual(f"Next: {route}", str(refused.exception).splitlines()[-1])
+        act = self.chain.act("1200", 1)
+        self.chain.observe(act)
+        self.chain.commit()
+        # The act's digest no longer matches the blocked report: not counted.
+        blocked = self.chain.root / VERIFY1
+        blocked.write_text(blocked.read_text() + "\nedited\n")
+        self.chain.commit()
+        command = shlex.join(self.resume)
+        route = round_close.NEXT_GLOBAL_GATE_ACT.format(report=VERIFY1, command=command)
+        self.assertEqual(f"Next: {route}", self.plain())
+
+    def test_two_approved_acts_name_the_operator_route_and_both_refs(self) -> None:
+        first = self.chain.act("1200", 1)
+        self.chain.observe(first)
+        self.chain.commit()
+        second = self.chain.act("1201", 2)
+        route = round_close.NEXT_GLOBAL_GATE_PICK.format(
+            report=VERIFY1, acts=f"{first}, {second}", command=shlex.join(self.resume)
+        )
+        self.assertEqual(f"Next: {route}", self.plain())
 
 
 class ObservedGlobalGateTests(TestCase):

@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,8 @@ from tools import inner_redispatch as redispatch_routes, wave_driver
 
 
 ROOT = Path(__file__).resolve().parents[1]
+#: The tool a handover's route runs, at the toolkit's own resolved path.
+ROUND_CLOSE_TOOL = ROOT / "tools" / "round_close.py"
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
 FIRST_REPORT_REF = identity("docs/audits/first-report.md#OP-01")
 SECOND_REPORT_REF = identity("docs/audits/second-report.md#OP-01")
@@ -2602,20 +2605,16 @@ class RoundCloseReplayTests(unittest.TestCase):
         self.assertIsNone(result["admission"])
         self.assertIn("delivery round bound reached", result["blocked"])
         self.assertEqual(result["prior_verdict"], "unavailable")
-        self.assertIn(
-            "no executable next attempt",
-            refuses(
-                self,
-                "package-preflight",
-                "--root",
-                str(self.directory),
-                "--facts",
-                str(self.facts),
-                "--ledger",
-                str(self.ledger),
-                "--stages",
-                str(self.stages),
-            ),
+        argv = ["package-preflight", "--root", str(self.directory)]
+        argv += ["--facts", str(self.facts), "--ledger", str(self.ledger)]
+        argv += ["--stages", str(self.stages)]
+        refusal = refuses(self, *argv)
+        self.assertIn("no executable next attempt", refusal)
+        # The BOUND handover's route: the budget amendment, then this command.
+        command = shlex.join(["python3", str(ROUND_CLOSE_TOOL), *argv])
+        self.assertEqual(
+            "Next: " + subject.NEXT_BUDGET_AMENDMENT.format(command=command),
+            refusal.splitlines()[-1],
         )
 
     def preflight(self) -> dict[str, Any]:
@@ -3495,6 +3494,38 @@ Independent walk found the remaining product gap recorded below.
         self.assertEqual(
             f"/start-impl {partial['guide']} IMPL-1 {partial['verification']}",
             partial_result["repair_invocation"],
+        )
+
+    def test_a_spent_bound_at_resume_names_the_budget_amendment(self) -> None:
+        """`_guide_links` keeps committed history inside the bound, so the
+        attempt's own admission spends it here, through the real BOUND stop."""
+
+        machine_class = subject._phase_contract().DeliveryPhaseMachine
+        begin = machine_class.begin_implementation_attempt
+
+        def at_bound(machine: Any, **attempt: Any) -> Any:
+            machine._round_bound = machine._spent_delivery_round
+            return begin(machine, **attempt)
+
+        with (
+            patch.object(machine_class, "begin_implementation_attempt", at_bound),
+            self.assertRaises(subject.RoundCloseError) as refused,
+        ):
+            self.resume()
+        lines = str(refused.exception).splitlines()
+        command = shlex.join(
+            [
+                *("python3", str(ROUND_CLOSE_TOOL), "resume"),
+                *("--root", str(self.root.resolve()), "--guide", self.guide),
+                *("--verification", self.verification, "--ledger", str(self.ledger)),
+            ]
+        )
+        self.assertEqual(
+            (
+                "stop_reason: round bound",
+                "Next: " + subject.NEXT_BUDGET_AMENDMENT.format(command=command),
+            ),
+            (lines[1], lines[-1]),
         )
 
     def test_holistic_iv_resume_keeps_dirty_selection_and_spent_rounds(self) -> None:

@@ -3,8 +3,9 @@
 The act imports no verdict, spends the next existing delivery round under the
 unchanged bound, and the next fresh verification must pass every global check;
 it need not know why the gate failed. The two narrow kinds an earlier toolkit
-wrote are read through the same common fields. No discovery, event file,
-accepted verdict, or mutable lifecycle report is added. The one exception is
+wrote are read through the same common fields. No event file, accepted
+verdict, or mutable lifecycle report is added, and discovery (`binding_acts`)
+only names an act in a refusal's route, never admits one. The one exception is
 ``SCOPE_KEPT``: a `quality gates` NOT RUN whose gate file the act's exact
 commit first adds keeps the blocked report's verdicts.
 """
@@ -177,6 +178,34 @@ def read(root: Path, ref: str) -> dict[str, Any]:
             root, sections[0], report_text, blocked_commit, first_write
         )
     return record
+
+
+ACT_PATTERNS = (
+    "docs/audits/operator-decisions-*.md",
+    "docs/plumbrule/audits/operator-decisions-*.md",
+)
+
+
+def binding_acts(root: Path, report: str) -> list[str]:
+    """Every committed act `read` admits that binds ``report``'s path and digest.
+
+    Only a refusal's `Next:` route reads this, to name the act to pass; it admits
+    nothing, since a continuation still reads the one act its caller passes.
+    """
+    from tools import round_close as close
+
+    blocked, refs = close.canonical_ref(report), []
+    for path in close._tracked(root, *ACT_PATTERNS):
+        text = (root / path).read_text(encoding="utf-8")
+        for identifier in re.findall(r"^## (RESUME-\d+)$", text, re.MULTILINE):
+            ref = f"{path}#{identifier}"
+            try:
+                act = read(root, ref)
+            except close.RoundCloseError:
+                continue
+            if act["report"] == blocked:
+                refs.append(ref)
+    return refs
 
 
 def _check_kept_verdicts(

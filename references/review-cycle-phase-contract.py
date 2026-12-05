@@ -83,6 +83,16 @@ class StopReason(StrEnum):
     SCOPE_GATE = "scope gate"
 
 
+class HandoverRoute(StrEnum):
+    """The lawful route a BLOCKED handover names as data beside its `next_action`.
+
+    The caller renders it as its own exact command (`tools/refusal_route.py`).
+    """
+
+    BUDGET_AMENDMENT = "budget amendment"
+    GLOBAL_GATE_RESUMPTION = "global-gate resumption"
+
+
 REPAIRABLE_OUTCOMES = frozenset(
     {CardOutcome.FAILED, CardOutcome.PARTIAL, CardOutcome.BLOCKED}
 )
@@ -4334,6 +4344,8 @@ class BlockedHandover:
     cycle_target_refs: frozenset[str]
     unresolved_target_refs: frozenset[str]
     next_action: str
+    # A field, never a rendered line: `render()` and every frozen form keep their bytes.
+    route: HandoverRoute | None = None
 
     def __post_init__(self) -> None:
         if not self.triggering_evidence.strip():
@@ -5126,6 +5138,7 @@ class DeliveryPhaseMachine:
                     "(references/package-intake.md) or open a new bounded run "
                     "before the next implementation attempt"
                 ),
+                route=HandoverRoute.BUDGET_AMENDMENT,
             )
         if self.phase is Phase.VERIFY_DIRTY and self._target_iv_replan_due():
             raise TransitionViolation(
@@ -6739,6 +6752,7 @@ class DeliveryPhaseMachine:
                     "operator Global-gate resumption act (round_close.py "
                     "observe/resume --global-gate-resumption)"
                 ),
+                route=HandoverRoute.GLOBAL_GATE_RESUMPTION,
             )
             self._remember_report_path(evidence.report)
             return handover
@@ -7765,6 +7779,7 @@ class DeliveryPhaseMachine:
         triggering_evidence: str,
         failed_global_checks: tuple[str, ...] = (),
         next_action: str,
+        route: HandoverRoute | None = None,
     ) -> BlockedHandover:
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
             raise TransitionViolation(f"delivery is already terminal: {self.phase}")
@@ -7780,6 +7795,7 @@ class DeliveryPhaseMachine:
             cycle_target_refs=self.terminal_target_lineage,
             unresolved_target_refs=self.pointers.target_open_refs,
             next_action=next_action,
+            route=route,
         )
         self.terminal_reason = reason
         self.phase = Phase.BLOCKED

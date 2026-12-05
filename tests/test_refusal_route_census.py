@@ -3,7 +3,9 @@
 `docs/audits/operator-findings-20261203-1439-toolkit-repair.md#OP-03`. A site is a
 `raise` of a call whose name ends in `Error`, `Refusal` or `Blocked` in one of
 `LIFECYCLE_FILES`. It is swept when its message ends with the tail
-`tools/refusal_route.py` composes, or when its file's table classifies it:
+`tools/refusal_route.py` composes, or when its file's table classifies it. A
+site whose message renders a BLOCKED handover (`.render()`) ends with that
+handover's route, never the "none" form (pragmatic v166 CR-02):
 
 - ``live``: it refuses state not yet committed, and its `Next:` suffices;
 - ``mirrored``: it refuses committed lifecycle bytes, and the step that commits
@@ -52,6 +54,11 @@ REFUSAL_SUFFIXES = ("Error", "Refusal", "Blocked")
 ROUTE_CLASSES = frozenset({"live", "mirrored", "correctable", "unreachable"})
 MODULE_SCOPE = "<module>"
 TAIL_CALL = refusal_route.next_step.__name__
+TAIL_CALLS = frozenset({TAIL_CALL, refusal_route.handover_step.__name__})
+#: A message rendering a BLOCKED handover, which names its own route.
+HANDOVER_RENDER = ".render()"
+#: How the census reads a `next_step` call that names no command.
+NONE_RENDERING = f"none at {{version}} — report it ({refusal_route.REPAIR_SKILL})"
 NONE_ROUTE = re.compile(
     rf"none at \S+ — report it \({re.escape(refusal_route.REPAIR_SKILL)}\)"
 )
@@ -188,14 +195,30 @@ def ends_with_tail(text: str) -> bool:
     return ". " not in route and "; " not in route
 
 
-def _is_tail_call(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
+def names_no_route(text: str) -> bool:
+    """A tail whose route is the "none" form."""
+
+    match = TAIL.search(text.rstrip())
+    return match is not None and match["route"].startswith("none")
+
+
+def _call_name(node: ast.Call) -> str:
     function = node.func
-    name = function.attr if isinstance(function, ast.Attribute) else ""
     if isinstance(function, ast.Name):
-        name = function.id
-    return name == TAIL_CALL
+        return function.id
+    return function.attr if isinstance(function, ast.Attribute) else ""
+
+
+def _is_tail_call(node: ast.AST) -> bool:
+    return isinstance(node, ast.Call) and _call_name(node) in TAIL_CALLS
+
+
+def _names_no_command(node: ast.Call) -> bool:
+    return (
+        _call_name(node) == TAIL_CALL
+        and not node.args
+        and all(keyword.arg != "command" for keyword in node.keywords)
+    )
 
 
 class _Binding(NamedTuple):
@@ -232,6 +255,9 @@ class _Scope:
         """Every text ``node`` can carry at line ``at``; a tail call renders as a route."""
 
         if _is_tail_call(node):
+            assert isinstance(node, ast.Call)
+            if _names_no_command(node):
+                return ["Next: " + NONE_RENDERING]
             return ["Next: {" + ast.unparse(node) + "}"]
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return [node.value]
@@ -318,13 +344,20 @@ def _raise_sites(path: str, tree: ast.Module) -> list[RaiseSite]:
                 assert isinstance(child, ast.Raise) and isinstance(child.exc, ast.Call)
                 first = child.exc.args[0] if child.exc.args else None
                 texts = [] if first is None else scope.renderings(first, child.lineno)
+                message = message_text(first)
+                handover = HANDOVER_RENDER in message
                 sites.append(
                     RaiseSite(
                         path,
                         child.lineno,
                         ".".join(names) or MODULE_SCOPE,
-                        message_text(first),
-                        bool(texts) and all(map(ends_with_tail, texts)),
+                        message,
+                        bool(texts)
+                        and all(
+                            ends_with_tail(text)
+                            and not (handover and names_no_route(text))
+                            for text in texts
+                        ),
                     )
                 )
             visit(child, names, scope)
@@ -424,6 +457,39 @@ def refusal_route_census(
         for path_sites in _unswept(sites, tables).values()
         for site in path_sites
     ]
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """The census's own site lines for a tree ``root`` (`tests/class_history.py`)."""
+
+    return refusal_route_census(root)
+
+
+#: Each seed's bytes carry a handover-rendering raise that ends `Next: none`.
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "b84353b510c14b5a6bc69a7ef6fa18a6e2f2a265",
+        "paths": (
+            "tools/round_close.py",
+            "tools/observation_correction.py",
+            "tests/refusal_routes_round_close.py",
+        ),
+        "sites": (
+            "tools/round_close.py:2877",
+            "tools/round_close.py:8299",
+            "tools/round_close.py:8372",
+        ),
+    },
+    {
+        "commit": "9c90028983151bfe82bc9425d0b3796473add058",
+        "paths": ("tools/round_close.py", "tests/refusal_routes_round_close.py"),
+        "sites": (
+            "tools/round_close.py:2958",
+            "tools/round_close.py:8567",
+            "tools/round_close.py:8640",
+        ),
+    },
+)
 
 
 def prospective_rule_defects(
@@ -899,6 +965,19 @@ class RefusalRouteTailTests(unittest.TestCase):
             "Next: python3 tools/round_close.py resume",
         )
 
+    def test_a_handover_tail_is_the_route_the_handover_names(self) -> None:
+        routed, plain = mock.Mock(route="budget amendment"), mock.Mock(route=None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "version.txt").write_text("16.12.67\n", encoding="utf-8")
+            tails = [
+                refusal_route.handover_step(routed, "resume", root=root),
+                refusal_route.handover_step(plain, None, root=root),
+            ]
+        self.assertEqual(["Next: resume", NONE_TAIL], tails)
+        with self.assertRaisesRegex(ValueError, "budget amendment route"):
+            refusal_route.handover_step(routed, None)
+
     def test_the_composed_tails_are_tails_and_a_mid_message_next_is_not(self) -> None:
         self.assertEqual(
             [
@@ -1012,6 +1091,37 @@ class RefusalRouteCensusUnitTests(unittest.TestCase):
         )
         self.assertEqual(
             found, [f"{ROUND_CLOSE}:23", f"{ROUND_CLOSE}:28", f"{ROUND_CLOSE}:32"]
+        )
+
+    def test_a_handover_rendering_raise_ends_with_its_route(self) -> None:
+        def planted(tail: str) -> str:
+            return (
+                "from tools.refusal_route import handover_step, next_step\n\n\n"
+                "def resume(blocked, route):\n"
+                f'    raise RoundCloseError("resume: " + blocked.render() + {tail})\n'
+            )
+
+        found = [
+            self.census(planted(tail))
+            for tail in (
+                'f"; {next_step()}"',
+                f'"; {NONE_TAIL}"',
+                '"\\n" + handover_step(blocked, route)',
+                'f"; {next_step(route)}"',
+            )
+        ]
+        self.assertEqual(
+            [[f"{ROUND_CLOSE}:9"], [f"{ROUND_CLOSE}:9"], [], []],
+            found,
+        )
+        # A none tail on a message rendering no handover stays swept.
+        self.assertEqual(
+            [],
+            self.census(
+                "from tools.refusal_route import next_step\n\n\n"
+                "def resume(blocked):\n"
+                '    raise RoundCloseError(f"resume: {blocked}; {next_step()}")\n'
+            ),
         )
 
 
