@@ -150,6 +150,7 @@ Value at emission: stale
 
 #### Definition of Done
 - [ ] The fixture reading prints `fixture`.
+  reading: `python3 -c "print('fixture')"`
 
 """
         agents = "".join(

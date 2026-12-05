@@ -937,6 +937,90 @@ def class_card_errors(guide_text: str, sources: Mapping[str, str]) -> list[str]:
     return errors
 
 
+def _dod_checkbox_bullets(lines: Sequence[str]) -> list[tuple[int, str]]:
+    """Return checklist bullet starts and text joined with their continuations."""
+    bullets: list[tuple[int, str]] = []
+    start: int | None = None
+    indentation = 0
+    content: list[str] = []
+    for index, line in enumerate(lines):
+        checkbox = re.match(r"^(?P<indent>\s*)-\s+\[\s\](?:\s+(?P<body>.*))?$", line)
+        if checkbox is not None:
+            if start is not None:
+                bullets.append((start, "\n".join(content).strip()))
+            start = index
+            indentation = len(checkbox["indent"])
+            content = [checkbox["body"] or ""]
+            continue
+        if start is None:
+            continue
+        sibling = re.match(r"^(?P<indent>\s*)(?:[-+*]|\d+[.)])\s+", line)
+        if sibling is not None and len(sibling["indent"]) <= indentation:
+            bullets.append((start, "\n".join(content).strip()))
+            start = None
+            content = []
+            continue
+        content.append(line.strip())
+    if start is not None:
+        bullets.append((start, "\n".join(content).strip()))
+    return bullets
+
+
+def _dod_reading_command(bullet: str) -> str | None:
+    reading = re.search(r"\breading:\s+", bullet)
+    if reading is None:
+        return None
+    value = bullet[reading.end() :]
+    stripped = value.lstrip()
+    opening = re.match(r"(\x60+)", stripped)
+    if opening is None:
+        return None
+    marker = opening[1]
+    command_and_tail = stripped[opening.end() :]
+    closing = re.search(
+        rf"(?<!\x60){re.escape(marker)}(?!\x60)",
+        command_and_tail,
+    )
+    if closing is None:
+        return None
+    command = command_and_tail[: closing.start()].strip()
+    return command or None
+
+
+def _dod_has_judgment(bullet: str) -> bool:
+    return re.search(r"\bjudgment:", bullet) is not None
+
+
+def dod_readings(guide_text: str) -> list[tuple[str, str]]:
+    """List each card's backticked Definition-of-Done commands in card order."""
+    readings: list[tuple[str, str]] = []
+    for card in _guide_cards(guide_text):
+        for _start, bullet in _dod_checkbox_bullets(
+            card.definition_of_done.splitlines()
+        ):
+            command = _dod_reading_command(bullet)
+            if command is not None:
+                readings.append((card.identifier, command))
+    return readings
+
+
+def dod_reading_errors(guide_text: str) -> list[str]:
+    """Refuse each Definition-of-Done checkbox without a command or judgment."""
+    errors: list[str] = []
+    for card in _guide_cards(guide_text):
+        bullets = _dod_checkbox_bullets(card.definition_of_done.splitlines())
+        for number, (_start, bullet) in enumerate(bullets, 1):
+            if _dod_reading_command(bullet) is not None or _dod_has_judgment(bullet):
+                continue
+            summary = " ".join(bullet.split())
+            errors.append(
+                f"{card.identifier}: Definition of Done bullet {number} "
+                f"({summary}) has neither a backticked reading command nor "
+                "a `judgment:` mark"
+            )
+    return errors
+
+
 def _table_by_card(text: str, heading: str) -> dict[str, dict[str, str]]:
     records: dict[str, dict[str, str]] = {}
     for row in _table_records(_section(_visible(text), heading)):

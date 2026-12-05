@@ -115,6 +115,7 @@ Value at emission: stale
 
 #### Definition of Done
 - [ ] The fixture reading prints `fixture`.
+  reading: `python3 -c "print('fixture')"`
 
 """
             for card, (file, iv) in REPLAN_CARDS.items()

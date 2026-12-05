@@ -486,10 +486,10 @@ Reuse: [existing symbol each new value/helper uses; `search` → hit/none]
 - Dependencies: [new packages if needed]
 
 #### Definition of Done
-- [ ] [Specific, verifiable criterion]
-- [ ] Existing tests pass
-- [ ] New tests cover the change
-- [ ] Local gate block passes
+- [ ] reading: `cmd`
+- [ ] judgment: Existing tests pass
+- [ ] judgment: Tests cover it
+- [ ] judgment: Local gate block passes
 
 #### Edge cases
 Both this list and `#### Test scenarios` state claims that can be contradicted, never situations to

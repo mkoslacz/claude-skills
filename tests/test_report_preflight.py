@@ -2780,3 +2780,75 @@ class RefusalRouteTests(unittest.TestCase):
         )
         # A wrapper that would add only the "none" form keeps the inner command.
         self.assertEqual(untail(inner), ("receipt refused", "python3 tools/inner.py"))
+
+
+class DodReadingPreflightTests(unittest.TestCase):
+    GUIDE = """# Guide
+
+## Cards
+
+### IMPL-11: fixture
+
+#### Definition of Done
+A note before the checklist.
+- [ ] direct reading: `python3 -c "print('direct')"`
+- [ ] wrapped check
+  reading: ``printf `wrapped` ``
+- [ ] judgment: manual review
+- [ ] unmarked criterion
+- [ ] malformed reading: plain text
+- [ ] unclosed reading: `echo "unfinished"
+
+### IMPL-12: next card
+
+#### Definition of Done
+- [ ] final reading: `echo "last"`
+
+### IMPL-13: empty checklist
+
+#### Definition of Done
+
+#### Edge cases
+None.
+"""
+
+    def test_commands_keep_card_order_and_read_wrapped_longer_fences(self) -> None:
+        self.assertEqual(
+            [
+                ("IMPL-11", "python3 -c \"print('direct')\""),
+                ("IMPL-11", "printf `wrapped`"),
+                ("IMPL-12", 'echo "last"'),
+            ],
+            subject.dod_readings(self.GUIDE),
+        )
+
+    def test_unmarked_and_malformed_bullets_name_the_card_and_bullet(self) -> None:
+        errors = subject.dod_reading_errors(self.GUIDE)
+        self.assertEqual(len(errors), 3)
+        self.assertIn("IMPL-11: Definition of Done bullet 4", errors[0])
+        self.assertIn("unmarked criterion", errors[0])
+        self.assertIn("IMPL-11: Definition of Done bullet 5", errors[1])
+        self.assertIn("malformed reading", errors[1])
+        self.assertIn("IMPL-11: Definition of Done bullet 6", errors[2])
+        self.assertIn("unclosed reading", errors[2])
+
+    def test_non_checkbox_sibling_does_not_supply_a_reading(self) -> None:
+        guide = """# Guide
+
+## Cards
+
+### IMPL-11: fixture
+
+#### Definition of Done
+- [ ] missing reading
+- unrelated note: `reading: false`
+- [ ] reading: `true`
+"""
+        self.assertEqual(
+            [
+                "IMPL-11: Definition of Done bullet 1 (missing reading) has "
+                "neither a backticked reading command nor a `judgment:` mark"
+            ],
+            subject.dod_reading_errors(guide),
+        )
+        self.assertEqual([("IMPL-11", "true")], subject.dod_readings(guide))

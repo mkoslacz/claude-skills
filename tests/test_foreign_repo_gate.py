@@ -76,7 +76,7 @@ GUIDE = """# Guide
 **Source:** `docs/audits/code-review-report-v1.md#CR-01`
 
 #### Definition of Done
-- [ ] negatives rejected
+- [ ] judgment: negatives rejected
 
 ## Handoff
 - Source: `docs/audits/code-review-report-v1.md`
@@ -163,8 +163,8 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         self.addCleanup(self.scratch.cleanup)
         self.repo = Path(self.scratch.name) / "foreign"
         (self.repo / "src").mkdir(parents=True)
-        (self.repo / "docs" / "audits").mkdir(parents=True)
-        (self.repo / "docs" / "impl-guides").mkdir(parents=True)
+        (self.repo / "docs/audits").mkdir(parents=True)
+        (self.repo / "docs/impl-guides").mkdir(parents=True)
         (self.repo / "src" / "billing.py").write_text(
             "def charge(amount):\n    return amount\n", encoding="utf-8"
         )
@@ -744,7 +744,7 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         clean = self.program("pwn", "cat")
         subprocess.run(
             ["git", "config", "filter.pwn.clean", str(clean)],
-            cwd=self.repo / "docs" / "audits" / "sub",
+            cwd=self.repo / "docs/audits/sub",
             check=True,
             capture_output=True,
             text=True,
@@ -884,7 +884,7 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         self.assertIn("pwn=x", result.stdout + result.stderr)
 
     def test_rewriting_a_committed_report_is_refused(self) -> None:
-        path = self.repo / "docs" / "audits" / "code-review-report-v1.md"
+        path = self.repo / "docs/audits/code-review-report-v1.md"
         path.write_text(
             path.read_text(encoding="utf-8") + "\nrewritten\n", encoding="utf-8"
         )
@@ -922,8 +922,8 @@ class ForeignRepositoryRefusalTests(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.repo = Path(self.scratch.name) / "foreign"
-        (self.repo / "docs" / "audits").mkdir(parents=True)
-        (self.repo / "docs" / "audits" / "code-review-report-v1.md").write_text(
+        (self.repo / "docs/audits").mkdir(parents=True)
+        (self.repo / "docs/audits/code-review-report-v1.md").write_text(
             REPORT, encoding="utf-8"
         )
         for args in (
@@ -1175,7 +1175,7 @@ class PlantedToolkitLookalikeTests(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.target = Path(self.scratch.name) / "foreign"
-        (self.target / "docs" / "audits").mkdir(parents=True)
+        (self.target / "docs/audits").mkdir(parents=True)
         self.run_git("init", "-q", ".")
         self.run_git("config", "user.email", "gate@example.com")
         self.run_git("config", "user.name", "Gate")
@@ -1217,7 +1217,7 @@ class PlantedToolkitLookalikeTests(unittest.TestCase):
         self.plant_lookalikes(executable=executable)
         self.run_git("add", "-A")
         self.run_git("commit", "-qm", "a target that carries toolkit lookalikes")
-        report = self.target / "docs" / "audits" / "review.md"
+        report = self.target / "docs/audits/review.md"
         report.write_text(STAGED_SOURCE, encoding="utf-8")
         self.run_git("add", "--", "docs/audits/review.md")
 
@@ -2178,7 +2178,7 @@ class ForeignRepositoryNonBlockingFixtureTests(unittest.TestCase):
         self.addCleanup(isolated.stop)
 
     def stage_report(self) -> None:
-        report = self.repo / "docs" / "audits" / "code-review-report-v1.md"
+        report = self.repo / "docs/audits/code-review-report-v1.md"
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(REPORT, encoding="utf-8")
         subprocess.run(
@@ -2197,7 +2197,7 @@ class ForeignRepositoryNonBlockingFixtureTests(unittest.TestCase):
     def test_an_untracked_path_refuses_the_whole_plan(self) -> None:
         """The defect met, by name, before it is routed around."""
         self.stage_report()
-        (self.repo / "docs" / "audits" / "unrelated-scratch.md").write_text(
+        (self.repo / "docs/audits/unrelated-scratch.md").write_text(
             "scratch\n", encoding="utf-8"
         )
 
@@ -2216,7 +2216,7 @@ class ForeignRepositoryNonBlockingFixtureTests(unittest.TestCase):
         the refusal did not leave the run, or this process, stopped.
         """
         self.stage_report()
-        scratch = self.repo / "docs" / "audits" / "unrelated-scratch.md"
+        scratch = self.repo / "docs/audits/unrelated-scratch.md"
         scratch.write_text("scratch\n", encoding="utf-8")
 
         refused = self.plan()

@@ -53,6 +53,7 @@ from pathlib import Path, PurePosixPath
 from unittest import mock
 
 from references import finding_guard as GUARD
+from tests.artifact_layout import identity
 from tests.contract_support import (
     ROOT,
     TEMPLATE_MARKERS,
@@ -99,6 +100,73 @@ from tools.pre_admission_report import (
 load_tests = gate_scope_load_tests()
 
 WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
+
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "9c90028983151bfe82bc9425d0b3796473add058",
+        "paths": ("impl-guide/SKILL.md",),
+        "sites": (
+            "impl-guide/SKILL.md:489",
+            "impl-guide/SKILL.md:490",
+            "impl-guide/SKILL.md:491",
+            "impl-guide/SKILL.md:492",
+        ),
+    },
+)
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """List unmarked checklist sites in the template's first DoD block."""
+    relative = "impl-guide/SKILL.md"
+    lines = (root / relative).read_text(encoding="utf-8").splitlines()
+    try:
+        start = lines.index("#### Definition of Done")
+    except ValueError:
+        return []
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith(("### ", "#### "))
+        ),
+        len(lines),
+    )
+    section = lines[start + 1 : end]
+    return [
+        f"{relative}:{start + 2 + line}"
+        for line, bullet in report_preflight._dod_checkbox_bullets(section)
+        if report_preflight._dod_reading_command(bullet) is None
+        and not report_preflight._dod_has_judgment(bullet)
+    ]
+
+
+class DoDTemplateCensusTests(unittest.TestCase):
+    def test_template_has_no_unmarked_dod_bullets(self) -> None:
+        self.assertEqual([], class_history_sites(ROOT))
+
+    def test_seeded_history_contains_the_pre_fix_template_sites(self) -> None:
+        for seed in CLASS_HISTORY_SEEDS:
+            for relative in seed["paths"]:
+                historical = subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(ROOT),
+                        "show",
+                        f"{seed['commit']}:{relative}",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                with tempfile.TemporaryDirectory() as directory:
+                    historical_root = Path(directory)
+                    path = historical_root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(historical, encoding="utf-8")
+                    self.assertEqual(
+                        list(seed["sites"]), class_history_sites(historical_root)
+                    )
 
 
 def worker_protocol_text() -> str:
@@ -5439,7 +5507,7 @@ class UnsatisfiableGateDoDTests(unittest.TestCase):
 
     CI_BULLET = "- [ ] Linting / CI passes\n"
     WORKFLOW_BULLET = "- [ ] The `tests.yml` workflow is green at the result commit\n"
-    LOCAL_GATE_BULLET = "- [ ] Local gate block passes\n"
+    LOCAL_GATE_BULLET = "- [ ] judgment: Local gate block passes\n"
 
     @staticmethod
     def card(dod: str) -> str:
@@ -5477,7 +5545,7 @@ class UnsatisfiableGateDoDTests(unittest.TestCase):
             normalized(bullet)
             for bullet in joined_bullets(section_of_block(template, DOD_HEADING))
         ]
-        self.assertEqual(bullets[-1], "- [ ] Local gate block passes")
+        self.assertEqual(bullets[-1], "- [ ] judgment: Local gate block passes")
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7522,17 +7590,15 @@ class FindingClassReaderTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(
-                {
-                    match.group(1)
-                    for error in errors
-                    if (match := re.search(r"docs/audits/([rx]\.md)", error))
-                }
+                path.rsplit("/", 1)[1]
+                for path in ("docs/audits/r.md", "docs/audits/x.md")
+                if any(identity(path) in error for error in errors)
             ),
             ["r.md", "x.md"],
         )
         self.assertEqual(
             report_preflight.class_card_errors(guides["card_class_wide"], {}),
-            ["IMPL-1: cited source docs/audits/r.md is not readable"],
+            [f"IMPL-1: cited source {identity('docs/audits/r.md')} is not readable"],
         )
 
         exception_source = class_source.replace(
@@ -7618,7 +7684,8 @@ class FindingClassReaderTests(unittest.TestCase):
                 sources=sources,
             ),
             [
-                "IMPL-1: Class sweeps row does not record sweep for docs/audits/r.md#CR-01"
+                "IMPL-1: Class sweeps row does not record sweep for "
+                f"{identity('docs/audits/r.md')}#CR-01"
             ],
         )
 
@@ -8772,8 +8839,63 @@ class StagedFindingClassTests(unittest.TestCase):
                 self.test_staged_guides_check_class_scope_and_missing_sources()
                 missing = all_instances.replace(source_path, "docs/audits/missing.md")
                 (target / guide_path).write_text(missing, encoding="utf-8")
-                with self.assertRaisesRegex(AssertionError, "docs/audits/missing.md"):
+                with self.assertRaisesRegex(
+                    AssertionError, re.escape(identity("docs/audits/missing.md"))
+                ):
                     self.test_staged_guides_check_class_scope_and_missing_sources()
+
+    def test_staged_guides_require_dod_readings(self) -> None:
+        selected = self.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["guide"]:
+            self.skipTest("the staged subject names no guide")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects = [
+            f"{relative}: {error}"
+            for relative in selected["guide"]
+            for error in report_preflight.dod_reading_errors(
+                (target / relative).read_text(encoding="utf-8")
+            )
+        ]
+        self.assertEqual(defects, [])
+
+    def test_staged_guide_dod_reader_names_unmarked_card_and_bullet(self) -> None:
+        guide_path = "docs/impl-guides/guide.md"
+        guide = (
+            "# Guide\n\n## Cards\n\n### IMPL-11: fixture\n\n"
+            "#### Definition of Done\n- [ ] one unmarked result\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            path = target / guide_path
+            path.parent.mkdir(parents=True)
+            path.write_text(guide, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({guide_path}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    AssertionError,
+                    r"IMPL-11: Definition of Done bullet 1 .*one unmarked result",
+                ):
+                    self.test_staged_guides_require_dod_readings()
+                path.write_text(
+                    guide.replace(
+                        "- [ ] one unmarked result",
+                        "- [ ] judgment: one unmarked result",
+                    ),
+                    encoding="utf-8",
+                )
+                self.test_staged_guides_require_dod_readings()
 
     def test_a_new_layout_target_opens_every_cited_artifact_under_its_root(
         self,
@@ -8883,8 +9005,8 @@ class StagedFindingClassTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(
                     AssertionError,
-                    "docs/impl-guides/missing-verify-report-20991231-2300.md is not "
-                    "a readable file under the target root",
+                    re.escape(identity(missing))
+                    + " is not a readable file under the target root",
                 ),
             ):
                 self.test_staged_guides_check_class_scope_and_missing_sources()
