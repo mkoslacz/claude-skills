@@ -8299,6 +8299,7 @@ class PublicationArtifactPathTests(unittest.TestCase):
 
     def test_missing_path_refuses_by_draft_name(self) -> None:
         draft = self.out / "report.md"
+        record = draft.with_name("artifact-path.txt")
         with self.assertRaises(subject.WaveDriverError) as raised:
             subject.read_publication_artifact_path(
                 draft,
@@ -8309,6 +8310,8 @@ class PublicationArtifactPathTests(unittest.TestCase):
 
         message = str(raised.exception)
         self.assertIn(str(draft), message)
+        self.assertIn("has no recorded artifact path", message)
+        self.assertIn(str(record), message)
         self.assertEqual(1, message.count("Next:"))
 
     def test_path_outside_lifecycle_roots_refuses_by_name_before_preflight(
