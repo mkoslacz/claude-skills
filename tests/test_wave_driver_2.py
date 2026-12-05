@@ -7856,3 +7856,187 @@ class AttemptOwnerRoutingTests(unittest.TestCase):
 
         holders = subject.attempt_identity.dispatch_holders(runs(), "d1")
         self.assertEqual(next(holders), Path("r1/calls.json"))
+
+
+class PublicationArtifactPathTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.root = self.directory / "target"
+        self.root.mkdir()
+        self.out = self.directory / "launch"
+        self.out.mkdir()
+
+    def test_recorded_path_is_preflighted_and_returned_by_collect(self) -> None:
+        draft = self.out / "report.md"
+        report = self.out / subject.AGY_BOUND_REPORT_NAME
+        record = report.with_name("artifact-path.txt")
+        record.write_text("docs/audits/outcome.md\n", encoding="utf-8")
+        (self.out / "launch-context.json").write_text(
+            json.dumps(
+                {"protected_dispatch": {"envelope": {"canonical_cwd": str(self.root)}}}
+            ),
+            encoding="utf-8",
+        )
+        expected = {
+            "command": "collect",
+            "status": "ok",
+            "member": "verifier",
+            "collection": str(self.out / "collection.json"),
+            "draft": str(draft),
+            "report": str(report),
+            "bytes": 12,
+            "sha256": "a" * 64,
+        }
+        with (
+            patch.object(subject, "collect_judgment", return_value=expected),
+            patch(
+                "tools.protected_runtime_record.agy_member_return",
+                return_value={"text": "artifact_path: docs/audits/outcome.md"},
+            ),
+            patch.object(
+                subject.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, "", ""),
+            ) as preflight,
+        ):
+            result = subject._collect_judgment_for_cli(self.out)
+
+        argv = preflight.call_args.args[0]
+        self.assertEqual("docs/audits/outcome.md", result["artifact_path"])
+        self.assertEqual(
+            (
+                argv[argv.index("--draft") + 1],
+                argv[argv.index("--artifact-path") + 1],
+                argv[argv.index("--role") + 1],
+                argv[-1],
+                preflight.call_args.kwargs["cwd"],
+            ),
+            (
+                str(report),
+                "docs/audits/outcome.md",
+                "verification",
+                "--staged-gate",
+                self.root,
+            ),
+        )
+
+    def test_returned_path_mismatch_refuses_before_preflight(self) -> None:
+        draft = self.out / "report.md"
+        report = self.out / subject.AGY_BOUND_REPORT_NAME
+        report.with_name("artifact-path.txt").write_text(
+            "docs/audits/recorded.md\n", encoding="utf-8"
+        )
+        (self.out / "launch-context.json").write_text(
+            json.dumps(
+                {"protected_dispatch": {"envelope": {"canonical_cwd": str(self.root)}}}
+            ),
+            encoding="utf-8",
+        )
+        result = {
+            "command": "collect",
+            "status": "ok",
+            "member": "verifier",
+            "collection": str(self.out / "collection.json"),
+            "draft": str(draft),
+            "report": str(report),
+        }
+        with (
+            patch.object(subject, "collect_judgment", return_value=result),
+            patch(
+                "tools.protected_runtime_record.agy_member_return",
+                return_value={"text": "artifact_path: docs/audits/returned.md"},
+            ),
+            patch.object(subject.subprocess, "run") as preflight,
+            self.assertRaises(subject.WaveDriverError) as raised,
+        ):
+            subject._collect_judgment_for_cli(self.out)
+
+        message = str(raised.exception)
+        self.assertIn(str(report), message)
+        self.assertIn("docs/audits/returned.md", message)
+        self.assertIn("docs/audits/recorded.md", message)
+        self.assertEqual(1, message.count("Next:"))
+        preflight.assert_not_called()
+
+    def test_missing_path_refuses_by_draft_name(self) -> None:
+        draft = self.out / "report.md"
+        with self.assertRaises(subject.WaveDriverError) as raised:
+            subject.read_publication_artifact_path(
+                draft,
+                root=self.root,
+                role="outcome",
+                returned_artifact_path="docs/audits/outcome.md",
+            )
+
+        message = str(raised.exception)
+        self.assertIn(str(draft), message)
+        self.assertEqual(1, message.count("Next:"))
+
+    def test_path_outside_lifecycle_roots_refuses_by_name_before_preflight(
+        self,
+    ) -> None:
+        draft = self.out / "report.md"
+        draft.with_name("artifact-path.txt").write_text(
+            "notes/outcome.md\n", encoding="utf-8"
+        )
+        with (
+            patch.object(subject.subprocess, "run") as preflight,
+            self.assertRaises(subject.WaveDriverError) as raised,
+        ):
+            subject.read_publication_artifact_path(
+                draft,
+                root=self.root,
+                role="outcome",
+                returned_artifact_path="notes/outcome.md",
+            )
+
+        message = str(raised.exception)
+        self.assertIn(str(draft), message)
+        self.assertIn("notes/outcome.md", message)
+        self.assertEqual(1, message.count("Next:"))
+        preflight.assert_not_called()
+
+    def test_draft_that_fails_preflight_refuses_by_draft_and_artifact_path(
+        self,
+    ) -> None:
+        draft = self.out / "report.md"
+        draft.with_name("artifact-path.txt").write_text(
+            "docs/impl-guides/outcome.md\n", encoding="utf-8"
+        )
+        with (
+            patch.object(
+                subject.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 1, "refused", ""),
+            ),
+            self.assertRaises(subject.WaveDriverError) as raised,
+        ):
+            subject.read_publication_artifact_path(
+                draft,
+                root=self.root,
+                role="outcome",
+                returned_artifact_path="docs/impl-guides/outcome.md",
+            )
+
+        message = str(raised.exception)
+        self.assertIn(str(draft), message)
+        self.assertIn("docs/impl-guides/outcome.md", message)
+        self.assertEqual(1, message.count("Next:"))
+
+    def test_publication_instructions_record_and_return_the_preflighted_path(
+        self,
+    ) -> None:
+        for publication in (
+            subject.VERIFY_PUBLICATION,
+            subject.OUTCOME_PUBLICATION,
+            subject._agy_publication("outcome", "outcome_scratch"),
+        ):
+            with self.subTest(publication=publication[:32]):
+                self.assertIn("--artifact-path", publication)
+                self.assertIn("artifact-path.txt", publication)
+                self.assertIn("bytes:", publication)
+                self.assertIn("byte count", publication)
+                self.assertIn("SHA-256", publication)
+                self.assertIn("never the report text", publication)

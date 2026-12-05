@@ -46,7 +46,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -199,17 +199,24 @@ LAUNCH_TOOL = "Workflow.agent"
 VERIFY_PUBLICATION = (
     "host-owned: write the complete report through Bash to the file report_draft "
     "names, run round_close.py preflight --role verification --staged-gate on it "
-    "with TMPDIR set to verifier_scratch, and return only that path, its byte count "
-    "and its SHA-256, never the report text; the orchestrator checks both, then "
-    "writes, stages, gates and commits. Do not stage, commit or modify the target "
-    "checkout."
+    "with TMPDIR set to verifier_scratch, record that exact --artifact-path in "
+    "artifact-path.txt beside the draft, and return exactly four lines labeled "
+    "draft_path:, artifact_path:, bytes: (the byte count), and sha256: (the "
+    "SHA-256 digest), never the report text. The "
+    "orchestrator checks both paths and preflights the same artifact path before "
+    "it writes, stages, gates and commits. Do not stage, commit or modify the "
+    "target checkout."
 )
 OUTCOME_PUBLICATION = (
     "host-owned: write the complete report through Bash to the file report_draft "
     "names, run round_close.py preflight --role outcome --staged-gate on it with "
-    "TMPDIR set to outcome_scratch, and return only that path, its byte count and "
-    "its SHA-256, never the report text; the orchestrator checks both, then writes, "
-    "stages, gates and commits. Do not stage, commit or modify the target checkout."
+    "TMPDIR set to outcome_scratch, record that exact --artifact-path in "
+    "artifact-path.txt beside the draft, and return exactly four lines labeled "
+    "draft_path:, artifact_path:, bytes: (the byte count), and sha256: (the "
+    "SHA-256 digest), never the report text. The "
+    "orchestrator checks both paths and preflights the same artifact path before "
+    "it writes, stages, gates and commits. Do not stage, commit or modify the "
+    "target checkout."
 )
 #: The draft each protected report owner leaves in its scratch directory.
 REPORT_DRAFT_NAME = "report.md"
@@ -239,11 +246,13 @@ def _agy_publication(role: str, scratch: str) -> str:
         "holding only a json fence whose content is {} and its "
         f"`Protected admission` field reading `{AGY_ADMISSION_PENDING}`; run "
         f"round_close.py preflight --role {role} --staged-gate on it with TMPDIR set "
-        f"to {scratch}, where only the errors naming the admission record or that "
-        "field are the host's to clear, and post only that path, its byte count and "
-        "its SHA-256, never the report text. The host binds the admission, then "
-        "writes, stages, gates and commits. Do not stage, commit or modify the "
-        "target checkout."
+        f"to {scratch}, record that exact --artifact-path in artifact-path.txt "
+        "beside the draft, where only the errors naming the admission record or "
+        "that field are the host's to clear, and post exactly four lines labeled "
+        "draft_path:, artifact_path:, bytes: (the byte count), and sha256: (the "
+        "SHA-256 digest), never the report text. The "
+        "host binds the admission, then preflights and stages at that same artifact "
+        "path, gates and commits. Do not stage, commit or modify the target checkout."
     )
 
 
@@ -316,6 +325,80 @@ def _committed_artifact_path(
 
     _physical(root, commit, identity)
     return committed_physical_path(root, commit, identity)
+
+
+def read_publication_artifact_path(
+    draft: Path,
+    *,
+    root: Path,
+    role: str,
+    returned_artifact_path: str,
+) -> str:
+    """Return the recorded lifecycle path after preflighting this exact draft there."""
+
+    from tools.round_evidence import LIFECYCLE_ROOTS
+
+    record = draft.with_name("artifact-path.txt")
+    try:
+        raw_path = record.read_text(encoding="utf-8")
+    except OSError as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: returned draft {draft} has no recorded "
+            f"artifact path in {record}: {error}; " + next_step()
+        ) from error
+    artifact_path = raw_path.removesuffix("\n")
+    pure_path = PurePosixPath(artifact_path)
+    if (
+        not artifact_path
+        or raw_path not in {artifact_path, artifact_path + "\n"}
+        or pure_path.is_absolute()
+        or pure_path.as_posix() != artifact_path
+        or "\\" in artifact_path
+        or ".." in pure_path.parts
+        or not artifact_path.startswith(LIFECYCLE_ROOTS)
+    ):
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: returned draft {draft} names invalid or "
+            f"out-of-root artifact path {artifact_path!r}; " + next_step()
+        )
+    if returned_artifact_path != artifact_path:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: returned draft {draft} names artifact path "
+            f"{returned_artifact_path!r}, but its recorded path is {artifact_path!r}; "
+            + next_step()
+        )
+    try:
+        checked = subprocess.run(
+            [
+                sys.executable,
+                str(TOOLKIT_ROOT / "tools" / "round_close.py"),
+                "preflight",
+                "--root",
+                str(root),
+                "--draft",
+                str(draft),
+                "--artifact-path",
+                artifact_path,
+                "--role",
+                role,
+                "--staged-gate",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: draft {draft} could not be preflighted at "
+            f"{artifact_path}: {error}; " + next_step()
+        ) from error
+    if checked.returncode:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: draft {draft} fails preflight at "
+            f"{artifact_path}; " + next_step()
+        )
+    return artifact_path
 
 
 def _committed_artifact_text(root: Path, commit: str, path: PhysicalPath) -> str:
@@ -8624,6 +8707,40 @@ def collect_judgment(out: Path, *, toolkit: Path = TOOLKIT_ROOT) -> dict[str, An
     }
 
 
+def _collect_judgment_for_cli(
+    out: Path, *, toolkit: Path = TOOLKIT_ROOT
+) -> dict[str, Any]:
+    from tools.protected_runtime_record import agy_member_return
+
+    result = collect_judgment(out, toolkit=toolkit)
+    try:
+        context = json.loads((out / "launch-context.json").read_text(encoding="utf-8"))
+        envelope = context["protected_dispatch"]["envelope"]
+        root = Path(envelope["canonical_cwd"])
+        role = {"verifier": "verification", "outcome-owner": "outcome"}[
+            result["member"]
+        ]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: returned draft {result['draft']} has no "
+            f"preflight context: {error}; " + next_step()
+        ) from error
+    owner_return = agy_member_return(Path(result["collection"]))
+    returned_paths = re.findall(r"(?m)^artifact_path: (.+)$", owner_return["text"])
+    if len(returned_paths) != 1:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_PUBLICATION: returned draft {result['draft']} must name "
+            "one artifact_path; " + next_step()
+        )
+    result["artifact_path"] = read_publication_artifact_path(
+        Path(result["report"]),
+        root=root,
+        role=role,
+        returned_artifact_path=returned_paths[0],
+    )
+    return result
+
+
 def launch_verify(
     *, root: Path, inputs: LaunchVerifyInputs, toolkit: Path = TOOLKIT_ROOT
 ) -> dict[str, Any]:
@@ -11414,7 +11531,7 @@ def main(
                 print(result["launch_input"])
             return 0
         if getattr(args, "collect", False):
-            result = collect_judgment(args.out.resolve(), toolkit=args.toolkit)
+            result = _collect_judgment_for_cli(args.out.resolve(), toolkit=args.toolkit)
             json.dump(result, sys.stdout, indent=2, sort_keys=True)
             sys.stdout.write("\n")
             return 0
