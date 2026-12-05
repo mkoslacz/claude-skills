@@ -28,6 +28,7 @@ import sys
 from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path, PurePosixPath
 from types import CodeType, ModuleType
+from typing import Any
 
 from tools.lifecycle_paths import (
     ARTIFACT_ROOTS,
@@ -430,6 +431,73 @@ def unplaced_modules(
     placed = LANE | {stem for stem, reason in table.items() if reason.strip()}
     unplaced = [stem for stem in population if stem not in placed]
     return [*unplaced, *sorted(stem for stem in table if stem not in population)]
+
+
+def unpaired_delivery_flow_classes(
+    root: Path,
+    chain_matrix: Sequence[Any],
+    not_in_lane: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Find layout-two delivery-flow test classes with no sibling or matrix cell."""
+    table = NOT_IN_LANE if not_in_lane is None else not_in_lane
+    classes = [
+        (path, node)
+        for path in sorted((root / "tests").glob("*.py"))
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.ClassDef)
+    ]
+    bases = {
+        node.name: {ast.unparse(base).rpartition(".")[2] for base in node.bases}
+        for _, node in classes
+    }
+    layout_new = {
+        node.name
+        for _, node in classes
+        if any(
+            isinstance(statement, ast.Assign)
+            and any(
+                getattr(target, "id", "") == "artifact_root"
+                for target in statement.targets
+            )
+            and "LAYOUT_NEW_ROOT" in ast.unparse(statement.value)
+            for statement in node.body
+        )
+    }
+    test_classes = {
+        node.name
+        for _, node in classes
+        if any(
+            isinstance(statement, ast.FunctionDef)
+            and statement.name.startswith("test_")
+            for statement in node.body
+        )
+    }
+    paired = {
+        (cell.module.rpartition(".")[2], cell.test.partition(".")[0])
+        for cell in chain_matrix
+    }
+    unpaired: list[str] = []
+    for path, node in classes:
+        if "DeliveryFlowFixture" not in bases[node.name]:
+            continue
+        reason = table.get(path.stem)
+        if reason == _OUTSIDE_THE_LANE:
+            continue
+        family = {node.name}
+        while True:
+            descendants = {
+                name for name, parents in bases.items() if parents & family
+            } - family
+            if not descendants:
+                break
+            family.update(descendants)
+        if (
+            not any((path.stem, name) in paired for name in family)
+            and not family & layout_new
+            and family & test_classes
+        ):
+            unpaired.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")
+    return sorted(unpaired)
 
 
 def _outermost_functions(tree: ast.AST) -> dict[int, str]:

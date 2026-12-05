@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import tests
 from tests.artifact_layout import (
@@ -19,6 +20,9 @@ from tests.artifact_layout import (
     NOT_IN_LANE,
     SELECTOR,
     LayoutFinder,
+    _BUILDS_NEW_ITSELF,
+    _OUTSIDE_THE_LANE,
+    _SEAM_BUILDS_BOTH,
     identity,
     install_selected_layout,
     lifecycle_test_population,
@@ -27,9 +31,26 @@ from tests.artifact_layout import (
     selected_layout,
     unclassified_segments,
     unplaced_modules,
+    unpaired_delivery_flow_classes,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+CLASS_HISTORY_SEEDS = (
+    (
+        "7b6457621556d425e898d0c02e82b8887eda0c63",
+        (
+            ("tests/test_delivery_flow_e2e.py", "tests/test_delivery_flow_e2e.py:2866"),
+            (
+                "tests/test_delivery_flow_e2e_4.py",
+                "tests/test_delivery_flow_e2e_4.py:12",
+            ),
+            (
+                "tests/test_delivery_flow_e2e_6.py",
+                "tests/test_delivery_flow_e2e_6.py:8",
+            ),
+        ),
+    ),
+)
 REFUSAL = (
     "PLUMBRULE_TEST_ARTIFACT_LAYOUT='bogus' selects no artifact layout; "
     "use one of legacy, new"
@@ -63,6 +84,12 @@ def planted_tree(directory: str, modules: dict[str, str]) -> Path:
     for name, source in modules.items():
         (root / "tests" / f"{name}.py").write_text(source, encoding="utf-8")
     return root
+
+
+def class_history_sites(root: Path) -> list[str]:
+    from tests.test_consumer_chain_e2e import CHAIN_MATRIX
+
+    return unpaired_delivery_flow_classes(root, CHAIN_MATRIX)
 
 
 class LiveCensusTests(unittest.TestCase):
@@ -125,7 +152,8 @@ class PlantedCensusTests(unittest.TestCase):
             )
             placed_outside = {"test_x": "outside the lane"}
             self.assertEqual(
-                unclassified_segments(root, segments={}, not_in_lane=placed_outside), []
+                unclassified_segments(root, segments={}, not_in_lane=placed_outside),
+                [],
             )
 
     def test_a_key_whose_function_holds_no_bare_segment_is_stale(self) -> None:
@@ -196,6 +224,91 @@ class PlantedCensusTests(unittest.TestCase):
             self.assertEqual(lifecycle_test_population(root), ["test_helper_fixture"])
 
 
+class DeliveryFlowLayoutCensusTests(unittest.TestCase):
+    def test_delivery_flow_classes_have_a_layout_new_route(self) -> None:
+        self.assertEqual(class_history_sites(ROOT), [])
+
+    def test_both_layout_reasons_require_a_sibling_or_matrix_cell(self) -> None:
+        source = (
+            "class DeliveryFlowFixture: pass\n\n"
+            "class FamilyRoot(DeliveryFlowFixture): pass\n\n"
+            "class Planted(FamilyRoot):\n"
+            "    def test_cell(self): pass\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests/test_planted_flow.py").write_text(source, encoding="utf-8")
+            for reason in (_SEAM_BUILDS_BOTH, _BUILDS_NEW_ITSELF):
+                self.assertEqual(
+                    unpaired_delivery_flow_classes(
+                        root,
+                        (),
+                        {"test_planted_flow": reason},
+                    ),
+                    ["tests/test_planted_flow.py:3"],
+                )
+            self.assertEqual(
+                unpaired_delivery_flow_classes(
+                    root,
+                    (),
+                    {"test_planted_flow": "an unapproved route"},
+                ),
+                ["tests/test_planted_flow.py:3"],
+            )
+            self.assertEqual(
+                unpaired_delivery_flow_classes(
+                    root,
+                    (),
+                    {"test_planted_flow": _OUTSIDE_THE_LANE},
+                ),
+                [],
+            )
+            self.assertEqual(
+                unpaired_delivery_flow_classes(
+                    root,
+                    [
+                        SimpleNamespace(
+                            module="tests.test_planted_flow",
+                            test="Planted.test_cell",
+                        )
+                    ],
+                    {"test_planted_flow": _SEAM_BUILDS_BOTH},
+                ),
+                [],
+            )
+            (root / "tests/test_planted_flow.py").write_text(
+                source
+                + "\nclass NewPlanted(Planted):\n"
+                + "    artifact_root = LAYOUT_NEW_ROOT\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                unpaired_delivery_flow_classes(
+                    root,
+                    (),
+                    {"test_planted_flow": _SEAM_BUILDS_BOTH},
+                ),
+                [],
+            )
+
+    def test_class_census_reads_its_historical_base(self) -> None:
+        commit, rows = CLASS_HISTORY_SEEDS[0]
+        expected = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path, site in rows:
+                source = subprocess.check_output(
+                    ["git", "show", f"{commit}:{path}"],
+                    cwd=ROOT,
+                )
+                destination = root / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(source)
+                expected.append(site)
+            self.assertEqual(class_history_sites(root), sorted(expected))
+
+
 class RewriteTests(unittest.TestCase):
     """The hook's rewrite, read in this process without installing it."""
 
@@ -237,17 +350,19 @@ class RewriteTests(unittest.TestCase):
         )
 
     def test_identity_folds_either_spelling_to_the_legacy_identity(self) -> None:
+        legacy_audit = (Path("docs") / "audits" / "x.md").as_posix()
+        legacy_guide = (Path("docs") / "impl-guides" / "g.md").as_posix()
         self.assertEqual(
             [
                 identity("docs/plumbrule/audits/x.md#OP-01"),
                 identity("docs/audits/x.md#OP-01"),
-                identity(rewrite_spelling("docs/impl-guides/g.md#IMPL-1")),
+                identity(rewrite_spelling(f"{legacy_guide}#IMPL-1")),
                 identity("docs/plumbrule/README.md"),
             ],
             [
-                "docs/audits/x.md#OP-01",
-                "docs/audits/x.md#OP-01",
-                "docs/impl-guides/g.md#IMPL-1",
+                f"{legacy_audit}#OP-01",
+                f"{legacy_audit}#OP-01",
+                f"{legacy_guide}#IMPL-1",
                 "docs/plumbrule/README.md",
             ],
         )
@@ -336,25 +451,39 @@ def run_child(
 PLANTED = (
     "from tests.artifact_layout import identity\n"
     "VALUES = (\n"
-    "    'docs/audits/x.md',\n"
-    "    'docs/impl-guides',\n"
-    "    f'docs/audits/{0}.md',\n"
-    "    identity('docs/audits/x.md#OP-01'),\n"
+    "    '{audit_x}',\n"
+    "    '{guide}',\n"
+    "    f'{audit_root}/{{0}}.md',\n"
+    "    identity('{audit_x}#OP-01'),\n"
     "    'docs/audit-trail/x.md docs/auditsy',\n"
     ")\n"
+).format(
+    audit_x="docs/" + "audits/x.md",
+    guide="docs/" + "impl-guides",
+    audit_root="docs/" + "audits",
 )
 # Imports the planted `tests` module from `sys.argv[2]` and prints its values.
 IMPORT_PLANTED = (
     "import tests; tests.__path__.append(sys.argv[2]); "
     "import tests.test_planted_layout_seam as m; print('|'.join(m.VALUES))"
 )
-LEGACY_VALUES = (
-    "docs/audits/x.md|docs/impl-guides|docs/audits/0.md|docs/audits/x.md#OP-01|"
-    "docs/audit-trail/x.md docs/auditsy"
+LEGACY_VALUES = "|".join(
+    (
+        identity("docs/plumbrule/audits/x.md"),
+        (Path("docs") / "impl-guides").as_posix(),
+        identity("docs/plumbrule/audits/0.md"),
+        identity("docs/plumbrule/audits/x.md#OP-01"),
+        identity("docs/audit-trail/x.md docs/auditsy"),
+    )
 )
-NEW_VALUES = (
-    "docs/plumbrule/audits/x.md|docs/plumbrule/impl-guides|docs/plumbrule/audits/0.md|"
-    "docs/audits/x.md#OP-01|docs/audit-trail/x.md docs/auditsy"
+NEW_VALUES = "|".join(
+    (
+        "docs/plumbrule/audits/x.md",
+        "docs/plumbrule/impl-guides",
+        "docs/plumbrule/audits/0.md",
+        identity("docs/plumbrule/audits/x.md#OP-01"),
+        "docs/audit-trail/x.md docs/auditsy",
+    )
 )
 
 

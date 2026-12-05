@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from tests.claude_model_fixture import write_cache
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tests.artifact_layout import identity
 from tools import (
     context_packet,
     claude_models,
@@ -2857,9 +2858,10 @@ class DeliveryFlowFixture(unittest.TestCase):
         )
         self.commit_observation(observed)
         resumed = self.resume("mid_round_observation", verification)
+        expected = identity(f"{self.guide}#IMPL-1")
         self.assertEqual(
-            ("verify dirty", [f"{self.guide}#IMPL-1"]),
-            (resumed["phase"], resumed["dirty"]),
+            ("verify dirty", [expected]),
+            (resumed["phase"], [identity(ref) for ref in resumed["dirty"]]),
         )
 
 
@@ -3844,3 +3846,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             extra=("--with-run", "sibling-run-1"),
         )
         self.assertEqual("ok", result["status"])
+
+
+class NewDeliveryFlowE2ETests(DeliveryFlowE2ETests):
+    artifact_root = LAYOUT_NEW_ROOT

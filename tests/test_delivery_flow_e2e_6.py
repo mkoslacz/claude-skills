@@ -12,3 +12,7 @@ class DeliveryFlowObservationE2ETests(base.DeliveryFlowFixture):
 
     def test_mid_round_observation(self) -> None:
         self._mid_round_observation("implement")
+
+
+class NewDeliveryFlowObservationE2ETests(DeliveryFlowObservationE2ETests):
+    artifact_root = base.LAYOUT_NEW_ROOT

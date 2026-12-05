@@ -180,3 +180,7 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
                 resumed["next_action"],
             ),
         )
+
+
+class NewDeliveryFlowSlowE2ETests(DeliveryFlowSlowE2ETests):
+    artifact_root = base.LAYOUT_NEW_ROOT
