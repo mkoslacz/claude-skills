@@ -441,6 +441,22 @@ CHAIN_MATRIX = (
         "NewEffectAttemptContextChainTests.test_effect_attempt_context",
         (identity("docs/audits/pragmatic-review-report-v165.md#CR-04"),),
     ),
+    ChainCell(
+        "legacy",
+        "wave-close-reach",
+        THROUGH_TERMINAL,
+        "tests.test_wave_close_reach_chain_e2e",
+        "LegacyWaveCloseReachChainTests.test_wave_close_reach",
+        (identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),),
+    ),
+    ChainCell(
+        "new",
+        "wave-close-reach",
+        THROUGH_TERMINAL,
+        "tests.test_wave_close_reach_chain_e2e_2",
+        "NewWaveCloseReachChainTests.test_wave_close_reach",
+        (identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),),
+    ),
 )
 
 
@@ -677,7 +693,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_twenty_four_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_twenty_eight_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -697,6 +713,7 @@ class ChainCensusTests(unittest.TestCase):
                 "dod-reading",
                 "with-run",
                 "effect-attempt-context",
+                "wave-close-reach",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
