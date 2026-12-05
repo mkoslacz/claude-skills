@@ -12,6 +12,9 @@ the closing outcome and `terminal`. The new-layout cell is
 from __future__ import annotations
 
 import hashlib
+import json
+import shlex
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +27,7 @@ from tools.refusal_route import next_step
 
 CR_01 = identity("docs/audits/pragmatic-review-report-v165.md#CR-01")
 CR_02 = identity("docs/audits/pragmatic-review-report-v165.md#CR-02")
+CR_02_V166 = identity("docs/audits/pragmatic-review-report-v166.md#CR-02")
 CARD_IDS = ("IMPL-1", "IMPL-2")
 FAILED = "full regression, quality gates"
 ADMITS = "the replay admits this --target-subset list"
@@ -74,7 +78,13 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             f"**Scope:** {global_gate_resumption.SCOPE}\n**Round bound:** 2\n",
         )
         base.git(self.root, "add", "--", act)
-        base.git(self.root, "commit", "--quiet", "--message", "operator act")
+        base.git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "docs: approve global-gate resumption [IMPL-17]",
+        )
         return f"{act}#RESUME-01"
 
     def observe_one(
@@ -110,6 +120,14 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
 
     def refused_observation(self, argv: list[str]) -> str:
         """Run one observation the replay refuses; the ledger keeps its bytes."""
+        before = (self.root / self.ledger).read_bytes()
+        refused = self.tool("round_close.py", *argv)
+        self.assertEqual(1, refused.returncode, refused.stdout)
+        self.assertEqual(before, (self.root / self.ledger).read_bytes())
+        return self.reason(refused, "round close blocked: ")
+
+    def refused_resume(self, argv: list[str]) -> str:
+        """Run plain resume before its route is admitted; preserve the ledger."""
         before = (self.root / self.ledger).read_bytes()
         refused = self.tool("round_close.py", *argv)
         self.assertEqual(1, refused.returncode, refused.stdout)
@@ -267,6 +285,32 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
                 observe=False,
             )
         )
+        resume_args = [
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.guide,
+            "--verification",
+            verification,
+            "--ledger",
+            str(self.root / self.ledger),
+        ]
+        before_act = self.refused_resume(resume_args)
+        plain_resume = shlex.join(
+            ["python3", str(base.ROOT / "tools/round_close.py"), *resume_args]
+        )
+        self.assertTrue(
+            before_act.endswith(
+                next_step(
+                    round_close.NEXT_GLOBAL_GATE_ACT.format(
+                        report=verification, command=plain_resume
+                    )
+                )
+            ),
+            before_act,
+        )
+        self.assertEqual(1, before_act.count("Next:"))
         self.act = self.write_act(path, verification, implementation)
         source = base.alias(self.artifact_root, self.source)
         op_01, iv = (
@@ -285,22 +329,44 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             path, "observe", "round_close.py", *self.observe_one(op_01, act=self.act)
         )
         self.commit_observation(observed)
-        resumed = self.step(
-            path,
-            "resume",
-            "round_close.py",
-            "resume",
-            "--root",
-            str(self.root),
-            "--guide",
-            self.guide,
-            "--verification",
-            verification,
-            "--ledger",
-            str(self.root / self.ledger),
-            "--global-gate-resumption",
-            self.act,
+        after_act = self.refused_resume(resume_args)
+        resume_command = shlex.join(
+            [
+                "python3",
+                str(base.ROOT / "tools/round_close.py"),
+                *resume_args,
+                "--global-gate-resumption",
+                self.act,
+            ]
         )
+        self.assertEqual(resume_command, after_act.rsplit("Next: ", 1)[-1])
+        self.assertEqual(1, after_act.count("Next:"))
+        resumed_process = subprocess.run(
+            shlex.split(resume_command),
+            cwd=self.root,
+            env=base.child_environment(None),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, resumed_process.returncode, resumed_process.stderr)
+        resumed = json.loads(resumed_process.stdout)
+        self.test_step_log.parent.mkdir(parents=True, exist_ok=True)
+        with self.test_step_log.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "path": path,
+                        "step": "resume",
+                        "argv": shlex.split(resume_command),
+                        "exit": resumed_process.returncode,
+                        "outcome": "ok",
+                        "role": None,
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
         self.assertEqual(
             ("verify dirty", None, 2, [identity(iv)], [], []),
             (
@@ -372,7 +438,7 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             for cell in chain.CHAIN_MATRIX
             if (cell.layout, cell.shape) == (layout, "global-gate-floor")
         )
-        self.assertEqual((CR_01, CR_02), found.provenance)
+        self.assertEqual((CR_01, CR_02_V166, CR_02), found.provenance)
         return found
 
 

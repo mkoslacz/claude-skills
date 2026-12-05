@@ -319,6 +319,7 @@ CHAIN_MATRIX = (
         "LegacyGlobalGateFloorChainTests.test_global_gate_floor",
         (
             identity("docs/audits/pragmatic-review-report-v165.md#CR-01"),
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-02"),
             identity("docs/audits/pragmatic-review-report-v165.md#CR-02"),
         ),
     ),
@@ -330,6 +331,7 @@ CHAIN_MATRIX = (
         "NewGlobalGateFloorChainTests.test_global_gate_floor",
         (
             identity("docs/audits/pragmatic-review-report-v165.md#CR-01"),
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-02"),
             identity("docs/audits/pragmatic-review-report-v165.md#CR-02"),
         ),
     ),
