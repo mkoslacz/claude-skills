@@ -100,6 +100,7 @@ class CloseRoundTests(base.StubToolkitFixture):
             "IMPL-1",
             "IMPL-2",
         ),
+        "test_close_round_final_records_definition_readings": ("IMPL-1",),
         "test_close_round_final_skip_readings_records_reason": ("IMPL-1",),
         "test_close_round_refuses_a_selected_card_without_a_reading_by_name": (
             "IMPL-1",
@@ -145,6 +146,8 @@ class CloseRoundTests(base.StubToolkitFixture):
     def prepare(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         guide = self.root / GUIDE_PATH
         text = guide.read_text(encoding="utf-8")
+        if self._testMethodName == "test_close_round_final_records_definition_readings":
+            text = text.replace("### IMPL-1:", "## Cards\n\n### IMPL-1:", 1)
         if self._testMethodName in {
             "test_close_round_final_gate_overlay_supplies_ignored_environment",
             "test_close_round_final_gate_without_overlay_cannot_import_ignored_environment",
@@ -206,6 +209,17 @@ class CloseRoundTests(base.StubToolkitFixture):
                 and number == "1"
                 else reading
             )
+            if (
+                self._testMethodName
+                == "test_close_round_final_records_definition_readings"
+                and number == "1"
+            ):
+                card_reading += (
+                    "\n#### Definition of Done\n"
+                    "- [ ] **Bullet.** reading: `echo bullet` reports it.\n"
+                    "- [ ] **Duplicate.** reading: `echo reading-1` repeats it.\n"
+                    "- [ ] judgment: the verifier reads this.\n"
+                )
             if self._testMethodName == "test_close_round_readings_accept_three_leads":
                 lead, command = {
                     "1": ("From the repository root:", "repo"),
@@ -1468,6 +1482,43 @@ class CloseRoundTests(base.StubToolkitFixture):
             ["echo repo", "echo toolkit", "echo how"],
             [command for _card, command in subject.guide_readings(guide_text)],
         )
+
+    def test_guide_readings_adds_definition_readings_after_the_block_once(self) -> None:
+        tick = chr(96)
+        guide = (
+            "## Cards\n\n### IMPL-1: one card\n\n"
+            "#### Reading at guide time\n\n"
+            f"Read how: {tick}echo block{tick}\n\n"
+            "#### Definition of Done\n"
+            f"- [ ] **One.** reading: {tick}echo bullet{tick} prints bullet.\n"
+            "- [ ] judgment: the verifier reads it.\n"
+            f"- [ ] **Repeat.** reading: {tick}echo block{tick} repeats it.\n"
+        )
+        self.assertEqual(
+            [("IMPL-1", "echo block"), ("IMPL-1", "echo bullet")],
+            subject.guide_readings(guide),
+        )
+
+    def test_close_round_final_records_definition_readings(self) -> None:
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        self.assertEqual(
+            [("IMPL-1", "echo reading-1"), ("IMPL-1", "echo bullet")],
+            [
+                reading
+                for reading in subject.guide_readings(guide_text)
+                if reading[0] == "IMPL-1"
+            ],
+        )
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        self.assertEqual(
+            ["echo reading-1", "echo bullet"],
+            [row["command"] for row in readings],
+        )
+        self.assertEqual(["reading-1", "bullet"], [row["result"] for row in readings])
 
     def test_close_round_final_records_reading_timeout(self) -> None:
         with patch.object(

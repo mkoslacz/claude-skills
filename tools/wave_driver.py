@@ -5690,15 +5690,18 @@ def quality_gate_script() -> str:
 def guide_readings(guide: str) -> list[tuple[str, str]]:
     """Each card's guide-time commands or manual readings, as (card, reading)."""
 
+    from tools import report_preflight
     from tools.round_evidence import card_sections
 
     readings: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+    definition_readings: dict[str, list[str]] = {}
+    for card, command in report_preflight.dod_readings(guide):
+        definition_readings.setdefault(card, []).append(command)
     for card, body in card_sections(guide).items():
         block = READING_BLOCK.search(body)
-        if block is None:
-            continue
-        for line in block[1].splitlines():
+        block_lines = () if block is None else block[1].splitlines()
+        for line in block_lines:
             if line.strip() == "source carries no expected-effect row":
                 reading = (card, "manual — source carries no expected-effect row")
                 if reading not in seen:
@@ -5727,6 +5730,11 @@ def guide_readings(guide: str) -> list[tuple[str, str]]:
                 if reading not in seen:
                     readings.append(reading)
                     seen.add(reading)
+        for command in definition_readings.get(card, []):
+            reading = (card, command)
+            if reading not in seen:
+                readings.append(reading)
+                seen.add(reading)
     return readings
 
 
