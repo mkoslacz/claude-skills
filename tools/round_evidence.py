@@ -7008,7 +7008,7 @@ def round_gaps(
                 )
             if not overlap and not _gap_is_ancestor(root, reach, current[2][0]):
                 raise RoundEvidenceError(
-                    f"{error_prefix}: collection {current[1]} starts before the previous collection reaches {reach}"
+                    f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {reach}"
                     + "; "
                     + next_step(
                         _gap_driver(
@@ -7072,7 +7072,7 @@ def round_gaps(
                                 )
                             )
                         raise RoundEvidenceError(
-                            f"{error_prefix}: collections have no sequential base "
+                            "WAVE_DRIVER_VERIFY: collections have no sequential base "
                             f"between {previous} and {next_base}"
                             + "; "
                             + next_step(
