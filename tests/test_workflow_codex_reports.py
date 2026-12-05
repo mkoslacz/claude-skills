@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests import test_delegated_pipeline_integrity as integrity
 from tools import evidence_retention, workflow_codex
 
 
@@ -325,6 +326,8 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     ],
                 )
 
+            integrity.record_corpus_check(spec, commit=final_commit)
+
             with patch.object(
                 workflow_codex, "collect", side_effect=collect_test_delivery
             ):
@@ -337,16 +340,23 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 )
 
                 write_rows(False)
-                missing = workflow_codex.close_receipts({"agents": [agent]})
+                without_table_row = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(
+                    (len(without_table_row), without_table_row.refusals), (1, [])
+                )
 
-        self.assertEqual(len(missing), 0)
-        self.assertEqual(missing.refusals[0]["cards"], ["IMPL-8", "IMPL-9"])
+                integrity.corpus_ledger_path(spec).unlink()
+                write_rows(True)
+                table_only = workflow_codex.close_receipts({"agents": [agent]})
+
+        self.assertEqual(len(table_only), 0)
+        self.assertEqual(table_only.refusals[0]["cards"], ["IMPL-8", "IMPL-9"])
         self.assertEqual(
-            missing.refusals[0]["reason"],
-            f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
+            table_only.refusals[0]["reason"],
+            f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit} in the tools/writer_checks.py ledger",
         )
 
-    def test_a_corpus_row_started_on_the_recorded_interpreter_is_admitted(self):
+    def test_timeout_wrapped_corpus_ledger_record_is_admitted(self):
         with tempfile.TemporaryDirectory(
             dir=evidence_retention.provision_kind(ROOT, "scratch")
         ) as directory:
@@ -371,26 +381,48 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 receipt["no_delivery"] = False
                 return receipt
 
-            corpus = workflow_codex.CORPUS_CHECK.split()[1:]
-            other = str(Path(directory) / "other-bin" / "python3")
             outcomes = []
             with patch.object(
                 workflow_codex, "collect", side_effect=collect_test_delivery
             ):
-                for interpreter in (spec["interpreter"], other):
-                    sweep = " ".join([interpreter, *corpus])
-                    row = ("IMPL-9", "test", sweep, "0", "PASS", final_commit)
+                for command in (
+                    ["timeout", "1800", *workflow_codex.CORPUS_CHECK.split()],
+                    [
+                        "env",
+                        "TMPDIR=/private/tmp",
+                        *workflow_codex.CORPUS_CHECK.split(),
+                    ],
+                    [
+                        "/other/python3",
+                        "-m",
+                        "unittest",
+                        "tests.test_lightweight_contract",
+                    ],
+                ):
+                    integrity.record_corpus_check(
+                        spec, command=command, commit=final_commit
+                    )
                     _write_table(
                         spec["prefix"],
                         [
                             *(_row_line(line) for line in original_rows),
-                            _row_line((*row, final_commit)),
+                            _row_line(
+                                (
+                                    "IMPL-9",
+                                    "test",
+                                    " ".join(command),
+                                    "0",
+                                    "PASS",
+                                    final_commit,
+                                    final_commit,
+                                )
+                            ),
                         ],
                     )
                     closed = workflow_codex.close_receipts({"agents": [agent]})
                     outcomes.append((len(closed), len(closed.refusals)))
 
-        self.assertEqual(outcomes, [(1, 0), (0, 1)])
+        self.assertEqual(outcomes, [(1, 0), (1, 0), (0, 1)])
 
     def test_final_corpus_sweep_rejects_failure_and_earlier_measurement(self):
         with tempfile.TemporaryDirectory(
@@ -433,6 +465,12 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                 return receipt
 
             def write_sweep(exit_code, measured_at):
+                integrity.record_corpus_check(
+                    spec,
+                    command=workflow_codex.CORPUS_CHECK.split(),
+                    commit=measured_at,
+                    exit_code=exit_code,
+                )
                 _write_table(
                     spec["prefix"],
                     [
@@ -520,6 +558,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     ),
                 ],
             )
+            integrity.record_corpus_check(spec, commit=commit)
             with patch.object(
                 workflow_codex, "collect", side_effect=collect_test_delivery
             ):
@@ -957,6 +996,7 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     final_commit,
                 )
             )
+            integrity.record_corpus_check(spec, commit=final_commit)
             with patch.object(
                 workflow_codex, "collect", side_effect=collect_test_delivery
             ):
@@ -976,21 +1016,27 @@ class DelegatedCardAdmissionTests(unittest.TestCase):
                     (1, []),
                 )
 
+                integrity.record_corpus_check(spec, commit=final_commit, exit_code=1)
                 write_rows([failed_row])
                 failed = workflow_codex.close_receipts({"agents": [agent]})
                 self.assertEqual(len(failed), 0)
                 self.assertEqual(
                     failed.refusals[0]["reason"],
-                    f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit} in the tools/writer_checks.py ledger",
                 )
 
-                write_rows([])
-                missing = workflow_codex.close_receipts({"agents": [agent]})
-                self.assertEqual(len(missing), 0)
+                integrity.record_corpus_check(spec, commit=spec["base"], exit_code=0)
+                earlier = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(len(earlier), 0)
                 self.assertEqual(
-                    missing.refusals[0]["reason"],
-                    f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}",
+                    earlier.refusals[0]["reason"],
+                    f"DELEGATED_REMEASUREMENT_REQUIRED: {workflow_codex.CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit} in the tools/writer_checks.py ledger",
                 )
+
+                integrity.corpus_ledger_path(spec).unlink()
+                write_rows([successful_row])
+                table_only = workflow_codex.close_receipts({"agents": [agent]})
+                self.assertEqual(len(table_only), 0)
 
     def test_close_writes_complete_for_all_executor_statuses(self):
         with tempfile.TemporaryDirectory(

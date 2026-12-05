@@ -14,6 +14,7 @@ from typing import Any
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
+from tests import test_delegated_pipeline_integrity as integrity
 from tests.artifact_layout import identity
 from tools import wave_driver, workflow_codex
 
@@ -137,6 +138,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             check=False,
         )
         self.assertEqual(0, measured.returncode, measured.stdout + measured.stderr)
+        integrity.record_corpus_check(
+            spec, command=shlex.split(command), commit=commit, cwd=str(worktree)
+        )
 
         body = (
             "Agent 1 — Workstream A: fixture first — complete\n"
@@ -207,6 +211,13 @@ class WithRunChainCell(base.DeliveryFlowFixture):
 
         valid = Path(str(prefix) + ".integration.md")
         valid_text = valid.read_text(encoding="utf-8")
+        integrity.corpus_ledger_path(spec).unlink()
+        table_only = workflow_codex.close_receipts({"agents": [launch["agents"][0]]})
+        self.assertEqual(len(table_only), 0)
+        self.assertIn("writer_checks.py ledger", table_only.refusals[0]["reason"])
+        integrity.record_corpus_check(
+            spec, command=shlex.split(command), commit=commit, cwd=str(worktree)
+        )
         for command_variant in (
             command.replace(
                 "tests.test_lightweight_contract",
@@ -217,6 +228,12 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 "env LIFECYCLE_GATE_SCOPE=staged-artifact TMPDIR=",
             ),
         ):
+            integrity.record_corpus_check(
+                spec,
+                command=shlex.split(command_variant),
+                commit=commit,
+                cwd=str(worktree),
+            )
             valid.write_text(
                 valid_text.replace(command, command_variant, 1), encoding="utf-8"
             )
@@ -230,6 +247,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 receipts.refusals[0]["reason"],
             )
         valid.write_text(valid_text, encoding="utf-8")
+        integrity.record_corpus_check(
+            spec, command=shlex.split(command), commit=commit, cwd=str(worktree)
+        )
         return commit, launcher_dir, command, digest
 
     def _writer_delivery(self, run_id: str) -> tuple[Path, str]:

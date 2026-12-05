@@ -207,6 +207,88 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")  # noqa: UP017
 
 
+def _head_commit() -> str:
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=os.getcwd(),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise WriterChecksError(
+            "writer checks require a committed Git worktree"
+        ) from error
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise WriterChecksError("writer checks could not resolve the worktree commit")
+    return commit
+
+
+def normalise_corpus_command(command: Sequence[str], expected: Sequence[str]) -> bool:
+    words = list(command)
+    while words:
+        if words[0] == "timeout":
+            if len(words) < 3 or not re.fullmatch(r"\d+(?:\.\d+)?", words[1]):
+                return False
+            del words[:2]
+            continue
+        if words[0] == "env":
+            words.pop(0)
+            if not words:
+                return False
+            if words and words[0].startswith("-"):
+                return False
+        assignment = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", words[0])
+        if assignment is not None:
+            if assignment.group(1).startswith("LIFECYCLE_GATE_"):
+                return False
+            words.pop(0)
+            continue
+        break
+    return words == list(expected)
+
+
+def ledger_rows(brief: Path) -> list[dict[str, Any]]:
+    try:
+        text = brief.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    match = re.search(r"(?ms)^## Test scope\s*\n```json\s*\n(.*?)\n```", text)
+    if match is None:
+        return []
+    try:
+        scope = json.loads(match.group(1))
+        ledger = Path(scope["checks_ledger"])
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return []
+    if not ledger.is_file():
+        return []
+    with _locked(ledger) as descriptor:
+        return _events(descriptor)
+
+
+def corpus_check_record(
+    brief: Path, worktree: Path, commit: str, expected: Sequence[str]
+) -> bool:
+    cwd = str(worktree.resolve())
+    try:
+        rows = ledger_rows(brief)
+    except WriterChecksError:
+        return False
+    return any(
+        row.get("event") == "ran"
+        and row.get("exit") == 0
+        and row.get("commit") == commit
+        and isinstance(row.get("cwd"), str)
+        and bool(row["cwd"])
+        and str(Path(row["cwd"]).resolve()) == cwd
+        and isinstance(row.get("command"), list)
+        and all(isinstance(word, str) for word in row["command"])
+        and normalise_corpus_command(row["command"], expected)
+        for row in rows
+    )
+
+
 @contextlib.contextmanager
 def _locked(path: Path) -> Iterator[int]:
     import fcntl
@@ -267,6 +349,7 @@ def _capability(
         "capability": name,
         "status": status,
         "detail": detail,
+        "commit": _head_commit(),
         "at": _now(),
     }
     _append(descriptor, probe)
@@ -595,6 +678,7 @@ def run_check(
         "family": family,
         "command": list(command),
         "cwd": os.getcwd(),
+        "commit": _head_commit(),
         "requires": needs,
         "repeat": repeat,
         "at": _now(),
@@ -698,6 +782,7 @@ def record_refusal(
         "family": family,
         "command": shlex.split(command),
         "cwd": os.getcwd(),
+        "commit": _head_commit(),
         "requires": sorted(set(requires)),
         "repeat": 1,
         "at": _now(),

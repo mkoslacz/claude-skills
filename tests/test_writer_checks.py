@@ -2293,5 +2293,95 @@ class LedgerSafetyTests(WriterChecksCase):
         )
 
 
+class CorpusLedgerTests(WriterChecksCase):
+    def test_run_records_the_commit_it_measured(self) -> None:
+        result = self.writer(
+            "run", "--family", "commit-record", "--", sys.executable, "-c", "pass"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        with subject._locked(self.ledger) as descriptor:
+            (row,) = subject._events(descriptor)
+        self.assertEqual(row["commit"], subject._head_commit())
+
+    def test_corpus_normalisation_accepts_only_the_complete_command(self) -> None:
+        expected = ["python3", "-m", "unittest", "tests.test_lightweight_contract"]
+        admitted = (
+            ["timeout", "1800", *expected],
+            ["env", "TMPDIR=/x", *expected],
+            ["TMPDIR=/x", *expected],
+        )
+        for command in admitted:
+            with self.subTest(command=command):
+                self.assertTrue(subject.normalise_corpus_command(command, expected))
+        refused = (
+            ["LIFECYCLE_GATE_SCOPE=staged", *expected],
+            ["python3", "-m", "unittest", "-k", "x", expected[-1]],
+            ["python3", "-m", "unittest", "tests.test_writer_checks"],
+            ["timeout", "1800"],
+        )
+        for command in refused:
+            with self.subTest(command=command):
+                self.assertFalse(subject.normalise_corpus_command(command, expected))
+
+    def test_corpus_record_uses_ledger_command_directory_and_commit(self) -> None:
+        brief = self.scratch / "executor-brief.md"
+        brief.write_text(
+            "## Test scope\n```json\n"
+            + json.dumps({"checks_ledger": str(self.ledger)})
+            + "\n```\n",
+            encoding="utf-8",
+        )
+        expected = ["python3", "-m", "unittest", "tests.test_lightweight_contract"]
+        row = {
+            "event": "ran",
+            "command": ["timeout", "1800", *expected],
+            "cwd": str(ROOT),
+            "commit": subject._head_commit(),
+            "exit": 0,
+        }
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        self.ledger.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        self.assertTrue(
+            subject.corpus_check_record(brief, ROOT, row["commit"], expected)
+        )
+
+        for field, value in (
+            ("command", ["python3", "-m", "unittest", "-k", "x", expected[-1]]),
+            ("command", ["python3", "-m", "unittest", "tests.test_writer_checks"]),
+            ("cwd", str(self.scratch)),
+            ("cwd", ""),
+            ("commit", "0" * 40),
+            ("exit", 1),
+        ):
+            with self.subTest(field=field, value=value):
+                invalid = {**row, field: value}
+                self.ledger.write_text(json.dumps(invalid) + "\n", encoding="utf-8")
+                self.assertFalse(
+                    subject.corpus_check_record(brief, ROOT, row["commit"], expected)
+                )
+
+    def test_an_untrusted_ledger_path_is_not_admitted(self) -> None:
+        target = self.scratch / "ledger-target"
+        target.mkdir()
+        (target / "records.jsonl").write_text("{}\n", encoding="utf-8")
+        parent = self.scratch / "ledger-link"
+        parent.symlink_to(target, target_is_directory=True)
+        brief = self.scratch / "unsafe-brief.md"
+        brief.write_text(
+            "## Test scope\n```json\n"
+            + json.dumps({"checks_ledger": str(parent / "records.jsonl")})
+            + "\n```\n",
+            encoding="utf-8",
+        )
+        self.assertFalse(
+            subject.corpus_check_record(
+                brief,
+                ROOT,
+                subject._head_commit(),
+                ["python3", "-m", "unittest", "tests.test_lightweight_contract"],
+            )
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()

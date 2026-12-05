@@ -25,6 +25,8 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import writer_checks  # noqa: E402
+
 SCHEMA = "workflow-codex-executor-v1"
 CLOSE_SCHEMA = "workflow-codex-close-v1"
 CLOSE_RECORD = "close.json"
@@ -803,50 +805,6 @@ def _owned_files_section(files: Sequence[str]) -> str:
     )
 
 
-def _corpus_sweep_run(command: str, interpreter: str = "python3") -> bool:
-    """A `python3 -m unittest` run naming the whole corpus module, positionally.
-
-    A leading assignment prefix, or an `env` prefix (including `/usr/bin/env`)
-    with only assignments and `-u NAME`, does not change the command being
-    measured. Gate-scope variables and other `env` options remain refused.
-    unittest exits 0 only when every loaded test passed, so further module names
-    cannot hide a corpus failure; an option such as `-k` could narrow it. A note
-    after the backticked command (`cmd` (fix stage: ...)) is not part of it.
-    """
-    try:
-        argv = shlex.split(command.split("`", 1)[0])
-    except ValueError:
-        return False
-    if not argv:
-        return False
-    env_prefix = argv[0] in ("env", "/usr/bin/env")
-    if env_prefix:
-        argv.pop(0)
-    while argv:
-        if env_prefix and argv[0] == "-u":
-            if len(argv) < 2 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", argv[1]):
-                return False
-            if argv[1].startswith("LIFECYCLE_GATE_"):
-                return False
-            del argv[:2]
-            continue
-        assignment = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", argv[0])
-        if assignment is None:
-            break
-        if assignment.group(1).startswith("LIFECYCLE_GATE_"):
-            return False
-        argv.pop(0)
-    if not argv or (env_prefix and argv[0].startswith("-")):
-        return False
-    expected = shlex.split(CORPUS_CHECK)
-    names = argv[len(expected) - 1 :]
-    return (
-        argv[: len(expected) - 1] in (expected[:-1], [interpreter, *expected[1:-1]])
-        and expected[-1] in names
-        and not any(name.startswith("-") or "=" in name for name in names)
-    )
-
-
 def _corpus_owed(spec: Mapping[str, Any], agent: Any) -> bool:
     """Whether this workstream owes a corpus-sweep row at its final commit."""
     return _base_holds_corpus_module(spec) and any(
@@ -985,7 +943,14 @@ def stages(
                     "Return the card commits, table path and unresolved claims.\n"
                 )
                 if _corpus_owed(spec, agent):
-                    text += f"If your delivery changes a path under `tests/`, add one `test` row for `{CORPUS_CHECK}` measured at the workstream's final commit under any card; close refuses the workstream if the row is absent or its exit is non-zero.\n"
+                    text += (
+                        f"If your delivery changes a path under `tests/`, run `{CORPUS_CHECK}` "
+                        f"at the workstream's final commit through `{spec['interpreter']} "
+                        "tools/writer_checks.py --ledger <checks_ledger from the executor's "
+                        f"Test scope> run --family delegated-corpus -- {CORPUS_CHECK}`; "
+                        "record its exit and observation as a `test` row under any card. "
+                        "Close admits this row only from the writer-checks ledger.\n"
+                    )
             else:
                 text += (
                     "You run when the executor declared a `FAILED` card or `blocked` state, or the integrator's re-measurement failed. Make at most one fix pass over the failing "
@@ -1002,7 +967,13 @@ def stages(
                 )
                 if _corpus_owed(spec, agent):
                     # Close judges the row at the final commit, which a fix commit moves.
-                    text += f"If you commit a fix, re-run `{CORPUS_CHECK}` at your final commit and add its `test` row measured there; close refuses the workstream if the newest such row is absent or its exit is non-zero.\n"
+                    text += (
+                        f"If you commit a fix, re-run `{CORPUS_CHECK}` at your final commit "
+                        f"through `{spec['interpreter']} tools/writer_checks.py --ledger "
+                        "<checks_ledger from the executor's Test scope> run --family "
+                        f"delegated-corpus -- {CORPUS_CHECK}` and add its `test` row measured "
+                        "there; close admits it only from the writer-checks ledger.\n"
+                    )
         path = spec_path.parent / f"{prefix.name}.{role}.md"
         if write:
             path.write_text(text)
@@ -1314,7 +1285,6 @@ def _close_agent(
     if not path.is_file():
         raise ValueError("DELEGATED_REMEASUREMENT_REQUIRED: integrator table is absent")
     table = path.read_text()
-    rows = _table_rows(table)
     # Every commit integration would pick, oldest first, is attribution-checked.
     integrated = subprocess.check_output(
         ["git", "rev-list", "--reverse", f"{spec['base']}..HEAD"],
@@ -1337,16 +1307,14 @@ def _close_agent(
     )
     if corpus_sweep_required:
         final_commit = integrated[-1] if integrated else "none"
-        final_sweeps = [
-            row
-            for row in rows
-            if row[1] == "test"
-            and _corpus_sweep_run(row[2], spec["interpreter"])
-            and row[6] == final_commit
-        ]
-        if not final_sweeps or any(row[3] != "0" for row in final_sweeps):
+        if not writer_checks.corpus_check_record(
+            Path(spec["brief_source"]),
+            Path(spec["worktree"]),
+            final_commit,
+            shlex.split(CORPUS_CHECK),
+        ):
             raise ValueError(
-                f"DELEGATED_REMEASUREMENT_REQUIRED: {CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit}"
+                f"DELEGATED_REMEASUREMENT_REQUIRED: {CORPUS_CHECK} must have a successful test row at workstream final commit {final_commit} in the tools/writer_checks.py ledger"
             )
     executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
     allowed = {executor}

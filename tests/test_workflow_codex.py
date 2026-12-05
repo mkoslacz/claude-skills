@@ -19,9 +19,11 @@ import tempfile
 import time
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests import test_wave_driver as fixtures
+from tests import test_delegated_pipeline_integrity as integrity
 from tests.claude_model_fixture import write_cache
 from tests.test_launch_preconditions import model_catalogue_fixture
 from tests.test_codex_wave import CYCLE_A, CYCLE_B, EXECUTOR_ACT, toolkit_fixture
@@ -32,6 +34,7 @@ from tools import (
     launch_preconditions,
     round_evidence,
     wave_driver,
+    writer_checks,
     workflow_codex as subject,
 )
 from tools.protected_runtime_record import LaunchCalibrationRequest
@@ -1098,7 +1101,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         table_path = Path(spec["prefix"] + ".integration.md")
 
-        def write_corpus_row(command):
+        def write_corpus_row(command, *, record=True):
             table_path.write_text(
                 self.integration_table(
                     "IMPL-1",
@@ -1109,6 +1112,14 @@ class WorkflowCodexTests(DelegatedRunFixture):
                     ],
                 )
             )
+            if record:
+                integrity.record_corpus_check(
+                    spec,
+                    command=shlex.split(command),
+                    commit=commit,
+                )
+            else:
+                integrity.corpus_ledger_path(spec).unlink(missing_ok=True)
 
         write_corpus_row(
             "env TMPDIR=/private/tmp python3 -m unittest "
@@ -1116,6 +1127,15 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         admitted = subject.close_receipts({"agents": prepared["agents"][:1]})
         self.assertEqual((len(admitted), admitted.refusals), (1, []))
+
+        write_corpus_row(
+            "env TMPDIR=/private/tmp python3 -m unittest "
+            "tests.test_lightweight_contract",
+            record=False,
+        )
+        table_only = subject.close_receipts({"agents": prepared["agents"][:1]})
+        self.assertEqual(len(table_only), 0)
+        self.assertIn("writer_checks.py ledger", table_only.refusals[0]["reason"])
 
         for command in (
             "python3 -m unittest "
@@ -2384,13 +2404,16 @@ class DelegatedStageTests(DelegatedRunFixture):
         fixtures.git(self.root, "commit", "-qm", "corpus module and a test path")
         self.base = fixtures.git(self.root, "rev-parse", "HEAD")
         prepared = self.prepare()
+        spec = subject.read_spec(Path(prepared["agents"][0]["workflow_executor"]))
         by_role = {
             stage["role"]: Path(stage["brief"]).read_text()
             for stage in self.stages_of(prepared)
         }
         sentence = (
             f"If you commit a fix, re-run `{subject.CORPUS_CHECK}` at your final commit "
-            "and add its `test` row measured there"
+            f"through `{spec['interpreter']} tools/writer_checks.py --ledger "
+            "<checks_ledger from the executor's Test scope> run --family "
+            f"delegated-corpus -- {subject.CORPUS_CHECK}`"
         )
         self.assertEqual(
             [by_role[role].count(sentence) for role in subject.STAGE_ROLES],
@@ -2398,7 +2421,10 @@ class DelegatedStageTests(DelegatedRunFixture):
         )
         self.assertEqual(
             by_role["integrator"].count(
-                f"add one `test` row for `{subject.CORPUS_CHECK}` measured at the workstream's final commit"
+                f"run `{subject.CORPUS_CHECK}` at the workstream's final commit through "
+                f"`{spec['interpreter']} tools/writer_checks.py --ledger "
+                "<checks_ledger from the executor's Test scope> run --family "
+                f"delegated-corpus -- {subject.CORPUS_CHECK}`"
             ),
             1,
         )
@@ -2713,67 +2739,95 @@ class WorkflowStatusTests(unittest.TestCase):
 
 class CorpusSweepPredicateTests(unittest.TestCase):
     def test_environment_prefixes_preserve_only_the_complete_corpus_run(self):
+        expected = subject.CORPUS_CHECK.split()
         reading = (
-            (
-                "env TMPDIR=/private/tmp python3 -m unittest "
-                "tests.test_lightweight_contract",
-                True,
-            ),
-            (
-                "PATH=/opt/runtime/bin:/usr/bin python3 -m unittest "
-                "tests.test_lightweight_contract",
-                True,
-            ),
-            (
-                "/usr/bin/env -u TMUX TMPDIR=/private/tmp python3 -m unittest "
-                "tests.test_lightweight_contract",
-                True,
-            ),
-            (
-                "env LIFECYCLE_GATE_SCOPE=staged-artifact python3 -m unittest "
-                "tests.test_lightweight_contract",
-                False,
-            ),
-            (
-                "python3 -m unittest "
-                "tests.test_lightweight_contract.AllowlistContractTests",
-                False,
-            ),
+            (["timeout", "1800", *expected], True),
+            (["env", "TMPDIR=/private/tmp", *expected], True),
+            (["PATH=/opt/runtime/bin:/usr/bin", *expected], True),
+            (["LIFECYCLE_GATE_SCOPE=staged-artifact", *expected], False),
+            ([*expected[:-1], "-k", "x", expected[-1]], False),
+            ([*expected[:-1], "tests.test_workflow_codex"], False),
         )
-        for command, expected in reading:
+        for command, admitted in reading:
             with self.subTest(command=command):
                 self.assertEqual(
-                    subject._corpus_sweep_run(command, "python3"), expected
+                    writer_checks.normalise_corpus_command(command, expected),
+                    admitted,
                 )
 
-        interpreter = "/recorded/runtime/python3"
-        self.assertEqual(
-            subject._corpus_sweep_run(
-                f"env TMPDIR=/private/tmp {interpreter} -m unittest "
-                "tests.test_lightweight_contract",
-                interpreter,
-            ),
-            True,
-        )
-        for command in (
-            "env -i TMPDIR=/private/tmp python3 -m unittest "
-            "tests.test_lightweight_contract",
-            "env -- python3 -m unittest tests.test_lightweight_contract",
-            "env LIFECYCLE_GATE_STAGED_PATHS=staged-artifact python3 -m unittest "
-            "tests.test_lightweight_contract",
-            "env -u LIFECYCLE_GATE_SCOPE python3 -m unittest "
-            "tests.test_lightweight_contract",
-            "python3 -m unittest tests.test_lightweight_contract TMPDIR=/private/tmp",
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(subject._corpus_sweep_run(command, "python3"), False)
 
-        row = subject._table_rows(
-            "| IMPL-1 | test | `env TMPDIR=/private/tmp python3 -m unittest "
-            "tests.test_lightweight_contract` (fix stage: remeasured) | 0 | PASS | "
-            "1 | 1 |"
-        )[0]
-        self.assertEqual(subject._corpus_sweep_run(row[2], "python3"), True)
+class CorpusStagePromptTests(unittest.TestCase):
+    def test_integrator_and_fix_briefs_name_the_ledger_route(self):
+        captured = {}
+
+        def capture(path, text, *args, **kwargs):
+            captured[path.name] = text
+            return len(text)
+
+        agent = SimpleNamespace(
+            workstream="workstream-g",
+            label="Agent 7",
+            files=["tests/test_a.py"],
+            plan=SimpleNamespace(
+                assigned_tier="standard",
+                start_profile="default",
+                cards=["IMPL-9"],
+            ),
+        )
+        spec = {
+            "prefix": "/private/tmp/workstream-g",
+            "worktree": "/private/tmp/worktree-g",
+            "base": "7b6457621556d425e898d0c02e82b8887eda0c63",
+            "install_command": "none",
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "brief_source": "/private/tmp/executor-brief.md",
+            "guide": "/private/tmp/guide.md",
+            "interpreter": "python3",
+            "cards": ["IMPL-9"],
+        }
+        with (
+            patch.object(
+                launch_preconditions,
+                "read_runtime_contract",
+                return_value="runtime contract",
+            ),
+            patch.object(
+                launch_preconditions,
+                "_task_class_routes",
+                return_value=(
+                    SimpleNamespace(tier="economy", profile="evidence-only"),
+                ),
+            ),
+            patch.object(
+                wave_driver,
+                "resolve_launch_pair",
+                return_value=("gpt-6-luna", "max"),
+            ),
+            patch.object(
+                claude_models,
+                "resolve",
+                return_value=("gpt-6-luna", "max"),
+            ),
+            patch.object(subject, "launcher_brief", return_value="launcher brief"),
+            patch.object(subject, "_corpus_owed", return_value=True),
+            patch.object(Path, "write_text", new=capture),
+        ):
+            subject.stages(
+                agent=agent,
+                spec=spec,
+                spec_path=Path("/private/tmp/workstream-g.launch.json"),
+                model_evidence={},
+                toolkit=Path(__file__).resolve().parents[1],
+            )
+
+        route = (
+            "`python3 tools/writer_checks.py --ledger <checks_ledger from the "
+            "executor's Test scope> run --family delegated-corpus -- "
+            f"{subject.CORPUS_CHECK}`"
+        )
+        self.assertIn(route, captured["workstream-g.integrator.md"])
+        self.assertIn(route, captured["workstream-g.fix.md"])
 
 
 if __name__ == "__main__":

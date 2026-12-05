@@ -680,6 +680,41 @@ def _git(root: Path, *arguments: str) -> str:
     ).strip()
 
 
+def corpus_ledger_path(spec: dict[str, object]) -> Path:
+    brief = Path(str(spec["brief_source"])).read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^## Test scope\s*\n```json\s*\n(.*?)\n```", brief)
+    if match is None:
+        raise AssertionError("fixture brief has no Test scope")
+    return Path(json.loads(match.group(1))["checks_ledger"])
+
+
+def record_corpus_check(
+    spec: dict[str, object],
+    *,
+    command: list[str] | None = None,
+    commit: str | None = None,
+    cwd: str | None = None,
+    exit_code: int = 0,
+) -> None:
+    ledger = corpus_ledger_path(spec)
+    worktree = Path(str(spec["worktree"]))
+    measured_commit = commit or _git(worktree, "rev-parse", "HEAD")
+    row = {
+        "family": "delegated-corpus",
+        "command": command or workflow_codex.CORPUS_CHECK.split(),
+        "cwd": cwd or str(worktree),
+        "commit": measured_commit,
+        "requires": [],
+        "repeat": 1,
+        "at": "fixture",
+        "event": "ran",
+        "runs": 1,
+        "exit": exit_code,
+    }
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+
 def _close_fixture(
     root: Path,
     final: str,
@@ -736,7 +771,12 @@ def _close_fixture(
 
     prefix = run_dir / "codex-A"
     spec_path = Path(str(prefix) + ".launch.json")
-    brief = ""
+    checks_ledger = run_dir / "writer-checks.jsonl"
+    brief = (
+        "## Test scope\n```json\n"
+        + json.dumps({"checks_ledger": str(checks_ledger)})
+        + "\n```\n"
+    )
     brief_source = run_dir / "codex-A.generated.txt"
     brief_source.write_text(brief)
     (run_dir / "codex-A.brief.txt").write_text(brief)
