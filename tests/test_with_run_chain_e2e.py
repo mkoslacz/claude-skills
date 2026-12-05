@@ -33,6 +33,7 @@ PROVENANCE_V166 = PROVENANCE + (
 PACKAGE = (
     base.FixtureCard("IMPL-1", "OP-01", 1, "tests/test_lightweight_contract.py"),
     base.FixtureCard("IMPL-2", "OP-02", 1, "tests/test_with_run_chain_e2e.py"),
+    base.FixtureCard("IMPL-3", "OP-03", 1, "src/recovered_card.py"),
 )
 
 
@@ -276,20 +277,26 @@ class WithRunChainCell(base.DeliveryFlowFixture):
     def _recovered_writer(
         self, path: str, expected_base: str
     ) -> tuple[str, str, Path, str]:
+        """Recover IMPL-3's unadmitted bytes: a card no admitted writer also claims."""
         round_base = round_close._adding_commit(
             self.root, base.git(self.root, "rev-parse", "HEAD"), self.guide
         )
         recovered_path = "src/recovered.py"
-        target = self.root / recovered_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("VALUE = 'recovered writer'\n", encoding="utf-8")
-        base.git(self.root, "add", "--", recovered_path)
+        card_path = "src/recovered_card.py"
+        for relative, text in (
+            (recovered_path, "VALUE = 'recovered writer'\n"),
+            (card_path, "VALUE = 'recovered card'\n"),
+        ):
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            base.git(self.root, "add", "--", relative)
         base.git(
             self.root,
             "commit",
             "--quiet",
             "--message",
-            "test: recover unadmitted writer [IMPL-1]",
+            "test: recover unadmitted writer [IMPL-3]",
         )
         card_commit = base.git(self.root, "rev-parse", "HEAD")
 
@@ -304,7 +311,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             "# Operator decisions\n\n"
             "| Decision | Guide | Cards | Commits | Reason | Operator | Status | Adopted paths |\n"
             "|---|---|---|---|---|---|---|---|\n"
-            f"| UW-01 | `{self.guide}` | IMPL-1 | `{card_commit}` | fixture recovery | "
+            f"| UW-01 | `{self.guide}` | IMPL-3 | `{card_commit}` | fixture recovery | "
             f"operator fixture | approved | `{recovered_path}={reason}` |\n",
             encoding="utf-8",
         )
@@ -314,7 +321,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             "commit",
             "--quiet",
             "--message",
-            "docs: approve recovered writer [IMPL-1]",
+            "docs: approve recovered writer [IMPL-3]",
         )
         capture_path = self.directory / "unadmitted-writer-capture.json"
         captured = base.run_toolkit_step(
@@ -329,7 +336,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 "--expected-base",
                 round_base,
                 "--agent",
-                "Agent 1",
+                "Agent 3",
                 "--runtime",
                 "codex",
                 "--unadmitted",
@@ -543,7 +550,8 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         gap_message = (
             "WAVE_DRIVER_VERIFY: commits between collection writer bases "
             f"{native_base} and {recovered_commit} change non-lifecycle paths "
-            "no admission covers: src/recovered.py; adopt each at the close with "
+            "no admission covers: src/recovered.py, src/recovered_card.py; adopt each at "
+            "the close with "
             "--integration-path P --integration-repair "
             "'P=REASON naming the commit'"
         )
@@ -604,7 +612,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         )
         message = self.directory / "with-run-integration-message.txt"
         message.write_text(
-            "chore: integrate with-run fixture [IMPL-1, IMPL-2]\n",
+            "chore: integrate with-run fixture [IMPL-1, IMPL-2, IMPL-3]\n",
             encoding="utf-8",
         )
         closed = self.close_round(
@@ -615,6 +623,8 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             retain=True,
             extra=(
                 *close_extra,
+                "--cards",
+                "IMPL-1,IMPL-2,IMPL-3",
                 "--capture",
                 str(recovery_capture),
                 "--message-file",
@@ -651,20 +661,20 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         )
         self.assertEqual(
             True,
-            "[IMPL-1, IMPL-2]"
+            "[IMPL-1, IMPL-2, IMPL-3]"
             in base.git(self.root, "show", "-s", "--format=%s", "HEAD"),
         )
         self._assert_unowned_collect_refusal(self.guide, 1)
 
         recovery_deviation = (
-            "unadmitted-writer: IMPL-1 — launch not admitted; decision `"
+            "unadmitted-writer: IMPL-3 — launch not admitted; decision `"
             f"{register_path}#UW-01`; commits `{recovered_commit}`; native record none; "
             "tier unknown; model unknown; effort unknown; cost unknown"
         )
         report = self.stub_implementation_report(
             path,
             (native_id,),
-            cards=("IMPL-1", "IMPL-2"),
+            cards=("IMPL-1", "IMPL-2", "IMPL-3"),
             wave_status="wave 1: 0 (marker present, log 13B)",
             deviations=f"- {recovery_deviation}",
         )
@@ -679,7 +689,11 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             (report_kit / "signer-run/signer-route.json").read_text(encoding="utf-8")
         )["basis"]["outcomes"]
         self.assertEqual(
-            [identity(f"{self.guide}#IMPL-1"), identity(f"{self.guide}#IMPL-2")],
+            [
+                identity(f"{self.guide}#IMPL-1"),
+                identity(f"{self.guide}#IMPL-2"),
+                identity(f"{self.guide}#IMPL-3"),
+            ],
             [identity(item) for item in basis],
         )
         self.assertEqual(
@@ -691,7 +705,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             path,
             report,
             collections=(collection,),
-            cards=("IMPL-1", "IMPL-2"),
+            cards=("IMPL-1", "IMPL-2", "IMPL-3"),
             wave=1,
         )
         self.assertEqual(
@@ -725,7 +739,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         )
         verifier_report = self._verification_report(
             report,
-            card_outcomes={"IMPL-1": "verified", "IMPL-2": "verified"},
+            card_outcomes=dict.fromkeys(("IMPL-1", "IMPL-2", "IMPL-3"), "verified"),
             log_path=path,
         )
         observed = self.observe_verify(path)
