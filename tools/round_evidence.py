@@ -40,7 +40,7 @@ from markdown_it import MarkdownIt
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import attempt_identity, host_gate_lock
+from tools import attempt_identity, host_gate_lock, worker_terminal_record
 from tools import tier_honouring as tier
 from tools.launch_preconditions import (
     codex_launch_calibration,
@@ -6330,6 +6330,773 @@ def admitted_probe(
             root, merge_collections(collected), head, required_cards=required_cards
         ),
     }
+
+
+ROUND_GAP_DRIVER = f"python3 {shlex.quote(str(Path(__file__).resolve().parents[1] / 'tools' / 'wave_driver.py'))}"
+ROUND_GAP_VERIFY_ROUTE = (
+    f"{ROUND_GAP_DRIVER} launch-verify --guide <guide> --report <implementation report> "
+    "--head <full head SHA> --wave <wave> --required-readings <readings> "
+    "--model <family alias> --effort <effort> --run-nonce <nonce> --out <directory>"
+)
+ROUND_GAP_OUTCOME_ROUTE = (
+    f"{ROUND_GAP_DRIVER} launch-outcome --source <source report> --verification "
+    "<verification report> --guide <guide> --head <full head SHA> --model "
+    "<family alias> --effort <effort> --run-nonce <nonce> --target <target> "
+    "--out <directory>"
+)
+ROUND_GAP_COMMIT_ROUTE = (
+    f"python3 {shlex.quote(str(Path(__file__).resolve().parents[1] / 'tools' / 'lifecycle_gate_dispatch.py'))} "
+    "--root <repository> --path <lifecycle artifact> --execute --then-commit"
+)
+ROUND_GAP_COMMIT_WORD = re.compile(r"\b[0-9a-f]{7,40}\b")
+
+
+def _gap_driver(*words: object) -> str:
+    return " ".join([ROUND_GAP_DRIVER, *(str(word) for word in words)])
+
+
+def _gap_is_ancestor(root: Path, commit: str, head: str) -> bool:
+    from tools.round_close import RoundCloseError, _is_ancestor
+
+    try:
+        return _is_ancestor(root, commit, head)
+    except RoundCloseError as error:
+        detail, route = untail(error)
+        raise RoundEvidenceError(f"{detail}; {next_step(route)}") from error
+
+
+def _gap_integration_receipt_heads(
+    root: Path, collections: Sequence[Path]
+) -> list[str]:
+    heads: list[str] = []
+    for path in collections:
+        try:
+            collection = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RoundEvidenceError(
+                f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+                + "; "
+                + next_step(
+                    f"{ROUND_GAP_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
+            ) from error
+        manifest = (
+            collection.get("manifest") if isinstance(collection, Mapping) else None
+        )
+        workers = manifest.get("workers") if isinstance(manifest, Mapping) else None
+        integration = [
+            worker
+            for worker in workers or ()
+            if isinstance(worker, Mapping) and worker.get("role") == "integration"
+        ]
+        if not integration:
+            continue
+        receipts = collection.get("receipts")
+        for worker in integration:
+            owner = worker.get("owner")
+            receipt = next(
+                (
+                    row
+                    for row in receipts or ()
+                    if isinstance(row, Mapping) and row.get("owner") == owner
+                ),
+                None,
+            )
+            head = receipt.get("final_head") if receipt is not None else None
+            if not isinstance(head, str) or FULL_SHA.fullmatch(head) is None:
+                raise RoundEvidenceError(
+                    f"WAVE_DRIVER_VERIFY: --collection {path} has no integration receipt for {owner}"
+                    + "; "
+                    + next_step()
+                )
+            heads.append(head)
+    unique = list(dict.fromkeys(heads))
+    if not unique:
+        return []
+    latest = [
+        candidate
+        for candidate in unique
+        if all(_gap_is_ancestor(root, other, candidate) for other in unique)
+    ]
+    if len(latest) != 1:
+        raise RoundEvidenceError(
+            "WAVE_DRIVER_VERIFY: --collection integration receipts do not form one ancestry chain"
+            + "; "
+            + next_step()
+        )
+    return latest
+
+
+def _gap_collection_reached_head(root: Path, collections: Sequence[Path]) -> str | None:
+    integration_heads = _gap_integration_receipt_heads(root, collections)
+    if not integration_heads:
+        return None
+    reached = integration_heads[0]
+    for path in collections:
+        try:
+            collection = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RoundEvidenceError(
+                f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+                + "; "
+                + next_step(
+                    f"{ROUND_GAP_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+                )
+            ) from error
+        manifest = (
+            collection.get("manifest") if isinstance(collection, Mapping) else None
+        )
+        workers = manifest.get("workers") if isinstance(manifest, Mapping) else None
+        if not isinstance(workers, list) or any(
+            isinstance(worker, Mapping) and worker.get("role") == "integration"
+            for worker in workers
+        ):
+            continue
+        owners = {
+            worker.get("owner")
+            for worker in workers
+            if isinstance(worker, Mapping)
+            and worker.get("role") == "writer"
+            and isinstance(worker.get("owner"), str)
+        }
+        if not owners:
+            continue
+        receipts = collection.get("receipts")
+        by_owner = {
+            receipt.get("owner"): receipt
+            for receipt in receipts or ()
+            if isinstance(receipt, Mapping) and isinstance(receipt.get("owner"), str)
+        }
+        if owners - by_owner.keys():
+            raise RoundEvidenceError(
+                f"WAVE_DRIVER_VERIFY: --collection {path} is missing writer receipts"
+                + "; "
+                + next_step()
+            )
+        writer_receipts = [
+            by_owner[owner] for owner in sorted(o for o in owners if isinstance(o, str))
+        ]
+        for receipt in writer_receipts:
+            writer_head = receipt.get("final_head")
+            if (
+                not isinstance(writer_head, str)
+                or FULL_SHA.fullmatch(writer_head) is None
+            ):
+                raise RoundEvidenceError(
+                    f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer head"
+                    + "; "
+                    + next_step()
+                )
+            if writer_head != reached and not _gap_is_ancestor(
+                root, reached, writer_head
+            ):
+                raise RoundEvidenceError(
+                    f"WAVE_DRIVER_VERIFY: --collection writer head {writer_head} does not descend from {reached}"
+                    + "; "
+                    + next_step(
+                        _gap_driver(
+                            "prepare", "<guide>", "<the wave of that writer>", reached
+                        )
+                    )
+                )
+
+        def precedes(earlier: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
+            if earlier.get("final_head") == later.get("final_head"):
+                return True
+            if _gap_is_ancestor(
+                root, str(earlier["final_head"]), str(later["final_head"])
+            ):
+                return True
+            try:
+                return _writer_precedes(root, earlier, later)
+            except (KeyError, TypeError, ValueError, RoundEvidenceError):
+                return False
+
+        latest = [
+            candidate
+            for candidate in writer_receipts
+            if all(
+                other is candidate or precedes(other, candidate)
+                for other in writer_receipts
+            )
+        ]
+        if len(latest) != 1:
+            raise RoundEvidenceError(
+                f"WAVE_DRIVER_VERIFY: --collection writer receipts do not form one sequential reach from {reached}"
+                + "; "
+                + next_step()
+            )
+        reached = str(latest[0]["final_head"])
+    return reached
+
+
+def _gap_collection_integration_heads(
+    root: Path, collections: Sequence[Path]
+) -> list[str]:
+    reached = _gap_collection_reached_head(root, collections)
+    return [reached] if reached is not None else []
+
+
+def _gap_collection_bases(path: Path) -> tuple[str, ...]:
+    try:
+        collection = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RoundEvidenceError(
+            f"WAVE_DRIVER_VERIFY: --collection {path}: {error}"
+            + "; "
+            + next_step(
+                f"{ROUND_GAP_VERIFY_ROUTE} --collection <a collect.json close-round wrote>"
+            )
+        ) from error
+    records = (
+        collection.get("terminal_records") if isinstance(collection, Mapping) else None
+    )
+    bases = {
+        row.get("expected_base")
+        for row in records or ()
+        if isinstance(row, Mapping) and isinstance(row.get("expected_base"), str)
+    }
+    if not bases:
+        receipts = (
+            collection.get("receipts") if isinstance(collection, Mapping) else None
+        )
+        bases = {
+            row.get("expected_base")
+            for row in receipts or ()
+            if isinstance(row, Mapping) and isinstance(row.get("expected_base"), str)
+        }
+    named = tuple(sorted(str(value) for value in bases))
+    if any(FULL_SHA.fullmatch(base) is None for base in named):
+        raise RoundEvidenceError(
+            f"WAVE_DRIVER_VERIFY: --collection {path} has an invalid writer base"
+            + "; "
+            + next_step()
+        )
+    return named
+
+
+def _gap_ordered_collection_bases(
+    root: Path, path: Path, bases: Sequence[str]
+) -> tuple[str, ...]:
+    if not bases:
+        return ()
+    ordered = tuple(
+        sorted(
+            bases,
+            key=lambda base: (int(git(root, "rev-list", "--count", base)), base),
+        )
+    )
+    if any(
+        not _gap_is_ancestor(root, earlier, later)
+        for earlier, later in zip(ordered, ordered[1:], strict=False)
+    ):
+        raise RoundEvidenceError(
+            f"WAVE_DRIVER_VERIFY: --collection {path} has multiple writer bases"
+            + "; "
+            + next_step()
+        )
+    return ordered
+
+
+def _gap_receipt_covered_start(root: Path, path: Path, start: str, end: str) -> str:
+    """Advance across receipt-covered spans before asking the gap rule to judge the range."""
+
+    try:
+        collection = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return start
+    receipts = collection.get("receipts") if isinstance(collection, Mapping) else None
+    spans = [
+        (str(row["expected_base"]), str(row["final_head"]))
+        for row in receipts or ()
+        if isinstance(row, Mapping)
+        and isinstance(row.get("expected_base"), str)
+        and isinstance(row.get("final_head"), str)
+        and FULL_SHA.fullmatch(row["expected_base"]) is not None
+        and FULL_SHA.fullmatch(row["final_head"]) is not None
+    ]
+    advanced = True
+    while advanced and start != end:
+        advanced = False
+        for base, receipt_head in spans:
+            if (
+                receipt_head != start
+                and _gap_is_ancestor(root, base, start)
+                and _gap_is_ancestor(root, start, receipt_head)
+                and _gap_is_ancestor(root, receipt_head, end)
+            ):
+                start, advanced = receipt_head, True
+    return start
+
+
+def _gap_collection_expected_base(root: Path, path: Path) -> str | None:
+    bases = _gap_ordered_collection_bases(root, path, _gap_collection_bases(path))
+    return bases[0] if bases else None
+
+
+def _gap_lifecycle_overlap(root: Path, path: Path, base: str, reached: str) -> bool:
+    try:
+        collection = json.loads(path.read_text(encoding="utf-8"))
+        workers = collection["manifest"]["workers"]
+        integration = {w["owner"] for w in workers if w.get("role") == "integration"}
+        writers = [r for r in collection["receipts"] if r["owner"] not in integration]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return (
+        bool(writers)
+        and all(
+            row.get("collector_status") == "no-op" and row.get("final_head") == base
+            for row in writers
+        )
+        and worker_terminal_record.lifecycle_apart(root, base, reached)
+    )
+
+
+def _gap_declared_gate_commits(
+    root: Path, artifacts: Sequence[Any], commits: Sequence[str]
+) -> set[str]:
+    from tools import global_gate_resumption as resumption
+    from tools import round_close
+
+    admitted: set[str] = set()
+    for artifact in artifacts if commits else ():
+        if not artifact.active or not artifact.verifications:
+            continue
+        try:
+            text = read_artifact(
+                root, physical_path(root, artifact.path), encoding="utf-8"
+            )
+            ref = resumption.reference(text) if resumption.LABEL in text else None
+            commit = (
+                resumption.read(root, ref).get("declared_gate_commit") if ref else None
+            )
+            if not isinstance(commit, str) or commit not in commits:
+                continue
+            verified_at = round_close._adding_commit(root, "HEAD", artifact.path)
+        except (OSError, ValueError):
+            continue
+        if verified_at != commit and _gap_is_ancestor(root, commit, verified_at):
+            admitted.add(commit)
+    return admitted
+
+
+def _gap_adopted_commits(
+    root: Path,
+    commit_paths: Mapping[str, Sequence[str]],
+    admitted_acts: Sequence[Path],
+) -> set[str]:
+    rows: list[tuple[str, str, str]] = []
+    for path in admitted_acts:
+        try:
+            collection = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(collection, Mapping):
+            continue
+        declared = collection.get("integration_declaration")
+        repairs = collection.get("integration_repair")
+        if not isinstance(declared, list) or not isinstance(repairs, list):
+            continue
+        base = _gap_collection_expected_base(root, Path(path))
+        if base is None:
+            continue
+        rows.extend(
+            (base, row["path"], row["reason"])
+            for row in repairs
+            if isinstance(row, Mapping)
+            and isinstance(row.get("path"), str)
+            and isinstance(row.get("reason"), str)
+            and row["path"] in declared
+        )
+    adopted: set[str] = set()
+    for commit, paths in commit_paths.items():
+        bound = {
+            path
+            for base, path, reason in rows
+            if path in paths
+            and any(
+                commit.startswith(word)
+                for word in ROUND_GAP_COMMIT_WORD.findall(reason)
+            )
+            and _gap_is_ancestor(root, commit, base)
+        }
+        if paths and bound == set(paths):
+            adopted.add(commit)
+    return adopted
+
+
+def _gap_commits_admitted(
+    root: Path,
+    start: str,
+    end: str,
+    admitted_acts: Sequence[Path],
+    *,
+    error_prefix: str,
+) -> bool:
+    from tools import report_preflight, round_close
+
+    commits = git(root, "rev-list", "--first-parent", "--reverse", f"{start}..{end}")
+    commit_paths: dict[str, list[str]] = {}
+    for commit in commits.decode().splitlines():
+        paths = (
+            git(
+                root, "diff", "--name-only", "--no-renames", "-z", f"{commit}^1", commit
+            )
+            .decode()
+            .split("\0")
+        )
+        product = [path for path in paths if path and not lifecycle_record(path)]
+        if product:
+            commit_paths[commit] = product
+    non_lifecycle_commits = list(commit_paths)
+    if not non_lifecycle_commits:
+        return False
+    guard = report_preflight._guard()
+    artifacts = guard.analyze(root).artifacts
+    landed_tokens = {
+        token
+        for artifact in artifacts
+        if artifact.active
+        for ref, token in artifact.landed.items()
+        if ref in artifact.decisions
+    }
+    landed_commits = [
+        commit
+        for commit in non_lifecycle_commits
+        if any(commit.startswith(token) for token in landed_tokens)
+    ]
+    if landed_commits:
+        try:
+            round_close._require_committed_lifecycle_corpus(
+                root, boundary="launch-outcome: a landed gap commit"
+            )
+        except round_close.RoundCloseError as error:
+            detail, route = untail(error, ROUND_GAP_COMMIT_ROUTE)
+            raise RoundEvidenceError(
+                f"{error_prefix}: {detail}; {next_step(route)}"
+            ) from error
+        non_lifecycle_commits = [
+            commit for commit in non_lifecycle_commits if commit not in landed_commits
+        ]
+    declared = _gap_declared_gate_commits(root, artifacts, non_lifecycle_commits)
+    if declared:
+        try:
+            round_close._require_committed_lifecycle_corpus(
+                root, boundary="launch-outcome: a declared gate commit"
+            )
+        except round_close.RoundCloseError as error:
+            detail, route = untail(error, ROUND_GAP_COMMIT_ROUTE)
+            raise RoundEvidenceError(
+                f"{error_prefix}: {detail}; {next_step(route)}"
+            ) from error
+        non_lifecycle_commits = [
+            commit for commit in non_lifecycle_commits if commit not in declared
+        ]
+    adopted = _gap_adopted_commits(
+        root,
+        {commit: commit_paths[commit] for commit in non_lifecycle_commits},
+        admitted_acts,
+    )
+    non_lifecycle_commits = [
+        commit for commit in non_lifecycle_commits if commit not in adopted
+    ]
+    if not non_lifecycle_commits:
+        return True
+    trailers = guard._inline_repair_trailers(
+        git(
+            root,
+            "log",
+            "--no-walk=unsorted",
+            "-z",
+            guard.INLINE_REPAIR_FORMAT,
+            *non_lifecycle_commits,
+        ).decode()
+    )
+    for commit in non_lifecycle_commits:
+        refs = trailers.get(commit, set())
+        if len(refs) != 1 or (
+            guard.inline_repair_refusal(
+                root, artifacts, next(iter(refs)), commit=commit
+            )
+            is not None
+        ):
+            return False
+    return True
+
+
+def round_gaps(
+    root: Path,
+    collections: Sequence[Path],
+    head: str,
+    admitted_acts: Sequence[Path],
+    *,
+    guide: str,
+    wave: int,
+    output: Path,
+    attempt_base: str | None = None,
+    include_trailing_gap: bool = False,
+) -> list[Path]:
+    """Order a round's collections and capture every uncovered admitted range once."""
+
+    if not collections:
+        return list(collections)
+    if not include_trailing_gap and attempt_base is None and len(collections) == 1:
+        path = collections[0]
+        bases = _gap_ordered_collection_bases(root, path, _gap_collection_bases(path))
+        if len(bases) <= 1:
+            return list(collections)
+    error_prefix = (
+        "WAVE_DRIVER_OUTCOME" if include_trailing_gap else "WAVE_DRIVER_VERIFY"
+    )
+    output.mkdir(parents=True, exist_ok=True)
+    result: list[Path] = []
+
+    def append_gap(
+        start: str,
+        end: str,
+        index: int,
+        *,
+        within_collection: bool = False,
+    ) -> None:
+        if start == end:
+            return
+        changed_paths = [
+            path
+            for path in git(
+                root, "diff", "--name-only", "--no-renames", "-z", start, end
+            )
+            .decode()
+            .split("\0")
+            if path
+        ]
+        changed_paths.sort()
+        if not include_trailing_gap and index == 0 and not within_collection:
+            changed_paths = [
+                path for path in changed_paths if not path.startswith(LIFECYCLE_ROOTS)
+            ]
+        product = [path for path in changed_paths if not lifecycle_record(path)]
+        should_check = include_trailing_gap or index != 0 or within_collection
+        if (
+            product
+            and should_check
+            and not _gap_commits_admitted(
+                root, start, end, admitted_acts, error_prefix=error_prefix
+            )
+        ):
+            if include_trailing_gap:
+                raise RoundEvidenceError(
+                    f"{error_prefix}: lifecycle gap contains non-lifecycle paths: "
+                    + ", ".join(product)
+                    + "; "
+                    + next_step(
+                        _gap_driver(
+                            "close-round",
+                            "<wave>",
+                            "<run-id>",
+                            "--integration-path P --integration-repair 'P=REASON naming the commit'",
+                        )
+                    )
+                )
+            range_name = (
+                "collection writer bases" if within_collection else "collections"
+            )
+            raise RoundEvidenceError(
+                f"{error_prefix}: commits between {range_name} {start} and {end} "
+                "change non-lifecycle paths no admission covers: "
+                + ", ".join(product)
+                + "; adopt each at the close with --integration-path P "
+                "--integration-repair 'P=REASON naming the commit'"
+                + "; "
+                + next_step(
+                    _gap_driver(
+                        "close-round",
+                        "<wave>",
+                        "<run-id>",
+                        "--integration-path P --integration-repair 'P=REASON naming the commit'",
+                    )
+                )
+            )
+        if not changed_paths:
+            return
+        if include_trailing_gap:
+            collection_path = output / f"collection-outcome-gap-{index}.json"
+            owner = f"orchestrator:outcome-gap-{index}-{end[:12]}"
+        elif within_collection:
+            collection_path = (
+                output / f"collection-within-collection-{len(result)}-{end[:12]}.json"
+            )
+            owner = f"orchestrator:launch-verify-gap-{len(result)}"
+        elif index == 0:
+            collection_path = output / "collection-leading-gap.json"
+            owner = "orchestrator:launch-verify-leading-gap"
+        else:
+            collection_path = (
+                output / f"collection-between-collections-{len(result)}.json"
+            )
+            owner = f"orchestrator:launch-verify-gap-{len(result)}"
+        try:
+            result.append(
+                gap_collection(root, guide, wave, start, end, owner, collection_path)
+            )
+        except RoundEvidenceError as error:
+            if not include_trailing_gap:
+                raise
+            detail, route = untail(error)
+            raise RoundEvidenceError(
+                f"{error_prefix}: {detail}; {next_step(route)}"
+            ) from error
+
+    if include_trailing_gap:
+        records: list[tuple[int, Path, tuple[str, ...], str]] = []
+        for index, path in enumerate(collections):
+            bases = _gap_ordered_collection_bases(
+                root, path, _gap_collection_bases(path)
+            )
+            reached = _gap_collection_reached_head(root, (path,))
+            if not bases or reached is None:
+                raise RoundEvidenceError(
+                    f"WAVE_DRIVER_OUTCOME: --collection {path} has no readable base or head"
+                    + "; "
+                    + next_step()
+                )
+            if not _gap_is_ancestor(root, bases[-1], reached):
+                raise RoundEvidenceError(
+                    f"WAVE_DRIVER_OUTCOME: --collection {path} does not reach its base"
+                    + "; "
+                    + next_step()
+                )
+            records.append((index, path, bases, reached))
+        records.sort(
+            key=lambda row: (
+                int(git(root, "rev-list", "--count", row[2][0])),
+                int(git(root, "rev-list", "--count", row[3])),
+                row[0],
+            )
+        )
+        reach = records[0][3]
+        starts: list[str | None] = [None]
+        previous_reaches: list[str | None] = [None]
+        for current in records[1:]:
+            previous_reaches.append(reach)
+            overlap = not _gap_is_ancestor(root, reach, current[2][0]) and (
+                _gap_lifecycle_overlap(root, current[1], current[2][0], reach)
+            )
+            starts.append(None if overlap else reach)
+            if overlap and _gap_is_ancestor(root, current[3], reach):
+                continue
+            if not _gap_is_ancestor(root, reach, current[3]):
+                raise RoundEvidenceError(
+                    "WAVE_DRIVER_OUTCOME: collections overlap or are not in one ancestry line"
+                    + "; "
+                    + next_step()
+                )
+            if not overlap and not _gap_is_ancestor(root, reach, current[2][0]):
+                raise RoundEvidenceError(
+                    f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {reach}"
+                    + "; "
+                    + next_step(
+                        _gap_driver(
+                            "prepare", "<guide>", f"<the wave of {current[1]}>", reach
+                        )
+                    )
+                )
+            reach = current[3]
+        if not _gap_is_ancestor(root, reach, head):
+            raise RoundEvidenceError(
+                f"WAVE_DRIVER_OUTCOME: last collection head {reach} is not an ancestor of --head {head}"
+                + "; "
+                + next_step(
+                    f"{ROUND_GAP_OUTCOME_ROUTE} --head <a commit descending from {reach}>"
+                )
+            )
+        next_internal_index = len(records) + 2
+        for index, (_original, path, bases, _reached) in enumerate(records):
+            start = starts[index]
+            if start is not None:
+                append_gap(start, bases[0], index)
+            covered = previous_reaches[index]
+            for earlier, later in zip(bases, bases[1:], strict=False):
+                gap_start = earlier
+                if covered is not None:
+                    if _gap_is_ancestor(root, later, covered):
+                        continue
+                    if _gap_is_ancestor(root, earlier, covered):
+                        gap_start = covered
+                    elif not _gap_is_ancestor(root, covered, earlier):
+                        raise RoundEvidenceError(
+                            f"WAVE_DRIVER_OUTCOME: collection {path} writer bases do not align with previous reach {covered}"
+                            + "; "
+                            + next_step()
+                        )
+                gap_start = _gap_receipt_covered_start(root, path, gap_start, later)
+                append_gap(gap_start, later, next_internal_index)
+                next_internal_index += 1
+            result.append(path)
+        append_gap(reach, head, len(records) + 1)
+        return result
+
+    for index, path in enumerate(collections):
+        previous = (
+            attempt_base if index == 0 else _gap_collection_reached_head(root, result)
+        )
+        bases = _gap_ordered_collection_bases(root, path, _gap_collection_bases(path))
+        next_base = bases[0] if bases else None
+        overlapping = False
+        if previous is not None and next_base is not None and previous != next_base:
+            if not _gap_is_ancestor(root, previous, next_base):
+                if index and _gap_lifecycle_overlap(root, path, next_base, previous):
+                    overlapping = True
+                    reached = _gap_collection_reached_head(root, (path,))
+                    if reached is None or _gap_is_ancestor(root, reached, previous):
+                        result.append(path)
+                        continue
+                if not overlapping:
+                    if index == 0:
+                        raise RoundEvidenceError(
+                            "WAVE_DRIVER_VERIFY: first collection does not descend from "
+                            f"attempt base {previous}"
+                            + "; "
+                            + next_step(
+                                _gap_driver(
+                                    "prepare",
+                                    "<guide>",
+                                    f"<the wave of {path}>",
+                                    previous,
+                                )
+                            )
+                        )
+                    raise RoundEvidenceError(
+                        "WAVE_DRIVER_VERIFY: collections have no sequential base "
+                        f"between {previous} and {next_base}"
+                        + "; "
+                        + next_step(
+                            _gap_driver(
+                                "prepare", "<guide>", f"<the wave of {path}>", previous
+                            )
+                        )
+                    )
+            elif not overlapping:
+                append_gap(previous, next_base, index)
+        if len(bases) > 1:
+            for base_index, (earlier, later) in enumerate(
+                zip(bases, bases[1:], strict=False)
+            ):
+                start = earlier
+                if previous is not None:
+                    if _gap_is_ancestor(root, later, previous):
+                        continue
+                    if _gap_is_ancestor(root, earlier, previous):
+                        start = previous
+                    elif not _gap_is_ancestor(root, previous, earlier):
+                        raise RoundEvidenceError(
+                            f"WAVE_DRIVER_VERIFY: collection {path} has multiple writer bases"
+                            + "; "
+                            + next_step()
+                        )
+                start = _gap_receipt_covered_start(root, path, start, later)
+                append_gap(start, later, base_index, within_collection=True)
+        result.append(path)
+    return result
 
 
 def gap_collection(
