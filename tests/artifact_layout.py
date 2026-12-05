@@ -261,6 +261,8 @@ NOT_IN_LANE: dict[str, str] = {
     "test_round_close_outcome_recovery_2": _OUTSIDE_THE_LANE,
     "test_round_close_outcome_resume": _OUTSIDE_THE_LANE,
     "test_runtime_execution_contract": _OUTSIDE_THE_LANE,
+    "test_same_wave_redispatch_chain_e2e": _OUTSIDE_THE_LANE,
+    "test_same_wave_redispatch_chain_e2e_2": _OUTSIDE_THE_LANE,
     "test_skill_behaviour": _OUTSIDE_THE_LANE,
     "test_source_field_census": _OUTSIDE_THE_LANE,
     "test_source_reports_correction": _OUTSIDE_THE_LANE,

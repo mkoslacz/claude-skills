@@ -457,6 +457,22 @@ CHAIN_MATRIX = (
         "NewWaveCloseReachChainTests.test_wave_close_reach",
         (identity("docs/audits/pragmatic-review-report-v166.md#CR-03"),),
     ),
+    ChainCell(
+        "legacy",
+        "same-wave-redispatch",
+        THROUGH_TERMINAL,
+        "tests.test_same_wave_redispatch_chain_e2e",
+        "LegacySameWaveRedispatchChainTests.test_same_wave_redispatch",
+        (identity("docs/audits/pragmatic-review-report-v166.md#CR-05"),),
+    ),
+    ChainCell(
+        "new",
+        "same-wave-redispatch",
+        THROUGH_TERMINAL,
+        "tests.test_same_wave_redispatch_chain_e2e_2",
+        "NewSameWaveRedispatchChainTests.test_same_wave_redispatch",
+        (identity("docs/audits/pragmatic-review-report-v166.md#CR-05"),),
+    ),
 )
 
 
@@ -693,7 +709,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_twenty_eight_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_thirty_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -714,6 +730,7 @@ class ChainCensusTests(unittest.TestCase):
                 "with-run",
                 "effect-attempt-context",
                 "wave-close-reach",
+                "same-wave-redispatch",
             )
         }
         self.assertEqual(expected, {(cell.layout, cell.shape) for cell in CHAIN_MATRIX})
