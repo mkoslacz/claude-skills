@@ -5414,6 +5414,8 @@ def _collect_between_collections(
             wave=wave,
             output=output,
             attempt_base=attempt_base,
+            error_prefix="WAVE_DRIVER_VERIFY",
+            include_trailing_gap=False,
         )
     except round_evidence.RoundEvidenceError as error:
         detail, route = untail(error)
@@ -9646,6 +9648,7 @@ def _outcome_collections_with_gaps(
             guide=guide,
             wave=wave,
             output=output,
+            error_prefix="WAVE_DRIVER_OUTCOME",
             include_trailing_gap=True,
         )
     except round_evidence.RoundEvidenceError as error:

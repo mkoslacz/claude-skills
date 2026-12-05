@@ -114,6 +114,7 @@ class RoundGapsTests(base.GitFixture):
             guide=base.GUIDE_PATH,
             wave=1,
             output=output,
+            error_prefix="WAVE_DRIVER_OUTCOME",
             include_trailing_gap=True,
         )
 
@@ -169,10 +170,73 @@ class RoundGapsTests(base.GitFixture):
             guide=base.GUIDE_PATH,
             wave=1,
             output=output,
+            error_prefix="WAVE_DRIVER_OUTCOME",
             include_trailing_gap=True,
         )
 
         gap = output / "collection-outcome-gap-4.json"
+        self.assertEqual([first, gap.resolve(), second], result)
+        captured = json.loads(gap.read_text(encoding="utf-8"))
+        self.assertEqual(
+            ["docs/cycle-state/inner.md"],
+            captured["terminal_records"][0]["actual_changed_paths"],
+        )
+
+    def test_verify_inner_range_moves_past_a_receipt_covered_span_once(self) -> None:
+        def commit(path: str, message: str) -> str:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(message + "\n", encoding="utf-8")
+            base.git(self.root, "add", "--", path)
+            base.git(self.root, "commit", "--quiet", "--message", message)
+            return base.git(self.root, "rev-parse", "HEAD")
+
+        prior = commit("docs/cycle-state/prior.md", "prior reach")
+        covered = commit("src/recovered.py", "receipt covered writer bytes")
+        end = commit("docs/cycle-state/inner.md", "inner lifecycle range")
+        first = _collection(self.directory / "verify-first.json", (self.base,), prior)
+        second = self.directory / "verify-second.json"
+        second.write_text(
+            json.dumps(
+                {
+                    "manifest": {
+                        "workers": [
+                            {"owner": "integration", "role": "integration"},
+                            {"owner": "writer:recovered", "role": "writer"},
+                        ]
+                    },
+                    "terminal_records": [
+                        {"expected_base": prior},
+                        {"expected_base": end},
+                    ],
+                    "receipts": [
+                        {"owner": "integration", "final_head": end},
+                        {
+                            "owner": "writer:recovered",
+                            "expected_base": prior,
+                            "final_head": covered,
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = self.directory / "verify-round-gaps"
+
+        result = round_evidence.round_gaps(
+            self.root,
+            (first, second),
+            end,
+            (first, second),
+            guide=base.GUIDE_PATH,
+            wave=1,
+            output=output,
+            error_prefix="WAVE_DRIVER_VERIFY",
+            attempt_base=self.base,
+            include_trailing_gap=False,
+        )
+
+        gap = output / f"collection-within-collection-1-{end[:12]}.json"
         self.assertEqual([first, gap.resolve(), second], result)
         captured = json.loads(gap.read_text(encoding="utf-8"))
         self.assertEqual(

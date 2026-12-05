@@ -6833,6 +6833,7 @@ def round_gaps(
     guide: str,
     wave: int,
     output: Path,
+    error_prefix: str,
     attempt_base: str | None = None,
     include_trailing_gap: bool = False,
 ) -> list[Path]:
@@ -6840,14 +6841,38 @@ def round_gaps(
 
     if not collections:
         return list(collections)
-    if not include_trailing_gap and attempt_base is None and len(collections) == 1:
-        path = collections[0]
+
+    records: list[tuple[int, Path, tuple[str, ...], str | None]] = []
+    for index, path in enumerate(collections):
         bases = _gap_ordered_collection_bases(root, path, _gap_collection_bases(path))
-        if len(bases) <= 1:
-            return list(collections)
-    error_prefix = (
-        "WAVE_DRIVER_OUTCOME" if include_trailing_gap else "WAVE_DRIVER_VERIFY"
-    )
+        reached = (
+            _gap_collection_reached_head(root, (path,))
+            if include_trailing_gap
+            else None
+        )
+        if include_trailing_gap:
+            if not bases or reached is None:
+                raise RoundEvidenceError(
+                    f"{error_prefix}: --collection {path} has no readable base or head"
+                    + "; "
+                    + next_step()
+                )
+            if not _gap_is_ancestor(root, bases[-1], reached):
+                raise RoundEvidenceError(
+                    f"{error_prefix}: --collection {path} does not reach its base"
+                    + "; "
+                    + next_step()
+                )
+        records.append((index, path, bases, reached))
+
+    if (
+        not include_trailing_gap
+        and attempt_base is None
+        and len(records) == 1
+        and len(records[0][2]) <= 1
+    ):
+        return list(collections)
+
     output.mkdir(parents=True, exist_ok=True)
     result: list[Path] = []
 
@@ -6947,52 +6972,43 @@ def round_gaps(
             ) from error
 
     if include_trailing_gap:
-        records: list[tuple[int, Path, tuple[str, ...], str]] = []
-        for index, path in enumerate(collections):
-            bases = _gap_ordered_collection_bases(
-                root, path, _gap_collection_bases(path)
-            )
-            reached = _gap_collection_reached_head(root, (path,))
-            if not bases or reached is None:
-                raise RoundEvidenceError(
-                    f"WAVE_DRIVER_OUTCOME: --collection {path} has no readable base or head"
-                    + "; "
-                    + next_step()
-                )
-            if not _gap_is_ancestor(root, bases[-1], reached):
-                raise RoundEvidenceError(
-                    f"WAVE_DRIVER_OUTCOME: --collection {path} does not reach its base"
-                    + "; "
-                    + next_step()
-                )
-            records.append((index, path, bases, reached))
-        records.sort(
-            key=lambda row: (
+
+        def outcome_order(
+            row: tuple[int, Path, tuple[str, ...], str | None],
+        ) -> tuple[int, int, int]:
+            reached = row[3]
+            assert reached is not None
+            return (
                 int(git(root, "rev-list", "--count", row[2][0])),
-                int(git(root, "rev-list", "--count", row[3])),
+                int(git(root, "rev-list", "--count", reached)),
                 row[0],
             )
-        )
-        reach = records[0][3]
+
+        records.sort(key=outcome_order)
+        first_reached = records[0][3]
+        assert first_reached is not None
+        reach = first_reached
         starts: list[str | None] = [None]
         previous_reaches: list[str | None] = [None]
         for current in records[1:]:
+            current_reached = current[3]
+            assert current_reached is not None
             previous_reaches.append(reach)
             overlap = not _gap_is_ancestor(root, reach, current[2][0]) and (
                 _gap_lifecycle_overlap(root, current[1], current[2][0], reach)
             )
             starts.append(None if overlap else reach)
-            if overlap and _gap_is_ancestor(root, current[3], reach):
+            if overlap and _gap_is_ancestor(root, current_reached, reach):
                 continue
-            if not _gap_is_ancestor(root, reach, current[3]):
+            if not _gap_is_ancestor(root, reach, current_reached):
                 raise RoundEvidenceError(
-                    "WAVE_DRIVER_OUTCOME: collections overlap or are not in one ancestry line"
+                    f"{error_prefix}: collections overlap or are not in one ancestry line"
                     + "; "
                     + next_step()
                 )
             if not overlap and not _gap_is_ancestor(root, reach, current[2][0]):
                 raise RoundEvidenceError(
-                    f"WAVE_DRIVER_OUTCOME: collection {current[1]} starts before the previous collection reaches {reach}"
+                    f"{error_prefix}: collection {current[1]} starts before the previous collection reaches {reach}"
                     + "; "
                     + next_step(
                         _gap_driver(
@@ -7000,61 +7016,64 @@ def round_gaps(
                         )
                     )
                 )
-            reach = current[3]
+            reach = current_reached
         if not _gap_is_ancestor(root, reach, head):
             raise RoundEvidenceError(
-                f"WAVE_DRIVER_OUTCOME: last collection head {reach} is not an ancestor of --head {head}"
+                f"{error_prefix}: last collection head {reach} is not an ancestor of --head {head}"
                 + "; "
                 + next_step(
                     f"{ROUND_GAP_OUTCOME_ROUTE} --head <a commit descending from {reach}>"
                 )
             )
-        next_internal_index = len(records) + 2
-        for index, (_original, path, bases, _reached) in enumerate(records):
-            start = starts[index]
-            if start is not None:
-                append_gap(start, bases[0], index)
-            covered = previous_reaches[index]
-            for earlier, later in zip(bases, bases[1:], strict=False):
-                gap_start = earlier
-                if covered is not None:
-                    if _gap_is_ancestor(root, later, covered):
-                        continue
-                    if _gap_is_ancestor(root, earlier, covered):
-                        gap_start = covered
-                    elif not _gap_is_ancestor(root, covered, earlier):
-                        raise RoundEvidenceError(
-                            f"WAVE_DRIVER_OUTCOME: collection {path} writer bases do not align with previous reach {covered}"
-                            + "; "
-                            + next_step()
-                        )
-                gap_start = _gap_receipt_covered_start(root, path, gap_start, later)
-                append_gap(gap_start, later, next_internal_index)
-                next_internal_index += 1
-            result.append(path)
-        append_gap(reach, head, len(records) + 1)
-        return result
+        trailing_reach: str | None = reach
+    else:
+        starts = []
+        previous_reaches = []
+        trailing_reach = None
 
-    for index, path in enumerate(collections):
-        previous = (
-            attempt_base if index == 0 else _gap_collection_reached_head(root, result)
-        )
-        bases = _gap_ordered_collection_bases(root, path, _gap_collection_bases(path))
-        next_base = bases[0] if bases else None
-        overlapping = False
-        if previous is not None and next_base is not None and previous != next_base:
-            if not _gap_is_ancestor(root, previous, next_base):
-                if index and _gap_lifecycle_overlap(root, path, next_base, previous):
-                    overlapping = True
-                    reached = _gap_collection_reached_head(root, (path,))
-                    if reached is None or _gap_is_ancestor(root, reached, previous):
-                        result.append(path)
-                        continue
-                if not overlapping:
-                    if index == 0:
+    next_internal_index = len(records) + 2
+    for position, (original_index, path, bases, _reached) in enumerate(records):
+        if include_trailing_gap:
+            previous = previous_reaches[position]
+            start = starts[position]
+            if start is not None:
+                append_gap(start, bases[0], position)
+        else:
+            previous = (
+                attempt_base
+                if original_index == 0
+                else _gap_collection_reached_head(root, result)
+            )
+            next_base = bases[0] if bases else None
+            overlapping = False
+            if previous is not None and next_base is not None and previous != next_base:
+                if not _gap_is_ancestor(root, previous, next_base):
+                    if original_index and _gap_lifecycle_overlap(
+                        root, path, next_base, previous
+                    ):
+                        overlapping = True
+                        reached = _gap_collection_reached_head(root, (path,))
+                        if reached is None or _gap_is_ancestor(root, reached, previous):
+                            result.append(path)
+                            continue
+                    if not overlapping:
+                        if original_index == 0:
+                            raise RoundEvidenceError(
+                                f"{error_prefix}: first collection does not descend from "
+                                f"attempt base {previous}"
+                                + "; "
+                                + next_step(
+                                    _gap_driver(
+                                        "prepare",
+                                        "<guide>",
+                                        f"<the wave of {path}>",
+                                        previous,
+                                    )
+                                )
+                            )
                         raise RoundEvidenceError(
-                            "WAVE_DRIVER_VERIFY: first collection does not descend from "
-                            f"attempt base {previous}"
+                            f"{error_prefix}: collections have no sequential base "
+                            f"between {previous} and {next_base}"
                             + "; "
                             + next_step(
                                 _gap_driver(
@@ -7065,37 +7084,42 @@ def round_gaps(
                                 )
                             )
                         )
-                    raise RoundEvidenceError(
-                        "WAVE_DRIVER_VERIFY: collections have no sequential base "
-                        f"between {previous} and {next_base}"
-                        + "; "
-                        + next_step(
-                            _gap_driver(
-                                "prepare", "<guide>", f"<the wave of {path}>", previous
-                            )
-                        )
-                    )
-            elif not overlapping:
-                append_gap(previous, next_base, index)
-        if len(bases) > 1:
-            for base_index, (earlier, later) in enumerate(
-                zip(bases, bases[1:], strict=False)
-            ):
-                start = earlier
-                if previous is not None:
-                    if _gap_is_ancestor(root, later, previous):
-                        continue
-                    if _gap_is_ancestor(root, earlier, previous):
-                        start = previous
-                    elif not _gap_is_ancestor(root, previous, earlier):
+                elif not overlapping:
+                    append_gap(previous, next_base, original_index)
+
+        for base_index, (earlier, later) in enumerate(
+            zip(bases, bases[1:], strict=False)
+        ):
+            start = earlier
+            if previous is not None:
+                if _gap_is_ancestor(root, later, previous):
+                    continue
+                if _gap_is_ancestor(root, earlier, previous):
+                    start = previous
+                elif not _gap_is_ancestor(root, previous, earlier):
+                    if include_trailing_gap:
                         raise RoundEvidenceError(
-                            f"WAVE_DRIVER_VERIFY: collection {path} has multiple writer bases"
+                            f"{error_prefix}: collection {path} writer bases do not align with previous reach {previous}"
                             + "; "
                             + next_step()
                         )
-                start = _gap_receipt_covered_start(root, path, start, later)
-                append_gap(start, later, base_index, within_collection=True)
+                    raise RoundEvidenceError(
+                        f"{error_prefix}: collection {path} has multiple writer bases"
+                        + "; "
+                        + next_step()
+                    )
+            start = _gap_receipt_covered_start(root, path, start, later)
+            if include_trailing_gap:
+                gap_index = next_internal_index
+                next_internal_index += 1
+            else:
+                gap_index = base_index
+            append_gap(start, later, gap_index, within_collection=True)
         result.append(path)
+
+    if trailing_reach is not None:
+        append_gap(trailing_reach, head, len(records) + 1)
+
     return result
 
 
