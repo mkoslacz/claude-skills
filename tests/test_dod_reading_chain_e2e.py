@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Callable
+from pathlib import Path
+from unittest.mock import patch
 
 from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests.artifact_layout import identity
+from tools import report_preflight
 from tools.lifecycle_paths import physical_path
 
 PROVENANCE = identity("docs/audits/pragmatic-review-report-v166.md#CR-08")
@@ -16,35 +20,56 @@ MARKED = (
     "- [ ] reading: `python3 -c \"print('fixture')\"`\n"
     "- [ ] judgment: the delivery chain reaches terminal"
 )
+MARKER = "#### Reading at guide time\n"
+SIBLING = "docs/impl-guides/fixture-e2e-dod-impl-guide-20261024-0001.md"
+REFUSAL = "IMPL-1: Definition of Done bullet 1 (one unmarked result)"
+
+
+def with_dod(guide: str, bullets: str) -> str:
+    """Give every fixture card a `#### Definition of Done` block of ``bullets``."""
+    if guide.count(MARKER) == 0:
+        raise AssertionError("the fixture guide has no card to carry a DoD")
+    return guide.replace(MARKER, f"#### Definition of Done\n{bullets}\n\n{MARKER}")
 
 
 class DodReadingChainCell(base.DeliveryFlowFixture):
-    def _guide_with_dod(self, bullets: str) -> str:
-        guide_path = self.root / self.guide
-        guide = guide_path.read_text(encoding="utf-8")
-        marker = "#### Reading at guide time\n"
-        self.assertIn(marker, guide)
-        return guide.replace(
-            marker,
-            f"#### Definition of Done\n{bullets}\n\n{marker}",
-            1,
-        )
+    """A consumer package whose committed guide carries marked DoD bullets."""
 
-    def exercise_dod_reading(self, path: str) -> None:
-        guide_path = self.root / self.guide
-        guide_path.write_text(self._guide_with_dod(UNMARKED), encoding="utf-8")
-        physical_guide = str(physical_path(self.root, self.guide))
-        self.assertEqual(self.guide, physical_guide)
-        base.git(self.root, "add", "--", self.guide)
-        head = base.git(self.root, "rev-parse", "HEAD")
-        refused = subprocess.run(
+    @classmethod
+    def setUpClass(cls) -> None:
+        original: Callable[..., None] = base._fixture_package
+
+        def marked_package(root: Path, artifact_root: str, cards: tuple) -> None:
+            original(root, artifact_root, cards)
+            guide = root / base.rooted(artifact_root, base.GUIDE)
+            guide.write_text(
+                with_dod(guide.read_text(encoding="utf-8"), MARKED), encoding="utf-8"
+            )
+
+        with patch.object(base, "_fixture_package", marked_package):
+            super().setUpClass()
+
+    def stage_sibling_guide(self, bullets: str) -> str:
+        """Stage a new guide, never a rewrite of the committed one, carrying ``bullets``."""
+        committed = (self.root / self.guide).read_text(encoding="utf-8")
+        relative = base.rooted(self.artifact_root, SIBLING)
+        sibling = committed.replace(MARKED, bullets).replace(
+            "### IMPL-1:", "## Cards\n\n### IMPL-1:", 1
+        )
+        (self.root / relative).write_text(sibling, encoding="utf-8")
+        base.git(self.root, "add", "--", relative)
+        return relative
+
+    def stage_gate(self, relative: str) -> subprocess.CompletedProcess[str]:
+        """The staged-role gate on one staged guide, without committing it."""
+        return subprocess.run(
             [
                 sys.executable,
                 str(base.ROOT / "tools/lifecycle_gate_dispatch.py"),
                 "--root",
                 str(self.root),
                 "--path",
-                physical_guide,
+                relative,
                 "--execute",
             ],
             cwd=self.root,
@@ -53,19 +78,50 @@ class DodReadingChainCell(base.DeliveryFlowFixture):
             text=True,
             check=False,
         )
+
+    def unstage(self, relative: str) -> None:
+        base.git(self.root, "reset", "--quiet", "--", relative)
+        (self.root / relative).unlink()
+        self.assertEqual("", base.git(self.root, "status", "--porcelain"))
+
+    def exercise_dod_reading(self, path: str) -> None:
+        self.assertEqual(self.guide, str(physical_path(self.root, self.guide)))
+        committed = (self.root / self.guide).read_text(encoding="utf-8")
+        self.assertIn(MARKED, committed)
+        head = base.git(self.root, "rev-parse", "HEAD")
+
+        # Negative control: one unmarked bullet is refused, naming card and bullet.
+        relative = self.stage_sibling_guide(UNMARKED)
+        refused = self.stage_gate(relative)
         self.assertEqual(1, refused.returncode, refused.stdout + refused.stderr)
-        self.assertIn(
-            "IMPL-1: Definition of Done bullet 1 (one unmarked result)",
-            refused.stderr,
+        self.assertIn(REFUSAL, refused.stderr)
+        self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        self.unstage(relative)
+
+        # The same guide with its bullets marked draws no DoD refusal: the gate
+        # still stops at the fixture guide's missing execution-plan template, a
+        # reader after the DoD reader, and the DoD reader itself finds nothing.
+        relative = self.stage_sibling_guide(MARKED)
+        admitted = self.stage_gate(relative)
+        self.assertNotIn("Definition of Done bullet", admitted.stderr + admitted.stdout)
+        self.assertEqual(
+            [],
+            report_preflight.dod_reading_errors(
+                (self.root / relative).read_text(encoding="utf-8")
+            ),
+        )
+        self.assertEqual(
+            [
+                ("IMPL-1", "python3 -c \"print('fixture')\""),
+                ("IMPL-2", "python3 -c \"print('fixture')\""),
+            ],
+            report_preflight.dod_readings(
+                (self.root / relative).read_text(encoding="utf-8")
+            ),
         )
         self.assertEqual(head, base.git(self.root, "rev-parse", "HEAD"))
+        self.unstage(relative)
 
-        guide_path.write_text(
-            guide_path.read_text(encoding="utf-8").replace(UNMARKED, MARKED),
-            encoding="utf-8",
-        )
-        base.git(self.root, "add", "--", self.guide)
-        self.dispatcher_commit(self.guide, "docs: mark fixture DoD readings [IMPL-1]")
         _implementation, verification, collections, observed, _resumed = (
             self.first_chain_round(path)
         )

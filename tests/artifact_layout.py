@@ -200,6 +200,7 @@ _OUTSIDE_THE_LANE = (
 
 #: Every lifecycle test module outside ``LANE``, by stem, with its reason.
 NOT_IN_LANE: dict[str, str] = {
+    "test_admission_parity_census": _OUTSIDE_THE_LANE,
     "test_admission_parity_e2e": _SEAM_BUILDS_BOTH,
     "test_admission_parity_e2e_3": _OUTSIDE_THE_LANE,
     "test_agy_delivery_e2e": _SEAM_BUILDS_BOTH,
