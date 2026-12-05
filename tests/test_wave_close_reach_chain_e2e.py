@@ -26,6 +26,9 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
             root: Path, artifact_root: str, cards: tuple[base.FixtureCard, ...]
         ) -> None:
             original(root, artifact_root, cards)
+            (root / "mypy.ini").write_text("[mypy]\nfiles = tools\n", encoding="utf-8")
+            (root / "tools").mkdir(exist_ok=True)
+            (root / "tests").mkdir(exist_ok=True)
             (root / "tools" / "__init__.py").write_text("", encoding="utf-8")
             (root / "tools" / "gate_depth.py").write_text(
                 'def depth() -> str:\n    return "ready"\n', encoding="utf-8"
@@ -67,7 +70,7 @@ class WaveCloseReachCell(base.DeliveryFlowFixture):
         self.assertEqual("failed", refused["status"])
         self.assertEqual("reach-default", refused["failed_step"])
         failed_reach = next(
-            step for step in refused["steps"] if step["name"] == "reach-default"
+            step for step in refused["steps"] if step["step"] == "reach-default"
         )
         self.assertEqual("failed", failed_reach["status"])
         self.assertIn("tests.test_gate_depth_consumer", failed_reach["detail"])
