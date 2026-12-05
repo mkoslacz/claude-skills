@@ -158,6 +158,35 @@ CLASSIFIED: dict[str, str] = {
 
 NOT_ROUTED: dict[str, str] = {}
 
+#: The attempt record's keys only the owner reads (v166 `CR-05`): a function that
+#: names `attempt_identity` and still subscripts or `.get`s one is unrouted.
+RECORD_KEYS = frozenset({"cards", "wave", "attempt_context", "feedback", "dispatch"})
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "e7db19a52a66522e6f2baef7fec4e94311e8c781",
+        "paths": ("tools/report_kit.py",),
+        "sites": ("tools/report_kit.py:337",),
+    },
+    {
+        "commit": "9c90028983151bfe82bc9425d0b3796473add058",
+        "paths": (
+            "tools/inner_redispatch.py",
+            "tools/report_kit.py",
+            "tools/wave_driver.py",
+        ),
+        "sites": (
+            "tools/inner_redispatch.py:939",
+            "tools/inner_redispatch.py:1384",
+            "tools/inner_redispatch.py:1874",
+            "tools/report_kit.py:337",
+            "tools/wave_driver.py:572",
+            "tools/wave_driver.py:6254",
+            "tools/wave_driver.py:6318",
+            "tools/wave_driver.py:6473",
+        ),
+    },
+)
+
 
 def _function_names(tree: ast.AST) -> dict[int, str]:
     names: dict[int, str] = {}
@@ -259,7 +288,56 @@ def _raw_sites(root: Path) -> list[tuple[str, int, str]]:
     return sites
 
 
+def _raw_record_read(node: ast.AST) -> bool:
+    """A subscript or `.get` of one of `RECORD_KEYS` by its constant name."""
+
+    return (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Constant)
+        and node.slice.value in RECORD_KEYS
+    ) or (
+        isinstance(node, ast.Call)
+        and getattr(node.func, "attr", "") == "get"
+        and bool(node.args)
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value in RECORD_KEYS
+    )
+
+
+def _unrouted_sites(root: Path) -> set[tuple[str, int]]:
+    """Each outermost function naming the owner that still reads a record key raw."""
+
+    sites: set[tuple[str, int]] = set()
+    for path in _source_paths(root):
+        relative = path.relative_to(root).as_posix()
+        if relative == OWNER:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        function_names = _function_names(tree)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and function_names.get(id(node)) == node.name
+                and any(
+                    isinstance(child, ast.Name) and child.id == "attempt_identity"
+                    for child in ast.walk(node)
+                )
+                and any(_raw_record_read(child) for child in ast.walk(node))
+            ):
+                sites.add((relative, node.lineno))
+    return sites
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """The unrouted owner-naming functions, as `path:line`."""
+
+    return [f"{path}:{line}" for path, line in sorted(_unrouted_sites(root))]
+
+
 def _owner_sites(root: Path) -> tuple[set[str], set[tuple[str, int]]]:
+    """Functions and module sites routed through the owner, never an unrouted one."""
+
+    unrouted = _unrouted_sites(root)
     functions: set[str] = set()
     modules: set[tuple[str, int]] = set()
     for path in _source_paths(root):
@@ -273,7 +351,7 @@ def _owner_sites(root: Path) -> tuple[set[str], set[tuple[str, int]]]:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if function_names.get(id(node)) != node.name:
                     continue
-                if any(
+                if (relative, node.lineno) not in unrouted and any(
                     isinstance(child, ast.Name) and child.id == "attempt_identity"
                     for child in ast.walk(node)
                 ):
@@ -311,7 +389,7 @@ def attempt_identity_census(root: Path) -> list[str]:
         and (path, line) not in owner_modules
         and not (isinstance(CLASSIFIED.get(key), str) and CLASSIFIED[key].strip())
         and not (isinstance(NOT_ROUTED.get(key), str) and NOT_ROUTED[key].strip())
-    }
+    } | _unrouted_sites(root)
     return [f"{path}:{line}" for path, line in sorted(found)]
 
 
@@ -456,6 +534,30 @@ class AttemptIdentityCensusTests(unittest.TestCase):
                     "stale CLASSIFIED key: tools/a.py:deleted_attempt",
                 )
 
+    def test_a_function_naming_the_owner_that_reads_a_record_key_is_unrouted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _write(
+                root,
+                "tools/wave_driver.py",
+                "def planted_same_wave(other, declared, wave):\n"
+                "    return attempt_identity.same_dispatch(other, declared) "
+                "and other['wave'] == wave\n\n"
+                "def routed_same_wave(other, declared, wave):\n"
+                "    return attempt_identity.same_dispatch(other, declared) and "
+                "attempt_identity.record_value(other, 'wave') == wave\n",
+            )
+            with (
+                mock.patch.dict(CLASSIFIED, {}, clear=True),
+                mock.patch.dict(NOT_ROUTED, {}, clear=True),
+            ):
+                self.assertEqual(
+                    (["tools/wave_driver.py:1"], ["tools/wave_driver.py:1"]),
+                    (attempt_identity_census(root), class_history_sites(root)),
+                )
+
     def test_the_once_open_wave_driver_sites_call_the_owner(self) -> None:
         owner_functions, _modules = _owner_sites(ROOT)
         self.assertEqual(NOT_ROUTED, {})
@@ -464,11 +566,15 @@ class AttemptIdentityCensusTests(unittest.TestCase):
                 key
                 for key in (
                     "tools/wave_driver.py:_unspent_reservation",
+                    "tools/wave_driver.py:_attempt_collections",
+                    "tools/wave_driver.py:_attempt_earlier_runs",
                     "tools/wave_driver.py:_combined_round_cards",
                 )
                 if key in owner_functions and key not in CLASSIFIED
             ),
             [
+                "tools/wave_driver.py:_attempt_collections",
+                "tools/wave_driver.py:_attempt_earlier_runs",
                 "tools/wave_driver.py:_combined_round_cards",
                 "tools/wave_driver.py:_unspent_reservation",
             ],

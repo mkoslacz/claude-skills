@@ -54,7 +54,7 @@ if __package__ in {None, ""}:
 
 from tools import agy_models, attempt_identity
 from tools import context_packet, inner_redispatch, tier_honouring as tier
-from tools import evidence_retention
+from tools import evidence_retention, gate_depth
 from tools import worker_terminal_record
 from tools import writer_checks
 from tools.launch_preconditions import (
@@ -148,6 +148,8 @@ AGENT_FILES_FIELD = re.compile(r"—\s*files:\s*(.*?)(?=\s*—\s*complexity\b|$)
 AGENT_LABEL = re.compile(r"^- \*\*(.+?)\*\*")
 WORKSTREAM_NAME = re.compile(r"Workstream\s+([0-9A-Za-z]+)")
 BACKTICKED = re.compile(r"`([^`]+)`")
+CARD_SCOPE_SECTION = re.compile(r"(?ms)^#### Scope\s*\n(.*?)(?=^#### |\Z)")
+PINNED_TEXT_LINE = re.compile(r"(?m)^- Pinned text:\s*(.*)$")
 LAUNCH_INPUT_NAME = "launch-input.json"
 CALLS_NAME = "calls.json"
 LAUNCH_SCRIPT_NAME = "launch.workflow.js"
@@ -705,7 +707,9 @@ def _unspent_reservation(
             calls = None
         runs.append((calls_path, calls))
     renewed = False
-    for calls_path in attempt_identity.dispatch_holders(runs, request.get("dispatch")):
+    for calls_path in attempt_identity.dispatch_holders(
+        runs, attempt_identity.record_value(request, "dispatch")
+    ):
         if (
             calls_path.parent.resolve() != run_dir.resolve()
             or inner_redispatch._launch_evidence(run_dir, reservation, record)
@@ -811,6 +815,7 @@ class WaveAgent:
     plan: tier.PlanAgent
     entry: str
     files: tuple[str, ...]
+    pinned: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -902,11 +907,32 @@ def read_wave_agents(
         agent.name: agent
         for agent in wave_card_subset([a.plan for a in agents], cards, wave)
     }
+    blocks = card_blocks(guide) if PINNED_TEXT_LINE.search(guide) else {}
     return tuple(
-        replace(agent, plan=selected[agent.plan.name])
+        replace(
+            agent,
+            plan=selected[agent.plan.name],
+            pinned=tuple(
+                dict.fromkeys(
+                    message
+                    for card in selected[agent.plan.name].cards
+                    for line in PINNED_TEXT_LINE.findall(
+                        _scope_section(blocks.get(tier.normalise_card(card), ""))
+                    )
+                    for message in BACKTICKED.findall(line)
+                )
+            ),
+        )
         for agent in agents
         if agent.plan.name in selected
     )
+
+
+def _scope_section(block: str) -> str:
+    """A card's own `#### Scope` section, where its `- Pinned text:` line lives."""
+
+    scope = CARD_SCOPE_SECTION.search(block)
+    return scope.group(1) if scope else ""
 
 
 def card_blocks(guide: str) -> dict[str, str]:
@@ -1074,11 +1100,15 @@ def _agent_slug(index: int, agent: WaveAgent) -> str:
     return f"agent{index}-workstream-{agent.workstream}"
 
 
-def writer_test_scope(agent: WaveAgent, brief: Path) -> dict[str, Any]:
+def writer_test_scope(
+    agent: WaveAgent, brief: Path, guide_path: Path | None = None
+) -> dict[str, Any]:
     """The single role-bound test selection; missing lanes never widen it.
 
     A check the writer's own environment cannot run keeps its obligation: the
     writer's `tools/writer_checks.py` ledger names it for ``pending_owner``.
+    A card's `- Pinned text:` message adds every module spelling it, each layout
+    half from `gate_depth.test_reach` over the guide's repository (`G-449-D18`).
     """
 
     test_modules = list(
@@ -1088,13 +1118,32 @@ def writer_test_scope(agent: WaveAgent, brief: Path) -> dict[str, Any]:
             if path.startswith("tests/") and path.endswith(".py")
         )
     )
+    by_layout = {"default": test_modules, "new": list(test_modules)}
+    if agent.pinned:
+        root = (
+            Path(_git(guide_path.parent, "rev-parse", "--show-toplevel"))
+            if guide_path is not None
+            else Path.cwd()
+        )
+        reach = gate_depth.test_reach(root, (), agent.pinned)
+        by_layout = {
+            half: list(
+                dict.fromkeys(
+                    [
+                        *modules,
+                        *(module.replace(".", "/") + ".py" for module in reach[half]),
+                    ]
+                )
+            )
+            for half, modules in by_layout.items()
+        }
     return {
         "role": "card-writer",
         "cards": list(agent.plan.cards),
         "owned_files": list(agent.files),
         "test_modules_by_layout": {
-            "default": test_modules,
-            "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": list(test_modules),
+            "default": by_layout["default"],
+            "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": by_layout["new"],
         },
         "selection": "owned-modules-and-targeted-reproductions",
         "whole_tree_owner": "final-integration",
@@ -1202,14 +1251,18 @@ def read_decisions(
 
 
 def writer_dispatch(
-    agent: WaveAgent, brief: Path, base: str, decisions: Decisions | None = None
+    agent: WaveAgent,
+    brief: Path,
+    base: str,
+    decisions: Decisions | None = None,
+    guide_path: Path | None = None,
 ) -> dict[str, Any]:
     """The call's dispatch; a decision-bearing agent's names its decisions input."""
 
     dispatch: dict[str, Any] = {
         "base": base,
         "brief": str(brief.resolve()),
-        "test_scope": writer_test_scope(agent, brief),
+        "test_scope": writer_test_scope(agent, brief, guide_path),
     }
     if decisions is not None and decision_lines(agent, decisions.lines):
         dispatch["decisions"] = {
@@ -1299,7 +1352,9 @@ def validate_writer_call(
         ),
         None,
     )
-    if agent is None or dispatch["test_scope"] != writer_test_scope(agent, Path(brief)):
+    if agent is None or dispatch["test_scope"] != writer_test_scope(
+        agent, Path(brief), guide_path
+    ):
         raise WaveDriverError(
             "WRITER_TEST_SCOPE: conflicting role, cards, files or test selection"
             + "; "
@@ -1701,7 +1756,7 @@ def render_brief(
         "A new file is admissible only where a card's `#### Scope` lists it under "
         "`New files`.\n"
     )
-    scope = writer_test_scope(agent, brief)
+    scope = writer_test_scope(agent, brief, guide_path)
     checks = shlex.join(
         [
             sys.executable,
@@ -2866,7 +2921,7 @@ def prepare(
                         "prompt": prompt,
                     },
                     "writer_dispatch": writer_dispatch(
-                        agent, brief_path, base, decided
+                        agent, brief_path, base, decided, guide_path.resolve()
                     ),
                     **({"resolution_reason": stated} if stated is not None else {}),
                     **(
@@ -2936,7 +2991,9 @@ def prepare(
                     catalogue=codex_catalogue,
                     runtime=codex_runtime,
                     context=executor_context,
-                    dispatch=writer_dispatch(agent, brief_path, base, decided),
+                    dispatch=writer_dispatch(
+                        agent, brief_path, base, decided, guide_path.resolve()
+                    ),
                     retry=retries.get(agent.plan.name),
                 )
                 spec_path = Path(call["workflow_executor"])
@@ -5172,6 +5229,11 @@ CLOSE_ROUND_FINAL_STEPS = (
     "quality-gate",
     "readings",
 )
+#: A target carrying this toolkit's test-depth owner is this repository or its
+#: mirror: only there does a non-final close run its wave's reach and lint steps.
+GATE_DEPTH_OWNER = "tools/gate_depth.py"
+#: `gate_depth.test_reach`'s two layout halves, in the order a close runs them.
+WAVE_REACH_HALVES = ("default", "new")
 LAUNCH_VERIFY_STEPS = (
     "capture",
     "collect",
@@ -5980,7 +6042,8 @@ def _attempt_collections(
     for launch in sorted(records_root.glob(f"*/{LAUNCH_INPUT_NAME}")):
         try:
             other = json.loads(launch.read_text(encoding="utf-8"))
-            number, collection = other["wave"], launch.parent / "collect.json"
+            number = attempt_identity.record_value(other, "wave")
+            collection = launch.parent / "collect.json"
             if (
                 launch.parent.name != run_id
                 and type(number) is int
@@ -6001,9 +6064,9 @@ def _attempt_collections(
         }
     )
     expected = plan
-    if declared.get("verification"):
+    if attempt_identity.record_value(declared, "verification"):
         try:
-            context = Path(declared["attempt_context"])
+            context = Path(attempt_identity.record_value(declared, "attempt_context"))
             admitted = {
                 tier.normalise_card(str(card).rpartition("#")[2])
                 for card in json.loads(context.read_text("utf-8"))["attempted_cards"]
@@ -6032,12 +6095,13 @@ def _attempt_earlier_runs(
     guide_text: str,
     collections: Sequence[Path],
 ) -> list[tuple[str, dict[str, Any], Path]]:
-    """The attempt's earlier-wave runs a final close reads with its own wave.
+    """The attempt's other runs a final close reads with its own wave.
 
     All waves stay inside one attempt (`references/prototype-delivery-phase-machine.md`),
-    so the final close reads them all: each `--collection` whose run directory's
-    launch input declares this run's guide, verification, reader supplement and
-    attempt context and an earlier wave, else what `_attempt_collections` resolves.
+    so the final close reads them all: each `--collection`, else each earlier wave
+    `_attempt_collections` resolves, plus every run of this wave holding a
+    `collect.json` (a repair redispatch's first pass). `attempt_identity.attempt_runs`
+    keeps those whose launch input declares this run's attempt, never this run.
     """
 
     paths = list(collections) or list(
@@ -6045,23 +6109,21 @@ def _attempt_earlier_runs(
             0
         ].values()
     )
-    runs: list[tuple[str, dict[str, Any], Path]] = []
-    for path in paths:
+    candidates: dict[str, tuple[str, dict[str, Any], Path]] = {}
+    for path in [*paths, *sorted(records_root.glob("*/collect.json"))]:
         try:
             other = json.loads(
                 (path.parent / LAUNCH_INPUT_NAME).read_text(encoding="utf-8")
             )
         except (OSError, json.JSONDecodeError):
             continue
-        if (
-            isinstance(other, dict)
-            and path.parent.name != run_id
-            and type(other.get("wave")) is int
-            and other["wave"] < wave
-            and attempt_identity.same_dispatch(other, declared)
+        if isinstance(other, dict) and (
+            path in paths or attempt_identity.record_value(other, "wave") == wave
         ):
-            runs.append((path.parent.name, other, path))
-    return runs
+            candidates.setdefault(path.parent.name, (path.parent.name, other, path))
+    return attempt_identity.attempt_runs(
+        run_id, {**declared, "wave": wave}, candidates.values()
+    )
 
 
 def _validate_sibling_runs(
@@ -6185,8 +6247,8 @@ def _combined_round_cards(
 ) -> tuple[str, ...]:
     if requested:
         return tuple(requested)
-    return attempt_identity.combined_cards(
-        [declared.get("cards") for _run_id, declared in runs]
+    return attempt_identity.combined_record_cards(
+        declared for _run_id, declared in runs
     )
 
 
@@ -6548,8 +6610,18 @@ def close_round_plan(
     target_gate: Sequence[str] = (),
     has_context_budget: bool = True,
     collections: Sequence[Path] = (),
+    root: Path | None = None,
+    wave_paths: Sequence[str] = (),
+    cross_module: bool = False,
 ) -> list[str]:
-    """The ordered step names `close-round` runs for the supplied launch inputs."""
+    """The ordered step names `close-round` runs for the supplied launch inputs.
+
+    A non-final close checks its own wave (`G-449-D10-B`, `D22`) in a clone of
+    the integrated head: where *root* carries `GATE_DEPTH_OWNER`, one reach step
+    per layout half `gate_depth.test_reach` selects over *wave_paths* and one
+    lint step over its Python paths; everywhere, that wave's readings, and the
+    full gate for a wave the plan marks `cross-module`.
+    """
 
     names = [
         row[0]
@@ -6557,12 +6629,64 @@ def close_round_plan(
             run_id, declared, sibling_runs, has_collections=bool(collections)
         )
     ]
-    if not final:
-        return names
-    final_steps = (
-        ("clone", "target-gate", "readings") if target_gate else CLOSE_ROUND_FINAL_STEPS
+    if final:
+        final_steps = (
+            ("clone", "target-gate", "readings")
+            if target_gate
+            else CLOSE_ROUND_FINAL_STEPS
+        )
+        return [*names, *final_steps]
+    checks: list[str] = []
+    if root is not None and (root / GATE_DEPTH_OWNER).is_file():
+        reach = gate_depth.test_reach(root, wave_paths)
+        checks += [f"reach-{half}" for half in WAVE_REACH_HALVES if reach[half]]
+        if any(path.endswith(".py") for path in wave_paths):
+            checks.append("lint")
+    if cross_module:
+        checks.append("target-gate" if target_gate else "full-gate")
+    return [*names, "clone", *checks, "readings"]
+
+
+def cross_module_wave(guide: str, wave: int) -> bool:
+    """Whether the execution plan's heading of *wave* carries the word `cross-module`."""
+
+    return any(
+        (heading := tier.WAVE_HEADING.match(line)) is not None
+        and int(heading.group(1)) == wave
+        and re.search(r"\bcross-module\b", line) is not None
+        for line in plan_section(guide).splitlines()
     )
-    return [*names, *final_steps]
+
+
+def _run_wave_reach(
+    clone: Path, half: str, modules: Sequence[str]
+) -> tuple[StepResult, str]:
+    """Run *modules* in *clone* under one layout half; a red one fails the step by name."""
+
+    from tools import concurrent_test_run
+
+    results = concurrent_test_run.run_modules(
+        clone,
+        [],
+        jobs=concurrent_test_run.default_jobs(),
+        timeout=concurrent_test_run.MODULE_TIMEOUT_SECONDS,
+        layout_jobs=[
+            (module, "new" if half == "new" else "legacy", None) for module in modules
+        ],
+    )
+    red = [result.module for result in results if not result.ok]
+    return StepResult(
+        f"reach-{half}",
+        "failed" if red else "ok",
+        1 if red else 0,
+        f"WAVE_DRIVER_REACH: {', '.join(red)} red in the {half} layout"
+        if red
+        else f"{len(results)} reached module(s) green in the {half} layout",
+        tuple(f"{sys.executable} -m unittest {module}" for module in modules),
+    ), "".join(
+        f"=== {result.module} [{half}] exit {result.returncode}\n{result.output}\n"
+        for result in results
+    )
 
 
 def _write_close_round_record(
@@ -6674,16 +6798,22 @@ def close_round(
     run_bases = {
         owner_run: str(owner_declared["base"]) for owner_run, owner_declared in runs
     }
-    # A final close's readings and handover cover the whole attempt, every wave.
+    # A final close's readings and handover cover the whole attempt, every wave,
+    # and this wave's earlier pass; a `--with-run` sibling is already one of `runs`.
+    siblings = {owner_run for owner_run, _launch in runs}
     attempt = (
-        _attempt_earlier_runs(
-            records_root,
-            run_id,
-            wave,
-            declared,
-            read_artifact(root, physical_path(root, guide), encoding="utf-8"),
-            inputs.collections,
-        )
+        [
+            run
+            for run in _attempt_earlier_runs(
+                records_root,
+                run_id,
+                wave,
+                declared,
+                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
+                inputs.collections,
+            )
+            if run[0] not in siblings
+        ]
         if inputs.final
         else []
     )
@@ -6693,7 +6823,7 @@ def close_round(
     if (
         inputs.final
         and declared.get("verification")
-        and not declared.get("attempt_context")
+        and not attempt_identity.record_value(declared, "attempt_context")
     ):
         # A context-free repair or replan attempt is whole only here: the oracle
         # admits its every card before a gate, report or verifier runs
@@ -6755,6 +6885,18 @@ def close_round(
     final_head = ""
     clone = log.directory / "final-clone"
     readings_file = log.directory / "required-readings.json"
+    # A non-final close checks its own wave: the base-to-integrated-head diff.
+    wave_paths: list[str] = []
+    wave_reach: dict[str, Any] | None = (
+        None
+        if inputs.final
+        else {"applicable": True}
+        if (root / GATE_DEPTH_OWNER).is_file()
+        else {
+            "applicable": False,
+            "reason": f"the target carries no {GATE_DEPTH_OWNER}",
+        }
+    )
 
     def perform(name: str) -> None:
         nonlocal final_head
@@ -7009,6 +7151,43 @@ def close_round(
                 cwd=root,
                 artifact=log.directory / f"{name}.record.json",
             )
+        elif name in {f"reach-{half}" for half in WAVE_REACH_HALVES}:
+            assert wave_reach is not None
+            half = name.removeprefix("reach-")
+            log.keep(*_run_wave_reach(clone, half, wave_reach[half]))
+        elif name == "lint":
+            python_paths = [path for path in wave_paths if path.endswith(".py")]
+            present = [path for path in python_paths if (clone / path).is_file()]
+            argvs = [
+                [sys.executable, "-m", "ruff", "format", "--check", *present],
+                [sys.executable, "-m", "ruff", "check", *present],
+                [sys.executable, "-m", "mypy"],
+            ]
+            outputs: list[str] = []
+            failed_argv: list[str] | None = None
+            for argv in argvs if present else argvs[2:]:
+                done = subprocess.run(
+                    argv, cwd=clone, capture_output=True, text=True, check=False
+                )
+                outputs.append(
+                    f"=== {shlex.join(argv)} exit {done.returncode}\n"
+                    f"{done.stdout}{done.stderr}"
+                )
+                if done.returncode and failed_argv is None:
+                    failed_argv = argv
+            log.keep(
+                StepResult(
+                    name,
+                    "ok" if failed_argv is None else "failed",
+                    0 if failed_argv is None else 1,
+                    f"ruff and mypy over {len(present)} wave Python path(s)"
+                    if failed_argv is None
+                    else f"WAVE_DRIVER_LINT: {shlex.join(failed_argv[1:4])} failed "
+                    f"over the wave's Python paths",
+                    tuple(shlex.join(argv) for argv in argvs),
+                ),
+                "\n".join(outputs),
+            )
         elif name == "target-gate":
             _archive_gate_artifacts(log.directory, name)
             gate_argv = [
@@ -7041,6 +7220,50 @@ def close_round(
                         detail=f"readings was explicitly omitted; operator reason: {skips[name]}",
                         skip_reason=skips[name],
                     )
+                )
+                return
+            reach_note = (
+                f"reach not applicable: {wave_reach['reason']}; "
+                if wave_reach is not None and not wave_reach["applicable"]
+                else ""
+            )
+            if not inputs.final:
+                # A non-final close reads its own wave's cards that carry a
+                # reading; the final close still refuses a card without one.
+                wave_text = read_artifact(
+                    clone, physical_path(clone, guide), encoding="utf-8"
+                )
+                carried = {
+                    tier.normalise_card(card)
+                    for card, _reading in guide_readings(wave_text)
+                }
+                wave_cards = tuple(
+                    card
+                    for card in attempt_cards or _wave_cards(wave_text, wave)
+                    if tier.normalise_card(card) in carried
+                )
+                if not wave_cards:
+                    log.keep(
+                        StepResult(
+                            name,
+                            "ok",
+                            0,
+                            f"{reach_note}no guide-time reading among the wave's cards",
+                        )
+                    )
+                    return
+                rows, transcript = final_readings(clone, guide, wave_cards)
+                readings_file.write_text(
+                    json.dumps(rows, indent=2) + "\n", encoding="utf-8"
+                )
+                log.keep(
+                    StepResult(
+                        name,
+                        "ok",
+                        0,
+                        f"{reach_note}{len(rows)} reading(s) in {readings_file}",
+                    ),
+                    "\n".join(transcript) + "\n",
                 )
                 return
             from tools import round_evidence
@@ -7189,7 +7412,7 @@ def close_round(
                     log.keep(StepResult(name, "ok", 0, "done: every path is staged"))
             else:
                 message = log.directory / f"commit-{slug}-message.txt"
-                subject = f"wave {wave} writer {agent['name']}: {agent['label']} [{', '.join(agent['cards'])}]"
+                subject = f"wave {wave} writer {agent['name']}: {agent['label']} [{', '.join(attempt_identity.record_value(agent, 'cards'))}]"
                 message.write_text(
                     f"{subject}\n\nCommitted verbatim by wave_driver.py close-round from the bytes {agent['name']} captured in {guide}.\n"
                     + ("\n" + "\n".join(trailers) + "\n" if trailers else ""),
@@ -7274,20 +7497,48 @@ def close_round(
                     "(capture never counts an ignored path)",
                 )
 
-    step_names = close_round_plan(
-        declared,
-        inputs.final,
-        runs[1:],
-        run_id=run_id,
-        target_gate=inputs.target_gate,
-        has_context_budget=inputs.has_context_budget,
-        collections=inputs.collections,
+    cross_module = not inputs.final and cross_module_wave(
+        read_artifact(root, physical_path(root, guide), encoding="utf-8"), wave
     )
-    for name in step_names:
+
+    def planned() -> list[str]:
+        return close_round_plan(
+            declared,
+            inputs.final,
+            runs[1:],
+            run_id=run_id,
+            target_gate=inputs.target_gate,
+            has_context_budget=inputs.has_context_budget,
+            collections=inputs.collections,
+            root=root,
+            wave_paths=wave_paths,
+            cross_module=cross_module,
+        )
+
+    step_names = planned()
+    position = 0
+    while position < len(step_names):
+        name = step_names[position]
+        position += 1
         if log.stopped():
             break
         try:
             perform(name)
+            if (
+                name == "close"
+                and wave_reach is not None
+                and wave_reach["applicable"]
+                and final_head
+            ):
+                # The wave's checks are planned over the diff the close integrated.
+                wave_paths[:] = _git(
+                    root, "diff", "--name-only", f"{base}..{final_head}"
+                ).splitlines()
+                wave_reach.update(
+                    paths=list(wave_paths),
+                    **gate_depth.test_reach(root, wave_paths),
+                )
+                step_names = planned()
         except (
             WaveDriverError,
             OSError,
@@ -7373,6 +7624,13 @@ def close_round(
             )
         )
         collection_paths = [*inputs.collections, *found.values()]
+        # A same-wave earlier pass (a repair redispatch's first) carries its own receipts.
+        collection_paths += [
+            path
+            for _run, launch, path in attempt
+            if attempt_identity.record_value(launch, "wave") == wave
+            and path not in collection_paths
+        ]
         operator_acts = run_dir / "operator-acts.json"
         if operator_acts.is_file():
             collection_paths.append(operator_acts)
@@ -7390,7 +7648,9 @@ def close_round(
                 inputs.integration_repairs,
                 verification=declared.get("verification"),
                 measurement_repairs=declared.get("measurement_repairs"),
-                attempt_context=declared.get("attempt_context"),
+                attempt_context=attempt_identity.record_value(
+                    declared, "attempt_context"
+                ),
             ),
         ]
         # The full gate's own environment values: without them a verifier whose `PATH`
@@ -7520,6 +7780,7 @@ def close_round(
         "handover_refusals": admission_refusals,
         "replaced_prior_complete": bool(closed.get("replaced_prior_complete")),
         "gate_overlays": list(gate_overlays),
+        "wave_reach": wave_reach,
     }
     _write_close_round_record(run_dir, wave, result, invocation)
     return result

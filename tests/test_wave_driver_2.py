@@ -56,6 +56,23 @@ ADOPT_ROUTE = (
 )
 
 
+#: A target mirroring this toolkit's test-depth owner, for the non-final close's
+#: reach and lint steps: `tests.test_beta` reaches `tools/alpha.py` by import.
+MIRROR_FILES = {
+    "pyproject.toml": '[tool.mypy]\nfiles = ["tools"]\n',
+    "tools/__init__.py": "",
+    "tools/gate_depth.py": "# The mirror's test-depth owner.\n",
+    "tools/alpha.py": "VALUE = 1\n",
+    "tests/__init__.py": "",
+    "tests/test_beta.py": (
+        "import unittest\n\nfrom tools import alpha\n\n\n"
+        "class AlphaTests(unittest.TestCase):\n"
+        "    def test_value_is_an_integer(self) -> None:\n"
+        "        self.assertIsInstance(alpha.VALUE, int)\n"
+    ),
+}
+
+
 class CloseRoundTests(base.StubToolkitFixture):
     """`OP-04`: one command retains, commits, closes and gates a wave, or names its failing step."""
 
@@ -105,9 +122,18 @@ class CloseRoundTests(base.StubToolkitFixture):
             "IMPL-1",
         ),
         "test_a_final_close_reads_every_wave_of_its_attempt": ("IMPL-1", "IMPL-2"),
+        "test_a_same_wave_redispatch_s_final_close_reads_its_first_pass": ("IMPL-2",),
     }
 
     SECOND_WAVE_TEST = "test_a_final_handover_names_the_earlier_waves_it_does_not_carry"
+    #: Tests whose target mirrors this toolkit: it carries `tools/gate_depth.py`,
+    #: and `tests.test_beta` reaches `tools/alpha.py` through its import.
+    MIRROR_TESTS = frozenset(
+        {"test_a_non_final_close_refuses_a_red_reached_module_and_admits_its_repair"}
+    )
+    CROSS_MODULE_TEST = (
+        "test_a_cross_module_wave_runs_the_full_gate_at_a_non_final_close"
+    )
     SECOND_WAVE_TESTS = frozenset(
         {
             SECOND_WAVE_TEST,
@@ -192,7 +218,18 @@ class CloseRoundTests(base.StubToolkitFixture):
                     "Value at emission: one lead\n"
                 )
             text = text.replace(files, files + card_reading.format(n=number), 1)
+        if self._testMethodName == self.CROSS_MODULE_TEST:
+            text = text.replace(
+                "### Guide execution wave 1 (parallel)",
+                "### Guide execution wave 1 (parallel; cross-module)",
+            )
         guide.write_text(text, encoding="utf-8")
+        if self._testMethodName in self.MIRROR_TESTS:
+            for relative, content in MIRROR_FILES.items():
+                path = self.root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+                git(self.root, "add", "--", relative)
         if (self.root / "check.sh").exists():
             git(self.root, "add", "--", "check.sh")
         git(self.root, "commit", "--quiet", "--all", "--message", "readings")
@@ -574,7 +611,8 @@ class CloseRoundTests(base.StubToolkitFixture):
             "close",
         ]
         declared = json.loads((self.run_dir / "launch-input.json").read_text())
-        wave_plan = expected
+        # A consumer-shaped non-final close keeps its steps and reads its wave.
+        wave_plan = [*expected, "clone", "readings"]
         self.assertEqual(wave_plan, subject.close_round_plan(declared, False))
         self.assertEqual(
             [*expected, *subject.CLOSE_ROUND_FINAL_STEPS],
@@ -639,17 +677,13 @@ class CloseRoundTests(base.StubToolkitFixture):
             ["prepare", GUIDE_PATH, "2", head], words[words.index("prepare") :][:4]
         )
 
-        # A non-final close ends at close; the final close owns the full gate.
-        self.assertEqual("close", self.names(result)[-1])
+        # A non-final close reads its wave in a clone; the final close owns the full gate.
+        self.assertEqual(["close", "clone", "readings"], self.names(result)[-3:])
         self.assertEqual(
-            "close", json.loads((directory / "steps.json").read_text())[-1]["step"]
+            "readings", json.loads((directory / "steps.json").read_text())[-1]["step"]
         )
-        self.assertEqual([], list(directory.glob("*clone*")))
-        self.assertFalse(
-            {"full-gate", "quality-gate", "readings"} & set(self.names(result))
-        )
+        self.assertFalse({"full-gate", "quality-gate"} & set(self.names(result)))
         self.assertEqual(0, self.called("round_evidence.py gate-run"))
-        self.assertFalse((directory / "required-readings.json").exists())
 
     def test_close_round_captures_orchestrator_commits_made_before_integration(
         self,
@@ -742,6 +776,180 @@ class CloseRoundTests(base.StubToolkitFixture):
                 has_context_budget=False,
             ),
         )
+
+    def test_a_non_final_close_plans_its_wave_s_reach_lint_and_readings(
+        self,
+    ) -> None:
+        mirror = self.directory / "mirror"
+        for relative, content in MIRROR_FILES.items():
+            (mirror / relative).parent.mkdir(parents=True, exist_ok=True)
+            (mirror / relative).write_text(content, encoding="utf-8")
+
+        def plan(*paths: str, **kwargs: Any) -> list[str]:
+            return subject.close_round_plan(
+                {"agents": []},
+                False,
+                root=mirror,
+                wave_paths=paths,
+                has_context_budget=False,
+                **kwargs,
+            )
+
+        self.assertEqual(
+            [
+                "retain",
+                "close",
+                "clone",
+                "reach-default",
+                "reach-new",
+                "lint",
+                "readings",
+            ],
+            plan("tools/alpha.py"),
+        )
+        # A wave diff that reaches no test module runs no reach step.
+        self.assertEqual(
+            ["retain", "close", "clone", "readings"], plan("docs/notes.md")
+        )
+        self.assertEqual(
+            [
+                "retain",
+                "close",
+                "clone",
+                "reach-default",
+                "reach-new",
+                "lint",
+                "full-gate",
+                "readings",
+            ],
+            plan("tools/alpha.py", cross_module=True),
+        )
+        # A consumer-shaped target keeps today's steps plus the wave's readings.
+        self.assertEqual(
+            ["retain", "close", "clone", "readings"],
+            subject.close_round_plan(
+                {"agents": []},
+                False,
+                root=self.root,
+                wave_paths=("src/a.py",),
+                has_context_budget=False,
+            ),
+        )
+        # The final close's steps and their order are unchanged.
+        self.assertEqual(
+            ["retain", "close", *subject.CLOSE_ROUND_FINAL_STEPS],
+            subject.close_round_plan(
+                {"agents": []},
+                True,
+                root=mirror,
+                wave_paths=("tools/alpha.py",),
+                cross_module=True,
+                has_context_budget=False,
+            ),
+        )
+
+    def test_only_a_wave_heading_carrying_cross_module_is_cross_module(self) -> None:
+        guide = LAUNCHABLE_GUIDE.replace(
+            "### Guide execution wave 2 (after wave 1)",
+            "### Guide execution wave 2 (after wave 1; cross-module)",
+        )
+        self.assertEqual(
+            (False, True, False),
+            (
+                subject.cross_module_wave(guide, 1),
+                subject.cross_module_wave(guide, 2),
+                subject.cross_module_wave(LAUNCHABLE_GUIDE, 2),
+            ),
+        )
+
+    def test_a_non_final_close_refuses_a_red_reached_module_and_admits_its_repair(
+        self,
+    ) -> None:
+        os.environ["WAVE_DRIVER_STUB_INTEGRATED_PATH"] = "tools/alpha.py"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_INTEGRATED_PATH", None)
+        code, result, err = self.close_round()
+        self.assertEqual(
+            (1, "failed", "reach-default"),
+            (code, result["status"], result["failed_step"]),
+            (result, err),
+        )
+        self.assertEqual(
+            "WAVE_DRIVER_REACH: tests.test_beta red in the default layout",
+            result["steps"][-1]["detail"],
+        )
+        self.assertEqual(
+            {
+                "applicable": True,
+                "paths": ["tools/alpha.py"],
+                "default": ["tests.test_beta"],
+                "new": ["tests.test_beta"],
+            },
+            result["wave_reach"],
+        )
+        # The handover's next step is the repair, never the next wave's prepare.
+        _fields, note, command = self.handover()
+        self.assertEqual(
+            ("Repair reach-default", "close-round", False),
+            (note[: len("Repair reach-default")], command[2], "prepare" in command),
+        )
+
+        (self.root / "tools" / "alpha.py").write_text("VALUE = 2\n", encoding="utf-8")
+        git(self.root, "commit", "--quiet", "--all", "--message", "repair alpha")
+        os.environ["WAVE_DRIVER_STUB_KEEP_HEAD"] = "1"
+        self.addCleanup(os.environ.pop, "WAVE_DRIVER_STUB_KEEP_HEAD", None)
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            [
+                ("clone", "ok"),
+                ("reach-default", "ok"),
+                ("reach-new", "ok"),
+                ("lint", "ok"),
+                ("readings", "ok"),
+            ],
+            [(step["step"], step["status"]) for step in result["steps"]][-5:],
+        )
+
+    def test_a_cross_module_wave_runs_the_full_gate_at_a_non_final_close(
+        self,
+    ) -> None:
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            ["close", "clone", "full-gate", "readings"], self.names(result)[-4:]
+        )
+        self.assertEqual(
+            ["full regression"],
+            [
+                call["argv"][call["argv"].index("--gate") + 1]
+                for call in self.calls()
+                if call["tool"] == "round_evidence.py" and call["argv"][0] == "gate-run"
+            ],
+        )
+
+    def test_a_consumer_shaped_non_final_close_reads_its_wave_and_says_reach_is_not_applicable(
+        self,
+    ) -> None:
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = self.run_dir / "close-round" / "required-readings.json"
+        self.assertEqual(
+            (
+                ["close", "clone", "readings"],
+                "reach not applicable: the target carries no tools/gate_depth.py; "
+                f"2 reading(s) in {readings}",
+                {
+                    "applicable": False,
+                    "reason": "the target carries no tools/gate_depth.py",
+                },
+            ),
+            (
+                self.names(result)[-3:],
+                result["steps"][-1]["detail"],
+                result["wave_reach"],
+            ),
+        )
+        self.assertEqual(0, self.called("round_evidence.py gate-run"))
 
     def test_close_round_final_runs_the_official_gates_in_a_clean_clone_and_writes_the_readings(
         self,
@@ -2236,6 +2444,53 @@ class CloseRoundTests(base.StubToolkitFixture):
             err,
         )
         self.assertEqual(str(context), self.collect_argv()[-1])
+
+    def test_a_same_wave_redispatch_s_final_close_reads_its_first_pass(
+        self,
+    ) -> None:
+        """v166 `CR-05` (R-D6): w4c's final close read w1..w3 and itself, never w4b.
+
+        The first pass of this wave is a run of the same attempt: its cards are
+        read and its collection is handed to `launch-verify`. A run of this wave
+        under another attempt is neither.
+        """
+
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        collections = {}
+        for run, changed in (
+            ("run-0", {}),
+            ("run-other", {"verification": "docs/other-verify-report.md"}),
+        ):
+            directory = self.records_root / run
+            directory.mkdir()
+            (directory / "launch-input.json").write_text(
+                json.dumps({**launch, "run_id": run, "cards": ["IMPL-1"], **changed}),
+                encoding="utf-8",
+            )
+            collections[run] = directory / "collect.json"
+            collections[run].write_text("{}", encoding="utf-8")
+
+        code, result, err = self.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        readings = json.loads(
+            (self.run_dir / "close-round" / "required-readings.json").read_text()
+        )
+        words = shlex.split(result["next_command"])
+        handed = [
+            words[index + 1]
+            for index, word in enumerate(words)
+            if word == "--collection"
+        ]
+        self.assertEqual(
+            (
+                ["IMPL-1", "IMPL-2"],
+                [str(collections["run-0"]), str(self.run_dir / "collect.json")],
+            ),
+            (
+                sorted(row["card"].rpartition("#")[2] for row in readings),
+                handed,
+            ),
+        )
 
     def test_a_final_close_reads_every_wave_of_its_attempt(self) -> None:
         """v151 CR-01: the stop, the readings and the handover read every wave.
@@ -6950,7 +7205,7 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
             )
 
         self.assertEqual(
-            ["retain", "capture-agent-2", "close"],
+            ["retain", "capture-agent-2", "close", "clone", "readings"],
             subject.close_round_plan(launch, False),
         )
         self.assertEqual("ok", result["status"], result)
@@ -7374,6 +7629,8 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
                 "capture-agent-1",
                 "capture-run-2-agent-2",
                 "close",
+                "clone",
+                "readings",
             ],
             list(planned),
         )
@@ -7619,6 +7876,35 @@ class AttemptContextIdentityTests(unittest.TestCase):
         "### Guide execution wave 2\n\n"
         "### Guide execution wave 3\n"
     )
+
+    def test_a_same_wave_redispatch_reads_its_first_pass_and_no_other_attempt(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            records = Path(temporary)
+            declared: dict[str, Any] = {
+                "guide": "g.md",
+                "verification": None,
+                "measurement_repairs": None,
+                "attempt_context": None,
+            }
+            for run, wave, changed in (
+                ("w1", 1, {}),
+                ("w2", 2, {}),
+                ("w3b", 3, {"cards": ["IMPL-3", "IMPL-4"]}),
+                ("w3-other", 3, {"verification": "v.md"}),
+                ("w3c", 3, {"cards": ["IMPL-4"]}),
+            ):
+                (records / run).mkdir()
+                (records / run / subject.LAUNCH_INPUT_NAME).write_text(
+                    json.dumps({**declared, "wave": wave, **changed}),
+                    encoding="utf-8",
+                )
+                (records / run / "collect.json").write_text("{}", encoding="utf-8")
+            runs = subject._attempt_earlier_runs(
+                records, "w3c", 3, {**declared, "wave": 3}, self.GUIDE_TEXT, ()
+            )
+        self.assertEqual(["w1", "w2", "w3b"], sorted(run for run, _l, _p in runs))
 
     def attempt_waves(self, records: Path) -> dict[str, Any]:
         """Waves 1 and 2 of one attempt, each naming one context at its own path.

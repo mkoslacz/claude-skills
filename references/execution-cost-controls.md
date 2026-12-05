@@ -202,10 +202,22 @@ cheaper model.
 owned modules/targeted reproductions, and `final-integration` as whole-tree owner.
 Its `test_modules_by_layout` field lists each owned `tests/*.py` module once for `default`
 and once for `PLUMBRULE_TEST_ARTIFACT_LAYOUT=new`.
+A message-text change runs every module that spells the message, whole and in both layouts
+(`G-449-D18`): each old message a card names on its `- Pinned text:` Scope line adds the modules
+`gate_depth.test_reach` selects for it, each half for its own layout.
 Quoted card baselines, hazards and project-wide gate instructions are requirements for that
 checkpoint, not permission for each writer to run them. Missing fast/wave lanes keep the
 writer scoped; unavailable targeted execution is reported to integration. Full gates and
 independent verification retain their existing rules, including safe evidence reuse.
+
+A non-final `close-round` checks its own wave in a clone of the integrated head (`G-449-D10-B`,
+`D22`). Where the target carries `tools/gate_depth.py`, it runs the modules
+`gate_depth.test_reach` selects over the wave diff, each layout half once, and `ruff` plus
+`mypy` over that diff's Python paths; a red reached module refuses the close by module and
+layout, and the handover's next step is its repair, never the next wave's `prepare`. Elsewhere
+it records the reach step as not applicable. Every non-final close runs the readings of the
+wave's cards that carry one, and a wave whose execution-plan heading carries the word
+`cross-module` also runs the full gate; the final close keeps its steps.
 
 The writer runs each targeted check through `<resolved-toolkit>/tools/writer_checks.py`, whose ledger the scope
 names (`checks_ledger`). A capability counts as unavailable only when that runner measured it

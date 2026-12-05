@@ -36,6 +36,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -5964,6 +5965,94 @@ class WriterTestScopeAdmissionTests(GitFixture):
                 1,
                 call,
             )
+
+    def pinned_guide(self, message: str) -> str:
+        """The fixture guide whose IMPL-1 Scope pins *message*, committed with its spellers."""
+
+        pinned = LAUNCHABLE_GUIDE.replace(
+            "- Files: `src/a.py`\n- New files: none\n",
+            f"- Files: `src/a.py`\n- New files: none\n- Pinned text: `{message}`\n",
+            1,
+        )
+        files = {
+            GUIDE_PATH: pinned,
+            "tests/test_pinner.py": "MESSAGE = 'the old refusal'\n",
+            "tests/test_pinner_legacy.py": "MESSAGE = 'the old refusal'\n",
+            "tests/test_bystander.py": "VALUE = 1\n",
+            "tests/artifact_layout.py": (
+                "NOT_IN_LANE = {'test_pinner_legacy': 'reads the legacy layout'}\n"
+            ),
+        }
+        for relative, content in files.items():
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", "pin a message")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        return pinned
+
+    def test_a_pinned_message_adds_each_module_spelling_it_per_layout_half(
+        self,
+    ) -> None:
+        pinned = self.pinned_guide("the old refusal")
+        record = self.prepare(run_id="pinned-test-scope")
+        calls = json.loads(Path(record["calls"]).read_text())
+        self.assertEqual(
+            [
+                {
+                    "default": ["tests/test_pinner.py", "tests/test_pinner_legacy.py"],
+                    "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": ["tests/test_pinner.py"],
+                },
+                {"default": [], "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new": []},
+            ],
+            [
+                call["writer_dispatch"]["test_scope"]["test_modules_by_layout"]
+                for call in calls
+            ],
+        )
+        brief = Path(calls[0]["writer_dispatch"]["brief"]).read_text()
+        scope = json.loads(
+            brief.split("## Test scope\n```json\n", 1)[1].split("\n```", 1)[0]
+        )
+        self.assertEqual(
+            calls[0]["writer_dispatch"]["test_scope"]["test_modules_by_layout"],
+            scope["test_modules_by_layout"],
+        )
+        for call in calls:
+            subject.validate_writer_call(self.root / GUIDE_PATH, pinned, 1, call)
+
+    def test_a_card_pinning_no_spelled_text_keeps_exactly_its_owned_modules(
+        self,
+    ) -> None:
+        brief = self.directory / "brief.txt"
+        for message in ("the old refusal", "a message no module spells"):
+            pinned = self.pinned_guide(message).replace(
+                "files: `src/a.py`", "files: `src/a.py`, `tests/test_bystander.py`"
+            )
+            agent = subject.read_wave_agents(pinned, 1)[0]
+            unpinned = replace(agent, pinned=())
+            with self.subTest(message=message):
+                scope = subject.writer_test_scope(agent, brief, self.root / GUIDE_PATH)
+                self.assertEqual(
+                    subject.writer_test_scope(unpinned, brief),
+                    subject.writer_test_scope(unpinned, brief, self.root / GUIDE_PATH),
+                )
+                self.assertEqual(
+                    ["tests/test_bystander.py"],
+                    subject.writer_test_scope(unpinned, brief)[
+                        "test_modules_by_layout"
+                    ]["default"],
+                )
+                if message == "the old refusal":
+                    self.assertEqual(
+                        ["tests/test_bystander.py", "tests/test_pinner.py"],
+                        scope["test_modules_by_layout"][
+                            "PLUMBRULE_TEST_ARTIFACT_LAYOUT=new"
+                        ],
+                    )
+                else:
+                    self.assertEqual(subject.writer_test_scope(unpinned, brief), scope)
 
     def test_every_writer_is_handed_its_own_checks_ledger_and_pending_owner(
         self,
