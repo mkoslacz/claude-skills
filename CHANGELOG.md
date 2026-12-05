@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.70] - 2026-12-05
+
+The v166 package, delivered through `/toolkit-repair` (G-450: `docs/audits/pragmatic-review-report-v166.md` CR-01..CR-11; guide `docs/impl-guides/pragmatic-review-report-v166-impl-guide-20261204-2310.md`, 22 cards in three waves). One same-guide repair (IMPL-12, IMPL-13, with a measurement repair supplement for IMPL-12's host reader) and one record-only target-IV replan (`…-impl-guide-20261205-1044.md`) followed. The cycle is complete: all cards verified, no target IV open, and the closing outcome measured CR-01..CR-11 achieved (`docs/audits/outcome-review-pragmatic-review-report-v166-20261205-1301.md`). Three of 20 delivery rounds were spent.
+
+### Added
+- **Class history** (CR-01, IMPL-3..5): `tests/class_history.py` puts each seed's pre-fix bytes back over a copy of the tree and requires its class census to report it, so a census is proven on its own class's past and not only on siblings it already reads. A fix that closes a class finding appends its seed to `CLASS_HISTORY_SEEDS`, and the verifier runs it.
+- **Intake on a second sighting** (CR-10, IMPL-6): a defect seen twice makes `toolkit-repair` step 1's intake due before the next wave.
+- **Unmarked Definition-of-Done bullets are refused** (CR-08, IMPL-11, IMPL-20): every bullet carries a `reading:` or a `judgment:` mark. The staged guide gate refuses an unmarked one, and each close runs every bullet's reading.
+- `CHAIN_MATRIX` cells in both layouts for the global-gate floor's plain resume, unmarked DoD bullets, `with-run` recovery, wave-close reach and same-wave redispatch (IMPL-17..19, IMPL-21, IMPL-22).
+
+### Fixed
+- **A BLOCKED handover's refusal names its route** (CR-02, IMPL-1): a refusal that renders the oracle's BLOCKED handover ends with the exact `resume … --global-gate-resumption` command instead of `Next: none`.
+- **One reach owner** (CR-03, IMPL-7, IMPL-14, IMPL-15): `gate_depth.test_reach` selects the tests a change reaches. A writer whose change alters a refusal text runs every module that spells it, in both layouts. Each non-final wave close runs the diff's reach set in both layouts, plus ruff and mypy over the diff and that wave's card readings.
+- **One gap deriver** (CR-04, IMPL-13): `round_evidence.round_gaps` walks a round's collections once for `launch-verify`, `launch-outcome` and `terminal`.
+- **Attempt identity** (CR-05, IMPL-8, IMPL-16): the attempt owner's record reads and the wave driver's attempt forms route through `attempt_identity`.
+- **Both layouts are checked, not claimed** (CR-06, IMPL-10): the lane's "builds both layouts" reasons are predicates a census checks, and the unpaired delivery-flow cells gain a layout-new sibling.
+- **Delegated corpus admission** (CR-07, IMPL-9) reads the `writer_checks` ledger record, not the integrator's prose table.
+- **Flaky fixture repack** (CR-09, IMPL-2): fixture repositories start no automatic Git maintenance.
+- **Returned artifact path** (CR-11, IMPL-12): the protected owner returns the artifact path it preflighted, so the orchestrator no longer names it by hand.
+- Nine cross-module regressions from wave 1, caught by the D10-B checkpoint gate before verification, were repaired out of wave (`c09bfe19`).
+
+### Known
+- The defects met while delivering this release are queued for 16.12.71 through `/toolkit-repair`. They include an all-record-only round's close refusing with a dead-end `--skip integrate` route (the lawful form is `--writer <base>`), and `repair-preflight`'s route omitting `--supplement`.
+
 ## [16.12.69] - 2026-12-04
 
 The v165 package, delivered through `/toolkit-repair` (G-447: `docs/audits/pragmatic-review-report-v165.md` CR-01..CR-06 with `docs/audits/pragmatic-review-report-v164.md` CR-01..CR-07 as the second root; guide `docs/impl-guides/pragmatic-review-report-v165-impl-guide-20261204-1110.md`, 16 cards in four waves plus one in-round redispatch). All 16 cards verified (`…-verify-report-20261204-1925.md`); the low IV-01 (a test strength of IMPL-9) and the closing outcomes continue in the same cycle after this release (operator D28-A).
