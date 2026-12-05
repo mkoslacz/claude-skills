@@ -126,6 +126,15 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
         self.assertEqual(before, (self.root / self.ledger).read_bytes())
         return self.reason(refused, "round close blocked: ")
 
+    def refused_handover(self, argv: list[str]) -> str:
+        """Run one command the replay refuses with a rendered handover; keep the ledger."""
+        before = (self.root / self.ledger).read_bytes()
+        refused = self.tool("round_close.py", *argv)
+        self.assertEqual(1, refused.returncode, refused.stdout)
+        self.assertEqual(before, (self.root / self.ledger).read_bytes())
+        self.assertTrue(refused.stderr.startswith("round close blocked: "))
+        return refused.stderr.strip()
+
     def refused_resume(self, argv: list[str]) -> str:
         """Run plain resume before its route is admitted; preserve the ledger."""
         before = (self.root / self.ledger).read_bytes()
@@ -296,15 +305,23 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             "--ledger",
             str(self.root / self.ledger),
         ]
-        before_act = self.refused_resume(resume_args)
-        plain_resume = shlex.join(
-            ["python3", str(base.ROOT / "tools/round_close.py"), *resume_args]
+        source = base.alias(self.artifact_root, self.source)
+        op_01, iv = (
+            f"{source}#OP-01",
+            base.alias(self.artifact_root, f"{verification}#IV-01"),
         )
+        # Before the act no O(1) can be written: plain resume has none to replay
+        # and the act-less observation names the operator act route. Both refuse
+        # with the ledger byte-unchanged and one `Next:` tail.
+        before_resume = self.refused_resume(resume_args)
+        self.assertEqual(1, before_resume.count("Next:"))
+        before_act = self.refused_handover(self.observe_one(op_01, act=None))
         self.assertTrue(
             before_act.endswith(
                 next_step(
                     round_close.NEXT_GLOBAL_GATE_ACT.format(
-                        report=verification, command=plain_resume
+                        report=verification,
+                        command=round_close.NEXT_OBSERVE.replace("<n>", "1"),
                     )
                 )
             ),
@@ -312,11 +329,6 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
         )
         self.assertEqual(1, before_act.count("Next:"))
         self.act = self.write_act(path, verification, implementation)
-        source = base.alias(self.artifact_root, self.source)
-        op_01, iv = (
-            f"{source}#OP-01",
-            base.alias(self.artifact_root, f"{verification}#IV-01"),
-        )
 
         # Negative control: naming the below-floor IV promotes nothing; refused.
         self.assertEqual(
@@ -329,7 +341,7 @@ class GlobalGateFloorChainCell(cells.AdmissionParityFixture):
             path, "observe", "round_close.py", *self.observe_one(op_01, act=self.act)
         )
         self.commit_observation(observed)
-        after_act = self.refused_resume(resume_args)
+        after_act = self.refused_handover(resume_args)
         resume_command = shlex.join(
             [
                 "python3",
