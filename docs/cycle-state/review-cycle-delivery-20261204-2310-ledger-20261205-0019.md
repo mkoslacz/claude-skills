@@ -12,3 +12,4 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/pragmatic-review-report-v166-impl-guide-20261204-2310.md | initial | 1 | 0 | planned | 1 | Agent 1 | c30-v166-w1 | launch:70f2600656b371c65bcf1a277df978612fa502420c09d362ecb84f571b1a549f |
 | docs/impl-guides/pragmatic-review-report-v166-impl-guide-20261204-2310.md | initial | 1 | 0 | planned | 1 | Agent 2,Agent 3,Agent 4,Agent 5,Agent 6,Agent 7,Agent 8,Agent 9 | c30-v166-w1d | launch:9cdae231e94b88eb02ce537173a3c79674f837f84c77fe71987f88edc2f9cda2 |
+| docs/impl-guides/pragmatic-review-report-v166-impl-guide-20261204-2310.md | initial | 1 | 0 | planned | 2 | Agent 10 | c30-v166-w2 | launch:736cf8c93e8ecea4ee692ed25c2cba10f6083c9269319239c960b2d213f80188 |
