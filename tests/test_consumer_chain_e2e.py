@@ -400,6 +400,10 @@ CHAIN_MATRIX = (
         + tuple(
             identity(f"docs/audits/pragmatic-review-report-v164.md#{finding}")
             for finding in ("CR-05", "CR-06")
+        )
+        + (
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-04"),
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-07"),
         ),
     ),
     ChainCell(
@@ -415,6 +419,10 @@ CHAIN_MATRIX = (
         + tuple(
             identity(f"docs/audits/pragmatic-review-report-v164.md#{finding}")
             for finding in ("CR-05", "CR-06")
+        )
+        + (
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-04"),
+            identity("docs/audits/pragmatic-review-report-v166.md#CR-07"),
         ),
     ),
     ChainCell(

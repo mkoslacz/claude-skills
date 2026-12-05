@@ -16,7 +16,8 @@ from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests import test_delegated_pipeline_integrity as integrity
 from tests.artifact_layout import identity
-from tools import wave_driver, workflow_codex
+from tools import round_close, round_evidence, wave_driver, workflow_codex
+from tools.refusal_route import next_step
 
 PROVENANCE = tuple(
     identity(f"docs/audits/pragmatic-review-report-v165.md#{finding}")
@@ -24,6 +25,10 @@ PROVENANCE = tuple(
 ) + tuple(
     identity(f"docs/audits/pragmatic-review-report-v164.md#{finding}")
     for finding in ("CR-05", "CR-06")
+)
+PROVENANCE_V166 = PROVENANCE + (
+    identity("docs/audits/pragmatic-review-report-v166.md#CR-04"),
+    identity("docs/audits/pragmatic-review-report-v166.md#CR-07"),
 )
 PACKAGE = (
     base.FixtureCard("IMPL-1", "OP-01", 1, "tests/test_lightweight_contract.py"),
@@ -126,8 +131,8 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         temporary = self.directory / "delegated-tmp"
         temporary.mkdir(exist_ok=True)
         command = (
-            f"env TMPDIR={shlex.quote(str(temporary))} python3 -m unittest "
-            "tests.test_lightweight_contract"
+            f"timeout 1800 env TMPDIR={shlex.quote(str(temporary))} "
+            "python3 -m unittest tests.test_lightweight_contract"
         )
         measured = subprocess.run(
             shlex.split(command),
@@ -168,10 +173,11 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         Path(str(prefix) + ".launcher-return.txt").write_text(
             returned, encoding="utf-8"
         )
+        table_command = f"cd {shlex.quote(str(worktree))} && {command}"
         Path(str(prefix) + ".integration.md").write_text(
             "| Card | Kind | Command / reading | Exit | Observed | Commit | Measured at |\n"
             "|---|---|---|---|---|---|---|\n"
-            f"| IMPL-1 | test | {command} | 0 | PASS: one test | {commit} | {commit} |\n",
+            f"| IMPL-1 | test | {table_command} | 0 | PASS: one test | {commit} | {commit} |\n",
             encoding="utf-8",
         )
         record = Path(call["record"])
@@ -211,10 +217,25 @@ class WithRunChainCell(base.DeliveryFlowFixture):
 
         valid = Path(str(prefix) + ".integration.md")
         valid_text = valid.read_text(encoding="utf-8")
-        integrity.corpus_ledger_path(spec).unlink()
+        ledger = integrity.corpus_ledger_path(spec)
+        ledger.unlink()
+        table_before = valid.read_bytes()
+        record_before = record.read_bytes()
+        ledger_before = ledger.read_bytes() if ledger.is_file() else None
         table_only = workflow_codex.close_receipts({"agents": [launch["agents"][0]]})
         self.assertEqual(len(table_only), 0)
+        self.assertTrue(
+            table_only.refusals[0]["reason"].startswith(
+                "DELEGATED_REMEASUREMENT_REQUIRED:"
+            ),
+            table_only.refusals[0]["reason"],
+        )
         self.assertIn("writer_checks.py ledger", table_only.refusals[0]["reason"])
+        self.assertEqual(table_before, valid.read_bytes())
+        self.assertEqual(record_before, record.read_bytes())
+        self.assertEqual(
+            ledger_before, ledger.read_bytes() if ledger.is_file() else None
+        )
         integrity.record_corpus_check(
             spec, command=shlex.split(command), commit=commit, cwd=str(worktree)
         )
@@ -251,6 +272,76 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             spec, command=shlex.split(command), commit=commit, cwd=str(worktree)
         )
         return commit, launcher_dir, command, digest
+
+    def _recovered_writer(
+        self, path: str, expected_base: str
+    ) -> tuple[str, str, Path, str]:
+        round_base = round_close._adding_commit(
+            self.root, base.git(self.root, "rev-parse", "HEAD"), self.guide
+        )
+        recovered_path = "src/recovered.py"
+        target = self.root / recovered_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("VALUE = 'recovered writer'\n", encoding="utf-8")
+        base.git(self.root, "add", "--", recovered_path)
+        base.git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "test: recover unadmitted writer [IMPL-1]",
+        )
+        card_commit = base.git(self.root, "rev-parse", "HEAD")
+
+        reason = "approved by UW-01 recovery act"
+        register_path = base.rooted(
+            self.artifact_root,
+            f"docs/audits/operator-decisions-{path}-writer-recovery.md",
+        )
+        register = self.root / register_path
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text(
+            "# Operator decisions\n\n"
+            "| Decision | Guide | Cards | Commits | Reason | Operator | Status | Adopted paths |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| UW-01 | `{self.guide}` | IMPL-1 | `{card_commit}` | fixture recovery | "
+            f"operator fixture | approved | `{recovered_path}={reason}` |\n",
+            encoding="utf-8",
+        )
+        base.git(self.root, "add", "--", register_path)
+        base.git(
+            self.root,
+            "commit",
+            "--quiet",
+            "--message",
+            "docs: approve recovered writer [IMPL-1]",
+        )
+        capture_path = self.directory / "unadmitted-writer-capture.json"
+        captured = base.run_toolkit_step(
+            self,
+            "with_run_recovery",
+            "recovery-capture",
+            "round_evidence.py",
+            [
+                "capture",
+                "--root",
+                str(self.root),
+                "--expected-base",
+                round_base,
+                "--agent",
+                "Agent 1",
+                "--runtime",
+                "codex",
+                "--unadmitted",
+                f"{register_path}#UW-01",
+            ],
+            cwd=self.root,
+        )
+        capture_path.write_text(json.dumps(captured), encoding="utf-8")
+        self.assertEqual(expected_base, captured["expected_base"])
+        self.assertEqual(card_commit, captured["observed_head"])
+        self.assertIn(recovered_path, captured["produced_entries"])
+        return card_commit, register_path, capture_path, reason
 
     def _writer_delivery(self, run_id: str) -> tuple[Path, str]:
         """Commit the sibling writer's module and its `_2` shard, retain its transcript."""
@@ -370,7 +461,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             for candidate in chain.CHAIN_MATRIX
             if (candidate.layout, candidate.shape) == (layout, "with-run")
         )
-        self.assertEqual((PROVENANCE, "terminal"), (cell.provenance, cell.steps[-1]))
+        self.assertEqual(
+            (PROVENANCE_V166, "terminal"), (cell.provenance, cell.steps[-1])
+        )
         delegated_id, native_id = f"{path}-delegated", f"{path}-native"
         self._prepare_delegated(delegated_id)
         delegated_commit, launcher_dir, _command, _digest = self._delegated_delivery(
@@ -409,6 +502,56 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         writer_dir, captured_base = self._writer_delivery(native_id)
         self.assertEqual(native_base, captured_base)
         self.assertEqual(False, delegated_base == native_base)
+        recovered_commit, register_path, recovery_capture, repair_reason = (
+            self._recovered_writer(path, native_base)
+        )
+        recovery_owner = json.loads(recovery_capture.read_text(encoding="utf-8"))[
+            "owner"
+        ]
+        negative_collection = self.directory / "unadmitted-inner-range.json"
+        negative_collection.write_text(
+            json.dumps(
+                {
+                    "terminal_records": [
+                        {"expected_base": native_base},
+                        {"expected_base": recovered_commit},
+                    ],
+                    "receipts": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        negative_collection_before = negative_collection.read_bytes()
+        ledger_before = (self.root / self.ledger).read_bytes()
+        with self.assertRaises(wave_driver.WaveDriverError) as refused_gap:
+            wave_driver._collect_between_collections(
+                root=self.root,
+                collections=(negative_collection,),
+                guide=self.guide,
+                wave=1,
+                admitted_head=recovered_commit,
+                output=self.directory / "unadmitted-inner-range-output",
+                toolkit=base.ROOT,
+                attempt_base=native_base,
+            )
+        gap_route = round_evidence._gap_driver(
+            "close-round",
+            "<wave>",
+            "<run-id>",
+            "--integration-path P --integration-repair 'P=REASON naming the commit'",
+        )
+        gap_message = (
+            "WAVE_DRIVER_VERIFY: commits between collection writer bases "
+            f"{native_base} and {recovered_commit} change non-lifecycle paths "
+            "no admission covers: src/recovered.py; adopt each at the close with "
+            "--integration-path P --integration-repair "
+            "'P=REASON naming the commit'"
+        )
+        gap_refusal = str(refused_gap.exception)
+        self.assertEqual(f"{gap_message}; {next_step(gap_route)}", gap_refusal)
+        self.assertEqual(1, gap_refusal.count("Next:"))
+        self.assertEqual(negative_collection_before, negative_collection.read_bytes())
+        self.assertEqual(ledger_before, (self.root / self.ledger).read_bytes())
 
         unowned = self.root / "src/unowned.py"
         unowned.parent.mkdir(parents=True, exist_ok=True)
@@ -472,8 +615,14 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             retain=True,
             extra=(
                 *close_extra,
+                "--capture",
+                str(recovery_capture),
                 "--message-file",
                 str(message),
+                "--integration-path",
+                "src/recovered.py",
+                "--integration-repair",
+                f"src/recovered.py={repair_reason}",
                 "--integration-path",
                 integration_path,
                 "--integration-repair",
@@ -486,6 +635,16 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             sorted((delegated_base, native_base)),
             sorted(wave_driver._collection_bases(collection)),
         )
+        collected = json.loads(collection.read_text(encoding="utf-8"))
+        recovery_receipt = next(
+            receipt
+            for receipt in collected["receipts"]
+            if receipt["owner"] == recovery_owner
+        )
+        self.assertEqual(
+            (native_base, recovered_commit),
+            (recovery_receipt["expected_base"], recovery_receipt["final_head"]),
+        )
         self.assertEqual(
             "VALUE = 'declared integration'",
             base.git(self.root, "show", f"HEAD:{integration_path}").strip(),
@@ -497,11 +656,17 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         )
         self._assert_unowned_collect_refusal(self.guide, 1)
 
+        recovery_deviation = (
+            "unadmitted-writer: IMPL-1 — launch not admitted; decision `"
+            f"{register_path}#UW-01`; commits `{recovered_commit}`; native record none; "
+            "tier unknown; model unknown; effort unknown; cost unknown"
+        )
         report = self.stub_implementation_report(
             path,
             (native_id,),
             cards=("IMPL-1", "IMPL-2"),
             wave_status="wave 1: 0 (marker present, log 13B)",
+            deviations=f"- {recovery_deviation}",
         )
         report_kit = self.records / f"{path}-{native_id}-report-kit"
         card_section = (
@@ -537,6 +702,9 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             True,
             "orchestrator:integration"
             in (verify_dir / "merged-collection.json").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            recovery_owner, (verify_dir / "merged-collection.json").read_text()
         )
         within = list(
             (verify_dir / "integration-collections").glob(
@@ -579,6 +747,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 encoding="utf-8"
             )
         )
+        self.assertIn(recovery_owner, json.dumps(outcome_collection, sort_keys=True))
         self.assertEqual(
             sorted((delegated_base, native_base)),
             sorted(
