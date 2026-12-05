@@ -36,20 +36,19 @@ from tests.artifact_layout import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASS_HISTORY_SEEDS = (
-    (
-        "7b6457621556d425e898d0c02e82b8887eda0c63",
-        (
-            ("tests/test_delivery_flow_e2e.py", "tests/test_delivery_flow_e2e.py:2866"),
-            (
-                "tests/test_delivery_flow_e2e_4.py",
-                "tests/test_delivery_flow_e2e_4.py:12",
-            ),
-            (
-                "tests/test_delivery_flow_e2e_6.py",
-                "tests/test_delivery_flow_e2e_6.py:8",
-            ),
+    {
+        "commit": "7b6457621556d425e898d0c02e82b8887eda0c63",
+        "paths": (
+            "tests/test_delivery_flow_e2e.py",
+            "tests/test_delivery_flow_e2e_4.py",
+            "tests/test_delivery_flow_e2e_6.py",
         ),
-    ),
+        "sites": (
+            "tests/test_delivery_flow_e2e.py:2866",
+            "tests/test_delivery_flow_e2e_4.py:12",
+            "tests/test_delivery_flow_e2e_6.py:8",
+        ),
+    },
 )
 REFUSAL = (
     "PLUMBRULE_TEST_ARTIFACT_LAYOUT='bogus' selects no artifact layout; "
@@ -293,20 +292,18 @@ class DeliveryFlowLayoutCensusTests(unittest.TestCase):
             )
 
     def test_class_census_reads_its_historical_base(self) -> None:
-        commit, rows = CLASS_HISTORY_SEEDS[0]
-        expected = []
+        seed = CLASS_HISTORY_SEEDS[0]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for path, site in rows:
+            for path in seed["paths"]:
                 source = subprocess.check_output(
-                    ["git", "show", f"{commit}:{path}"],
+                    ["git", "show", f"{seed['commit']}:{path}"],
                     cwd=ROOT,
                 )
                 destination = root / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(source)
-                expected.append(site)
-            self.assertEqual(class_history_sites(root), sorted(expected))
+            self.assertEqual(class_history_sites(root), sorted(seed["sites"]))
 
 
 class RewriteTests(unittest.TestCase):

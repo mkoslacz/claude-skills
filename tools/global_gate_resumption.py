@@ -196,7 +196,9 @@ def binding_acts(root: Path, report: str) -> list[str]:
 
     blocked, refs = close.canonical_ref(report), []
     for path in close._tracked(root, *ACT_PATTERNS):
-        text = (root / path).read_text(encoding="utf-8")
+        text = lifecycle_paths.read_artifact(
+            root, lifecycle_paths.physical_path(root, path), encoding="utf-8"
+        )
         for identifier in re.findall(r"^## (RESUME-\d+)$", text, re.MULTILINE):
             ref = f"{path}#{identifier}"
             try:

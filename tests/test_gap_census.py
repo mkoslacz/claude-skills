@@ -13,16 +13,16 @@ from tests import test_wave_driver as base
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASS_HISTORY_SEEDS = (
-    (
-        "8ddb7818c3601f1a1c1b0af4481942dd7591798c",
-        "tools/wave_driver.py",
-        ("tools/wave_driver.py:5438", "tools/wave_driver.py:9750"),
-    ),
-    (
-        "7b6457621556d425e898d0c02e82b8887eda0c63",
-        "tools/wave_driver.py",
-        ("tools/wave_driver.py:5477", "tools/wave_driver.py:9790"),
-    ),
+    {
+        "commit": "8ddb7818c3601f1a1c1b0af4481942dd7591798c",
+        "paths": ("tools/wave_driver.py",),
+        "sites": ("tools/wave_driver.py:5438", "tools/wave_driver.py:9750"),
+    },
+    {
+        "commit": "7b6457621556d425e898d0c02e82b8887eda0c63",
+        "paths": ("tools/wave_driver.py",),
+        "sites": ("tools/wave_driver.py:5477", "tools/wave_driver.py:9790"),
+    },
 )
 
 
@@ -81,22 +81,23 @@ class GapCensusTests(unittest.TestCase):
         self.assertEqual([], class_history_sites(ROOT))
 
     def test_census_reports_its_historical_sites(self) -> None:
-        for commit, path, sites in CLASS_HISTORY_SEEDS:
+        for seed in CLASS_HISTORY_SEEDS:
             with (
-                self.subTest(commit=commit),
+                self.subTest(commit=seed["commit"]),
                 tempfile.TemporaryDirectory() as temporary,
             ):
-                historical = subprocess.run(
-                    ["git", "show", f"{commit}:{path}"],
-                    cwd=ROOT,
-                    capture_output=True,
-                    check=True,
-                ).stdout
                 root = Path(temporary)
-                target = root / path
-                target.parent.mkdir(parents=True)
-                target.write_bytes(historical)
-                self.assertEqual(list(sites), class_history_sites(root))
+                for path in seed["paths"]:
+                    historical = subprocess.run(
+                        ["git", "show", f"{seed['commit']}:{path}"],
+                        cwd=ROOT,
+                        capture_output=True,
+                        check=True,
+                    ).stdout
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(historical)
+                self.assertEqual(list(seed["sites"]), class_history_sites(root))
 
 
 class RoundGapsTests(base.GitFixture):

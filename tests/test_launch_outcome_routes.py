@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import round_close, wave_driver
+from tools import round_close, round_evidence, wave_driver
 from tools.refusal_route import next_step
 
 
@@ -392,7 +392,8 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        original_reached = wave_driver._collection_reached_head
+        # v166 IMPL-13: the one gap deriver reads reached heads through its owner.
+        original_reached = round_evidence._gap_collection_reached_head
 
         def reached_head(root, collections):
             if tuple(collections) == (supplied,):
@@ -400,7 +401,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             return original_reached(root, collections)
 
         with patch.object(
-            wave_driver, "_collection_reached_head", side_effect=reached_head
+            round_evidence, "_gap_collection_reached_head", side_effect=reached_head
         ) as reached:
             code, result, err = fixture.launch_outcome(
                 "--ledger",

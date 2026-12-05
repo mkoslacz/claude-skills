@@ -5323,7 +5323,8 @@ def _integration_receipt_heads(root: Path, collections: Sequence[Path]) -> list[
     try:
         return round_evidence._gap_integration_receipt_heads(root, collections)
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | None:
@@ -5332,7 +5333,8 @@ def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | N
     try:
         return round_evidence._gap_collection_reached_head(root, collections)
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> list[str]:
@@ -5346,7 +5348,8 @@ def _collection_bases(path: Path) -> tuple[str, ...]:
     try:
         return round_evidence._gap_collection_bases(path)
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _ordered_collection_bases(
@@ -5357,7 +5360,8 @@ def _ordered_collection_bases(
     try:
         return round_evidence._gap_ordered_collection_bases(root, path, bases)
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _collection_expected_base(root: Path, path: Path) -> str | None:
@@ -5366,7 +5370,8 @@ def _collection_expected_base(root: Path, path: Path) -> str | None:
     try:
         return round_evidence._gap_collection_expected_base(root, path)
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _lifecycle_overlap(root: Path, path: Path, base: str, reached: str) -> bool:
@@ -5381,7 +5386,8 @@ def _receipt_covered_start(root: Path, path: Path, start: str, end: str) -> str:
     try:
         return round_evidence._gap_receipt_covered_start(root, path, start, end)
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _collect_between_collections(
@@ -5410,7 +5416,8 @@ def _collect_between_collections(
             attempt_base=attempt_base,
         )
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
@@ -9634,7 +9641,8 @@ def _outcome_collections_with_gaps(
             include_trailing_gap=True,
         )
     except round_evidence.RoundEvidenceError as error:
-        raise WaveDriverError(str(error)) from error
+        detail, route = untail(error)
+        raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def launch_outcome(

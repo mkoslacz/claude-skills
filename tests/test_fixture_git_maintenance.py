@@ -12,7 +12,7 @@ MAINTENANCE_KEY = ".".join(("maintenance", "auto"))
 CLASS_HISTORY_SEEDS = (
     {
         "commit": "9c90028983151bfe82bc9425d0b3796473add058",
-        "path": "tests/__init__.py",
+        "paths": ("tests/__init__.py",),
         "sites": (
             "tests/test_report_content_contract.py",
             "tests/test_fixture_git_maintenance.py",
@@ -106,20 +106,21 @@ class FixtureGitMaintenanceTests(unittest.TestCase):
 
     def test_class_history_seed_detects_historical_sites(self) -> None:
         for seed in CLASS_HISTORY_SEEDS:
-            with self.subTest(path=seed["path"]):
+            with self.subTest(paths=seed["paths"]):
                 with tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     package = root / "tests"
                     package.mkdir()
                     for source in (ROOT / "tests").glob("*.py"):
                         (package / source.name).write_bytes(source.read_bytes())
-                    historical = subprocess.run(
-                        ["git", "show", f"{seed['commit']}:{seed['path']}"],
-                        capture_output=True,
-                        check=True,
-                        cwd=ROOT,
-                    ).stdout
-                    (root / seed["path"]).write_bytes(historical)
+                    for path in seed["paths"]:
+                        historical = subprocess.run(
+                            ["git", "show", f"{seed['commit']}:{path}"],
+                            capture_output=True,
+                            check=True,
+                            cwd=ROOT,
+                        ).stdout
+                        (root / path).write_bytes(historical)
                     (package / "artifact_layout.py").write_text(
                         "def install_selected_layout():\n    return 'legacy'\n",
                         encoding="utf-8",

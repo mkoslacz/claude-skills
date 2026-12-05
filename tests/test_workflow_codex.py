@@ -2410,7 +2410,7 @@ class DelegatedStageTests(DelegatedRunFixture):
             for stage in self.stages_of(prepared)
         }
         sentence = (
-            f"If you commit a fix, re-run `{subject.CORPUS_CHECK}` at your final commit "
+            "If you commit a fix, re-run the corpus sweep at your final commit "
             f"through `{spec['interpreter']} tools/writer_checks.py --ledger "
             "<checks_ledger from the executor's Test scope> run --family "
             f"delegated-corpus -- {subject.CORPUS_CHECK}`"
@@ -2421,7 +2421,7 @@ class DelegatedStageTests(DelegatedRunFixture):
         )
         self.assertEqual(
             by_role["integrator"].count(
-                f"run `{subject.CORPUS_CHECK}` at the workstream's final commit through "
+                "run the corpus sweep at the workstream's final commit through "
                 f"`{spec['interpreter']} tools/writer_checks.py --ledger "
                 "<checks_ledger from the executor's Test scope> run --family "
                 f"delegated-corpus -- {subject.CORPUS_CHECK}`"

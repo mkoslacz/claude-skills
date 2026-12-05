@@ -1743,8 +1743,9 @@ def admit(
                         f"INNER_REDISPATCH: {claim_dispatch} stays spent: {refusal}"
                         f"; {next_step(prepare_command('<request with kind repair>'))}"
                     )
+                # The guard above proved conflicts[0][7] is claim_dispatch, as a string.
                 abandonment_values.append(
-                    (claim_dispatch, dispatch, str(run.resolve()), claim["reason"])
+                    (conflicts[0][7], dispatch, str(run.resolve()), claim["reason"])
                 )
         elif kind == "integration":
             if any(row[4] == "integration" and int(row[3]) == cycle for row in same):

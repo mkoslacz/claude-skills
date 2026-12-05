@@ -100,7 +100,7 @@ def same_dispatch(other: Mapping[str, Any], declared: Mapping[str, Any]) -> bool
 
 def same_dispatch_label(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
     """Whether two records carry the same dispatch label."""
-    return record_value(left, "dispatch") == record_value(right, "dispatch")
+    return bool(record_value(left, "dispatch") == record_value(right, "dispatch"))
 
 
 def attempt_runs(

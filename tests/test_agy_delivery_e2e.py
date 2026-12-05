@@ -878,7 +878,9 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         member = JUDGMENT_REPORTS.get(str(facts.get("role")))
         if member is None or facts.get("admission") != {}:
             return super()._report_publish(path, report, facts, step=step, guide=guide)
-        collected = self.judge(path, member, judgment_draft(facts, report, self.root))
+        collected = self.judge(
+            path, member, judgment_draft(facts, report, self.root), report
+        )
         if collected is None:
             return {}
         record = json.loads(Path(collected["admission"]).read_text(encoding="utf-8"))
@@ -890,12 +892,15 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
         )
         return published
 
-    def judge(self, path: str, role: str, text: str) -> dict[str, Any] | None:
+    def judge(
+        self, path: str, role: str, text: str, artifact: str
+    ) -> dict[str, Any] | None:
         """Judgment *role*'s member acts on its payload; the host then collects it.
 
         The member reads the payload its board brief names. If the envelope makes
-        its admission host-bound it writes *text* to the envelope's draft path
-        and posts that path, its byte count and SHA-256; otherwise the admission
+        its admission host-bound it writes *text* to the envelope's draft path,
+        records the *artifact* path it preflighted beside it, and posts the four
+        lines its publication asks for (v166 IMPL-12); otherwise the admission
         must precede reading, and with no record yet it posts the live
         `[blocked]`. After `kill` and `retain` the host runs the launch's
         `collect` command. Returns its result, or None when it refused.
@@ -915,8 +920,12 @@ class AgyDeliveryFixture(base.DeliveryFlowFixture):
             draft = Path(envelope["report_draft"])
             draft.parent.mkdir(parents=True, exist_ok=True)
             draft.write_text(text, encoding="utf-8")
+            draft.with_name("artifact-path.txt").write_text(artifact, encoding="utf-8")
             data = draft.read_bytes()
-            post = f"{draft} {len(data)} B SHA-256 {hashlib.sha256(data).hexdigest()}"
+            post = (
+                f"draft_path: {draft}\nartifact_path: {artifact}\n"
+                f"bytes: {len(data)}\nsha256: {hashlib.sha256(data).hexdigest()}"
+            )
         self.swarm(
             plan_path,
             {name: post},

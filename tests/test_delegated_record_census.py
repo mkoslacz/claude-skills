@@ -8,16 +8,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASS_HISTORY_SEEDS = (
-    (
-        "045a2e92fb275c886820de7f3fe18387391d8360",
-        "tools/workflow_codex.py",
-        "tools/workflow_codex.py:1273",
-    ),
-    (
-        "7b6457621556d425e898d0c02e82b8887eda0c63",
-        "tools/workflow_codex.py",
-        "tools/workflow_codex.py:1297",
-    ),
+    {
+        "commit": "045a2e92fb275c886820de7f3fe18387391d8360",
+        "paths": ("tools/workflow_codex.py",),
+        "sites": ("tools/workflow_codex.py:1273",),
+    },
+    {
+        "commit": "7b6457621556d425e898d0c02e82b8887eda0c63",
+        "paths": ("tools/workflow_codex.py",),
+        "sites": ("tools/workflow_codex.py:1297",),
+    },
 )
 
 
@@ -50,16 +50,17 @@ class DelegatedRecordCensusTests(unittest.TestCase):
         self.assertEqual(class_history_sites(ROOT), [])
 
     def test_class_census_reads_both_historical_sites(self) -> None:
-        for commit, path, site in CLASS_HISTORY_SEEDS:
+        for seed in CLASS_HISTORY_SEEDS:
             with (
-                self.subTest(commit=commit),
+                self.subTest(commit=seed["commit"]),
                 tempfile.TemporaryDirectory() as directory,
             ):
                 root = Path(directory)
-                source = subprocess.check_output(
-                    ["git", "show", f"{commit}:{path}"], cwd=ROOT
-                )
-                destination = root / path
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(source)
-                self.assertEqual(class_history_sites(root), [site])
+                for path in seed["paths"]:
+                    source = subprocess.check_output(
+                        ["git", "show", f"{seed['commit']}:{path}"], cwd=ROOT
+                    )
+                    destination = root / path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(source)
+                self.assertEqual(class_history_sites(root), list(seed["sites"]))

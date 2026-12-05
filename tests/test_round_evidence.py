@@ -10202,6 +10202,8 @@ class RefusalRouteTests(unittest.TestCase):
                     True,
                     ["ROUTE_REPAIR_PREFLIGHT"],
                 ),
+                ("round_gaps", True, []),
+                ("round_gaps", True, []),
             ],
         )
 

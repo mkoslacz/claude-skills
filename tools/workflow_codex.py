@@ -944,7 +944,7 @@ def stages(
                 )
                 if _corpus_owed(spec, agent):
                     text += (
-                        f"If your delivery changes a path under `tests/`, run `{CORPUS_CHECK}` "
+                        "If your delivery changes a path under `tests/`, run the corpus sweep "
                         f"at the workstream's final commit through `{spec['interpreter']} "
                         "tools/writer_checks.py --ledger <checks_ledger from the executor's "
                         f"Test scope> run --family delegated-corpus -- {CORPUS_CHECK}`; "
@@ -968,7 +968,7 @@ def stages(
                 if _corpus_owed(spec, agent):
                     # Close judges the row at the final commit, which a fix commit moves.
                     text += (
-                        f"If you commit a fix, re-run `{CORPUS_CHECK}` at your final commit "
+                        "If you commit a fix, re-run the corpus sweep at your final commit "
                         f"through `{spec['interpreter']} tools/writer_checks.py --ledger "
                         "<checks_ledger from the executor's Test scope> run --family "
                         f"delegated-corpus -- {CORPUS_CHECK}` and add its `test` row measured "

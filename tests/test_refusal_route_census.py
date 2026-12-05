@@ -885,22 +885,23 @@ CONSUMER_HITS: dict[str, tuple[ConsumerHit, ...]] = {
             "repair dispatch requires explicit nonempty --cards",
             _review(144),
         ),
+        # v166 IMPL-13 moved both gap refusals into the one gap deriver.
+        ConsumerHit(
+            "round_gaps",
+            "WAVE_DRIVER_VERIFY: collections have no sequential base",
+            _review(138),
+        ),
+        ConsumerHit(
+            "round_gaps",
+            "WAVE_DRIVER_OUTCOME: collection {current[1]} starts before",
+            _review(138),
+        ),
     ),
     "tools/wave_driver.py": (
         ConsumerHit(
             "read_wave_agents",
             "WAVE_DRIVER_AGENT: {normalized} has no tier or cards",
             _review(81),
-        ),
-        ConsumerHit(
-            "_collect_between_collections",
-            "WAVE_DRIVER_VERIFY: collections have no sequential base",
-            _review(138),
-        ),
-        ConsumerHit(
-            "_outcome_collections_with_gaps",
-            "WAVE_DRIVER_OUTCOME: collection {current[1]} starts before",
-            _review(138),
         ),
     ),
     "tools/inner_redispatch.py": (

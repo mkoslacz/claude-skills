@@ -140,6 +140,7 @@ def class_history_sites(root: Path) -> list[str]:
     ]
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class DoDTemplateCensusTests(unittest.TestCase):
     def test_template_has_no_unmarked_dod_bullets(self) -> None:
         self.assertEqual([], class_history_sites(ROOT))
