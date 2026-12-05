@@ -215,6 +215,8 @@ NOT_IN_LANE: dict[str, str] = {
     "test_delivery_flow_e2e": _SEAM_BUILDS_BOTH,
     "test_delivery_flow_e2e_4": _SEAM_BUILDS_BOTH,
     "test_durable_projection": _OUTSIDE_THE_LANE,
+    "test_dod_reading_chain_e2e": _OUTSIDE_THE_LANE,
+    "test_dod_reading_chain_e2e_2": _OUTSIDE_THE_LANE,
     "test_effect_attempt_context_chain_e2e": _OUTSIDE_THE_LANE,
     "test_effect_attempt_context_chain_e2e_2": _OUTSIDE_THE_LANE,
     "test_evidence_retention": _OUTSIDE_THE_LANE,

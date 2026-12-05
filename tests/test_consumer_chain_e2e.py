@@ -337,6 +337,22 @@ CHAIN_MATRIX = (
     ),
     ChainCell(
         "legacy",
+        "dod-reading",
+        THROUGH_TERMINAL,
+        "tests.test_dod_reading_chain_e2e",
+        "LegacyDodReadingChainTests.test_dod_reading",
+        (identity("docs/audits/pragmatic-review-report-v166.md#CR-08"),),
+    ),
+    ChainCell(
+        "new",
+        "dod-reading",
+        THROUGH_TERMINAL,
+        "tests.test_dod_reading_chain_e2e_2",
+        "NewDodReadingChainTests.test_dod_reading",
+        (identity("docs/audits/pragmatic-review-report-v166.md#CR-08"),),
+    ),
+    ChainCell(
+        "legacy",
         "refusal-route",
         THROUGH_TERMINAL,
         "tests.test_refusal_route_chain_e2e",
@@ -670,6 +686,7 @@ class ChainCensusTests(unittest.TestCase):
                 "attempt-context",
                 "refusal-route",
                 "global-gate-floor",
+                "dod-reading",
                 "with-run",
                 "effect-attempt-context",
             )
