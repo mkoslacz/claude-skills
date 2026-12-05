@@ -7,6 +7,7 @@ import sys
 from typing import Any
 
 from tests import test_delivery_flow_e2e as base
+from tests.artifact_layout import identity
 
 
 class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
@@ -52,8 +53,12 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
             cards=("IMPL-1", "IMPL-2"),
             wave_status="wave 1: blocked — non-final wave close; wave 2: blocked — G-242 fixture",
         )
-        path = "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0230.md"
-        iv = f"{path}#IV-01"
+        path = base.rooted(
+            self.artifact_root,
+            "docs/impl-guides/fixture-e2e-impl-guide-20261024-0000-verify-report-20261024-0230.md",
+        )
+        physical = f"{path}#IV-01"
+        iv = identity(physical)
         verification = self._verification_report(
             implementation,
             card_outcomes={"IMPL-1": "verified", "IMPL-2": "verified"},
@@ -91,7 +96,7 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
                     ],
                     "rows": [
                         [
-                            f"`{iv}`",
+                            f"`{physical}`",
                             "fixture output",
                             "`python3 -c \"print('fixture')\"`",
                             "duplicated",
@@ -124,7 +129,7 @@ class DeliveryFlowSlowE2ETests(base.DeliveryFlowFixture):
             "--ledger",
             str(self.root / self.ledger),
             "--guide",
-            base.GUIDE,
+            self.guide,
             "--iter",
             "1",
             "--delivery-round",

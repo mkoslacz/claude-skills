@@ -53,13 +53,22 @@ LAYOUT_NEW_ROOT = "docs/plumbrule/"
 
 
 def rooted(artifact_root: str, legacy: str) -> str:
-    """Move one legacy `docs/…` path under ``artifact_root``."""
-    return artifact_root + legacy.removeprefix(LEGACY_ROOT)
+    """Move one legacy `docs/…` path under ``artifact_root``.
+
+    Under ``PLUMBRULE_TEST_ARTIFACT_LAYOUT=new`` the import hook has already spelled the
+    module's constants under ``docs/plumbrule/``, so a sibling that roots there again
+    folds that prefix first instead of doubling it.
+    """
+    if artifact_root == LEGACY_ROOT:
+        return legacy
+    return artifact_root + legacy.removeprefix(LAYOUT_NEW_ROOT).removeprefix(
+        LEGACY_ROOT
+    )
 
 
 def alias(artifact_root: str, physical: str) -> str:
     """The canonical `docs/…` ref `finding_guard open` prints for ``physical``."""
-    return rooted(LEGACY_ROOT, physical.removeprefix(artifact_root))
+    return LEGACY_ROOT + physical.removeprefix(artifact_root)
 
 
 def reading(source: str, finding: str = "OP-01") -> str:
@@ -3287,12 +3296,15 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
     def test_an_unadmitted_writer_recovery_reaches_an_admitted_verifier_launch(
         self,
     ) -> None:
-        previous_guide = GUIDE
-        guide = "docs/impl-guides/fixture-e2e-unadmitted-writer-guide-20261024-0000.md"
-        guide_patch = patch("tests.test_delivery_flow_e2e.GUIDE", guide)
+        previous_guide = self.guide
+        legacy_guide = (
+            "docs/impl-guides/fixture-e2e-unadmitted-writer-guide-20261024-0000.md"
+        )
+        guide_patch = patch("tests.test_delivery_flow_e2e.GUIDE", legacy_guide)
         guide_patch.start()
         self.addCleanup(guide_patch.stop)
-        for path in (guide, GOAL, PLAN):
+        guide = self.guide
+        for path in (guide, self.goal, self.plan):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             contents = (
@@ -3301,7 +3313,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 else target.read_text(encoding="utf-8")
             )
             target.write_text(contents.replace(previous_guide, guide), encoding="utf-8")
-        git(self.root, "add", "--", guide, GOAL, PLAN)
+        git(self.root, "add", "--", guide, self.goal, self.plan)
         git(
             self.root,
             "commit",
@@ -3328,7 +3340,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 "# Operator decisions\n\n"
                 "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
                 "|---|---|---|---|---|---|---|\n"
-                f"| UW-01 | {GUIDE} | IMPL-1 | {card_commit} | writer return absent | "
+                f"| UW-01 | {self.guide} | IMPL-1 | {card_commit} | writer return absent | "
                 "Mateusz | approved |\n",
                 encoding="utf-8",
             )
@@ -3360,7 +3372,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 "--root",
                 str(self.root),
                 "--guide",
-                GUIDE,
+                self.guide,
                 "--wave",
                 "1",
                 "--capture",
@@ -3430,7 +3442,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
                 "--root",
                 str(self.root),
                 "--guide",
-                GUIDE,
+                self.guide,
                 "--wave",
                 "1",
                 "--capture",
@@ -3547,7 +3559,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         register.write_text(
             "| Decision | Guide | Cards | Commits | Reason | Operator | Status |\n"
             "|---|---|---|---|---|---|---|\n"
-            f"| UW-01 | {GUIDE} | IMPL-1 | {commit} | orchestrator-owned card | "
+            f"| UW-01 | {self.guide} | IMPL-1 | {commit} | orchestrator-owned card | "
             "Mateusz | approved |\n"
         )
         git(self.root, "add", "--", decision.partition("#")[0])
@@ -3560,7 +3572,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             "--root",
             str(self.root),
             "--expected-base",
-            git(self.root, "log", "--diff-filter=A", "--format=%H", "--", GUIDE),
+            git(self.root, "log", "--diff-filter=A", "--format=%H", "--", self.guide),
             "--agent",
             "Agent 1",
             "--runtime",
@@ -3754,7 +3766,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         # wave as an overlap of two named writers. An adopted path is the integration
         # owner's claim, so the writer that produced it does not claim it again.
         gaps = "docs/gaps.md"
-        guide = self.root / GUIDE
+        guide = self.root / self.guide
         text = guide.read_text(encoding="utf-8").replace("**Wave:** 2", "**Wave:** 1")
         text = text.replace(
             "### Guide execution wave 2 (after wave 1)\n- **Agent 2 — Workstream B: fixture second** — IMPL-2 — files: `src/b.py`",
@@ -3767,7 +3779,7 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
         _write(
             self.root / gaps, "| G-27 | base |\n|---|---|\n| keep |\n| G-29 | base |\n"
         )
-        git(self.root, "add", "--", GUIDE, gaps)
+        git(self.root, "add", "--", self.guide, gaps)
         git(self.root, "commit", "--quiet", "--message", "fixture: Agent 2 owns gaps")
         self.prepare("adopted_overlap", "adopted-overlap", cards="IMPL-1,IMPL-2")
         launch = json.loads(
