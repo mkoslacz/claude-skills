@@ -43,6 +43,23 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
         with patch.object(base, "_fixture_package", fixture_package):
             super().setUpClass()
 
+    def rename_writers(self, run_id: str, suffix: str) -> None:
+        """Give each writer of *run_id* its own agent id, as a real spawn has.
+
+        The fixture's writer record names the agent after its slot, so a repair
+        pass would repeat the original round's writer, and a writer is admitted
+        by exactly one collection.
+        """
+        launch = json.loads(
+            (self.records / run_id / "launch-input.json").read_text(encoding="utf-8")
+        )
+        for agent in launch["agents"]:
+            record = Path(agent["record"])
+            if record.is_file():
+                row = json.loads(record.read_text(encoding="utf-8"))
+                row["agentId"] = f"{row['agentId'].split('/')[0]}{suffix}/writer"
+                record.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
     def exercise_same_wave_redispatch(self, path: str) -> None:
         first_implementation, verification, _initial, observed, resumed = (
             self.first_chain_round(
@@ -74,6 +91,7 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
         )
         self.assertEqual(0, first_prepared.returncode, first_prepared.stderr)
         self.writer_commits(first_run, cards=("IMPL-1",), suffix="-first-pass")
+        self.rename_writers(first_run, "-first-pass")
         first_close = self.close_round(path, first_run, 1)
         self.assertEqual("ok", first_close["status"])
 
@@ -117,6 +135,7 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
         )
         self.assertEqual(0, redispatch_prepared.returncode, redispatch_prepared.stderr)
         self.writer_commits(redispatch_run, cards=("IMPL-1",), suffix="-redispatch")
+        self.rename_writers(redispatch_run, "-redispatch")
         final = self.close_round(path, redispatch_run, 1, final=True)
         self.assertEqual("ok", final["status"])
 
@@ -133,7 +152,7 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
                 self.records / redispatch_run / "close-round" / "required-readings.json"
             ).read_text(encoding="utf-8")
         )
-        self.assertEqual(["IMPL-1"], [row["card"] for row in readings])
+        self.assertEqual([f"{self.guide}#IMPL-1"], [row["card"] for row in readings])
 
         rows = inner_redispatch._rows(
             (self.root / self.ledger).read_text(encoding="utf-8")
@@ -217,10 +236,15 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
         final_verifier_collection = (
             self.records / f"verify-{path}-repair" / "collect-final.json"
         )
+        outcome_collections = (
+            self.records / f"{path}-run-1" / "collect.json",
+            *repair_collections,
+            final_verifier_collection,
+        )
         outcome = self.launch_outcome(
             path,
             repair_verification,
-            collections=(*repair_collections, final_verifier_collection),
+            collections=outcome_collections,
             include_ledger=False,
         )
         self.assertEqual(
@@ -229,7 +253,7 @@ class SameWaveRedispatchCell(admission.AdmissionParityFixture):
         completed = self.finish_closing_outcome(
             path,
             repair_verification,
-            repair_collections,
+            outcome_collections,
             second_observation,
             iteration=3,
             delivery_round=2,
