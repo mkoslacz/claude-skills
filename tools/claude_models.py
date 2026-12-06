@@ -457,11 +457,14 @@ def record_probes(
     ]
 
 
-def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
+def refresh(*, timeout: float = 45.0, force: bool = False) -> dict[str, Any]:
     """Refresh Claude's host catalogue using one bounded, headless canonical call.
 
-    The call runs on the advisory table's economy arm, so no model identifier is
-    written here to age apart from the table.
+    When an unexpired host cache already holds at least ``LAUNCH_MARGIN_SECONDS``
+    of validity and ``force`` is false, return it immediately without spawning a
+    headless Claude CLI session. The headless call runs on the advisory table's
+    economy arm, so no model identifier is written here to age apart from the
+    table.
     """
 
     from tools.wave_driver import TOOLKIT_ROOT, WaveDriverError, resolve_launch_pair
@@ -479,17 +482,21 @@ def refresh(*, timeout: float = 45.0) -> dict[str, Any]:
         current = capture()
     except ModelRefusal:
         current = None
-    if current is not None and validity(current)[1] < LAUNCH_MARGIN_SECONDS:
-        seconds_to_expiry = max(0.0, expires_at(current) / 1000 - time.time())
-        if seconds_to_expiry:
-            print(
-                f"CLAUDE_MODEL_REFRESH_WAIT: the cache goes stale at {validity(current)[0]}, "
-                f"inside the {LAUNCH_MARGIN_SECONDS} s launch margin; waiting "
-                f"{seconds_to_expiry:.0f} s for it, then one headless call",
-                file=sys.stderr,
-                flush=True,
-            )
-            time.sleep(seconds_to_expiry)
+    if current is not None:
+        seconds_left = validity(current)[1]
+        if not force and seconds_left >= LAUNCH_MARGIN_SECONDS:
+            return current
+        if seconds_left < LAUNCH_MARGIN_SECONDS:
+            seconds_to_expiry = max(0.0, expires_at(current) / 1000 - time.time())
+            if seconds_to_expiry:
+                print(
+                    f"CLAUDE_MODEL_REFRESH_WAIT: the cache goes stale at {validity(current)[0]}, "
+                    f"inside the {LAUNCH_MARGIN_SECONDS} s launch margin; waiting "
+                    f"{seconds_to_expiry:.0f} s for it, then one headless call",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(seconds_to_expiry)
     environment = os.environ.copy()
     environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
     environment.pop("CLAUDE_EFFORT", None)
@@ -538,8 +545,14 @@ def main(argv: list[str] | None = None) -> int:
             description="Refresh the native Claude model catalogue."
         )
         parser.add_argument("--timeout", type=float, default=45.0)
+        parser.add_argument(
+            "--force",
+            action="store_true",
+            help="spawn a headless refresh even when the host cache is already fresh",
+        )
+        parsed = parser.parse_args(arguments[1:])
         try:
-            result = refresh(timeout=parser.parse_args(arguments[1:]).timeout)
+            result = refresh(timeout=parsed.timeout, force=parsed.force)
             print(json.dumps(result, sort_keys=True))
             return 0
         except ModelRefusal as error:

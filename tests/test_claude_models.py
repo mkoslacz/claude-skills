@@ -377,11 +377,24 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
             routes,
         )
 
+    def test_refresh_returns_fresh_cache_without_spawning_claude(self) -> None:
+        fresh = evidence()
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run") as run,
+            patch.object(subject, "capture", return_value=fresh) as capture,
+        ):
+            result = subject.refresh(timeout=12)
+        self.assertEqual(fresh, result)
+        run.assert_not_called()
+        self.assertEqual(1, capture.call_count)
+
     def test_refresh_starts_one_headless_claude_and_captures_the_fresh_cache(
         self,
     ) -> None:
         completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
         fresh = evidence()
+        no_cache = subject.ModelRefusal("no cache")
         with (
             patch.dict(
                 "os.environ",
@@ -389,7 +402,7 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
             ),
             patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
             patch.object(subject.subprocess, "run", return_value=completed) as run,
-            patch.object(subject, "capture", return_value=fresh) as capture,
+            patch.object(subject, "capture", side_effect=[no_cache, fresh]) as capture,
         ):
             result = subject.refresh(timeout=12)
         self.assertEqual(fresh, result)
@@ -404,6 +417,21 @@ class ClaudeModelEvidenceRefreshTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 12)
         self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
         self.assertNotIn("CLAUDE_EFFORT", run.call_args.kwargs["env"])
+        self.assertEqual(2, capture.call_count)
+
+    def test_refresh_force_spawns_headless_claude_even_when_cache_is_fresh(
+        self,
+    ) -> None:
+        completed = subprocess.CompletedProcess(["claude"], 0, stdout="OK\n", stderr="")
+        fresh = evidence()
+        with (
+            patch.object(subject.shutil, "which", return_value="/usr/bin/claude"),
+            patch.object(subject.subprocess, "run", return_value=completed) as run,
+            patch.object(subject, "capture", return_value=fresh) as capture,
+        ):
+            result = subject.refresh(timeout=12, force=True)
+        self.assertEqual(fresh, result)
+        self.assertEqual(1, run.call_count)
         self.assertEqual(2, capture.call_count)
 
     def test_refresh_waits_for_short_cache_before_one_headless_call(self) -> None:

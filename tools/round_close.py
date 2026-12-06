@@ -25,6 +25,7 @@ import contextvars
 import fnmatch
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -34,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, redirect_stdout, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, partial
@@ -1588,15 +1589,20 @@ def open_refs(root: Path) -> tuple[str, ...]:
     malformed output cannot masquerade as the successful closure of a known set.
     """
 
-    stdout = run_step(
-        "observe/open",
-        [
-            _python(),
-            str(TOOLKIT_ROOT / "references" / "finding_guard.py"),
-            "open",
-            "--root",
-            str(root),
-        ],
+    cached = _SCOPED_GUARD_OUTPUTS.get((root.resolve(), "open"))
+    stdout = (
+        cached
+        if cached is not None
+        else run_step(
+            "observe/open",
+            [
+                _python(),
+                str(TOOLKIT_ROOT / "references" / "finding_guard.py"),
+                "open",
+                "--root",
+                str(root),
+            ],
+        )
     )
     lines = stdout.splitlines()
     summary = re.fullmatch(r"open findings: (\d+) / (\d+)", lines[0] if lines else "")
@@ -9177,7 +9183,50 @@ def _tracked(root: Path, *patterns: str) -> list[str]:
     )
 
 
+_SCOPED_GUARD_OUTPUTS: dict[tuple[Path, str], str] = {}
+
+
+@contextmanager
+def _scoped_guard_outputs(root: Path) -> Iterator[None]:
+    """Run ``finding_guard.analyze`` once for ``open``, ``cards``, and ``closed``.
+
+    Any error falls back to the ordinary subprocess path so every refusal site
+    and error rendering stays byte-identical. Nothing persists past exit.
+    """
+    resolved = root.resolve()
+    if any(cached_root == resolved for cached_root, _ in _SCOPED_GUARD_OUTPUTS):
+        yield
+        return
+    added: list[tuple[Path, str]] = []
+    try:
+        from references import finding_guard as _fg
+
+        analysis = _fg.analyze(resolved)
+        if not analysis.errors:
+            for name, printer in (
+                ("open", _fg._print_open),
+                ("cards", _fg._print_cards),
+                ("closed", _fg._print_closed),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    printer(analysis)
+                key = (resolved, name)
+                _SCOPED_GUARD_OUTPUTS[key] = buf.getvalue()
+                added.append(key)
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        for key in added:
+            _SCOPED_GUARD_OUTPUTS.pop(key, None)
+
+
 def _guard_output(root: Path, command: str) -> str:
+    cached = _SCOPED_GUARD_OUTPUTS.get((root.resolve(), command))
+    if cached is not None:
+        return cached
     return run_step(
         f"progress/{command}",
         [
@@ -10219,6 +10268,12 @@ def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
 
 def render_progress(root: Path, guide: str) -> dict[str, Any]:
     """Render the three-part progress display from committed artifacts alone."""
+
+    with _scoped_guard_outputs(root):
+        return _render_progress_body(root, guide)
+
+
+def _render_progress_body(root: Path, guide: str) -> dict[str, Any]:
 
     root = root.resolve()
     guide = artifact_file(root, guide).relative_to(root).as_posix()
@@ -11293,32 +11348,33 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "observe/progress: pass exactly one of --progress or --progress-render"
                     f"; {next_step(NEXT_OBSERVE)}"
                 )
-            rendered = (
-                render_progress(args.root, args.guide_path or args.guide)
-                if args.progress_render
-                else None
-            )
-            result = observe(
-                root=args.root,
-                ledger=args.ledger,
-                iteration=args.iter,
-                delivery_round=args.delivery_round,
-                phase=args.phase,
-                guide=args.guide,
-                target_subset=args.target_subset,
-                round_cost=args.round_cost,
-                progress=str(rendered["eli5"]) if rendered else str(args.progress),
-                gate=args.gate,
-                terminator=args.terminator,
-                previous=args.previous,
-                outcomes=args.outcome,
-                outcome_accounting=json.loads(args.outcome_accounting.read_text())
-                if args.outcome_accounting
-                else None,
-                global_gate_resumption=args.global_gate_resumption,
-                demote=args.demote,
-                demote_reason=args.demote_reason,
-            )
+            with _scoped_guard_outputs(args.root):
+                rendered = (
+                    render_progress(args.root, args.guide_path or args.guide)
+                    if args.progress_render
+                    else None
+                )
+                result = observe(
+                    root=args.root,
+                    ledger=args.ledger,
+                    iteration=args.iter,
+                    delivery_round=args.delivery_round,
+                    phase=args.phase,
+                    guide=args.guide,
+                    target_subset=args.target_subset,
+                    round_cost=args.round_cost,
+                    progress=str(rendered["eli5"]) if rendered else str(args.progress),
+                    gate=args.gate,
+                    terminator=args.terminator,
+                    previous=args.previous,
+                    outcomes=args.outcome,
+                    outcome_accounting=json.loads(args.outcome_accounting.read_text())
+                    if args.outcome_accounting
+                    else None,
+                    global_gate_resumption=args.global_gate_resumption,
+                    demote=args.demote,
+                    demote_reason=args.demote_reason,
+                )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]
         elif args.command == "correct-observation":
