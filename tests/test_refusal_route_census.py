@@ -1284,6 +1284,43 @@ class RefusalRouteCensusTests(unittest.TestCase):
         reports = {hit.report for hits in CONSUMER_HITS.values() for hit in hits}
         self.assertEqual((missing, absent, reports), ([], [], set(LISTED_REPORTS)))
 
+    def test_hard_refusal_invariants_are_closed_and_advisory_warnings_do_not_block(
+        self,
+    ) -> None:
+        self.assertEqual(len(refusal_route.HARD_REFUSAL_INVARIANTS), 5)
+        for item in refusal_route.HardInvariant:
+            self.assertIs(refusal_route.require_hard_invariant(item), item)
+            self.assertIs(refusal_route.require_hard_invariant(item.value), item)
+        with self.assertRaises(ValueError):
+            refusal_route.require_hard_invariant("filename-token-style")
+        record = refusal_route.advisory_warning(
+            "REPORT_FILENAME_STYLE",
+            "report lacks -impl-report- token; role read from structure",
+            route="rename on next cycle if desired",
+        )
+        self.assertEqual(record["severity"], "warn")
+        self.assertFalse(record["blocking"])
+        self.assertEqual(
+            refusal_route.format_advisory_warning(
+                "REPORT_FILENAME_STYLE",
+                "report lacks -impl-report- token",
+            ),
+            "WARNING [REPORT_FILENAME_STYLE]: report lacks -impl-report- token",
+        )
+        self.assertEqual(
+            refusal_route.format_advisory_warning(
+                "STALL_DEFAULT",
+                "Goal omits Stall window; using default 2",
+                route="add **Stall window:** 2",
+            ),
+            "WARNING [STALL_DEFAULT]: Goal omits Stall window; using default 2 "
+            "(Suggested: add **Stall window:** 2)",
+        )
+        with self.assertRaises(ValueError):
+            refusal_route.advisory_warning("", "detail")
+        with self.assertRaises(ValueError):
+            refusal_route.advisory_warning("CODE", "   ")
+
 
 def _missing_module(name: str) -> ModuleType:
     raise ModuleNotFoundError(f"No module named {name!r}", name=name)

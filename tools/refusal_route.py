@@ -13,13 +13,77 @@ message still carries one tail, at its end.
 from __future__ import annotations
 
 import re
+from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
 REPAIR_SKILL = "toolkit-repair"
 NONE_ROUTE_PREFIX = "none at "
 #: A message's own `Next:` tail: the last one not inside a word, ending the message.
 TAIL = re.compile(r"(?:; )?(?<!\w)Next: (?P<route>(?:(?!Next: )[^\n])+)\Z")
+
+
+class HardInvariant(StrEnum):
+    """The five closed categories that may stop a consumer run with a hard refusal.
+
+    Any check outside these five categories is procedural or formatting-only and
+    emits a non-blocking advisory warning via ``advisory_warning`` instead of
+    halting the consumer run.
+    """
+
+    PRODUCT_GATE_RED = "product-gate-red"
+    MISSING_INDEPENDENT_VERIFY = "missing-independent-verify"
+    LIFECYCLE_LOSS_OR_MUTATION = "lifecycle-loss-or-mutation"
+    OPERATOR_GATE_REQUIRED = "operator-gate-required"
+    RUNTIME_UNAVAILABLE = "runtime-unavailable"
+
+
+HARD_REFUSAL_INVARIANTS: frozenset[HardInvariant] = frozenset(HardInvariant)
+
+
+def require_hard_invariant(invariant: HardInvariant | str) -> HardInvariant:
+    """Validate that a hard refusal declares one of the five closed invariants."""
+
+    if isinstance(invariant, HardInvariant):
+        return invariant
+    try:
+        return HardInvariant(invariant)
+    except ValueError as error:
+        allowed = ", ".join(item.value for item in HardInvariant)
+        raise ValueError(
+            f"unknown hard-refusal invariant {invariant!r}; expected one of: {allowed}"
+        ) from error
+
+
+def advisory_warning(
+    code: str, detail: str, *, route: str | None = None
+) -> dict[str, Any]:
+    """Build a structured non-blocking warning for non-invariant procedural notices."""
+
+    clean_code = code.strip()
+    clean_detail = detail.strip()
+    if not clean_code or not clean_detail:
+        raise ValueError("advisory warning requires non-empty code and detail")
+    record: dict[str, Any] = {
+        "severity": "warn",
+        "blocking": False,
+        "code": clean_code,
+        "detail": clean_detail,
+    }
+    if route is not None:
+        record["suggested_route"] = route.strip()
+    return record
+
+
+def format_advisory_warning(code: str, detail: str, *, route: str | None = None) -> str:
+    """Render one non-blocking advisory warning line without halting execution."""
+
+    record = advisory_warning(code, detail, route=route)
+    line = f"WARNING [{record['code']}]: {record['detail']}"
+    if "suggested_route" in record:
+        line = f"{line} (Suggested: {record['suggested_route']})"
+    return line
 
 
 def next_step(command: str | None = None, *, root: Path = TOOLKIT_ROOT) -> str:
