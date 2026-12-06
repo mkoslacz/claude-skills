@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.71] - 2026-12-06
+
+Direct overhead-cuts and consumer-unblock release on `claude/delivery-overhead-cuts-20261013` (`d5bacff9`, full published local quality gate green: 6946/6946 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`). Delivers all six 16.12.71 speed defaults (`docs/audits/operator-findings-20261205-1416-speed-defaults-16171.md#OP-01..OP-06`), all four Cheatboard consumer unblockers (`docs/audits/pragmatic-review-report-v167.md#CR-01..CR-04`), three anti-bloat guardrails, and in-memory lifecycle-guard speedups.
+
+### Added
+- **Anti-bloat guardrails**:
+  - `tools/skill_payload_budget.py` enforces an orchestration code ceiling (`4,420,000 B`) across `tools/` and `references/`, and `tools/lifecycle_gate_dispatch.py` gains `--consumer-core` for fast consumer-critical triage.
+  - `tools/refusal_route.py` defines five closed hard-refusal invariants alongside advisory warnings so new toolkit repairs do not keep inventing bespoke fatal stops.
+  - `toolkit-repair/SKILL.md` records an explicit anti-bloat intake threshold and subtractive repair triage.
+- **Speed defaults (OP-01..OP-06)**:
+  - **Luna fast tier by default** (`OP-01`): delegated Luna writers default to the fast service tier with an explicit standard-tier opt-out while keeping legacy/unannotated specs readable.
+  - **Worktree writer scratch** (`OP-02`): writers provision an ignored scratch directory inside their own worktree and bind `writer_checks` `TMPDIR` there.
+  - **Proactive remaining-wave `plan_admission` dry-run** (`OP-03`): every `close_round` / `close_integration` dry-runs `plan_admission` across remaining waves and surfaces warnings in handover before `prepare` reserves.
+  - **Two-pass `apply --advance-provenance` in final `close`** (`OP-04`): final close completes both provenance passes and resumes safely when context outputs are already staged.
+  - **Cumulative admissibility before `full-gate`** (`OP-05`): `close_round --final` runs cumulative `collect`, `readiness`, and admission checks before spending the full gate.
+  - **One automatic in-round repair redispatch for `FAILED` cards** (`OP-06`): both native writers and delegated receipts with unfixed `FAILED` cards receive one `prepare --cards` handover per card per attempt.
+- **Worker prompt hygiene**: briefs forbid signer re-measurement and guard workers against interactive zsh glob/expansion stalls.
+
+### Fixed
+- **Cheatboard consumer unblockers (v167 CR-01..CR-04)**:
+  - **Structural implementation-report classification** (`CR-01`): removed all 17 `-impl-report-` filename-token checks across `references/review-cycle-phase-contract.py` and `tools/round_close.py`; replay classifies implementation reports by structure via `finding_guard._classify_lifecycle`.
+  - **Effective `Stall window` comparison** (`CR-02`): `resume` and package preflight compare effective Stall window values (absent = 2) rather than raw lines.
+  - **Native rollout turn counting** (`CR-03`): native rollout readers count turns by `task_started` events rather than `turn_context` rows, so an opening `auto-compact-0` context no longer reads as a resumed writer.
+  - **Protected Darwin sandbox route** (`CR-04`): `references/full-measurements.md` routes toolchains blocked by Darwin per-user write boundaries (e.g. SwiftPM/Xcode) to bound same-HEAD host gate evidence instead of recording a false `FAIL`.
+- **In-memory performance cuts** (zero disk persistence):
+  - `tools/claude_models.py` fast-paths fresh model caches; `tools/round_close.py` parses `finding_guard` once per `progress`/`observe` call.
+  - `references/finding_guard.py` batches landed-commit resolution via `git cat-file --batch-check` and uses a CommonMark-safe fast path in `_naming_mentions`.
+
+### Known
+- The remaining eight medium/low items from `docs/audits/pragmatic-review-report-v167.md` (`CR-05..CR-12`) remain queued for `16.12.72`.
+
 ## [16.12.70] - 2026-12-05
 
 The v166 package, delivered through `/toolkit-repair` (G-450: `docs/audits/pragmatic-review-report-v166.md` CR-01..CR-11; guide `docs/impl-guides/pragmatic-review-report-v166-impl-guide-20261204-2310.md`, 22 cards in three waves). One same-guide repair (IMPL-12, IMPL-13, with a measurement repair supplement for IMPL-12's host reader) and one record-only target-IV replan (`…-impl-guide-20261205-1044.md`) followed. The cycle is complete: all cards verified, no target IV open, and the closing outcome measured CR-01..CR-11 achieved (`docs/audits/outcome-review-pragmatic-review-report-v166-20261205-1301.md`). Three of 20 delivery rounds were spent.
