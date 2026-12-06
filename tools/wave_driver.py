@@ -5019,7 +5019,12 @@ def close(
         elif name == "context":
             step = (
                 python_tool(
-                    name, "context_budget_rerecord.py", "apply", "--root", str(root)
+                    name,
+                    "context_budget_rerecord.py",
+                    "apply",
+                    "--advance-provenance",
+                    "--root",
+                    str(root),
                 )
                 if inputs.final
                 else deferred(name, "not the final wave; pass --final")
@@ -5087,6 +5092,43 @@ def close(
                     "--message-file",
                     str(inputs.message_file),
                 )
+            if step.status == "ok" and context_staged_paths:
+                # OP-04: finish the two-pass provenance transition before full-gate.
+                pass2 = python_tool(
+                    name,
+                    "context_budget_rerecord.py",
+                    "apply",
+                    "--advance-provenance",
+                    "--root",
+                    str(root),
+                )
+                if pass2.status != "ok":
+                    step = pass2
+                else:
+                    from tools.round_evidence import context_rerecord_targets
+
+                    targets = set(context_rerecord_targets())
+                    pass2_paths = {
+                        path
+                        for path in _git(root, "diff", "--name-only").splitlines()
+                        if path in targets
+                    }
+                    if pass2_paths:
+                        _git(root, "add", "--", *sorted(pass2_paths))
+                        pass2_message = run_dir / "context-commit-pass2-message.txt"
+                        pass2_message.write_text(
+                            f"chore(context): re-record the context figures wave {wave} moved, pass 2\n",
+                            encoding="utf-8",
+                        )
+                        step = python_tool(
+                            name,
+                            "lifecycle_gate_dispatch.py",
+                            "--root",
+                            str(root),
+                            "--commit-index",
+                            "--message-file",
+                            str(pass2_message),
+                        )
         elif name == "collect":
             if integration_head is None or not integration_capture.is_file():
                 step = deferred(name, "integration capture is absent")

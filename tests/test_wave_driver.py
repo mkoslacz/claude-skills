@@ -5384,6 +5384,15 @@ class CloseSinglePassTests(StubToolkitFixture):
             "chore(context): re-record the context figures wave 1 moved\n",
             message_file.read_text(encoding="utf-8"),
         )
+        rerecord_calls = [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "context_budget_rerecord.py"
+        ]
+        self.assertEqual(2, len(rerecord_calls), rerecord_calls)
+        for argv in rerecord_calls:
+            self.assertEqual("apply", argv[0])
+            self.assertIn("--advance-provenance", argv)
 
     def test_refused_collect_publishes_nothing_and_a_later_success_publishes(
         self,
