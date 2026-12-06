@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -116,6 +117,101 @@ def meta(records: list[dict[str, Any]]) -> dict[str, Any]:
     return found[0]
 
 
+_SPAWN_AGENT_MODEL_LINE = re.compile(
+    r"^\s*-\s+`([^`]+)`\s*:.*?Reasoning efforts:\s*([^.\n]+)",
+    re.MULTILINE,
+)
+
+
+def _spawn_agent_descriptions(records: list[dict[str, Any]]) -> list[str]:
+    descriptions: list[str] = []
+    for row in records:
+        if row.get("type") != "response_item":
+            continue
+        payload = row.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        tools_list = payload.get("tools")
+        if not isinstance(tools_list, list):
+            continue
+        for item in tools_list:
+            if not isinstance(item, Mapping):
+                continue
+            name = item.get("name")
+            if name in {"spawn_agent", TOOL}:
+                desc = item.get("description")
+                if isinstance(desc, str) and desc:
+                    descriptions.append(desc)
+            if item.get("type") == "namespace" and name == "collaboration":
+                nested = item.get("tools")
+                if isinstance(nested, list):
+                    for sub in nested:
+                        if (
+                            isinstance(sub, Mapping)
+                            and sub.get("name") == "spawn_agent"
+                        ):
+                            desc = sub.get("description")
+                            if isinstance(desc, str) and desc:
+                                descriptions.append(desc)
+    return descriptions
+
+
+def exposed_spawn_agent_models(records: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Parse exact per-model reasoning efforts exposed by host `collaboration.spawn_agent`."""
+
+    models: dict[str, list[str]] = {}
+    for description in _spawn_agent_descriptions(records):
+        for match in _SPAWN_AGENT_MODEL_LINE.finditer(description):
+            model = match.group(1).strip()
+            efforts = [
+                re.sub(r"\s*\([^)]*\)\s*$", "", part.strip()).strip()
+                for part in match.group(2).split(",")
+                if part.strip()
+            ]
+            efforts = [effort for effort in efforts if effort]
+            if model and efforts:
+                models[model] = efforts
+    return models
+
+
+def _validate_models_against_parent(
+    declared: Mapping[str, Any], exposed: Mapping[str, list[str]]
+) -> None:
+    """Refuse native capabilities that contradict parent `collaboration.spawn_agent`."""
+
+    from tools.launch_preconditions import codex_line_version
+
+    newest_by_line: dict[str, tuple[tuple[int, ...], str]] = {}
+    for model in exposed:
+        parsed = codex_line_version(model)
+        if parsed is None:
+            continue
+        line, version = parsed
+        current = newest_by_line.get(line)
+        if current is None or version > current[0]:
+            newest_by_line[line] = (version, model)
+
+    for model, declared_efforts in declared.items():
+        if not isinstance(model, str) or model not in exposed:
+            raise refuse(
+                f"native capabilities declare model {model!r} not exposed by parent {TOOL}"
+            )
+        if not isinstance(declared_efforts, list) or declared_efforts != exposed[model]:
+            raise refuse(
+                f"native capabilities declare reasoning efforts {declared_efforts!r} "
+                f"for {model!r}; parent {TOOL} exposes {exposed[model]!r}"
+            )
+        parsed = codex_line_version(model)
+        if parsed is not None:
+            line, version = parsed
+            newest = newest_by_line.get(line)
+            if newest is not None and newest[0] > version and newest[1] not in declared:
+                raise refuse(
+                    f"native capabilities omit newer {line!r} release {newest[1]!r} "
+                    f"exposed by parent {TOOL}"
+                )
+
+
 def capabilities(path: Path, root: Path | None = None) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text())
@@ -143,13 +239,17 @@ def capabilities(path: Path, root: Path | None = None) -> dict[str, Any]:
     for key in ("parent_record", "child_records"):
         if not isinstance(data.get(key), str) or not Path(data[key]).is_absolute():
             raise refuse(f"missing absolute {key}")
-    parent = meta(rows(Path(data["parent_record"])))
+    parent_records = rows(Path(data["parent_record"]))
+    parent = meta(parent_records)
     if root is not None and Path(parent.get("cwd", "")).resolve() != root.resolve():
         raise refuse("native shared workspace differs from parent cwd")
     if not Path(data["child_records"]).is_dir():
         raise refuse("child rollout directory is unavailable")
     if not isinstance(data.get("models"), dict) or not data["models"]:
         raise refuse("native accepted model/effort enumeration is missing")
+    exposed = exposed_spawn_agent_models(parent_records)
+    if exposed:
+        _validate_models_against_parent(data["models"], exposed)
     return data
 
 

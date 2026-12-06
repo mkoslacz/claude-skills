@@ -1757,6 +1757,147 @@ class NativeFlowTests(unittest.TestCase):
             )
             restore()
 
+    def test_capabilities_validates_efforts_and_newest_line_against_parent_spawn_agent(
+        self,
+    ) -> None:
+        from tools import codex_native, launch_preconditions, workflow_codex
+
+        parent_rollout = self.native_dir / "parent-with-schema.jsonl"
+        schema_row = {
+            "type": "response_item",
+            "payload": {
+                "type": "additional_tools",
+                "role": "developer",
+                "tools": [
+                    {
+                        "type": "namespace",
+                        "name": "collaboration",
+                        "tools": [
+                            {
+                                "type": "function",
+                                "name": "spawn_agent",
+                                "description": (
+                                    "Available model overrides:\n"
+                                    "- `gpt-6.2-sol`: Fast model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra. Service tiers: priority.\n"
+                                    "- `gpt-6.2-astra`: Complex model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra. Service tiers: priority.\n"
+                                    "- `gpt-6.1-sol`: Previous model. Reasoning efforts: low (default), medium, high, xhigh, max, ultra. Service tiers: priority.\n"
+                                    "- `gpt-6-luna`: Fast affordable model. Reasoning efforts: low, medium (default), high, xhigh, max. Service tiers: priority.\n"
+                                ),
+                            }
+                        ],
+                    }
+                ],
+            },
+        }
+        parent_rollout.write_text(
+            json.dumps(
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "parent-schema-session", "cwd": str(self.root)},
+                }
+            )
+            + "\n"
+            + json.dumps(schema_row)
+            + "\n",
+            encoding="utf-8",
+        )
+        exposed = codex_native.exposed_spawn_agent_models(
+            codex_native.rows(parent_rollout)
+        )
+        self.assertEqual(
+            {
+                "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "gpt-6.2-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
+            },
+            exposed,
+        )
+
+        caps_path = self.native_dir / "caps-check.json"
+        base_caps = {
+            "schema": codex_native.SCHEMA,
+            "tool": codex_native.TOOL,
+            "selectors": ["model", "reasoning_effort"],
+            "fork_turns": "none",
+            "evidence": "parent-call-and-child-rollout",
+            "parent_record": str(parent_rollout.resolve()),
+            "child_records": str(self.native_dir.resolve()),
+        }
+
+        # Invalid effort ('ultra' on gpt-6-luna) is refused before prepare reserves.
+        caps_path.write_text(
+            json.dumps(
+                {
+                    **base_caps,
+                    "models": {
+                        "gpt-6-luna": ["low", "medium", "high", "xhigh", "max", "ultra"]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "CODEX_NATIVE_EVIDENCE: native capabilities declare reasoning efforts.*gpt-6-luna.*exposes \\['low', 'medium', 'high', 'xhigh', 'max'\\]",
+        ):
+            codex_native.capabilities(caps_path, self.root)
+
+        # Omitting a newer release on a declared line is refused.
+        caps_path.write_text(
+            json.dumps(
+                {
+                    **base_caps,
+                    "models": {
+                        "gpt-6.1-sol": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max",
+                            "ultra",
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "CODEX_NATIVE_EVIDENCE: native capabilities omit newer 'sol' release 'gpt-6.2-sol'",
+        ):
+            codex_native.capabilities(caps_path, self.root)
+
+        # Exact exposed capabilities pass and resolve Luna to max + newest Sol/Astra.
+        caps_path.write_text(
+            json.dumps({**base_caps, "models": exposed}),
+            encoding="utf-8",
+        )
+        admitted = codex_native.capabilities(caps_path, self.root)
+        self.assertEqual(
+            ("gpt-6-luna", "max"),
+            launch_preconditions.resolve_codex_pair(
+                "standard", "default", admitted, transport="native"
+            ),
+        )
+        self.assertEqual(
+            ("gpt-6.2-sol", "ultra"),
+            launch_preconditions.resolve_codex_pair(
+                "high", "default", admitted, transport="native"
+            ),
+        )
+        self.assertEqual(
+            ("gpt-6.2-astra", "ultra"),
+            launch_preconditions.resolve_codex_pair(
+                "high", "promoted", admitted, transport="native"
+            ),
+        )
+        # Newer GPT-6+ Luna releases also default to fast service tier.
+        self.assertEqual("fast", workflow_codex.resolve_service_tier("gpt-6-luna"))
+        self.assertEqual("fast", workflow_codex.resolve_service_tier("gpt-6.1-luna"))
+        self.assertIsNone(workflow_codex.resolve_service_tier("gpt-5.6-luna"))
+        self.assertIsNone(workflow_codex.resolve_service_tier("gpt-6.2-sol"))
+
 
 if __name__ == "__main__":
     unittest.main()

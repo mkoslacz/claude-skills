@@ -181,12 +181,25 @@ def selected_agents(
     }
 
 
-FAST_TIER_MODELS = frozenset({"gpt-6-luna"})
+FAST_TIER_LINES = frozenset({"luna"})
+FAST_TIER_MIN_VERSION = (6,)
 SERVICE_TIERS = frozenset({"fast", "standard"})
 
 
+def _is_fast_tier_default_model(model: str) -> bool:
+    """Return True for GPT-6+ Luna releases (newest-in-line safe)."""
+    from tools.launch_preconditions import codex_line_version
+
+    parsed = codex_line_version(model)
+    return (
+        parsed is not None
+        and parsed[0] in FAST_TIER_LINES
+        and parsed[1] >= FAST_TIER_MIN_VERSION
+    )
+
+
 def resolve_service_tier(model: str, service_tier: str | None = None) -> str | None:
-    """Return 'fast' by default for Luna writers, or None for standard/other models."""
+    """Return 'fast' by default for GPT-6+ Luna writers, or None for standard/other models."""
 
     if service_tier is not None:
         if service_tier not in SERVICE_TIERS:
@@ -195,7 +208,7 @@ def resolve_service_tier(model: str, service_tier: str | None = None) -> str | N
                 "(expected 'fast' or 'standard')"
             )
         return "fast" if service_tier == "fast" else None
-    return "fast" if model in FAST_TIER_MODELS else None
+    return "fast" if _is_fast_tier_default_model(model) else None
 
 
 def executor_argv(
