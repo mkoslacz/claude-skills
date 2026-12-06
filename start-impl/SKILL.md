@@ -229,10 +229,10 @@ On Claude Code, render with `python3 <resolved-toolkit>/tools/wave_driver.py pre
 and run its script with Workflow; `close-round` retains no bare `Agent` writer. For Codex delegation,
 apply `references/runtime-execution.md` → `### Claude Workflow delegated pipeline`.
 Close with `python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --workflow-dir <dir> [--final]`:
-it retains transcripts, commits each writer, runs `close` and, with `--final`, the official gates and card
-readings; it stops at the first failing step and writes `<run>/close-round/handover.md`. Start each round in
-a fresh orchestrator session from that file. `launch-verify` writes the verifier's launch inputs. An attempt with
-zero commits ends `wave N: blocked — no writer commit`; no gate, report or verification follows.
+retains transcripts, commits writers, runs `close` (with `--final` gates/readings), stops on first
+failure, and writes `<run>/close-round/handover.md`; start next round fresh from it. `launch-verify`
+writes verifier inputs. Zero commits end `wave N: blocked — no writer commit` (no gate/report/verify). A `FAILED`
+card gets one same-wave `prepare --cards` repair redispatch (widen via `--decisions`) within the internal limit.
 
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite

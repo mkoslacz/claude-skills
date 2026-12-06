@@ -6792,6 +6792,159 @@ def _table_cell(text: str) -> str:
     return first.replace("|", "/").strip()
 
 
+def _extract_native_return_text(record_path: Path) -> str:
+    """Read the final assistant message text from a retained native writer transcript."""
+
+    try:
+        raw = record_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    assistant_chunks: list[str] = []
+    parsed_any = False
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, Mapping):
+            continue
+        parsed_any = True
+        # Claude Code transcript: {"type": "assistant", "message": {"content": [...]}}
+        message = item.get("message")
+        if item.get("type") == "assistant" and isinstance(message, Mapping):
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                assistant_chunks.append(content)
+            elif isinstance(content, list):
+                texts = [
+                    str(block.get("text", ""))
+                    for block in content
+                    if isinstance(block, Mapping)
+                    and block.get("type") == "text"
+                    and isinstance(block.get("text"), str)
+                ]
+                if texts:
+                    assistant_chunks.append("\n".join(texts))
+            continue
+        # Codex JSONL rollout: item.completed / agent_message or event_msg / agent_message
+        payload = item.get("payload")
+        if (
+            item.get("type") == "event_msg"
+            and isinstance(payload, Mapping)
+            and payload.get("type") == "agent_message"
+            and isinstance(payload.get("message"), str)
+        ):
+            assistant_chunks.append(payload["message"])
+            continue
+        if item.get("type") == "item.completed":
+            entry = item.get("item")
+            if (
+                isinstance(entry, Mapping)
+                and entry.get("type") == "agent_message"
+                and isinstance(entry.get("text"), str)
+            ):
+                assistant_chunks.append(entry["text"])
+                continue
+        # Generic role=assistant fallback.
+        if item.get("role") == "assistant" and isinstance(item.get("content"), str):
+            assistant_chunks.append(item["content"])
+    if assistant_chunks:
+        return assistant_chunks[-1]
+    return "" if parsed_any else raw
+
+
+def _failed_cards_for_redispatch(
+    *,
+    records_root: Path,
+    run_id: str,
+    wave: int,
+    declared: Mapping[str, Any],
+    runs: Sequence[tuple[str, Mapping[str, Any]]],
+    closed: Mapping[str, Any],
+    guide_text: str,
+    collections: Sequence[Path],
+) -> list[str]:
+    """Return wave cards whose writer returned FAILED and that still owe one repair redispatch (OP-06)."""
+
+    from tools import inner_redispatch, workflow_codex
+
+    try:
+        limit = inner_redispatch.limit_from_plan(guide_text)
+    except inner_redispatch.InnerRedispatchError:
+        limit = inner_redispatch.DEFAULT_LIMIT
+    if limit <= 0:
+        return []
+
+    failed: list[str] = []
+    # 1. Delegated workstreams: failed_cards not already repaired by a Fixed-by commit.
+    for receipt in closed.get("delegated_execution", ()):
+        if not isinstance(receipt, Mapping):
+            continue
+        fixed: set[str] = set()
+        for row in receipt.get("commits", ()):
+            if not isinstance(row, Mapping):
+                continue
+            if not str(row.get("attribution", "")).startswith("Fixed-by:"):
+                continue
+            if isinstance(row.get("card"), str):
+                fixed.add(tier.normalise_card(row["card"]))
+            for card in row.get("cards", ()) or ():
+                if isinstance(card, str):
+                    fixed.add(tier.normalise_card(card))
+        for card in receipt.get("failed_cards", ()) or ():
+            if isinstance(card, str):
+                norm = tier.normalise_card(card)
+                if norm not in fixed and norm not in failed:
+                    failed.append(norm)
+
+    # 2. Native writers: scan each writer's final return block for `{card}: FAILED`.
+    for _owner_run, owner_declared in runs:
+        for agent in owner_declared.get("agents", ()):
+            if not isinstance(agent, Mapping) or agent.get("workflow_executor"):
+                continue
+            record_value = agent.get("record")
+            if not isinstance(record_value, str) or not record_value:
+                continue
+            record_path = Path(record_value)
+            if not record_path.is_file():
+                continue
+            text = _extract_native_return_text(record_path)
+            if not text:
+                continue
+            agent_cards = {
+                tier.normalise_card(card)
+                for card in attempt_identity.record_value(agent, "cards")
+            }
+            statuses: dict[str, str] = {}
+            for line in text.splitlines():
+                match = workflow_codex._CARD_STATUS.match(line.strip())
+                if match is not None:
+                    card_id = tier.normalise_card(match.group(1))
+                    if not agent_cards or card_id in agent_cards:
+                        statuses[card_id] = match.group(2)
+            for card in attempt_identity.record_value(agent, "cards"):
+                norm = tier.normalise_card(card)
+                if statuses.get(norm) == "FAILED" and norm not in failed:
+                    failed.append(norm)
+
+    if not failed:
+        return []
+
+    # One redispatch per card per attempt: exclude cards already attempted in an earlier
+    # pass of this same wave within the same attempt.
+    prior_same_wave_cards: set[str] = set()
+    for _prior_run, prior_launch, _path in _attempt_earlier_runs(
+        records_root, run_id, wave, declared, guide_text, collections
+    ):
+        if attempt_identity.record_value(prior_launch, "wave") == wave:
+            for card in attempt_identity.record_value(prior_launch, "cards"):
+                prior_same_wave_cards.add(tier.normalise_card(card))
+    return [card for card in failed if card not in prior_same_wave_cards]
+
+
 def _archive_gate_artifacts(directory: Path, name: str) -> None:
     paths = (
         directory / f"{name}.log",
@@ -7782,6 +7935,21 @@ def close_round(
                 else failed.name
             )
     integrated = final_head or str(closed.get("integration_head") or "")
+    close_guide_text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
+    failed_cards_redispatch = (
+        _failed_cards_for_redispatch(
+            records_root=records_root,
+            run_id=run_id,
+            wave=wave,
+            declared=declared,
+            runs=runs,
+            closed=closed,
+            guide_text=close_guide_text,
+            collections=inputs.collections,
+        )
+        if status == "ok"
+        else []
+    )
     if status in {"partial", "refused"}:
         next_command = (
             shlex.join(invocation)
@@ -7811,6 +7979,19 @@ def close_round(
             "orchestrator commit only under an approved unadmitted-writer act: "
             "`round_evidence.py capture --unadmitted <act>`, then `close-round --writer "
             "<commit> --capture <capture>` with the collect flags it prints."
+        )
+    elif failed_cards_redispatch:
+        cards_arg = ",".join(failed_cards_redispatch)
+        next_command = (
+            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} prepare {shlex.quote(guide)} {wave} {integrated} "
+            f"--cards {shlex.quote(cards_arg)} "
+            f"--root {shlex.quote(str(root))} --records-root {shlex.quote(str(records_root))}"
+        )
+        next_note = (
+            f"Wave {wave} writer returned FAILED for {cards_arg}; run one in-round repair "
+            "redispatch at the next dispatch identity (within the internal redispatch limit). "
+            "If the repair needs a path outside the card's Scope, record the widening in the "
+            "round's decision record first and pass it via `prepare --decisions <file>`."
         )
     elif inputs.final:
         # Earlier waves, operator acts, and this wave's collection are cumulative
@@ -7943,7 +8124,6 @@ def close_round(
         )
     from tools import round_evidence
 
-    close_guide_text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
     remaining_admissions = round_evidence.remaining_wave_admissions(
         close_guide_text, wave
     )
@@ -8000,6 +8180,7 @@ def close_round(
         "gate_overlays": list(gate_overlays),
         "wave_reach": wave_reach,
         "remaining_wave_admissions": remaining_admissions,
+        "failed_cards_redispatch": failed_cards_redispatch,
     }
     _write_close_round_record(run_dir, wave, result, invocation)
     return result

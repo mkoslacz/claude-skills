@@ -2003,6 +2003,94 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertIn("Wave 2 (Agent 3)", handover)
         self.assertIn("src/unadmitted_d.py", handover)
 
+    def test_a_failed_card_is_handed_its_in_round_redispatch(self) -> None:
+        # Mark Agent 1's writer record as returning IMPL-1: FAILED.
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        record = Path(launch["agents"][0]["record"])
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": (
+                                    "Agent 1 — Workstream A — complete\n"
+                                    "IMPL-1: FAILED — needed path outside Scope\n"
+                                    "Terminal state: complete\n"
+                                ),
+                            }
+                        ]
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(["IMPL-1"], result["failed_cards_redispatch"])
+        words = shlex.split(result["next_command"])
+        self.assertEqual("prepare", words[2])
+        self.assertEqual("1", words[4])
+        self.assertIn("--cards", words)
+        self.assertEqual("IMPL-1", words[words.index("--cards") + 1])
+        handover = Path(result["handover"]).read_text(encoding="utf-8")
+        self.assertIn("prepare --decisions", handover)
+
+        # A guide with Internal redispatch limit: 0 gets no redispatch.
+        guide_file = self.root / GUIDE_PATH
+        original_guide = guide_file.read_text(encoding="utf-8")
+        guide_file.write_text(
+            original_guide.replace(
+                "## Execution plan\n",
+                "## Execution plan\n\n**Internal redispatch limit:** 0\n",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "-qm", "set internal redispatch limit 0")
+        code, result_zero, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result_zero["status"]), (result_zero, err))
+        self.assertEqual([], result_zero["failed_cards_redispatch"])
+        self.assertEqual("2", shlex.split(result_zero["next_command"])[4])
+
+        # Restore limit 1, add a prior same-wave pass for IMPL-1: one redispatch per card per attempt.
+        guide_file.write_text(original_guide, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "-qm", "restore default limit")
+        prior = self.records_root / "run-0"
+        prior.mkdir()
+        earlier_base = git(self.root, "rev-parse", f"{launch['base']}^")
+        (prior / "launch-input.json").write_text(
+            json.dumps(
+                {**launch, "run_id": "run-0", "base": earlier_base, "cards": ["IMPL-1"]}
+            ),
+            encoding="utf-8",
+        )
+        (prior / "collect.json").write_text(
+            json.dumps(
+                {
+                    "writers": [],
+                    "receipts": [],
+                    "manifest": {"workers": []},
+                    "terminal_records": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.run_dir / "capture-integration.json").unlink(missing_ok=True)
+        code, result_second, err = self.close_round()
+        self.assertEqual(
+            (0, "ok"), (code, result_second["status"]), (result_second, err)
+        )
+        self.assertEqual([], result_second["failed_cards_redispatch"])
+        self.assertEqual("2", shlex.split(result_second["next_command"])[4])
+
     def test_close_round_handover_reports_all_refused_admission(self) -> None:
         (self.run_dir / "close.json").write_text(
             json.dumps(
