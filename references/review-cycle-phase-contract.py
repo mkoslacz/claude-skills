@@ -5780,15 +5780,17 @@ class DeliveryPhaseMachine:
             label="changed declared scope",
             prefix="IMPL-",
         )
-        if self._global_gate_recovery_cards:
+        active_recovery = self._global_gate_recovery_cards - frozenset(
+            self._card_closures
+        )
+        if active_recovery:
             if parked_cards or (
-                changed_declared_scope
-                and changed_declared_scope != self._global_gate_recovery_cards
+                changed_declared_scope and changed_declared_scope != active_recovery
             ):
                 raise ScopeViolation(
                     "global-gate resumption must re-evidence every unverified card"
                 )
-            return self._global_gate_recovery_cards
+            return active_recovery
         parked = frozenset(row.card for row in _normalise_parked_cards(parked_cards))
         if parked - self.target_cards:
             raise ScopeViolation(
@@ -6390,7 +6392,10 @@ class DeliveryPhaseMachine:
         return frozenset(
             card
             for card in self.target_cards
-            if self.cumulative_outcomes.get(card) in REPAIRABLE_OUTCOMES
+            if (
+                self.cumulative_outcomes.get(card) in REPAIRABLE_OUTCOMES
+                or card in self._global_gate_recovery_cards
+            )
             and card not in self._card_closures
         )
 
@@ -6421,9 +6426,7 @@ class DeliveryPhaseMachine:
         cards carry no imported verdict, so the union cannot count them.
         """
 
-        if self.open_target_ivs and not (
-            self._dirty_target_cards() or self._global_gate_recovery_cards
-        ):
+        if self.open_target_ivs and not self._dirty_target_cards():
             return True
         return bool(self._open_historical_ivs()) and self._cards_settled()
 
@@ -6481,7 +6484,6 @@ class DeliveryPhaseMachine:
             ),
         )
         self.phase = Phase.VERIFY
-        self._global_gate_recovery_cards = frozenset()
         self._remember_report_path(evidence.report)
 
     def resume_global_gate(
@@ -6587,6 +6589,7 @@ class DeliveryPhaseMachine:
             card
             for card in resumed.target_cards
             if resumed.cumulative_outcomes.get(card) is not CardOutcome.VERIFIED
+            and card not in resumed._card_closures
         )
         resumed._replace_pointers(
             verification_chain_head=blocked.report,
@@ -6936,6 +6939,7 @@ class DeliveryPhaseMachine:
         self._last_verified_implementation_order = evidence.implementation_order
         self._last_global_checks = evidence.global_checks
         self._accepted_verification_report = evidence.report
+        self._global_gate_recovery_cards = frozenset()
         self._current_verification_rows = tuple(sorted(outcomes.items()))
         self._unchanged_scope = unchanged_scope
         self._replace_pointers(verification_chain_head=evidence.report)

@@ -815,6 +815,158 @@ class FloorClassifiedResumptionTests(TestCase):
             frozenset(phase.CARDS), resumed.required_implementation_cards()
         )
 
+    def test_global_gate_recovery_lasts_until_verification_and_blocks_premature_replan(
+        self,
+    ) -> None:
+        """Whole-class lifetime: recovery cards stay dirty through implementation
+        until a fresh verification is accepted, blocking premature target-IV
+        replans and admitting the resumed verification before replan."""
+
+        machine = phase.machine(round_bound=5)
+        iv = f"{phase.VERIFY_1}#IV-01"
+        self.assertIsNone(
+            phase.admit_and_accept_implementation(
+                machine, phase.implementation(phase.IMPL_1, 1, phase.CARDS, None)
+            )
+        )
+        blocked = machine.accept_verification(
+            phase.verification(
+                report=phase.VERIFY_1,
+                implementation_report=phase.IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={
+                    phase.CARD_A: "verified",
+                    phase.CARD_B: "partial",
+                },
+                target_ivs={iv: frozenset()},
+                holistic_ivs=frozenset({iv}),
+                checks=CONTRACT.GlobalChecks(False, False, True),
+            )
+        )
+        self.assertIsNotNone(blocked)
+        assert blocked is not None
+        self.assertIs(blocked.stop_reason, CONTRACT.StopReason.GLOBAL_GATE)
+
+        resumed = machine.resume_global_gate(evidence())
+        self.assertEqual({iv: frozenset()}, resumed.open_target_ivs)
+        self.assertEqual(frozenset(phase.CARDS), resumed._dirty_target_cards())
+
+        # Sibling #1: admitting a target-IV replan before re-verifying recovery cards
+        # is refused by the single dirty-cards owner.
+        replan_guide = "docs/impl-guides/replan-iv-guide.md"
+        replan_card = f"{replan_guide}#IMPL-1"
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation,
+            "repair the dirty cards on the current guide before this target IV replan",
+        ):
+            resumed.accept_target_iv_guide(
+                evidence=CONTRACT.TargetIVReplanEvidence(
+                    guide=replan_guide,
+                    source_reports=frozenset({phase.VERIFY_1}),
+                    card_sources={replan_card: frozenset({iv})},
+                ),
+                target_cards=frozenset({replan_card}),
+                invocation_interface_cards=frozenset(),
+            )
+
+        # Accepting the resumed implementation must NOT clear recovery cards yet.
+        self.assertIsNone(
+            phase.admit_and_accept_implementation(
+                resumed,
+                phase.implementation(phase.IMPL_2, 2, phase.CARDS, phase.VERIFY_1),
+            )
+        )
+        self.assertEqual(frozenset(phase.CARDS), resumed._dirty_target_cards())
+
+        # Negative control: dropping the carried target IV is still refused.
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "a repair verification must carry every target IV open on entry",
+        ):
+            resumed.accept_verification(
+                phase.verification(
+                    report=phase.VERIFY_2,
+                    implementation_report=phase.IMPL_2,
+                    implementation_order=2,
+                    previous=phase.VERIFY_1,
+                    outcomes={
+                        phase.CARD_A: "verified",
+                        phase.CARD_B: "verified",
+                    },
+                    target_ivs={},
+                    holistic_ivs=frozenset(),
+                    checks=CONTRACT.GlobalChecks(True, True, True),
+                )
+            )
+
+        # Passing verification with exact carried IV is accepted, clears recovery
+        # cards, and makes the target-IV replan due.
+        self.assertIsNone(
+            resumed.accept_verification(
+                phase.verification(
+                    report=phase.VERIFY_2,
+                    implementation_report=phase.IMPL_2,
+                    implementation_order=2,
+                    previous=phase.VERIFY_1,
+                    outcomes={
+                        phase.CARD_A: "verified",
+                        phase.CARD_B: "verified",
+                    },
+                    target_ivs={iv: frozenset()},
+                    holistic_ivs=frozenset({iv}),
+                    checks=CONTRACT.GlobalChecks(True, True, True),
+                )
+            )
+        )
+        self.assertEqual(phase.VERIFY_2, resumed.pointers.verification_chain_head)
+        self.assertEqual({iv: frozenset()}, resumed.open_target_ivs)
+        self.assertEqual(frozenset(), resumed._global_gate_recovery_cards)
+        self.assertEqual(frozenset(), resumed._dirty_target_cards())
+        self.assertTrue(resumed._target_iv_replan_due())
+
+    def test_global_gate_recovery_retains_state_across_second_global_gate_stop(
+        self,
+    ) -> None:
+        machine = phase.machine(round_bound=5)
+        iv = f"{phase.VERIFY_1}#IV-01"
+        phase.admit_and_accept_implementation(
+            machine, phase.implementation(phase.IMPL_1, 1, phase.CARDS, None)
+        )
+        machine.accept_verification(
+            phase.verification(
+                report=phase.VERIFY_1,
+                implementation_report=phase.IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={phase.CARD_A: "verified", phase.CARD_B: "partial"},
+                target_ivs={iv: frozenset()},
+                holistic_ivs=frozenset({iv}),
+                checks=CONTRACT.GlobalChecks(False, False, True),
+            )
+        )
+        resumed = machine.resume_global_gate(evidence())
+        phase.admit_and_accept_implementation(
+            resumed,
+            phase.implementation(phase.IMPL_2, 2, phase.CARDS, phase.VERIFY_1),
+        )
+        second_stop = resumed.accept_verification(
+            phase.verification(
+                report=phase.VERIFY_2,
+                implementation_report=phase.IMPL_2,
+                implementation_order=2,
+                previous=phase.VERIFY_1,
+                outcomes={phase.CARD_A: "verified", phase.CARD_B: "verified"},
+                target_ivs={iv: frozenset()},
+                holistic_ivs=frozenset({iv}),
+                checks=CONTRACT.GlobalChecks(False, True, True),
+            )
+        )
+        self.assertIsNotNone(second_stop)
+        assert second_stop is not None
+        self.assertIs(second_stop.stop_reason, CONTRACT.StopReason.GLOBAL_GATE)
+        self.assertEqual(frozenset(phase.CARDS), resumed._global_gate_recovery_cards)
+
     def test_without_a_stored_floor_every_iv_stays_target_work(self) -> None:
         machine = phase.machine(round_bound=5)
         phase.admit_and_accept_implementation(
