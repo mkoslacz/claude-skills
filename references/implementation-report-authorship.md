@@ -17,7 +17,9 @@ The embedded section is report content, not a separate state store.
 One standard/default author on either runtime gathers the evidence from durable wave/workstream
 records, close-round's recorded readings (the `required-readings.json` the signer already
 receives), gate logs, and Git; decides identities, outcomes, deviations,
-warnings, and Handoff State; and signs the report. The author follows the standard/default route,
+warnings, and Handoff State; and signs the report. The author does not clone the repository or
+re-run unit tests, DoD readings, or mutation probes — independent re-measurement belongs to
+`/impl-verify`. The author follows the standard/default route,
 then passes `round_close.py preflight` and `finding_guard.py check`.
 For each attempted card, record its literal `Read how` command and full literal result measured at
 the report's `Result` commit in that card's `Card results` Evidence cell or detailed `### IMPL-nn`

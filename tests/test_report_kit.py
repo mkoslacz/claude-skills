@@ -166,6 +166,7 @@ class ReportKitTests(unittest.TestCase):
         digest = hashlib.sha256(brief_path.read_bytes()).hexdigest()
         self.assertEqual(digest + "\n", digest_path.read_text(encoding="utf-8"))
         self.assertIn(digest, script)
+        self.assertIn(report_kit.NO_REMEASUREMENT_RULE, brief)
         self.assertNotIn("## Required readings", brief)
         self.assertNotRegex(brief, r"\{[A-Z][A-Z0-9_]*\}")
         self.assertIn(str(self.run_dir.relative_to(self.root)), brief)

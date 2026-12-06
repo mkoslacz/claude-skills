@@ -1820,7 +1820,10 @@ def render_brief(
         "and never widen your sandbox to run it. Whole-tree baselines, full "
         "quality gates and acceptance sweeps quoted in cards, hazards or project "
         "instructions are assigned to their integration/verifier checkpoint, never to "
-        "this writer. Independent verification and its existing evidence-reuse rules "
+        "this writer. Keep shell commands direct and prefix-matchable (avoid zsh array "
+        'expansions such as `files=(${(f)"$(...)"})` or nested command substitutions '
+        "that defeat permission matching; use direct argv or a short Python one-liner). "
+        "Independent verification and its existing evidence-reuse rules "
         "remain unchanged.\n"
     )
     text = "\n".join(part.rstrip("\n") + "\n" for part in parts)
