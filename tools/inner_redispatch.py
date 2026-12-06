@@ -866,7 +866,9 @@ def _pending_attempt(
     )
     for path, report in sorted(
         round_close._head_texts(
-            root, round_close.IMPLEMENTATION_REPORT_PATTERNS
+            root,
+            round_close.IMPLEMENTATION_REPORT_PATTERNS,
+            implementation_only=True,
         ).items()
     ):
         sources = round_close.source_field(report)

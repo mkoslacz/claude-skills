@@ -5871,14 +5871,42 @@ IMPL_GUIDE_NAME = re.compile(r"-impl-guide-\d{8}-\d{4}\.md$")
 
 
 IMPLEMENTATION_REPORT_PATTERNS = (
-    "docs/impl-guides/*-impl-report-*.md",
-    "docs/plumbrule/impl-guides/*-impl-report-*.md",
+    "docs/impl-guides/*.md",
+    "docs/plumbrule/impl-guides/*.md",
 )
 VERIFICATION_REPORT_PATTERNS = (
     "docs/impl-guides/*-verify-report-*.md",
     "docs/plumbrule/impl-guides/*-verify-report-*.md",
 )
 ROLE_GLOB = re.compile(r"\*-(impl-guide|impl-report|verify-report)-\*\.md")
+
+
+def _is_implementation_report(path: str, text: str) -> bool:
+    """Whether a committed path/text is an implementation report by the publication classifier (CR-01)."""
+    has_token = _role(path) == "impl-report"
+    if "## Card results" not in text and not has_token:
+        return False
+    guard = report_preflight._guard()
+    try:
+        role, _shape, _reason = guard._classify_lifecycle(path, text, committed=True)
+        if role == guard.StagedRole.IMPLEMENTATION:
+            return True
+        return has_token and role == guard.StagedRole.UNKNOWN
+    except ValueError:
+        artifact, _shape = guard._artifact_from_text(path, text)
+        if artifact.verifications or artifact.cards:
+            return False
+        return bool(artifact.results or has_token)
+
+
+def _impl_report_stem(name: str) -> str | None:
+    """The guide stem preceding a trailing `impl-report` role token, or None when tokenless."""
+    matches = [
+        match
+        for match in LIFECYCLE_ROLE.finditer(name)
+        if match.group(1) == "impl-report"
+    ]
+    return name[: matches[-1].start()] if matches else None
 
 
 def _glob_role_admits(path: str, patterns: Sequence[str]) -> bool:
@@ -5901,7 +5929,7 @@ SUPERSEDES = re.compile(r"This report supersedes `([^`]+)`")
 SUPERSEDED_HEADING = "## Superseded report"
 LEGACY_IMPLEMENTATION_REPORT = re.compile(
     r"`?((?:docs/impl-guides|docs/plumbrule/impl-guides)/"
-    r"[^\s`|,;()]+-impl-report-\d{8}-\d{4}\.md)`?"
+    r"[^\s`|,;()]+\.md)`?"
 )
 # The two cells a previous-head correction may change, masked for comparison.
 _HEAD_SOURCE_LINE = re.compile(
@@ -6012,7 +6040,9 @@ def _committed_supersession(
 
 def committed_supersession(root: Path, path: str, text: str) -> str | None:
     """Read a committed implementation report's declared predecessor."""
-    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    reports = _head_texts(
+        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
+    )
     return _committed_supersession(root, path, text, reports)
 
 
@@ -6098,7 +6128,11 @@ def measurement_supplement_correction(old: str, new: str, *, old_path: str) -> b
 
 
 def _head_texts(
-    root: Path, patterns: Sequence[str], *, at: str = "HEAD"
+    root: Path,
+    patterns: Sequence[str],
+    *,
+    at: str = "HEAD",
+    implementation_only: bool = False,
 ) -> dict[str, str]:
     """Every report matching ``patterns`` in one committed tree, HEAD by default.
 
@@ -6180,6 +6214,12 @@ def _head_texts(
             "utf-8"
         )
         offset = header_end + 1 + size + 1
+    if implementation_only:
+        texts = {
+            path: text
+            for path, text in texts.items()
+            if _is_implementation_report(path, text)
+        }
     return texts
 
 
@@ -6211,7 +6251,9 @@ def _attempt_report(
     expected = attempt_identity.report_identity(
         (guide_id, canonical_ref(previous or "none")), None, ()
     )
-    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    reports = _head_texts(
+        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
+    )
     path, text = _committed_text(root, named)
     # Changed-result continuations need the new grant proof. Historical
     # same-result reports keep the established terminal-order validation.
@@ -6299,14 +6341,17 @@ def _declared_successors(
     A successor written or staged and not yet committed counts: a second one
     must be refused before it can be committed beside it.
     """
-    committed_reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    committed_reports = _head_texts(
+        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
+    )
     texts = dict(committed_reports)
     for pattern in IMPLEMENTATION_REPORT_PATTERNS:
         for file in sorted(root.glob(pattern)):
             if file.is_file() and not file.is_symlink():
-                texts[file.relative_to(root).as_posix()] = file.read_text(
-                    encoding="utf-8", errors="replace"
-                )
+                rel = file.relative_to(root).as_posix()
+                content = file.read_text(encoding="utf-8", errors="replace")
+                if _is_implementation_report(rel, content):
+                    texts[rel] = content
     skip = canonical_ref(besides) if besides else None
     return sorted(
         path
@@ -6326,7 +6371,9 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
     already replaces. Anything else refuses; each step back is earlier, so the
     walk ends.
     """
-    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    reports = _head_texts(
+        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
+    )
     current_report = _report_path(reports, report) or report
     declared = _committed_supersession(root, current_report, text, reports)
     if declared is None:
@@ -6364,7 +6411,9 @@ def attempt_lineage(root: Path, text: str, report: str) -> list[str]:
 
 def committed_successor(root: Path, report: str) -> str | None:
     """The committed report that explicitly replaces ``report``, if one does."""
-    reports = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS)
+    reports = _head_texts(
+        root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True
+    )
     replacing = sorted(
         path
         for path, text in reports.items()
@@ -6505,11 +6554,14 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
             f"; {next_step(NEXT_RESUME)}"
         )
     new = output.resolve().relative_to(root).as_posix()
+    old_stem = _impl_report_stem(Path(old).name)
     if (
-        Path(new).parent != Path(old).parent
-        or _role(new) != "impl-report"
-        or _stamp(new) <= _stamp(old)
-        or not Path(new).name.startswith(Path(old).name.rpartition("-impl-report-")[0])
+        not _is_implementation_report(old, text)
+        or Path(new).parent != Path(old).parent
+        or _role(new) in {"impl-guide", "verify-report"}
+        or (old_stem is not None and _role(new) != "impl-report")
+        or (bool(_stamp(old)) and (not _stamp(new) or _stamp(new) <= _stamp(old)))
+        or (old_stem is not None and not Path(new).name.startswith(old_stem))
     ):
         raise RoundCloseError(
             "correct-head: the successor is the same guide's report with a later stamp"
@@ -6562,12 +6614,10 @@ def correct_supplement(
     source_fields = _visible_fields(text, "Source")
     source_refs = source_entries(source_fields[0]) if len(source_fields) == 1 else ()
     guide = source_refs[0] if len(source_refs) == 2 else ""
-    guide_prefix = Path(old).name.rpartition("-impl-report-")[0] + "-impl-report-"
     if (
-        _role(old) != "impl-report"
+        not _is_implementation_report(old, text)
         or _role(guide) != "impl-guide"
         or Path(canonical_ref(old)).parent != Path(canonical_ref(guide)).parent
-        or not Path(old).name.startswith(guide_prefix)
         or canonical_ref(_unquoted(_field(text, "Source guide")) or "")
         != canonical_ref(guide)
     ):
@@ -6599,11 +6649,13 @@ def correct_supplement(
             f"; {next_step(NEXT_RESUME)}"
         )
     new = output.resolve().relative_to(root).as_posix()
+    old_stem = _impl_report_stem(Path(old).name)
     if (
         Path(new).parent != Path(old).parent
-        or _role(new) != "impl-report"
-        or _stamp(new) <= _stamp(old)
-        or not Path(new).name.startswith(guide_prefix)
+        or _role(new) in {"impl-guide", "verify-report"}
+        or (old_stem is not None and _role(new) != "impl-report")
+        or (bool(_stamp(old)) and (not _stamp(new) or _stamp(new) <= _stamp(old)))
+        or (old_stem is not None and not Path(new).name.startswith(old_stem))
     ):
         raise RoundCloseError(
             "correct-supplement: the successor is the same guide's report with a later stamp"
@@ -7178,14 +7230,14 @@ def _guide_segments(
                 )
                 for candidate in _tracked(
                     root,
-                    "docs/impl-guides/*-impl-report-*.md",
-                    "docs/plumbrule/impl-guides/*-impl-report-*.md",
+                    *IMPLEMENTATION_REPORT_PATTERNS,
                 ):
-                    sources = source_field(
-                        lifecycle_paths.read_artifact(
-                            root, lifecycle_paths.physical_path(root, candidate)
-                        )
+                    candidate_text = lifecycle_paths.read_artifact(
+                        root, lifecycle_paths.physical_path(root, candidate)
                     )
+                    if not _is_implementation_report(candidate, candidate_text):
+                        continue
+                    sources = source_field(candidate_text)
                     if (
                         sources
                         and canonical_ref(sources[0]) == guide_id
@@ -8660,6 +8712,11 @@ def resume_machine(
                         order=number,
                         attempted_cards=selection,
                         feedback_verification=prior_head,
+                        report_role=(
+                            "implementation"
+                            if _is_implementation_report(implementation, impl_text)
+                            else "other"
+                        ),
                     )
                 )
             target_ivs = _verification_ivs(
@@ -8779,14 +8836,15 @@ def resume_machine(
         ]
         for candidate in _tracked(
             root,
-            "docs/impl-guides/*-impl-report-*.md",
-            "docs/plumbrule/impl-guides/*-impl-report-*.md",
+            *IMPLEMENTATION_REPORT_PATTERNS,
         ):
             text = lifecycle_paths.read_artifact(
                 root,
                 lifecycle_paths.physical_path(root, candidate),
                 encoding="utf-8",
             )
+            if not _is_implementation_report(candidate, text):
+                continue
             named = [
                 [canonical_ref(ref) for ref in source_entries(value)]
                 for value in report_preflight.standalone_sources(text)
@@ -9348,7 +9406,9 @@ def _continued_initial_attempt(
         ) from error
     try:
         head = _read_git(root, "supersession/head", "rev-parse", "HEAD")
-        committed = _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS, at=head)
+        committed = _head_texts(
+            root, IMPLEMENTATION_REPORT_PATTERNS, at=head, implementation_only=True
+        )
         cutoff = head
         if path in committed:
             if committed[path] != texts[path]:
@@ -9678,7 +9738,9 @@ def _attempt_successors(
     """
     by_identity = {canonical_ref(path): path for path in paths}
     committed_reports = (
-        _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS) if root is not None else {}
+        _head_texts(root, IMPLEMENTATION_REPORT_PATTERNS, implementation_only=True)
+        if root is not None
+        else {}
     )
     successors: dict[str, str] = {}
     for path in paths:

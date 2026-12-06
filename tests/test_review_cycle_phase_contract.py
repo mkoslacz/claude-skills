@@ -4049,7 +4049,7 @@ class ContractShapeTests(unittest.TestCase):
         cases = (
             ("/tmp/guide.md", "repository-relative"),
             ("docs/impl-guides/*.md", "discovery syntax"),
-            ("docs/impl-guides/not-an-impl.md", "-impl-report-"),
+            (GUIDE, "cannot name its guide"),
         )
         for report, message in cases:
             with (
@@ -4057,6 +4057,26 @@ class ContractShapeTests(unittest.TestCase):
                 self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
             ):
                 implementation(report, 1, CARDS)
+        # CR-01: a tokenless implementation report is admitted when structurally
+        # classified as implementation, while a non-implementation role still refuses.
+        tokenless = CONTRACT.ImplementationEvidence(
+            report="docs/plumbrule/impl-guides/cheatboard-implementation-report-20261205-round1.md",
+            guide=GUIDE,
+            order=1,
+            attempted_cards=CARDS,
+            report_role="implementation",
+        )
+        self.assertEqual(tokenless.report_role, "implementation")
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "must have implementation role"
+        ):
+            CONTRACT.ImplementationEvidence(
+                report="docs/impl-guides/not-an-impl.md",
+                guide=GUIDE,
+                order=1,
+                attempted_cards=CARDS,
+                report_role="guide-goal-plan",
+            )
         with self.assertRaisesRegex(
             CONTRACT.EvidenceViolation, "exact Markdown identity"
         ):

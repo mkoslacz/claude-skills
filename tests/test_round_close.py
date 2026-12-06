@@ -3894,6 +3894,40 @@ Independent walk found the remaining product gap recorded below.
         machine, _ = self.resume()
         self.assertEqual(machine.GLOBAL_STALL_WINDOW, 2)
 
+    def test_tokenless_implementation_report_is_classified_and_discovered(self) -> None:
+        tokenless = (
+            "docs/impl-guides/cheatboard-implementation-report-20261205-round1.md"
+        )
+        report_text = (
+            "# Implementation report\n\n"
+            f"**Source:** `{self.guide_ref}`, `none`\n\n"
+            "## Card results\n"
+            "| Card | Outcome | Evidence |\n"
+            "|---|---|---|\n"
+            f"| `{self.guide_ref}#IMPL-1` | implemented | ok |\n\n"
+            "## Handoff\n"
+            f"- Source: `{self.guide_ref}`\n"
+            f"- Scope: `{self.guide_ref}#IMPL-1`\n"
+            "- State: `implemented`\n"
+            "- Evidence: `abc1234`\n"
+            "- Next: `none`\n"
+        )
+        (self.root / tokenless).write_text(report_text, encoding="utf-8")
+        self.commit()
+        self.assertTrue(subject._is_implementation_report(tokenless, report_text))
+        self.assertFalse(
+            subject._is_implementation_report(
+                self.guide_ref, (self.root / self.guide_ref).read_text(encoding="utf-8")
+            )
+        )
+        found = subject._head_texts(
+            self.root,
+            subject.IMPLEMENTATION_REPORT_PATTERNS,
+            implementation_only=True,
+        )
+        self.assertIn(tokenless, found)
+        self.assertNotIn(self.guide_ref, found)
+
     def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
         text = self.ledger.read_text()
         lines = [

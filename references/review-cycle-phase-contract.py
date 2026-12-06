@@ -1918,8 +1918,11 @@ def plan_verification_invocation(
     _exact_markdown_path(
         implementation_report,
         kind="verification implementation report",
-        marker="-impl-report-",
     )
+    if implementation_report == guide:
+        raise EvidenceViolation(
+            "verification implementation report cannot name its guide"
+        )
     if implementation_order < 1 or chain_head_implementation_order < 0:
         raise EvidenceViolation("implementation evidence order is invalid")
     if implementation_order <= chain_head_implementation_order:
@@ -2025,7 +2028,6 @@ class PhasePointers:
             _exact_markdown_path(
                 self.latest_implementation_report,
                 kind="latest implementation report",
-                marker="-impl-report-",
             )
         if self.verification_chain_head is not None:
             _exact_markdown_path(
@@ -2418,12 +2420,15 @@ class FrozenPredecessorAttempt:
         _exact_markdown_path(
             self.implementation_report,
             kind="frozen predecessor implementation report",
-            marker="-impl-report-",
         )
         _exact_markdown_path(
             self.implementation_guide,
             kind="frozen predecessor implementation guide",
         )
+        if self.implementation_report in {self.guide, self.implementation_guide}:
+            raise EvidenceViolation(
+                "frozen predecessor implementation report cannot name a guide"
+            )
         if (
             type(self.implementation_order) is not int
             or self.implementation_order != self.delivery_round
@@ -2633,12 +2638,17 @@ class ImplementationEvidence:
     order: int
     attempted_cards: frozenset[str]
     feedback_verification: str | None = None
+    report_role: str | None = None
 
     def __post_init__(self) -> None:
-        _exact_markdown_path(
-            self.report, kind="implementation evidence", marker="-impl-report-"
-        )
+        _exact_markdown_path(self.report, kind="implementation evidence")
         _exact_markdown_path(self.guide, kind="implementation guide")
+        if self.report == self.guide:
+            raise EvidenceViolation("implementation evidence cannot name its guide")
+        if self.report_role is not None and self.report_role != "implementation":
+            raise EvidenceViolation(
+                f"implementation evidence must have implementation role, got {self.report_role!r}"
+            )
         if type(self.order) is not int or self.order < 1:
             raise EvidenceViolation("implementation evidence order must be positive")
         exact_attempted_cards = _normalise_ref_set(
@@ -2706,8 +2716,11 @@ class GlobalGateResumption:
         _exact_markdown_path(
             self.implementation_report,
             kind="global-gate blocked implementation",
-            marker="-impl-report-",
         )
+        if self.implementation_report == self.report:
+            raise EvidenceViolation(
+                "global-gate blocked implementation cannot name its verification report"
+            )
         if type(self.implementation_order) is not int or self.implementation_order < 1:
             raise EvidenceViolation(
                 "global-gate resumption implementation order must be positive"
@@ -2750,8 +2763,11 @@ class PreAdmissionBlockedEvidence:
         _exact_markdown_path(
             self.implementation_report,
             kind="pre-admission blocked implementation report",
-            marker="-impl-report-",
         )
+        if self.implementation_report == self.guide:
+            raise EvidenceViolation(
+                "pre-admission blocked implementation report cannot name its guide"
+            )
         if type(self.implementation_order) is not int or self.implementation_order < 1:
             raise EvidenceViolation(
                 "pre-admission blocked implementation order must be positive"
@@ -2841,8 +2857,11 @@ class VerificationEvidence:
         _exact_markdown_path(
             self.implementation_report,
             kind="verified implementation report",
-            marker="-impl-report-",
         )
+        if self.implementation_report == self.guide:
+            raise EvidenceViolation(
+                "verified implementation report cannot name its guide"
+            )
         if type(self.implementation_order) is not int or self.implementation_order < 1:
             raise EvidenceViolation("verified implementation order must be positive")
         if self.previous_verification_report is not None:
@@ -4162,7 +4181,6 @@ def _normalise_phase_pointers(
     exact_latest_implementation_report = optional_path(
         latest_implementation_report,
         label="latest implementation report",
-        marker="-impl-report-",
     )
     exact_verification_chain_head = optional_path(
         verification_chain_head,
