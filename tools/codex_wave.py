@@ -322,6 +322,7 @@ def _cut_worktree(root: Path, destination: Path, base: str) -> None:
         raise CodexWaveError(f"CODEX_WAVE_WORKTREE_EXISTS: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     _git(root, "worktree", "add", "--detach", str(destination), base)
+    evidence_retention.provision_writer_scratch(destination)
     if _git(destination, "rev-parse", "HEAD") != base:
         raise CodexWaveError(
             f"CODEX_WAVE_WORKTREE_BASE: {destination} is not at {base}"

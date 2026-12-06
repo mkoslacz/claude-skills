@@ -1780,6 +1780,9 @@ def run(spec_path: Path) -> int:
             capture_output=True,
             start_new_session=True,
         )
+        from tools import evidence_retention
+
+        evidence_retention.provision_writer_scratch(worktree)
         with (
             Path(spec["stdin"]).open("rb") as source,
             Path(prefix + ".events.jsonl").open("wb") as log,

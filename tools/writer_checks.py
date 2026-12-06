@@ -663,6 +663,61 @@ def _pending(
     return PENDING_EXIT
 
 
+WRITER_SCRATCH_REL = Path(".plumbrule") / "tmp.noindex" / "scratch" / "writer"
+
+
+def _writer_scratch_dir(cwd: Path | None = None) -> Path | None:
+    """Return an ignored checkout-local scratch dir for writer checks, if excluded."""
+
+    base = Path.cwd() if cwd is None else cwd
+    try:
+        top = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(base),
+                "rev-parse",
+                "--show-toplevel",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if top.returncode != 0 or not top.stdout.strip():
+        return None
+    toplevel = Path(top.stdout.strip()).resolve()
+    try:
+        ignored = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(toplevel),
+                "check-ignore",
+                "-q",
+                WRITER_SCRATCH_REL.as_posix(),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ignored.returncode != 0:
+        return None
+    scratch = toplevel / WRITER_SCRATCH_REL
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return scratch
+
+
 def run_check(
     ledger: Path,
     *,
@@ -687,6 +742,9 @@ def run_check(
         filter(None, [os.path.dirname(sys.executable), os.environ.get("PATH")])
     )
     check_env = {**os.environ, "PATH": check_path}
+    scratch = _writer_scratch_dir()
+    if scratch is not None:
+        check_env["TMPDIR"] = str(scratch)
     with _locked(ledger) as descriptor:
         events = _events(descriptor)
         for name in needs:

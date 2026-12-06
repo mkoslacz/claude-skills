@@ -2382,6 +2382,65 @@ class CorpusLedgerTests(WriterChecksCase):
             )
         )
 
+    def test_writer_check_uses_ignored_worktree_scratch_as_tmpdir(self) -> None:
+        from tools import evidence_retention
+
+        repo = self.scratch / "repo"
+        repo.mkdir()
+        for cmd in (
+            ["git", "init", "-q"],
+            ["git", "config", "user.email", "test@example.com"],
+            ["git", "config", "user.name", "Test"],
+        ):
+            subprocess.run(cmd, cwd=repo, check=True)
+        (repo / "README.md").write_text("hi\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+
+        wt = self.scratch / "wt"
+        subprocess.run(
+            ["git", "worktree", "add", "-q", "--detach", str(wt), "HEAD"],
+            cwd=repo,
+            check=True,
+        )
+        scratch = evidence_retention.provision_writer_scratch(wt)
+        self.assertTrue(scratch.is_dir())
+        self.assertTrue(scratch.resolve().is_relative_to(wt.resolve()))
+
+        out = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/writer_checks.py"),
+                "--ledger",
+                str(self.ledger),
+                "run",
+                "--family",
+                "scratch",
+                "--",
+                sys.executable,
+                "-c",
+                "import tempfile; print(tempfile.gettempdir())",
+            ],
+            cwd=wt,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        observed = Path(out.stdout.splitlines()[0]).resolve()
+        self.assertEqual(observed, scratch.resolve())
+        ignored = subprocess.run(
+            ["git", "-C", str(wt), "check-ignore", "-q", str(observed)],
+            check=False,
+        )
+        self.assertEqual(ignored.returncode, 0)
+        status = subprocess.run(
+            ["git", "-C", str(wt), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(status.stdout, "")
+
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()

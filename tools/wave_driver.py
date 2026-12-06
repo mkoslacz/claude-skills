@@ -617,6 +617,7 @@ def _provision_worktree(
             )
         )
     created.append(destination)
+    evidence_retention.provision_writer_scratch(destination)
     head = _git(destination, "rev-parse", "HEAD")
     status = _git(destination, "status", "--porcelain")
     if head != base or status:

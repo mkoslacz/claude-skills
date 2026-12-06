@@ -104,18 +104,29 @@ def excludes_work_root(common: Path) -> bool:
     return EXCLUDE_LINE in lines
 
 
-def provision_kind(repo: Path, kind: str) -> Path:
-    """Create one kind's directory after excluding the work root once."""
-    path = work_path(repo, kind)
-    common = common_dir(repo)
+def _ensure_work_root_excluded(common: Path) -> None:
     if not excludes_work_root(common):
         exclude = common / "info" / "exclude"
         exclude.parent.mkdir(parents=True, exist_ok=True)
         content = exclude.read_bytes() if exclude.is_file() else b""
         prefix = b"" if not content or content.endswith(b"\n") else b"\n"
         exclude.write_bytes(content + prefix + EXCLUDE_LINE.encode() + b"\n")
+
+
+def provision_kind(repo: Path, kind: str) -> Path:
+    """Create one kind's directory after excluding the work root once."""
+    path = work_path(repo, kind)
+    _ensure_work_root_excluded(common_dir(repo))
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def provision_writer_scratch(worktree: Path) -> Path:
+    """Provision an ignored scratch directory inside a writer's own worktree."""
+    _ensure_work_root_excluded(common_dir(worktree))
+    scratch = worktree.resolve() / WORK_ROOT / "scratch" / "writer"
+    scratch.mkdir(parents=True, exist_ok=True)
+    return scratch
 
 
 def provision(repo: Path, kind: str, owner: str | None = None) -> Path:
