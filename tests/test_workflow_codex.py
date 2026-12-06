@@ -2897,7 +2897,7 @@ class CorpusStagePromptTests(unittest.TestCase):
         spec = {
             "schema": subject.SCHEMA,
             "root": str(run_dir),
-            "guide": "docs/impl-guides/g.md",
+            "guide": "fixture-guide.md",
             "wave": 1,
             "base": "a" * 40,
             "agent": "Agent 1",

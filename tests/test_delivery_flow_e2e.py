@@ -3596,7 +3596,18 @@ class DeliveryFlowE2ETests(DeliveryFlowFixture):
             (self.records / "supplied-run" / "collect.json").read_text()
         )
         self.assertEqual(
-            ("ok", ["retain", "close", "clone", "target-gate", "readings"]),
+            (
+                "ok",
+                [
+                    "retain",
+                    "close",
+                    "collect",
+                    "readiness",
+                    "clone",
+                    "target-gate",
+                    "readings",
+                ],
+            ),
             (result["status"], [step["step"] for step in result["steps"]]),
         )
         self.assertEqual(

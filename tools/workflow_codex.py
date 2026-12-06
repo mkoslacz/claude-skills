@@ -452,6 +452,12 @@ def read_spec(path: Path) -> dict[str, Any]:
     interpreter = spec.get("interpreter")
     if not isinstance(interpreter, str) or not Path(interpreter).is_absolute():
         raise ValueError("DELEGATED_EXECUTOR_INPUT: no recorded absolute interpreter")
+    spec_tier = spec.get("service_tier")
+    if spec_tier is None and not any(
+        isinstance(value, str) and value.startswith("service_tier=")
+        for value in spec["argv"]
+    ):
+        spec_tier = "standard"
     expected = executor_argv(
         spec["argv"][0],
         spec["model"],
@@ -460,7 +466,7 @@ def read_spec(path: Path) -> dict[str, Any]:
         Path(spec["prefix"]),
         spec["network_access"],
         spec["writable_roots"],
-        service_tier=spec.get("service_tier", "standard"),
+        service_tier=spec_tier,
     )
     if (
         spec["argv"] != expected
