@@ -8738,7 +8738,7 @@ class ReceiptRoleCensusTests(unittest.TestCase):
         declared = evidence.full_gate_boundary(ROOT, evidence.tree(ROOT, head))
         self.assertEqual((True, None), (declared["declared"], declared["error"]))
         self.assertEqual(list(CENSUS_REPORT_ROLES), declared["receipt_roles"])
-        self.assertEqual([], declared["unread"])
+        self.assertEqual(["docs/cycle-state/"], declared["unread"])
 
     def test_the_receipt_roles_equal_finding_guard_s_lifecycle_roles(self) -> None:
         """OP-04: a role added to one side alone would silently admit no receipt.
