@@ -1520,6 +1520,7 @@ def close_integration(
             f"CODEX_WAVE_TIER: exit {honouring.returncode}: "
             f"{(honouring.stderr or honouring.stdout).decode(errors='replace').strip()}"
         )
+    remaining_admissions = round_evidence.remaining_wave_admissions(text, wave)
     return {
         "schema": "codex-wave-close-integration-v1",
         "guide": str(guide),
@@ -1530,6 +1531,7 @@ def close_integration(
         "wave_gate_exit": gate.returncode,
         "tier_honouring_exit": honouring.returncode,
         "tier_honouring": honouring.stdout.decode(errors="replace"),
+        "remaining_wave_admissions": remaining_admissions,
         "receipts": [
             {
                 "owner": receipt["owner"],

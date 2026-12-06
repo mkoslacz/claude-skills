@@ -2228,6 +2228,61 @@ def plan_admission(
     }
 
 
+def remaining_wave_admissions(guide: str, wave: int) -> dict[str, Any]:
+    """Dry-run ``plan_admission`` for every planned wave after *wave* (OP-03).
+
+    Records each remaining wave's admission result so a close surfaces later-wave
+    ownership/overlap defects before ``prepare`` reserves. When no wave follows,
+    records an empty result list with an explicit ``note``.
+    """
+    plan = tier.plan_section(guide)
+    later_waves = sorted(
+        {
+            number
+            for number, _entry in tier._agent_entries_by_wave(plan)
+            if number > wave
+        }
+    )
+    if not later_waves:
+        return {
+            "remaining_waves": [],
+            "results": [],
+            "refusals": [],
+            "note": f"no remaining waves after wave {wave}",
+        }
+    results: list[dict[str, Any]] = []
+    refusals: list[dict[str, Any]] = []
+    for later in later_waves:
+        try:
+            outcome = plan_admission(guide, later)
+        except RoundEvidenceError as error:
+            entry = {
+                "wave": later,
+                "status": "refused",
+                "agents": [],
+                "refusals": [{"wave": later, "reading": str(error)}],
+            }
+            results.append(entry)
+            refusals.append({"wave": later, "reading": str(error)})
+            continue
+        wave_refusals = list(outcome.get("refusals", ()))
+        results.append(
+            {
+                "wave": later,
+                "status": "refused" if wave_refusals else "ok",
+                "agents": list(outcome.get("agents", ())),
+                "refusals": wave_refusals,
+            }
+        )
+        refusals.extend({"wave": later, **dict(refusal)} for refusal in wave_refusals)
+    return {
+        "remaining_waves": later_waves,
+        "results": results,
+        "refusals": refusals,
+        "note": None,
+    }
+
+
 def measurement_correction_errors(root: Path, guide_path: str, guide: str) -> list[str]:
     """Bind inherited reader changes to exact, already verified correction cards.
 

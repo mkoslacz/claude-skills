@@ -1943,6 +1943,66 @@ class CloseRoundTests(base.StubToolkitFixture):
             {"clone", "full-gate", "quality-gate", "readings"} & set(self.names(result))
         )
 
+    def test_close_round_dry_runs_remaining_wave_plan_admission(self) -> None:
+        from tools import round_evidence
+
+        # Default two-wave fixture: wave 1 close dry-runs wave 2 cleanly.
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(
+            {
+                "remaining_waves": [2],
+                "results": [
+                    {
+                        "wave": 2,
+                        "status": "ok",
+                        "agents": ["Agent 3"],
+                        "refusals": [],
+                    }
+                ],
+                "refusals": [],
+                "note": None,
+            },
+            result["remaining_wave_admissions"],
+        )
+
+        # No remaining wave after the final wave records an explicit note.
+        guide_file = self.root / GUIDE_PATH
+        guide_text = guide_file.read_text(encoding="utf-8")
+        self.assertEqual(
+            {
+                "remaining_waves": [],
+                "results": [],
+                "refusals": [],
+                "note": "no remaining waves after wave 2",
+            },
+            round_evidence.remaining_wave_admissions(guide_text, 2),
+        )
+
+        # A wave 2 card whose Scope names an unadmitted path is named before prepare reserves.
+        self.assertIn("- Files: `src/c.py`", guide_text)
+        updated = guide_text.replace(
+            "- Files: `src/c.py`",
+            "- Files: `src/c.py`, `src/unadmitted_d.py`",
+            1,
+        )
+        guide_file.write_text(updated, encoding="utf-8")
+        git(self.root, "add", "--", GUIDE_PATH)
+        git(self.root, "commit", "-qm", "widen IMPL-3 scope past agent line")
+
+        code, result, err = self.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        admissions = result["remaining_wave_admissions"]
+        self.assertEqual([2], admissions["remaining_waves"])
+        self.assertEqual("refused", admissions["results"][0]["status"])
+        self.assertEqual(
+            ["src/unadmitted_d.py"], admissions["refusals"][0]["unadmitted_paths"]
+        )
+        handover = Path(result["handover"]).read_text(encoding="utf-8")
+        self.assertIn("## Remaining wave admission warnings", handover)
+        self.assertIn("Wave 2 (Agent 3)", handover)
+        self.assertIn("src/unadmitted_d.py", handover)
+
     def test_close_round_handover_reports_all_refused_admission(self) -> None:
         (self.run_dir / "close.json").write_text(
             json.dumps(

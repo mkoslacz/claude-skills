@@ -7941,6 +7941,35 @@ def close_round(
             f"- Replaced prior complete admission: {str(bool(closed.get('replaced_prior_complete'))).lower()}\n"
             f"{refusal_text}"
         )
+    from tools import round_evidence
+
+    close_guide_text = read_artifact(root, physical_path(root, guide), encoding="utf-8")
+    remaining_admissions = round_evidence.remaining_wave_admissions(
+        close_guide_text, wave
+    )
+    remaining_section = ""
+    if remaining_admissions["refusals"]:
+        lines_out = []
+        for item in remaining_admissions["refusals"]:
+            refusal_wave = item.get("wave")
+            agent_name = item.get("agent") or ", ".join(item.get("agents", ()))
+            paths = item.get("unadmitted_paths") or item.get("shared_paths") or []
+            reading = item.get("reading", "")
+            summary = f"Wave {refusal_wave}"
+            if agent_name:
+                summary += f" ({agent_name})"
+            if paths:
+                summary += f": paths {paths}"
+            if reading:
+                summary += f" — {reading}"
+            lines_out.append(f"- {summary}")
+        remaining_section = (
+            "\n\n## Remaining wave admission warnings\n\n"
+            "Dry-run `plan_admission` over remaining waves found refusals before "
+            "the next `prepare` reserves (resolve via `prepare --decisions` and "
+            "`--integration-path`/`--integration-repair`, or split overlapping "
+            "agents into separate `--cards` runs):\n" + "\n".join(lines_out)
+        )
     handover.write_text(
         f"# Handover: wave {wave} close-round\n\n"
         f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"
@@ -7950,6 +7979,7 @@ def close_round(
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
         f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
         f"{admission_section}"
+        f"{remaining_section}"
         f"{target_gate_section}",
         encoding="utf-8",
     )
@@ -7969,6 +7999,7 @@ def close_round(
         "replaced_prior_complete": bool(closed.get("replaced_prior_complete")),
         "gate_overlays": list(gate_overlays),
         "wave_reach": wave_reach,
+        "remaining_wave_admissions": remaining_admissions,
     }
     _write_close_round_record(run_dir, wave, result, invocation)
     return result
