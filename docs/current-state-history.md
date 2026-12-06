@@ -115,7 +115,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   the szallas global-gate floor split, target-subset routes, within-collection gaps, writer scope. 16.12.70 (v166):
   class history, one reach owner, one gap deriver, attempt identity, DoD bullets marked and read. 16.12.71:
   anti-bloat guardrails (orchestration ceiling, closed hard-refusal invariants, subtractive repair triage),
-  speed defaults (OP-01..OP-06), Cheatboard unblockers (v167 CR-01..CR-04), and in-memory guard speedups.
+  speed defaults (OP-01..OP-06), Cheatboard unblockers (v167 CR-01..CR-04), and in-memory guard speedups. 16.12.72:
+  whole-class global-gate recovery card lifetime, parent spawn_agent native capability validation, and newest-line Luna fast tier.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

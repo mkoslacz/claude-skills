@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.72] - 2026-12-06
+
+Two whole-class consumer fixes verified on the full published local quality gate (`e6d0d8a1`: 6949/6949 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
+
+### Fixed
+- **Global-gate recovery lifetime class** (`ad39aa6a`, `references/review-cycle-phase-contract.py`):
+  - Keep `_global_gate_recovery_cards` alive across `accept_implementation()` and clear it only inside `_accept_verification()` after real verdicts land in `cumulative_outcomes` (fixes `training`'s refusal `an open target IV requires its replanned guide before another verification` when resuming after `GLOBAL_GATE` with an open target IV).
+  - Unify dirty-card ownership inside `_dirty_target_cards()` so `_target_iv_replan_due()`, `accept_target_iv_guide()`, and `begin_implementation_attempt()` all share one owner — blocking premature target-IV replans over unverified recovery cards.
+  - Exclude discharged `_card_closures` from `_global_gate_recovery_cards` in `resume_global_gate()` and `required_implementation_cards()`, and retain recovery state if a second `GLOBAL_GATE` stop occurs.
+- **Native Codex capabilities validation & newest-line Luna fast tier** (`e6d0d8a1`, `tools/codex_native.py`, `tools/workflow_codex.py`):
+  - Parse host-exposed `collaboration.spawn_agent` per-model reasoning efforts from `parent_record` and validate `native.json` before `prepare` reserves. Refuses unsupported efforts (such as `ultra` on `gpt-6-luna`, whose strongest exposed effort is `max`), models absent from the host schema, and silently omitted newer releases of any declared model line.
+  - Replace hardcoded `FAST_TIER_MODELS = {"gpt-6-luna"}` with `codex_line_version` matching for any GPT-6+ `luna` line release.
+
+### Known
+- The remaining eight medium/low items from `docs/audits/pragmatic-review-report-v167.md` (`CR-05..CR-12`) remain queued for `16.12.73`.
+
 ## [16.12.71] - 2026-12-06
 
 Direct overhead-cuts and consumer-unblock release on `claude/delivery-overhead-cuts-20261013` (`d5bacff9`, full published local quality gate green: 6946/6946 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`). Delivers all six 16.12.71 speed defaults (`docs/audits/operator-findings-20261205-1416-speed-defaults-16171.md#OP-01..OP-06`), all four Cheatboard consumer unblockers (`docs/audits/pragmatic-review-report-v167.md#CR-01..CR-04`), three anti-bloat guardrails, and in-memory lifecycle-guard speedups.
