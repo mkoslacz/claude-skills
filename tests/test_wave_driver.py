@@ -5394,6 +5394,39 @@ class CloseSinglePassTests(StubToolkitFixture):
             self.assertEqual("apply", argv[0])
             self.assertIn("--advance-provenance", argv)
 
+    def test_final_close_resumes_when_context_output_is_already_staged(self) -> None:
+        (self.root / "CLAUDE.md").write_text(
+            "# pre-staged context output\n", encoding="utf-8"
+        )
+        git(self.root, "add", "--", "CLAUDE.md")
+        with patch.dict(
+            os.environ,
+            {
+                "WAVE_DRIVER_STUB_RERECORD_PATH": "CLAUDE.md",
+                "WAVE_DRIVER_STUB_RERECORD_UNSTAGED": "1",
+                "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
+            },
+        ):
+            code, result = self.close(
+                "--final", omit_default_skips=("context", "commit")
+            )
+
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        self.assertEqual("", git(self.root, "status", "--porcelain=v1"))
+        context_step = next(
+            step for step in result["steps"] if step["step"] == "context"
+        )
+        self.assertIn("already staged", context_step["detail"])
+        rerecord_calls = [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "context_budget_rerecord.py"
+        ]
+        # Pass 1 was reused from the staged index; pass 2 ran after the commit.
+        self.assertEqual(1, len(rerecord_calls), rerecord_calls)
+        self.assertEqual("apply", rerecord_calls[0][0])
+        self.assertIn("--advance-provenance", rerecord_calls[0])
+
     def test_refused_collect_publishes_nothing_and_a_later_success_publishes(
         self,
     ) -> None:

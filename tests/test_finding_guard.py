@@ -5995,6 +5995,29 @@ class OptimizationObserverTests(unittest.TestCase):
         self.assertEqual(observer.canonical_parser_calls, 2)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_naming_mentions_matches_reader_visible_on_commonmark_edge_cells(
+        self,
+    ) -> None:
+        edge_cells = (
+            " \tIMPL-1",
+            "  \tIMPL-1",
+            "   \tIMPL-1",
+            ">     IMPL-1",
+            "-     IMPL-1",
+            "*     IMPL-1",
+            "+     IMPL-1",
+            "> ```IMPL-1",
+            "- ```IMPL-1",
+        )
+        for cell in edge_cells:
+            with self.subTest(cell=cell):
+                _source, visible_lines, quoted = GUARD._reader_visible(cell)
+                visible = "\n".join(GUARD._drop_quoted(visible_lines, quoted))
+                expected = set(GUARD.ANY_ID.findall(visible))
+                self.assertEqual(set(), expected)
+                self.assertEqual(expected, GUARD._naming_mentions(cell))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_observer_normalization_removes_only_its_exact_line(self) -> None:
         exact = GUARD._optimization_observer_line(
             GUARD._MarkdownReadObserver(canonical_parser_calls=3)

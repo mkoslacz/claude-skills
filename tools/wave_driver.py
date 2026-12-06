@@ -5017,34 +5017,55 @@ def close(
                     )
                 step = StepResult(name, "ok", exit_code=0, detail=detail)
         elif name == "context":
-            step = (
-                python_tool(
-                    name,
-                    "context_budget_rerecord.py",
-                    "apply",
-                    "--advance-provenance",
-                    "--root",
-                    str(root),
-                )
-                if inputs.final
-                else deferred(name, "not the final wave; pass --final")
-            )
-            if step.status == "ok":
+            if not inputs.final:
+                step = deferred(name, "not the final wave; pass --final")
+            else:
                 from tools.round_evidence import context_rerecord_targets
 
                 targets = set(context_rerecord_targets())
-                context_staged_paths = {
-                    path
-                    for path in _git(root, "diff", "--name-only").splitlines()
-                    if path in targets
-                }
-                if context_staged_paths:
-                    _git(root, "add", "--", *sorted(context_staged_paths))
+                already_staged = set(
+                    _git(root, "diff", "--cached", "--name-only").splitlines()
+                )
+                if already_staged and already_staged <= targets:
+                    # Resuming after an interrupted pass-1 or pass-2 commit:
+                    # commit the already-staged context outputs first rather than
+                    # re-running pass 1 against interim bytes.
+                    context_staged_paths = already_staged
                     context_message_file = run_dir / "context-commit-message.txt"
                     context_message_file.write_text(
                         f"chore(context): re-record the context figures wave {wave} moved\n",
                         encoding="utf-8",
                     )
+                    step = StepResult(
+                        name,
+                        "ok",
+                        exit_code=0,
+                        detail="done: context outputs already staged for commit",
+                    )
+                else:
+                    step = python_tool(
+                        name,
+                        "context_budget_rerecord.py",
+                        "apply",
+                        "--advance-provenance",
+                        "--root",
+                        str(root),
+                    )
+                    if step.status == "ok":
+                        context_staged_paths = {
+                            path
+                            for path in _git(root, "diff", "--name-only").splitlines()
+                            if path in targets
+                        }
+                        if context_staged_paths:
+                            _git(root, "add", "--", *sorted(context_staged_paths))
+                            context_message_file = (
+                                run_dir / "context-commit-message.txt"
+                            )
+                            context_message_file.write_text(
+                                f"chore(context): re-record the context figures wave {wave} moved\n",
+                                encoding="utf-8",
+                            )
         elif name == "commit":
             if not inputs.final:
                 step = deferred(name, "not the final wave; pass --final")
@@ -6826,7 +6847,7 @@ def _extract_native_return_text(record_path: Path) -> str:
                     and block.get("type") == "text"
                     and isinstance(block.get("text"), str)
                 ]
-                if texts:
+                if any(block_text.strip() for block_text in texts):
                     assistant_chunks.append("\n".join(texts))
             continue
         # Codex JSONL rollout: item.completed / agent_message or event_msg / agent_message
@@ -6940,8 +6961,20 @@ def _failed_cards_for_redispatch(
         records_root, run_id, wave, declared, guide_text, collections
     ):
         if attempt_identity.record_value(prior_launch, "wave") == wave:
-            for card in attempt_identity.record_value(prior_launch, "cards"):
-                prior_same_wave_cards.add(tier.normalise_card(card))
+            prior_cards = attempt_identity.record_value(prior_launch, "cards")
+            if prior_cards:
+                for card in prior_cards:
+                    prior_same_wave_cards.add(tier.normalise_card(card))
+            else:
+                agent_found = False
+                for agent in prior_launch.get("agents", ()) or ():
+                    if isinstance(agent, Mapping):
+                        for card in attempt_identity.record_value(agent, "cards") or ():
+                            prior_same_wave_cards.add(tier.normalise_card(card))
+                            agent_found = True
+                if not agent_found:
+                    for card in _wave_cards(guide_text, wave):
+                        prior_same_wave_cards.add(tier.normalise_card(card))
     return [card for card in failed if card not in prior_same_wave_cards]
 
 

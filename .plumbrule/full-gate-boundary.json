@@ -1,6 +1,5 @@
 {
   "schema": "plumbrule-full-gate-boundary-v2",
-  "unread": ["docs/cycle-state/"],
   "receipt_roles": ["implementation", "verification"],
-  "reason": "No whole-tree test discovered by tools/concurrent_test_run.py reads live docs/cycle-state/ cycle ledgers, reservations, or operator-act records, so updating docs/cycle-state/ leaves the whole-tree gate's inputs unchanged. A receipted implementation or verification report commit also leaves the whole-tree gate's inputs because every whole-tree test that can read a report path runs in a staged gate both roles select, with a narrowed verdict equal to its whole-tree one, or cannot change its verdict for a new path: tests/test_round_evidence.py ReceiptRoleCensusTests classifies each such reader over every module tools/concurrent_test_run.py discovers, and its pin fails on a reader outside those gates."
+  "reason": "A receipted implementation or verification report commit leaves the whole-tree gate's inputs because every whole-tree test that can read a report path runs in a staged gate both roles select, with a narrowed verdict equal to its whole-tree one, or cannot change its verdict for a new path: tests/test_round_evidence.py ReceiptRoleCensusTests classifies each such reader over every module tools/concurrent_test_run.py discovers, and its pin fails on a reader outside those gates."
 }

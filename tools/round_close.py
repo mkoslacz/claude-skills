@@ -5980,7 +5980,9 @@ def superseded_report(text: str, *, strict: bool = False) -> str | None:
     return matches[0][1] if matches else None
 
 
-def _legacy_superseded_report(text: str) -> str | None:
+def _legacy_superseded_report(
+    text: str, committed_reports: Mapping[str, str] | None = None
+) -> str | None:
     """Read one older implementation-report path from a legacy section."""
     paths = [
         match[1]
@@ -5988,6 +5990,9 @@ def _legacy_superseded_report(text: str) -> str | None:
             "\n".join(_superseded_paragraphs(text))
         )
     ]
+    if committed_reports is not None:
+        known = {canonical_ref(path) for path in committed_reports}
+        paths = [path for path in paths if canonical_ref(path) in known]
     return paths[0] if len(paths) == 1 else None
 
 
@@ -6014,7 +6019,7 @@ def _committed_supersession(
         if superseded_report(text) is not None:
             raise
         current = _report_path(committed_reports, path)
-        predecessor = _legacy_superseded_report(text)
+        predecessor = _legacy_superseded_report(text, committed_reports)
         if current is None or committed_reports[current] != text or predecessor is None:
             raise strict_error
         old = _report_path(committed_reports, predecessor)
@@ -6557,6 +6562,8 @@ def correct_head(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     old_stem = _impl_report_stem(Path(old).name)
     if (
         not _is_implementation_report(old, text)
+        or not new.endswith(".md")
+        or new == old
         or Path(new).parent != Path(old).parent
         or _role(new) in {"impl-guide", "verify-report"}
         or (old_stem is not None and _role(new) != "impl-report")
@@ -6651,7 +6658,9 @@ def correct_supplement(
     new = output.resolve().relative_to(root).as_posix()
     old_stem = _impl_report_stem(Path(old).name)
     if (
-        Path(new).parent != Path(old).parent
+        not new.endswith(".md")
+        or new == old
+        or Path(new).parent != Path(old).parent
         or _role(new) in {"impl-guide", "verify-report"}
         or (old_stem is not None and _role(new) != "impl-report")
         or (bool(_stamp(old)) and (not _stamp(new) or _stamp(new) <= _stamp(old)))

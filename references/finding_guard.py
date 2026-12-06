@@ -1481,11 +1481,14 @@ def _naming_mentions(cell: str) -> set[str]:
     if (
         "\n" not in cell
         and "\r" not in cell
+        and "\t" not in cell
+        and "\x00" not in cell
         and "<!--" not in cell
         and "~~" not in cell
         and "<" not in cell
-        and not cell.startswith(("    ", "\t"))
-        and not stripped.startswith(("```", "~~~"))
+        and not cell.startswith("    ")
+        and not stripped.startswith(("```", "~~~", ">", "-", "*", "+"))
+        and not (stripped and stripped[0].isdigit())
     ):
         visible = cell
     else:
@@ -3959,8 +3962,9 @@ def _git(
       given a root (`_committed_history`, for
       `tools/report_preflight.py::draft_errors`, after its own `_default_base`
       and `_worktree_prefix` calls).
-    - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
-      once per `landed` decision row, resolving the argument coordinate only.
+    - `analyze`: `cat-file --batch-check=%(objecttype) %(objectname)`, once per
+      `analyze` that has `landed` decision rows, resolving their argument
+      coordinates in one batch.
     - `_inline_repair_errors`: `log --no-walk=unsorted -z <trailer format>
       --stdin`, once per `analyze` that resolved any `landed` delivery commit.
     - `inline_repair_refusal`: `diff-tree … <commit>` for a trailered delivery

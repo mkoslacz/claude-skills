@@ -1402,6 +1402,7 @@ def _close_agent(
         "usage_line": receipt["usage"],
         "remeasurement_table": table,
         "commits": commit_records,
+        "failed_cards": list(receipt.get("failed_cards", ())),
         "run_directory": str(spec_path.parent),
     }, []
 

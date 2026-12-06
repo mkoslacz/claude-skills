@@ -2091,6 +2091,52 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual([], result_second["failed_cards_redispatch"])
         self.assertEqual("2", shlex.split(result_second["next_command"])[4])
 
+        # A prior full-wave run stores "cards": None; redispatch still reads its
+        # agents' cards without crashing and does not issue a duplicate redispatch.
+        (prior / "launch-input.json").write_text(
+            json.dumps(
+                {**launch, "run_id": "run-0", "base": earlier_base, "cards": None}
+            ),
+            encoding="utf-8",
+        )
+        (self.run_dir / "capture-integration.json").unlink(missing_ok=True)
+        code, result_full_prior, err = self.close_round()
+        self.assertEqual(
+            (0, "ok"), (code, result_full_prior["status"]), (result_full_prior, err)
+        )
+        self.assertEqual([], result_full_prior["failed_cards_redispatch"])
+        self.assertEqual("2", shlex.split(result_full_prior["next_command"])[4])
+
+    def test_delegated_failed_cards_redispatch_and_skip_fixed_by(self) -> None:
+        launch = json.loads((self.run_dir / "launch-input.json").read_text())
+        guide_text = (self.root / GUIDE_PATH).read_text(encoding="utf-8")
+        closed = {
+            "delegated_execution": [
+                {
+                    "workstream": "Agent 1",
+                    "failed_cards": ["IMPL-1", "IMPL-2"],
+                    "commits": [
+                        {
+                            "commit": "abc1234",
+                            "card": "IMPL-2",
+                            "attribution": "Fixed-by: claude-opus-4-6",
+                        }
+                    ],
+                }
+            ]
+        }
+        failed = subject._failed_cards_for_redispatch(
+            records_root=self.records_root,
+            run_id=self.run_dir.name,
+            wave=1,
+            declared=launch,
+            runs=[(self.run_dir.name, launch)],
+            closed=closed,
+            guide_text=guide_text,
+            collections=[],
+        )
+        self.assertEqual(["IMPL-1"], failed)
+
     def test_close_round_handover_reports_all_refused_admission(self) -> None:
         (self.run_dir / "close.json").write_text(
             json.dumps(

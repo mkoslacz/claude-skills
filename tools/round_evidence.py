@@ -2235,14 +2235,22 @@ def remaining_wave_admissions(guide: str, wave: int) -> dict[str, Any]:
     ownership/overlap defects before ``prepare`` reserves. When no wave follows,
     records an empty result list with an explicit ``note``.
     """
-    plan = tier.plan_section(guide)
-    later_waves = sorted(
-        {
-            number
-            for number, _entry in tier._agent_entries_by_wave(plan)
-            if number > wave
+    try:
+        plan = tier.plan_section(guide)
+        later_waves = sorted(
+            {
+                number
+                for number, _entry in tier._agent_entries_by_wave(plan)
+                if number > wave
+            }
+        )
+    except (RoundEvidenceError, tier.TierHonouringError) as error:
+        return {
+            "remaining_waves": [],
+            "results": [],
+            "refusals": [{"wave": wave, "reading": str(error)}],
+            "note": f"unable to read remaining waves after wave {wave}",
         }
-    )
     if not later_waves:
         return {
             "remaining_waves": [],
@@ -2255,7 +2263,7 @@ def remaining_wave_admissions(guide: str, wave: int) -> dict[str, Any]:
     for later in later_waves:
         try:
             outcome = plan_admission(guide, later)
-        except RoundEvidenceError as error:
+        except (RoundEvidenceError, tier.TierHonouringError) as error:
             entry = {
                 "wave": later,
                 "status": "refused",
