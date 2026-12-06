@@ -876,7 +876,8 @@ def _reader_visible(
     visible ref beside it remains available, and `_naming_mentions` reuses this
     representation instead of maintaining a second masking rule.
     """
-    inline_blocks: list[tuple[int, int]] = []
+    needs_inline_mask = "<!--" in content or "~~" in content
+    inline_blocks: list[tuple[int, int]] | None = [] if needs_inline_mask else None
     source, quoted = _read_markdown(content, inline_blocks)
     if not source:
         return source, source, quoted
@@ -888,6 +889,9 @@ def _reader_visible(
         " " * len(line) if index in quoted else line
         for index, line in enumerate(source)
     ]
+    if not needs_inline_mask:
+        return source, subject, quoted
+    assert inline_blocks is not None
     masked = list("\n".join(subject))
     line_starts: list[int] = []
     offset = 0
@@ -910,6 +914,8 @@ def _reader_visible(
 
     for paragraph_start, paragraph_end in paragraphs:
         paragraph = "\n".join(subject[paragraph_start:paragraph_end])
+        if "<!--" not in paragraph and "~~" not in paragraph:
+            continue
         paragraph_offset = line_starts[paragraph_start]
         code_spans: list[tuple[int, int]] = []
         comment_matches: list[re.Match[str]] = []
@@ -1471,8 +1477,20 @@ def _naming_mentions(cell: str) -> set[str]:
     when a report's downgrades span more than one guide, where a card ID names
     nothing on its own.
     """
-    _source, visible_lines, quoted = _reader_visible(cell)
-    visible = "\n".join(_drop_quoted(visible_lines, quoted))
+    stripped = cell.lstrip(" ")
+    if (
+        "\n" not in cell
+        and "\r" not in cell
+        and "<!--" not in cell
+        and "~~" not in cell
+        and "<" not in cell
+        and not cell.startswith(("    ", "\t"))
+        and not stripped.startswith(("```", "~~~"))
+    ):
+        visible = cell
+    else:
+        _source, visible_lines, quoted = _reader_visible(cell)
+        visible = "\n".join(_drop_quoted(visible_lines, quoted))
     scan = _scan_refs(visible, continuations=False)
     residue = scan.masked
     for bare in ANY_ID.findall(residue):
@@ -3638,8 +3656,39 @@ def analyze(root: Path) -> Analysis:
     # decision row may close one: the cards are abandoned, not live work.
     abandoned = _abandoned_findings(planned, outcomes)
     # Every `landed` row whose delivery commit resolved, for the one batched
-    # inline-repair read after this loop.
+    # inline-repair read after this loop. Resolve all distinct commit tokens in
+    # one `cat-file --batch-check` call instead of one `rev-parse` per row.
     delivered: list[tuple[Artifact, str, str]] = []
+    landed_batch_error: str | None = None
+    landed_resolved: dict[str, str] = {}
+    batch_candidates = sorted(
+        {
+            commit
+            for artifact in active
+            for commit in artifact.landed.values()
+            if commit
+            and not any(character.isspace() for character in commit)
+            and not commit.startswith("-")
+        }
+    )
+    if batch_candidates:
+        resolved_batch = _git(
+            root,
+            "cat-file",
+            "--batch-check=%(objecttype) %(objectname)",
+            stdin="".join(f"{commit}^{{commit}}\n" for commit in batch_candidates),
+        )
+        if isinstance(resolved_batch, str):
+            landed_batch_error = resolved_batch
+        elif resolved_batch.returncode == 0:
+            batch_lines = [line for line in resolved_batch.stdout.split("\n") if line]
+            if len(batch_lines) == len(batch_candidates):
+                for commit, batch_line in zip(
+                    batch_candidates, batch_lines, strict=True
+                ):
+                    kind, _, full_sha = batch_line.partition(" ")
+                    if kind == "commit" and full_sha:
+                        landed_resolved[commit] = full_sha
     for artifact in active:
         errors.extend(
             f"{artifact.path}: {error}" for error in _validate_scope(artifact)
@@ -3694,21 +3743,14 @@ def analyze(root: Path) -> Analysis:
         )
         _strip_decisions(artifact, conflicted)
         for finding_ref, commit in artifact.landed.items():
-            resolved = _git(
-                root,
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                "--end-of-options",
-                f"{commit}^{{commit}}",
-            )
-            if isinstance(resolved, str):
-                errors.append(f"{artifact.path}: {resolved}")
+            if landed_batch_error is not None:
+                errors.append(f"{artifact.path}: {landed_batch_error}")
                 unresolved_commit = True
             else:
-                unresolved_commit = resolved.returncode != 0
-                if not unresolved_commit:
-                    delivered.append((artifact, finding_ref, resolved.stdout.strip()))
+                resolved_sha = landed_resolved.get(commit)
+                unresolved_commit = resolved_sha is None
+                if resolved_sha is not None:
+                    delivered.append((artifact, finding_ref, resolved_sha))
             if not unresolved_commit:
                 continue
             errors.append(
