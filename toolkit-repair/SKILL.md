@@ -64,8 +64,11 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    consumer-side facts (toolkit version, package, HEAD, the exact command with its exit status, the
    refusal text) and the route the consumer took, which is this defect's answer to why it left the
    canonical path. Record it as data. A second sighting of the same refusal code or the same G-162
-   candidate makes this intake due before the next wave. Stops when: a fact is missing, until the
-   sender supplies it;
+   candidate makes this intake due before the next wave. An internal self-delivery defect met while
+   delivering in this repository enters only when it costs over 15 minutes or over 50M tokens per
+   cycle, causes a crash, or risks silent finding loss; lower-cost internal friction closes at
+   intake as `wontfix — below cost threshold`. Stops when: a fact is missing, until the
+   sender supplies it; the internal defect falls below that cost threshold;
    or the refusal is the consumer's own operator gate, which is answered and not carded.
 2. **Copy and reproduce.** Owner: the reviewer of step 4. Copy the consumer as a shared clone at
    its blocked HEAD with a sparse `docs/` checkout under
@@ -88,19 +91,27 @@ owner and the condition that stops it; a stopped step is reported, never routed 
    bounded sweep exists — the finding is `Class: singular — {reason}` per
    `references/finding-class.md`, and the census ends at that one instance.
 4. **Scoped `/pragmatic-review`.** Owner: `/pragmatic-review`, run by the resolved judgment owner,
-   scoped to the defect's class and quoting the intake with its source and time. Stops when:
+   scoped to the defect's class and quoting the intake with its source and time. For every false
+   refusal that blocked a consumer, evaluate remedies in subtractive order first: (A) delete the
+   check or demote `REFUSE` to `WARN` when it protects none of the five hard invariants in
+   `tools/refusal_route.py`, (B) delete the duplicate reader, or (C) add logic only when one of
+   those five invariants cannot hold without it. Stops when:
    nothing survives its admission gate — the report saves `Scope: none` and the hand-back says no
    toolkit change follows.
 5. **`/add-to-cycle`.** Owner: `/add-to-cycle`, which admits, queues or refuses the review. Stops
    when: it refuses or queues — the fix waits for the condition that verdict names.
 6. **The fix.** Owner: when the change fits `references/inline-repair.md`'s bound, that route;
-   otherwise `/impl-guide`, `/start-impl` and `/impl-verify` through a toolkit `review-cycle`. The
-   fix carries a `CHAIN_MATRIX` cell in `tests/test_consumer_chain_e2e.py` that drives the
-   consumer's shape to `cycle_complete` and `terminal` in both layouts. When the fix is a refusal,
-   the cell runs the lawful route the refusal now names, and the refused variant stays the cell's
-   negative control, still refused (`G-444-D6`). There is no `NO_CHAIN_SHAPE` exemption
-   (`G-435-Q1`). Stops when: the change leaves the inline bound, which moves it to the full route,
-   or a fix has no such cell, which is not done.
+   otherwise `/impl-guide`, `/start-impl` and `/impl-verify` through a toolkit `review-cycle`. When
+   a fix deletes a false refusal or demotes it to `WARN` (option A/B in step 4), a fast unit test
+   proving the lawful consumer shape suffices — do not keep the deleted refusal as a negative
+   control or add a heavy `CHAIN_MATRIX` cell. Otherwise, for fixes preserving a hard refusal or
+   changing the delivery phase chain, the fix carries a `CHAIN_MATRIX` cell in
+   `tests/test_consumer_chain_e2e.py` that drives the consumer's shape to `cycle_complete` and
+   `terminal` in both layouts: the cell runs the lawful route the refusal now names, and the
+   refused variant stays the cell's negative control, still refused (`G-444-D6`). There is no
+   `NO_CHAIN_SHAPE` exemption (`G-435-Q1`) for those chain-preserving fixes. Stops when: the change
+   leaves the inline bound, which moves it to the full route, or a required cell is missing, which
+   is not done.
 7. **The whole suite.** Owner: whoever integrates the fix, running
    `python3 <resolved-toolkit>/tools/concurrent_test_run.py` on the integrated tree. Stops when: it is red — the
    release waits, and the failing records are named.

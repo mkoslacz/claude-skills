@@ -887,3 +887,10 @@ provenance resolves.
   --advance-provenance` can only re-record them from inputs already committed, so a gated commit
   that changes those bytes cannot also pass `tests.test_skill_behaviour`. Otherwise plan the
   two-pass re-record as separate commits.
+- **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
+  subtractive repair (delete the check, demote non-invariant procedural checks from `REFUSE` to
+  `WARN` per `tools/refusal_route.py`, or delete the duplicate reader) rather than adding bypasses.
+  Do not add new cross-module census tests that pin literal English refusal or `Next:` prose; test
+  error codes and behaviour instead. Internal self-delivery friction below 15 min / 50M tokens per
+  cycle closes as `wontfix — below cost threshold`. Consumer repositories run the lightweight
+  consumer-core validation profile rather than toolkit self-audit test suites.

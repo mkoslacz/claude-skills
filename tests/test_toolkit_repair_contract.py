@@ -110,7 +110,7 @@ HAND_BACK_PARTS = (
 
 # What each step's own text must state, per card: IMPL-9 for step 3, IMPL-10 for 2, 6, 8.
 STEP_OBLIGATIONS = {
-    "intake": ("second sighting",),
+    "intake": ("second sighting", "`wontfix — below cost threshold`"),
     "copy and reproduce": (
         "consumer-copy",
         "shared clone at its blocked head",
@@ -130,7 +130,13 @@ STEP_OBLIGATIONS = {
         "`prior fix: none found —`",
         "census command",
     ),
+    "scoped /pragmatic-review": (
+        "subtractive order",
+        "demote `refuse` to `warn`",
+        "five hard invariants",
+    ),
     "the fix": (
+        "fast unit test",
         "`chain_matrix` cell",
         "`cycle_complete` and `terminal` in both layouts",
         "the lawful route the refusal now names",
