@@ -783,7 +783,16 @@ class CloseRoundTests(base.StubToolkitFixture):
 
     def test_final_close_plan_keeps_clone_and_official_gates(self) -> None:
         self.assertEqual(
-            ["retain", "close", "clone", "full-gate", "quality-gate", "readings"],
+            [
+                "retain",
+                "close",
+                "collect",
+                "readiness",
+                "clone",
+                "full-gate",
+                "quality-gate",
+                "readings",
+            ],
             subject.close_round_plan(
                 {"agents": []},
                 True,
@@ -971,7 +980,10 @@ class CloseRoundTests(base.StubToolkitFixture):
         code, result, err = self.close_round("--final")
         self.assertEqual(0, code, (result, err))
         self.assertEqual(0, self.names(result).count("install"))
-        self.assertEqual(list(subject.CLOSE_ROUND_FINAL_STEPS), self.names(result)[-4:])
+        self.assertEqual(
+            list(subject.CLOSE_ROUND_FINAL_STEPS),
+            self.names(result)[-len(subject.CLOSE_ROUND_FINAL_STEPS) :],
+        )
         directory = self.run_dir / "close-round"
         gates = [
             c["argv"]
@@ -1027,7 +1039,15 @@ class CloseRoundTests(base.StubToolkitFixture):
         self,
     ) -> None:
         self.assertEqual(
-            ["retain", "close", "clone", "target-gate", "readings"],
+            [
+                "retain",
+                "close",
+                "collect",
+                "readiness",
+                "clone",
+                "target-gate",
+                "readings",
+            ],
             subject.close_round_plan(
                 {"agents": []},
                 True,
@@ -1059,6 +1079,8 @@ class CloseRoundTests(base.StubToolkitFixture):
                     for kind in ("precommit", "stage", "commit", "capture")
                 ),
                 "close",
+                "collect",
+                "readiness",
                 "clone",
                 "target-gate",
                 "readings",
@@ -1844,11 +1866,9 @@ class CloseRoundTests(base.StubToolkitFixture):
         final_steps = [
             name
             for name in self.names(result)
-            if name in {"clone", "full-gate", "quality-gate", "readings"}
+            if name in set(subject.CLOSE_ROUND_FINAL_STEPS)
         ]
-        self.assertEqual(
-            ["clone", "full-gate", "quality-gate", "readings"], final_steps
-        )
+        self.assertEqual([], final_steps)
         self.assertEqual(
             ["Agent 2 (IMPL-2): fixture refusal"], result["handover_refusals"]
         )
@@ -1886,8 +1906,41 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual((1, "refused"), (code, result["status"]), (result, err))
         self.assertEqual("close", self.names(result)[-1])
         self.assertFalse(
-            {"clone", "full-gate", "target-gate", "quality-gate", "readings"}
+            {
+                "collect",
+                "readiness",
+                "clone",
+                "full-gate",
+                "target-gate",
+                "quality-gate",
+                "readings",
+            }
             & set(self.names(result))
+        )
+
+    def test_close_round_final_readiness_refusal_stops_before_full_gate(self) -> None:
+        real_run = subprocess.run
+
+        def fail_probe(argv: Any, *args: Any, **kwargs: Any) -> Any:
+            if (
+                isinstance(argv, list)
+                and len(argv) >= 3
+                and str(argv[1]).endswith("round_evidence.py")
+                and argv[2] == "admitted-state"
+            ):
+                return subprocess.CompletedProcess(
+                    argv, 1, "", "round evidence blocked: missing card receipt\n"
+                )
+            return real_run(argv, *args, **kwargs)
+
+        with patch.object(subject.subprocess, "run", side_effect=fail_probe):
+            code, result, err = self.close_round("--final")
+
+        self.assertEqual((1, "failed"), (code, result["status"]), (result, err))
+        self.assertEqual("readiness", result["failed_step"])
+        self.assertEqual("readiness", self.names(result)[-1])
+        self.assertFalse(
+            {"clone", "full-gate", "quality-gate", "readings"} & set(self.names(result))
         )
 
     def test_close_round_handover_reports_all_refused_admission(self) -> None:
@@ -2308,7 +2361,18 @@ class CloseRoundTests(base.StubToolkitFixture):
                 ),
                 encoding="utf-8",
             )
-            (run / "collect.json").write_text("{}\n", encoding="utf-8")
+            (run / "collect.json").write_text(
+                json.dumps(
+                    {
+                        "writers": [],
+                        "receipts": [],
+                        "manifest": {"workers": []},
+                        "terminal_records": [],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
             return run / "collect.json"
 
         def handed() -> tuple[list[Path], bool, str]:
@@ -2519,7 +2583,17 @@ class CloseRoundTests(base.StubToolkitFixture):
                 encoding="utf-8",
             )
             collections[run] = directory / "collect.json"
-            collections[run].write_text("{}", encoding="utf-8")
+            collections[run].write_text(
+                json.dumps(
+                    {
+                        "writers": [],
+                        "receipts": [],
+                        "manifest": {"workers": []},
+                        "terminal_records": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
 
         code, result, err = self.close_round("--final")
         self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
@@ -2588,6 +2662,10 @@ class CloseRoundTests(base.StubToolkitFixture):
                                 {"owner": integration, "role": "integration"},
                             ]
                         },
+                        "writers": [
+                            {"owner": row["owner"], "terminal_receipt": row}
+                            for row in receipts
+                        ],
                         "receipts": receipts,
                     }
                 ),

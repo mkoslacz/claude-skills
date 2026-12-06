@@ -5230,6 +5230,8 @@ def close(
 
 CLOSE_ROUND_DIRNAME = "close-round"
 CLOSE_ROUND_FINAL_STEPS = (
+    "collect",
+    "readiness",
     "clone",
     "full-gate",
     "quality-gate",
@@ -6654,7 +6656,7 @@ def close_round_plan(
     ]
     if final:
         final_steps = (
-            ("clone", "target-gate", "readings")
+            ("collect", "readiness", "clone", "target-gate", "readings")
             if target_gate
             else CLOSE_ROUND_FINAL_STEPS
         )
@@ -6921,6 +6923,35 @@ def close_round(
         }
     )
 
+    final_collections: list[Path] = []
+    final_found: dict[int, Path] = {}
+    final_earlier: list[int] = []
+
+    def resolve_final_collections() -> tuple[list[Path], dict[int, Path], list[int]]:
+        found, earlier = (
+            ({}, [])
+            if inputs.collections
+            else _attempt_collections(
+                records_root,
+                run_id,
+                wave,
+                declared,
+                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
+            )
+        )
+        paths = [*inputs.collections, *found.values()]
+        paths += [
+            path
+            for _run, launch, path in attempt
+            if attempt_identity.record_value(launch, "wave") == wave
+            and path not in paths
+        ]
+        operator_acts = run_dir / "operator-acts.json"
+        if operator_acts.is_file():
+            paths.append(operator_acts)
+        paths.append(run_dir / "collect.json")
+        return paths, found, earlier
+
     def perform(name: str) -> None:
         nonlocal final_head
         if name == "retain":
@@ -7114,6 +7145,7 @@ def close_round(
             step_status = (
                 "failed"
                 if result["status"] == "refused"
+                or (inputs.final and result["status"] == "partial")
                 else "ok"
                 if result["status"] == "partial"
                 else result["status"]
@@ -7128,6 +7160,100 @@ def close_round(
                     else f"close:{inner['step']}: {inner['detail']}",
                 ),
                 json.dumps(result, indent=2, sort_keys=True),
+            )
+        elif name == "collect":
+            if "collect" in skips:
+                log.keep(
+                    StepResult(
+                        name,
+                        "skipped",
+                        detail=f"collect was explicitly omitted; operator reason: {skips['collect']}",
+                        skip_reason=skips["collect"],
+                    )
+                )
+                return
+            collected_paths, found, earlier = resolve_final_collections()
+            final_collections[:] = collected_paths
+            final_found.clear()
+            final_found.update(found)
+            final_earlier[:] = earlier
+            missing = [str(path) for path in collected_paths if not path.is_file()]
+            if missing:
+                log.keep(
+                    StepResult(
+                        name,
+                        "failed",
+                        1,
+                        f"WAVE_DRIVER_COLLECT: missing collection file(s): {', '.join(missing)}",
+                    )
+                )
+                return
+            from tools.round_evidence import merge_collections
+
+            merged = merge_collections(
+                [
+                    json.loads(path.read_text(encoding="utf-8"))
+                    for path in collected_paths
+                ]
+            )
+            merged_path = log.directory / "merged-collection.json"
+            merged_path.write_text(
+                json.dumps(merged, indent=1, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            log.keep(
+                StepResult(
+                    name,
+                    "ok",
+                    0,
+                    f"{len(collected_paths)} collection(s) merged; {len(merged['writers'])} writer(s) admitted",
+                ),
+                json.dumps(sorted(w["owner"] for w in merged["writers"])),
+            )
+        elif name == "readiness":
+            if "collect" in skips:
+                log.keep(
+                    StepResult(
+                        name,
+                        "skipped",
+                        detail=f"readiness skipped because collect was omitted; operator reason: {skips['collect']}",
+                        skip_reason=skips["collect"],
+                    )
+                )
+                return
+            if not final_collections:
+                collected_paths, found, earlier = resolve_final_collections()
+                final_collections[:] = collected_paths
+                final_found.clear()
+                final_found.update(found)
+                final_earlier[:] = earlier
+            collected_flags = [
+                part
+                for path in final_collections
+                for part in ("--collected", str(path))
+            ]
+            readiness_cards = () if final_earlier or final_found else attempt_cards
+            log.command(
+                name,
+                [
+                    *evidence,
+                    "admitted-state",
+                    "--probe",
+                    "--root",
+                    str(root),
+                    "--guide",
+                    physical_path(root, guide),
+                    *(
+                        ("--cards", ",".join(readiness_cards))
+                        if readiness_cards
+                        else ()
+                    ),
+                    *collected_flags,
+                    "--head",
+                    final_head,
+                ],
+                cwd=root,
+                artifact=log.directory / "readiness-probe.json",
             )
         elif name == "clone":
             if clone.exists():
@@ -7635,29 +7761,11 @@ def close_round(
         # A wave closed without `--collection` carries no earlier wave's receipts: hand
         # the ones its attempt's runs recorded, or name every earlier wave. Its `--cards`
         # would narrow them further, and launch-verify reads the report's.
-        found, earlier = (
-            ({}, [])
-            if inputs.collections
-            else _attempt_collections(
-                records_root,
-                run_id,
-                wave,
-                declared,
-                read_artifact(root, physical_path(root, guide), encoding="utf-8"),
-            )
-        )
-        collection_paths = [*inputs.collections, *found.values()]
-        # A same-wave earlier pass (a repair redispatch's first) carries its own receipts.
-        collection_paths += [
-            path
-            for _run, launch, path in attempt
-            if attempt_identity.record_value(launch, "wave") == wave
-            and path not in collection_paths
-        ]
-        operator_acts = run_dir / "operator-acts.json"
-        if operator_acts.is_file():
-            collection_paths.append(operator_acts)
-        collection_paths.append(run_dir / "collect.json")
+        if final_collections:
+            collection_paths = list(final_collections)
+            found, earlier = dict(final_found), list(final_earlier)
+        else:
+            collection_paths, found, earlier = resolve_final_collections()
         handed_parts = [
             *(
                 part
