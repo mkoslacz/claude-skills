@@ -592,6 +592,15 @@ class HeadroomRuleTests(unittest.TestCase):
         live = [measure(path) for path in discover(ROOT)]
         self.assertGreater(derived_target(live), HARD_CAP_BYTES)
 
+    def test_orchestration_code_cap_measures_and_enforces_zero_net_growth(self) -> None:
+        live_bytes = budget.measure_orchestration_code(ROOT)
+        self.assertGreater(live_bytes, 100_000)
+        self.assertLessEqual(live_bytes, budget.ORCHESTRATION_CODE_CAP_BYTES)
+        with mock.patch.object(budget, "ORCHESTRATION_CODE_CAP_BYTES", live_bytes - 1):
+            exit_code, _out, err = self.run_main(str(ROOT))
+        self.assertEqual(1, exit_code)
+        self.assertIn("orchestration cap breach:", err)
+
 
 if __name__ == "__main__":
     unittest.main()

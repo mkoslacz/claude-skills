@@ -4182,6 +4182,44 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
                 self.run_modules(root, ("notes.md",)),
             )
 
+    def test_consumer_core_plan_narrows_consumer_lifecycle_gates_only(self) -> None:
+        from dataclasses import dataclass
+
+        @dataclass(frozen=True)
+        class _FakePlan:
+            executable: bool
+            gates: tuple[dispatch.GateId, ...]
+
+        full = _FakePlan(
+            True,
+            (
+                dispatch.GateId.LOSSLESS,
+                dispatch.GateId.FINDING_READER,
+                dispatch.GateId.REPORT_READER,
+                dispatch.GateId.RUNTIME_READER,
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            consumer_root = Path(directory)
+            narrowed = dispatch.consumer_core_plan(full, consumer_root)
+            self.assertEqual(narrowed.gates, (dispatch.GateId.LOSSLESS,))
+            mixed = _FakePlan(
+                True,
+                (
+                    dispatch.GateId.LOSSLESS,
+                    dispatch.GateId.REPORT_READER,
+                    dispatch.GateId.PYTHON_INTEGRATION,
+                ),
+            )
+            self.assertEqual(
+                dispatch.consumer_core_plan(mixed, consumer_root).gates,
+                (dispatch.GateId.LOSSLESS, dispatch.GateId.PYTHON_INTEGRATION),
+            )
+        # Toolkit self-development keeps all reader gates unchanged.
+        self.assertEqual(
+            dispatch.consumer_core_plan(full, dispatch.ROOT).gates, full.gates
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -365,6 +365,34 @@ def _staged_subject_json(staged_paths: Sequence[str]) -> str:
     return json.dumps(sorted(set(staged_paths)), separators=(",", ":"))
 
 
+def consumer_core_plan(plan: Any, target_root: Path) -> Any:
+    """Narrow a consumer repository's lifecycle-only plan to `GateId.LOSSLESS`.
+
+    Consumer repositories should validate staged lifecycle integrity through
+    `finding_guard.py check` without running the toolkit's self-audit unittest
+    reader suites. Toolkit self-development (``target_root == ROOT``) and any
+    plan carrying non-lifecycle integration gates stay untouched.
+    """
+
+    if not plan.executable or target_root.resolve() == ROOT.resolve():
+        return plan
+    reader_gates = {
+        GateId.FINDING_READER,
+        GateId.FALSIFIABILITY_READER,
+        GateId.GOAL_READER,
+        GateId.LIGHTWEIGHT_READER,
+        GateId.REPORT_READER,
+        GateId.REVIEW_CYCLE_READER,
+        GateId.RUNTIME_READER,
+    }
+    if GateId.LOSSLESS not in plan.gates:
+        return plan
+    narrowed = tuple(gate for gate in plan.gates if gate not in reader_gates)
+    if narrowed == plan.gates or not narrowed:
+        return plan
+    return replace(plan, gates=narrowed)
+
+
 def _with_staged_source_proxy_reader(plan: Any) -> Any:
     """Add the staged source sweep that runs ``proxy_reading_defects``.
 
@@ -1969,6 +1997,15 @@ def main() -> int:
             "the gate children"
         ),
     )
+    parser.add_argument(
+        "--consumer-core",
+        action="store_true",
+        help=(
+            "for a non-toolkit consumer repository, run only mandatory lossless "
+            "lifecycle validation (`finding_guard.py check`) and skip toolkit "
+            "self-audit unittest reader suites"
+        ),
+    )
     internal = parser.add_mutually_exclusive_group()
     internal.add_argument("--internal-python-integration", action="store_true")
     internal.add_argument("--internal-shell-integration", action="store_true")
@@ -2100,6 +2137,8 @@ def main() -> int:
         return _internal_node(root)
 
     plan = _with_staged_source_proxy_reader(derive_staged_gate_plan(root, args.paths))
+    if args.consumer_core:
+        plan = consumer_core_plan(plan, root)
     # Flushed before any gate starts: a cancelled `--execute` otherwise loses its
     # only plan record in the block buffer (Asystent's gate-spec.txt kept 118 B).
     print(_plan_json(plan), flush=True)

@@ -156,6 +156,9 @@ from pathlib import Path
 # reviewed TARGET_EXEMPTIONS entry rather than a reuse of this one.
 TARGET_BYTES = 48_000
 HARD_CAP_BYTES = 50_000
+# Zero-Net-Growth ceiling for orchestration Python code (`tools/*.py` + `references/*.py`).
+# Prevents complexity from spilling out of `SKILL.md` into unbounded tool growth.
+ORCHESTRATION_CODE_CAP_BYTES = 4_420_000
 
 # The rule every raise above states in prose, now executable (OP-04): the largest
 # surviving non-exempt skill x 1.10, rounded up to the next 1,000 B. `derived_target`
@@ -203,6 +206,19 @@ def discover(root: Path) -> list[Path]:
         for path in root.glob("*/SKILL.md")
         if path.parent.name not in {"node_modules", ".git"}
     )
+
+
+def measure_orchestration_code(root: Path) -> int:
+    """Total UTF-8 bytes of orchestration Python under `tools/` and `references/`."""
+    total = 0
+    for folder in ("tools", "references"):
+        directory = root / folder
+        if not directory.is_dir():
+            continue
+        for path in directory.glob("*.py"):
+            if path.is_file():
+                total += len(path.read_bytes())
+    return total
 
 
 def measure(path: Path) -> Measurement:
@@ -308,7 +324,9 @@ def main() -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    measurements = [measure(path) for path in discover(args.root.resolve())]
+    root = args.root.resolve()
+    measurements = [measure(path) for path in discover(root)]
+    orchestration_bytes = measure_orchestration_code(root)
     if args.json:
         print(json.dumps([asdict(item) for item in measurements], indent=2))
     else:
@@ -320,6 +338,11 @@ def main() -> int:
         if largest:
             print(f"largest: {largest.skill} ({largest.bytes} B)")
         print(f"target: {TARGET_BYTES} B | hard cap: {HARD_CAP_BYTES} B")
+        if orchestration_bytes:
+            print(
+                f"orchestration code: {orchestration_bytes} B | "
+                f"cap: {ORCHESTRATION_CODE_CAP_BYTES} B"
+            )
         binding = binding_measurement(measurements)
         if binding is not None and headroom_shortfall(measurements):
             rule_target = derived_target(measurements)
@@ -353,7 +376,15 @@ def main() -> int:
             file=sys.stderr,
         )
     over_cap = any(item.status == "over-cap" for item in measurements)
-    return 1 if over_target or over_cap or stale else 0
+    code_over_cap = orchestration_bytes > ORCHESTRATION_CODE_CAP_BYTES
+    if code_over_cap:
+        print(
+            f"orchestration cap breach: tools/*.py + references/*.py measures "
+            f"{orchestration_bytes} B, over the {ORCHESTRATION_CODE_CAP_BYTES} B cap; "
+            "subtract obsolete code before adding more",
+            file=sys.stderr,
+        )
+    return 1 if over_target or over_cap or stale or code_over_cap else 0
 
 
 if __name__ == "__main__":
