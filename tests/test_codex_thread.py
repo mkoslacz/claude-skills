@@ -384,6 +384,26 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(native["accepted_effort"], "high")
         self.assertEqual(native["writers"][0]["terminal_state"], "complete")
 
+    def test_run_thread_sends_service_tier_in_thread_start_config(self):
+        server = self.server()
+        log = io.StringIO()
+        with closing(subject.AppServer(server.path, 5, log)) as client:
+            client.initialize()
+            _, code = subject.run_thread(
+                client,
+                cwd=self.directory,
+                model="gpt-6-luna",
+                sandbox="workspace-write",
+                effort="max",
+                prompt="fixture prompt",
+                service_tier="fast",
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            server.messages[2]["params"].get("config"),
+            {"service_tier": "fast"},
+        )
+
     def test_missing_completion_times_out_with_named_non_success(self):
         server = self.server(failure="incomplete")
         with self.assertRaisesRegex(

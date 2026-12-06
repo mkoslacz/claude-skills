@@ -102,6 +102,7 @@ class PreparedAgent:
     sandbox: str
     prompt: str
     argv: tuple[str, ...]
+    service_tier: str | None = None
 
 
 @dataclass(frozen=True)
@@ -446,6 +447,7 @@ def prepare_wave(
     cycle_invocation: str | None = None,
     orchestrator_runtime: str | None = None,
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
+    service_tier: str | None = None,
 ) -> PreparedWave:
     """Cut N worktrees and declare N exact app-server calls before dispatch."""
 
@@ -571,6 +573,9 @@ def prepare_wave(
         record = records / f"{label}-native.jsonl"
         log = records / f"{label}-events.jsonl"
         model, effort = pair
+        from tools.workflow_codex import resolve_service_tier
+
+        resolved_tier = resolve_service_tier(model, service_tier)
         argv = (
             sys.executable,
             str(CLIENT),
@@ -582,6 +587,7 @@ def prepare_wave(
             sandbox,
             "--effort",
             effort,
+            *(("--service-tier", resolved_tier) if resolved_tier is not None else ()),
             "--prompt",
             prompt,
             "--log",
@@ -662,6 +668,7 @@ def prepare_wave(
                 sandbox=sandbox,
                 prompt=prompt,
                 argv=argv,
+                service_tier=resolved_tier,
             )
         )
 
@@ -759,6 +766,7 @@ def launch_wave(
                     sandbox=agent.sandbox,
                     effort=agent.effort,
                     prompt=agent.prompt,
+                    service_tier=agent.service_tier,
                 )
             result["turnId"] = client.turn_id
             result.setdefault("children", [])
@@ -854,6 +862,7 @@ def execute_wave(
     cycle_invocation: str | None = None,
     orchestrator_runtime: str | None = None,
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
+    service_tier: str | None = None,
 ) -> dict[str, Any]:
     """Read one catalogue, prepare the whole wave, launch it, and summarize it."""
 
@@ -933,6 +942,7 @@ def execute_wave(
         cycle_invocation=cycle_invocation,
         orchestrator_runtime=orchestrator_runtime,
         routing_retries=routing_retries,
+        service_tier=service_tier,
     )
     outcomes = launch_wave(prepared, socket_path=path, timeout=timeout)
     return {
@@ -1789,6 +1799,12 @@ def _parser() -> argparse.ArgumentParser:
         choices=("read-only", "workspace-write"),
         default="workspace-write",
     )
+    parser.add_argument(
+        "--service-tier",
+        choices=("fast", "standard"),
+        default=None,
+        help="override writer service tier (Luna defaults to fast; pass standard to opt out)",
+    )
     parser.add_argument("--timeout", type=float, default=3600)
     parser.add_argument(
         "--cards",
@@ -2223,6 +2239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             routing_retries=read_routing_retries(args.routing_retries)
             if args.routing_retries
             else None,
+            service_tier=args.service_tier,
         )
         if args.output is not None:
             _write_json(args.output, result)

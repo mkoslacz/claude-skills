@@ -267,7 +267,10 @@ are that file's.
 
 The operator's standing implementation calibration is the table's Luna `max` start and Sol 6.1
 retry/promoted rung. It grants no executor opt-in; the cycle's executor act under
-`## Delegated routing authority` does.
+`## Delegated routing authority` does. Delegated Luna writer launches request the `fast` service
+tier by default on both the exec and app-server routes (with `--codex-service-tier standard` /
+`--service-tier standard` to opt back out to standard), while Sol and Astra launches keep the
+standard tier and no user Codex config is read or modified.
 
 The GPT-6 column governs routes, never the catalogue-default label. Record the exact accepted
 effort. Codex child `model` and `reasoning` selectors follow Step 2's live capability resolution;

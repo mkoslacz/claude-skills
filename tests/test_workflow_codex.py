@@ -2829,6 +2829,48 @@ class CorpusStagePromptTests(unittest.TestCase):
         self.assertIn(route, captured["workstream-g.integrator.md"])
         self.assertIn(route, captured["workstream-g.fix.md"])
 
+    def test_luna_defaults_to_fast_service_tier_with_standard_opt_out(self):
+        luna_default = subject.executor_argv(
+            "codex", "gpt-6-luna", "max", Path("w"), Path("p"), False, []
+        )
+        self.assertEqual(
+            [v for v in luna_default if v.startswith("service_tier=")],
+            ['service_tier="fast"'],
+        )
+        luna_opt_out = subject.executor_argv(
+            "codex",
+            "gpt-6-luna",
+            "max",
+            Path("w"),
+            Path("p"),
+            False,
+            [],
+            service_tier="standard",
+        )
+        self.assertEqual(
+            [v for v in luna_opt_out if v.startswith("service_tier=")],
+            [],
+        )
+        for model in ("gpt-6.1-sol", "gpt-6-astra"):
+            argv = subject.executor_argv(
+                "codex", model, "max", Path("w"), Path("p"), False, []
+            )
+            self.assertEqual(
+                [v for v in argv if v.startswith("service_tier=")],
+                [],
+            )
+        with self.assertRaisesRegex(ValueError, "DELEGATED_SERVICE_TIER"):
+            subject.executor_argv(
+                "codex",
+                "gpt-6-luna",
+                "max",
+                Path("w"),
+                Path("p"),
+                False,
+                [],
+                service_tier="bogus",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

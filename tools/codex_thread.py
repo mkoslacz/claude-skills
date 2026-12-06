@@ -515,6 +515,7 @@ def run_thread(
     prompt: str,
     multi_agent: bool = False,
     dynamic_tools: list[dict[str, Any]] | None = None,
+    service_tier: str | None = None,
     on_started: Callable[[str, str], None] | None = None,
 ) -> tuple[dict[str, Any], int]:
     from tools.codex_runtime import require_turn_input
@@ -526,11 +527,16 @@ def run_thread(
         "sandbox": SANDBOXES[sandbox],
         "approvalPolicy": "never",
     }
+    config: dict[str, Any] = {}
     if multi_agent:
-        start["config"] = {"features": {"multi_agent": True}}
+        config["features"] = {"multi_agent": True}
     if dynamic_tools is not None:
         start["dynamicTools"] = dynamic_tools
-        start["config"] = {"features": {"multi_agent": False}}
+        config["features"] = {"multi_agent": False}
+    if service_tier is not None:
+        config["service_tier"] = service_tier
+    if config:
+        start["config"] = config
     thread = client.request(
         "thread/start",
         start,
@@ -979,6 +985,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--sandbox", choices=tuple(SANDBOXES))
     parser.add_argument("--effort")
+    parser.add_argument("--service-tier", choices=("fast", "standard"), default=None)
     parser.add_argument("--enable", action="append", choices=("multi_agent",))
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("--degradation-reason")
@@ -1163,6 +1170,7 @@ def main(argv: list[str] | None = None) -> int:
                 effort=args.effort,
                 prompt=prompt,
                 multi_agent=multi_agent,
+                service_tier="fast" if args.service_tier == "fast" else None,
             )
             if record is not None:
                 retain_writer_record(record, result)

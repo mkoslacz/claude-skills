@@ -2138,6 +2138,7 @@ def prepare(
     orchestrator_runtime: str | None = None,
     codex_network_access: bool = False,
     codex_writable_roots: Sequence[str] = (),
+    codex_service_tier: str | None = None,
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
     session_effort_override: str | None = None,
     agy_listing: Path | None = None,
@@ -2257,6 +2258,7 @@ def prepare(
             "--native-capabilities": native_capabilities,
             "--codex-network-access": codex_network_access or None,
             "--codex-writable-root": list(codex_writable_roots) or None,
+            "--codex-service-tier": codex_service_tier,
         },
     )
     delegated: set[str] = set()
@@ -2267,6 +2269,7 @@ def prepare(
         "execution_budget": execution_budget,
         "network_access": codex_network_access,
         "writable_roots": list(codex_writable_roots),
+        "service_tier": codex_service_tier,
     }
     if listing is None and any(
         value is not None
@@ -2321,7 +2324,9 @@ def prepare(
                     _driver("prepare", guide, wave, base, "--run-id <new run id>")
                 )
             )
-    elif listing is None and (codex_network_access or codex_writable_roots):
+    elif listing is None and (
+        codex_network_access or codex_writable_roots or codex_service_tier is not None
+    ):
         raise WaveDriverError(
             "EXECUTOR_CHOICE_REQUIRED: executor settings require the cycle act"
             + "; "
@@ -10704,6 +10709,12 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--codex-network-access", action="store_true")
     render.add_argument("--codex-writable-root", action="append", default=[])
     render.add_argument(
+        "--codex-service-tier",
+        choices=("fast", "standard"),
+        default=None,
+        help="override delegated Codex service tier (Luna defaults to fast; pass standard to opt out)",
+    )
+    render.add_argument(
         "--native-capabilities",
         type=Path,
         help="this Codex host's exposed native tool capabilities; selects native shared-workspace calls",
@@ -11123,6 +11134,7 @@ def main(
                 orchestrator_runtime=args.orchestrator_runtime,
                 codex_network_access=args.codex_network_access,
                 codex_writable_roots=args.codex_writable_root,
+                codex_service_tier=args.codex_service_tier,
                 routing_retries=read_routing_retries(args.routing_retries)
                 if args.routing_retries
                 else None,

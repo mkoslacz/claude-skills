@@ -181,6 +181,23 @@ def selected_agents(
     }
 
 
+FAST_TIER_MODELS = frozenset({"gpt-6-luna"})
+SERVICE_TIERS = frozenset({"fast", "standard"})
+
+
+def resolve_service_tier(model: str, service_tier: str | None = None) -> str | None:
+    """Return 'fast' by default for Luna writers, or None for standard/other models."""
+
+    if service_tier is not None:
+        if service_tier not in SERVICE_TIERS:
+            raise ValueError(
+                f"DELEGATED_SERVICE_TIER: unsupported service_tier {service_tier!r} "
+                "(expected 'fast' or 'standard')"
+            )
+        return "fast" if service_tier == "fast" else None
+    return "fast" if model in FAST_TIER_MODELS else None
+
+
 def executor_argv(
     binary: str,
     model: str,
@@ -189,7 +206,11 @@ def executor_argv(
     prefix: Path,
     network: bool,
     roots: Sequence[str],
+    *,
+    service_tier: str | None = None,
 ) -> list[str]:
+    tier_value = resolve_service_tier(model, service_tier)
+    tier_args = ["-c", f'service_tier="{tier_value}"'] if tier_value is not None else []
     return [
         binary,
         "exec",
@@ -197,6 +218,7 @@ def executor_argv(
         model,
         "-c",
         f"model_reasoning_effort={effort}",
+        *tier_args,
         "-s",
         "workspace-write",
         "-c",
@@ -344,6 +366,8 @@ def prepare_executor(
             raise ValueError(
                 "DELEGATED_WRITABLE_ROOT: roots must be explicit and cannot grant Git metadata"
             )
+    requested_service_tier = context.get("service_tier")
+    resolved_service_tier = resolve_service_tier(model, requested_service_tier)
     argv = executor_argv(
         str(runtime["binary"]),
         model,
@@ -352,6 +376,7 @@ def prepare_executor(
         prefix,
         bool(context.get("network_access")),
         roots,
+        service_tier=requested_service_tier,
     )
     spec = {
         "schema": SCHEMA,
@@ -369,6 +394,7 @@ def prepare_executor(
         "stdin_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "model": model,
         "effort": effort,
+        "service_tier": resolved_service_tier or "standard",
         "install_command": install_command,
         "runtime_version": runtime["version"],
         "installed_cli": installed_cli,
@@ -434,6 +460,7 @@ def read_spec(path: Path) -> dict[str, Any]:
         Path(spec["prefix"]),
         spec["network_access"],
         spec["writable_roots"],
+        service_tier=spec.get("service_tier"),
     )
     if (
         spec["argv"] != expected
