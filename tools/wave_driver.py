@@ -6927,6 +6927,7 @@ def close_round(
     )
 
     final_collections: list[Path] = []
+    final_merged_collections: list[Path] = []
     final_found: dict[int, Path] = {}
     final_earlier: list[int] = []
 
@@ -7191,13 +7192,23 @@ def close_round(
                     )
                 )
                 return
+            gap_dir = log.directory / "integration-collections"
+            if gap_dir.exists():
+                shutil.rmtree(gap_dir)
+            merged_paths = _collect_between_collections(
+                root=root,
+                collections=collected_paths,
+                guide=physical_path(root, guide),
+                wave=wave,
+                admitted_head=final_head,
+                output=gap_dir,
+                toolkit=toolkit,
+            )
+            final_merged_collections[:] = merged_paths
             from tools.round_evidence import merge_collections
 
             merged = merge_collections(
-                [
-                    json.loads(path.read_text(encoding="utf-8"))
-                    for path in collected_paths
-                ]
+                [json.loads(path.read_text(encoding="utf-8")) for path in merged_paths]
             )
             merged_path = log.directory / "merged-collection.json"
             merged_path.write_text(
@@ -7209,7 +7220,7 @@ def close_round(
                     name,
                     "ok",
                     0,
-                    f"{len(collected_paths)} collection(s) merged; {len(merged['writers'])} writer(s) admitted",
+                    f"{len(merged_paths)} collection(s) merged; {len(merged['writers'])} writer(s) admitted",
                 ),
                 json.dumps(sorted(w["owner"] for w in merged["writers"])),
             )
@@ -7230,12 +7241,13 @@ def close_round(
                 final_found.clear()
                 final_found.update(found)
                 final_earlier[:] = earlier
+            probe_collections = final_merged_collections or final_collections
             collected_flags = [
                 part
-                for path in final_collections
+                for path in probe_collections
                 for part in ("--collected", str(path))
             ]
-            readiness_cards = () if final_earlier or final_found else attempt_cards
+            readiness_cards = () if final_earlier else attempt_cards
             log.command(
                 name,
                 [

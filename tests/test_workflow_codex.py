@@ -2871,6 +2871,72 @@ class CorpusStagePromptTests(unittest.TestCase):
                 service_tier="bogus",
             )
 
+    def test_read_spec_accepts_legacy_luna_spec_without_service_tier_key(self):
+        from tools import evidence_retention
+
+        run_dir = evidence_retention.provision(
+            Path(__file__).resolve().parents[1], "scratch"
+        )
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
+        prefix = run_dir / "codex-A"
+        worktree = run_dir / "worktrees" / "A"
+        brief_source = Path(f"{prefix}.generated.txt")
+        brief_text = "# brief\n\n## Workspace setup\n`none`\n"
+        brief_source.write_text(brief_text, encoding="utf-8")
+        legacy_argv = subject.executor_argv(
+            "/usr/local/bin/codex",
+            "gpt-6-luna",
+            "max",
+            worktree,
+            prefix,
+            False,
+            [],
+            service_tier="standard",
+        )
+        spec_path = Path(f"{prefix}{subject.SPEC_SUFFIX}")
+        spec = {
+            "schema": subject.SCHEMA,
+            "root": str(run_dir),
+            "guide": "docs/impl-guides/g.md",
+            "wave": 1,
+            "base": "a" * 40,
+            "agent": "Agent 1",
+            "cards": ["IMPL-1"],
+            "prefix": str(prefix),
+            "record": str(run_dir / "record.jsonl"),
+            "worktree": str(worktree),
+            "brief_source": str(brief_source),
+            "stdin": str(Path(f"{prefix}.brief.txt")),
+            "stdin_sha256": hashlib.sha256(brief_source.read_bytes()).hexdigest(),
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "install_command": "none",
+            "runtime_version": "0.172.0",
+            "installed_cli": {},
+            "argv": legacy_argv,
+            "network_access": False,
+            "writable_roots": [],
+            "interpreter": sys.executable,
+        }
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        loaded = subject.read_spec(spec_path)
+        self.assertEqual(loaded["argv"], legacy_argv)
+        # New fast Luna spec also validates cleanly.
+        fast_argv = subject.executor_argv(
+            "/usr/local/bin/codex",
+            "gpt-6-luna",
+            "max",
+            worktree,
+            prefix,
+            False,
+            [],
+            service_tier="fast",
+        )
+        spec["service_tier"] = "fast"
+        spec["argv"] = fast_argv
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        self.assertEqual(subject.read_spec(spec_path)["argv"], fast_argv)
+
 
 if __name__ == "__main__":
     unittest.main()

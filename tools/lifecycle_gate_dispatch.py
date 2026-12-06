@@ -366,12 +366,13 @@ def _staged_subject_json(staged_paths: Sequence[str]) -> str:
 
 
 def consumer_core_plan(plan: Any, target_root: Path) -> Any:
-    """Narrow a consumer repository's lifecycle-only plan to `GateId.LOSSLESS`.
+    """Narrow a consumer repository's lifecycle gates to `GateId.LOSSLESS`.
 
     Consumer repositories should validate staged lifecycle integrity through
     `finding_guard.py check` without running the toolkit's self-audit unittest
-    reader suites. Toolkit self-development (``target_root == ROOT``) and any
-    plan carrying non-lifecycle integration gates stay untouched.
+    reader suites. Toolkit self-development (``target_root == ROOT``) stays
+    untouched; non-lifecycle integration gates are preserved alongside
+    `GateId.LOSSLESS` while redundant reader gates are dropped.
     """
 
     if not plan.executable or target_root.resolve() == ROOT.resolve():
@@ -1448,6 +1449,8 @@ def _commit_gated_plan(
     capture_base: str,
     capture_output: Path,
     capture_owner: str = "orchestrator:integration",
+    *,
+    consumer_core: bool = False,
 ) -> int:
     """Re-read, commit, then capture the integration writer in-process.
 
@@ -1469,6 +1472,8 @@ def _commit_gated_plan(
     if not capture_output.parent.is_dir():
         raise DispatchRefused(f"CAPTURE_OUTPUT_PARENT_MISSING: {capture_output}")
     after = _with_staged_source_proxy_reader(derive_staged_gate_plan(root, paths))
+    if consumer_core:
+        after = consumer_core_plan(after, root)
     if not after.executable:
         raise DispatchRefused("commit subject changed: " + "; ".join(after.reasons))
     before_blobs = [(item.path, item.blob) for item in plan.evidence]
@@ -2190,6 +2195,7 @@ def main() -> int:
                 args.capture_base,
                 args.capture_output,
                 args.capture_owner,
+                consumer_core=args.consumer_core,
             )
         except DispatchRefused as error:
             print(f"dispatcher refused: {error}", file=sys.stderr)

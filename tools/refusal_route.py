@@ -71,8 +71,9 @@ def advisory_warning(
         "code": clean_code,
         "detail": clean_detail,
     }
-    if route is not None:
-        record["suggested_route"] = route.strip()
+    clean_route = route.strip() if route is not None else ""
+    if clean_route:
+        record["suggested_route"] = clean_route
     return record
 
 

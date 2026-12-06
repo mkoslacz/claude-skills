@@ -215,7 +215,7 @@ def measure_orchestration_code(root: Path) -> int:
         directory = root / folder
         if not directory.is_dir():
             continue
-        for path in directory.glob("*.py"):
+        for path in directory.rglob("*.py"):
             if path.is_file():
                 total += len(path.read_bytes())
     return total

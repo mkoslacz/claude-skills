@@ -460,7 +460,7 @@ def read_spec(path: Path) -> dict[str, Any]:
         Path(spec["prefix"]),
         spec["network_access"],
         spec["writable_roots"],
-        service_tier=spec.get("service_tier"),
+        service_tier=spec.get("service_tier", "standard"),
     )
     if (
         spec["argv"] != expected
