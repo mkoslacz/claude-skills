@@ -9205,8 +9205,7 @@ def _scoped_guard_outputs(root: Path) -> Iterator[None]:
         return
     added: list[tuple[Path, str]] = []
     try:
-        from references import finding_guard as _fg
-
+        _fg = report_preflight._guard()
         analysis = _fg.analyze(resolved)
         if not analysis.errors:
             for name, printer in (
