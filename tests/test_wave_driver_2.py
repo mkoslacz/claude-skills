@@ -1980,12 +1980,12 @@ class CloseRoundTests(base.StubToolkitFixture):
         )
 
         # A wave 2 card whose Scope names an unadmitted path is named before prepare reserves.
-        self.assertIn("- Files: `src/c.py`", guide_text)
         updated = guide_text.replace(
             "- Files: `src/c.py`",
             "- Files: `src/c.py`, `src/unadmitted_d.py`",
             1,
         )
+        self.assertNotEqual(updated, guide_text)
         guide_file.write_text(updated, encoding="utf-8")
         git(self.root, "add", "--", GUIDE_PATH)
         git(self.root, "commit", "-qm", "widen IMPL-3 scope past agent line")
@@ -1998,10 +1998,21 @@ class CloseRoundTests(base.StubToolkitFixture):
         self.assertEqual(
             ["src/unadmitted_d.py"], admissions["refusals"][0]["unadmitted_paths"]
         )
-        handover = Path(result["handover"]).read_text(encoding="utf-8")
-        self.assertIn("## Remaining wave admission warnings", handover)
-        self.assertIn("Wave 2 (Agent 3)", handover)
-        self.assertIn("src/unadmitted_d.py", handover)
+        handover_lines = (
+            Path(result["handover"]).read_text(encoding="utf-8").splitlines()
+        )
+        self.assertEqual(
+            [
+                "## Remaining wave admission warnings",
+                "- Wave 2 (Agent 3): paths ['src/unadmitted_d.py']",
+            ],
+            [
+                line.partition(" — ")[0]
+                for line in handover_lines
+                if line == "## Remaining wave admission warnings"
+                or line.startswith("- Wave 2 (Agent 3):")
+            ],
+        )
 
     def test_a_failed_card_is_handed_its_in_round_redispatch(self) -> None:
         # Mark Agent 1's writer record as returning IMPL-1: FAILED.
@@ -2036,10 +2047,17 @@ class CloseRoundTests(base.StubToolkitFixture):
         words = shlex.split(result["next_command"])
         self.assertEqual("prepare", words[2])
         self.assertEqual("1", words[4])
-        self.assertIn("--cards", words)
-        self.assertEqual("IMPL-1", words[words.index("--cards") + 1])
-        handover = Path(result["handover"]).read_text(encoding="utf-8")
-        self.assertIn("prepare --decisions", handover)
+        cards_flag_index = words.index("--cards")
+        self.assertEqual(
+            ["--cards", "IMPL-1"], words[cards_flag_index : cards_flag_index + 2]
+        )
+        handover_lines = (
+            Path(result["handover"]).read_text(encoding="utf-8").splitlines()
+        )
+        self.assertTrue(
+            any("prepare --decisions" in line for line in handover_lines),
+            handover_lines,
+        )
 
         # A guide with Internal redispatch limit: 0 gets no redispatch.
         guide_file = self.root / GUIDE_PATH

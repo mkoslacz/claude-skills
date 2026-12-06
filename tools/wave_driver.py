@@ -6877,6 +6877,61 @@ def _extract_native_return_text(record_path: Path) -> str:
     return "" if parsed_any else raw
 
 
+def _delegated_unfixed_failed_cards(closed: Mapping[str, Any]) -> list[str]:
+    """Return delegated failed cards not already repaired by a Fixed-by commit."""
+    failed: list[str] = []
+    for receipt in closed.get("delegated_execution", ()):
+        if not isinstance(receipt, Mapping):
+            continue
+        fixed: set[str] = set()
+        for row in receipt.get("commits", ()):
+            if not isinstance(row, Mapping):
+                continue
+            if not str(row.get("attribution", "")).startswith("Fixed-by:"):
+                continue
+            if isinstance(row.get("card"), str):
+                fixed.add(tier.normalise_card(row["card"]))
+            for card in row.get("cards", ()) or ():
+                if isinstance(card, str):
+                    fixed.add(tier.normalise_card(card))
+        for card in receipt.get("failed_cards", ()) or ():
+            if isinstance(card, str):
+                norm = tier.normalise_card(card)
+                if norm not in fixed and norm not in failed:
+                    failed.append(norm)
+    return failed
+
+
+def _format_remaining_admissions_section(
+    remaining_admissions: Mapping[str, Any],
+) -> str:
+    """Format the non-blocking remaining-wave admission warnings block for handover."""
+    refusals = remaining_admissions.get("refusals") or ()
+    if not refusals:
+        return ""
+    lines_out = []
+    for item in refusals:
+        refusal_wave = item.get("wave")
+        agent_name = item.get("agent") or ", ".join(item.get("agents", ()))
+        paths = item.get("unadmitted_paths") or item.get("shared_paths") or []
+        reading = item.get("reading", "")
+        summary = f"Wave {refusal_wave}"
+        if agent_name:
+            summary += f" ({agent_name})"
+        if paths:
+            summary += f": paths {paths}"
+        if reading:
+            summary += f" — {reading}"
+        lines_out.append(f"- {summary}")
+    return (
+        "\n\n## Remaining wave admission warnings\n\n"
+        "Dry-run `plan_admission` over remaining waves found refusals before "
+        "the next `prepare` reserves (resolve via `prepare --decisions` and "
+        "`--integration-path`/`--integration-repair`, or split overlapping "
+        "agents into separate `--cards` runs):\n" + "\n".join(lines_out)
+    )
+
+
 def _failed_cards_for_redispatch(
     *,
     records_root: Path,
@@ -6899,27 +6954,8 @@ def _failed_cards_for_redispatch(
     if limit <= 0:
         return []
 
-    failed: list[str] = []
     # 1. Delegated workstreams: failed_cards not already repaired by a Fixed-by commit.
-    for receipt in closed.get("delegated_execution", ()):
-        if not isinstance(receipt, Mapping):
-            continue
-        fixed: set[str] = set()
-        for row in receipt.get("commits", ()):
-            if not isinstance(row, Mapping):
-                continue
-            if not str(row.get("attribution", "")).startswith("Fixed-by:"):
-                continue
-            if isinstance(row.get("card"), str):
-                fixed.add(tier.normalise_card(row["card"]))
-            for card in row.get("cards", ()) or ():
-                if isinstance(card, str):
-                    fixed.add(tier.normalise_card(card))
-        for card in receipt.get("failed_cards", ()) or ():
-            if isinstance(card, str):
-                norm = tier.normalise_card(card)
-                if norm not in fixed and norm not in failed:
-                    failed.append(norm)
+    failed = _delegated_unfixed_failed_cards(closed)
 
     # 2. Native writers: scan each writer's final return block for `{card}: FAILED`.
     for _owner_run, owner_declared in runs:
@@ -8160,29 +8196,7 @@ def close_round(
     remaining_admissions = round_evidence.remaining_wave_admissions(
         close_guide_text, wave
     )
-    remaining_section = ""
-    if remaining_admissions["refusals"]:
-        lines_out = []
-        for item in remaining_admissions["refusals"]:
-            refusal_wave = item.get("wave")
-            agent_name = item.get("agent") or ", ".join(item.get("agents", ()))
-            paths = item.get("unadmitted_paths") or item.get("shared_paths") or []
-            reading = item.get("reading", "")
-            summary = f"Wave {refusal_wave}"
-            if agent_name:
-                summary += f" ({agent_name})"
-            if paths:
-                summary += f": paths {paths}"
-            if reading:
-                summary += f" — {reading}"
-            lines_out.append(f"- {summary}")
-        remaining_section = (
-            "\n\n## Remaining wave admission warnings\n\n"
-            "Dry-run `plan_admission` over remaining waves found refusals before "
-            "the next `prepare` reserves (resolve via `prepare --decisions` and "
-            "`--integration-path`/`--integration-repair`, or split overlapping "
-            "agents into separate `--cards` runs):\n" + "\n".join(lines_out)
-        )
+    remaining_section = _format_remaining_admissions_section(remaining_admissions)
     handover.write_text(
         f"# Handover: wave {wave} close-round\n\n"
         f"- Guide: {guide}\n- Wave: {wave} (run {run_id})\n- Base: {base}\n"

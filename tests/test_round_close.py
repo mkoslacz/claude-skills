@@ -3896,7 +3896,9 @@ Independent walk found the remaining product gap recorded below.
 
     def test_tokenless_implementation_report_is_classified_and_discovered(self) -> None:
         tokenless = (
-            "docs/impl-guides/cheatboard-implementation-report-20261205-round1.md"
+            Path(self.guide)
+            .with_name("cheatboard-implementation-report-20261205-round1.md")
+            .as_posix()
         )
         report_text = (
             "# Implementation report\n\n"
@@ -3917,7 +3919,7 @@ Independent walk found the remaining product gap recorded below.
         self.assertTrue(subject._is_implementation_report(tokenless, report_text))
         self.assertFalse(
             subject._is_implementation_report(
-                self.guide_ref, (self.root / self.guide_ref).read_text(encoding="utf-8")
+                self.guide, (self.root / self.guide).read_text(encoding="utf-8")
             )
         )
         found = subject._head_texts(
@@ -3926,7 +3928,7 @@ Independent walk found the remaining product gap recorded below.
             implementation_only=True,
         )
         self.assertIn(tokenless, found)
-        self.assertNotIn(self.guide_ref, found)
+        self.assertNotIn(self.guide, found)
 
     def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
         text = self.ledger.read_text()

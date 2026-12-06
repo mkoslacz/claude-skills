@@ -5391,8 +5391,7 @@ class CloseSinglePassTests(StubToolkitFixture):
         ]
         self.assertEqual(2, len(rerecord_calls), rerecord_calls)
         for argv in rerecord_calls:
-            self.assertEqual("apply", argv[0])
-            self.assertIn("--advance-provenance", argv)
+            self.assertEqual(["apply", "--advance-provenance"], argv[:2])
 
     def test_final_close_resumes_when_context_output_is_already_staged(self) -> None:
         (self.root / "CLAUDE.md").write_text(
