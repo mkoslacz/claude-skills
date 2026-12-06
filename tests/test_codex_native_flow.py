@@ -1641,6 +1641,17 @@ class NativeFlowTests(unittest.TestCase):
                     del records[2]["payload"]["model"]
                 write_rows(child, records)
                 self.capture(call, 1)
+        # An opening auto-compact-0 context does not count as a resumed writer (v167 CR-03).
+        with_compaction = copy.deepcopy(original)
+        with_compaction.insert(
+            1,
+            {
+                "type": "turn_context",
+                "payload": {**original[2]["payload"], "turn_id": "auto-compact-0"},
+            },
+        )
+        write_rows(child, with_compaction)
+        self.capture(call, 0)
         self.assertEqual(len(inner_redispatch._rows(self.ledger.read_text())), 1)
 
     def test_an_equal_native_pair_for_two_tiers_agrees_only_through_its_binding(

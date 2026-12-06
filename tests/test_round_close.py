@@ -3869,6 +3869,31 @@ Independent walk found the remaining product gap recorded below.
         ):
             self.resume()
 
+    def test_resume_accepts_default_stall_window_when_goal_omits_it(self) -> None:
+        goal = self.root / "docs/impl-guides/first-guide-goal.md"
+        parent = "docs/impl-guides/cycle.md"
+        for path in (self.root / "docs/impl-guides").glob("*.md"):
+            path.write_text(
+                path.read_text().replace(
+                    "**Parent cycle:** `none — standalone goal`",
+                    f"**Parent cycle:** `{parent}`",
+                )
+            )
+        parent_lines = [
+            line for line in goal.read_text().splitlines() if line.startswith("**")
+        ]
+        parent_lines.append("**Stall window:** 2")
+        (self.root / parent).write_text("\n".join(parent_lines) + "\n")
+        self.ledger.write_text(
+            self.ledger.read_text().replace(
+                "**Cycle plan:** `none — standalone goal`",
+                f"**Cycle plan:** `{parent}`",
+            )
+        )
+        self.commit()
+        machine, _ = self.resume()
+        self.assertEqual(machine.GLOBAL_STALL_WINDOW, 2)
+
     def test_resume_refuses_a_ledger_pointing_at_another_current_guide(self) -> None:
         text = self.ledger.read_text()
         lines = [

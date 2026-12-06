@@ -8120,16 +8120,22 @@ def resume_machine(
             terminal_context=context,
         )
 
+    minimum_stall_window = machine.GLOBAL_STALL_WINDOW
+    default_stall_window = str(minimum_stall_window)
     stall_window = _package_field(goal_text, "Stall window")
-    if (
-        parent != "none — standalone goal"
-        and _package_field(parent_text, "Stall window") != stall_window
-    ):
-        raise RoundCloseError(
-            f"resume: parent cycle Stall window differs from Goal; {next_step()}"
+    effective_goal_stall = (
+        default_stall_window if stall_window is None else stall_window
+    )
+    if parent != "none — standalone goal":
+        parent_stall = _package_field(parent_text, "Stall window")
+        effective_parent_stall = (
+            default_stall_window if parent_stall is None else parent_stall
         )
+        if effective_parent_stall != effective_goal_stall:
+            raise RoundCloseError(
+                f"resume: parent cycle Stall window differs from Goal; {next_step()}"
+            )
     if stall_window is not None:
-        minimum_stall_window = machine.GLOBAL_STALL_WINDOW
         if (
             not re.fullmatch(r"[0-9]+", stall_window)
             or int(stall_window) < minimum_stall_window

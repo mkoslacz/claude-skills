@@ -1536,7 +1536,12 @@ def _rollout_launch(
         payload = row.get("payload")
         context_turn = payload.get("turn_id") if isinstance(payload, Mapping) else None
         if not isinstance(payload, Mapping) or (
-            context_turn is not None and context_turn != turn
+            context_turn is not None
+            and context_turn != turn
+            and not (
+                isinstance(context_turn, str)
+                and context_turn.startswith("auto-compact-")
+            )
         ):
             raise _CalibrationRefused("a turn_context belongs to another turn")
         stated = _context_pairs(payload)

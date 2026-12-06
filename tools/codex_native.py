@@ -404,12 +404,25 @@ def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
             for c in contexts
         ):
             raise refuse("child accepted model/effort differs from declaration")
-        if len({c.get("turn_id") for c in contexts}) != 1:
-            raise refuse("native writer was resumed; a fresh declaration is required")
-        turn = contexts[0].get("turn_id")
         events = [
             r.get("payload", {}) for r in child_rows if r.get("type") == "event_msg"
         ]
+        started_turns = [
+            e.get("turn_id")
+            for e in events
+            if e.get("type") == "task_started" and isinstance(e.get("turn_id"), str)
+        ]
+        non_compact = [
+            c.get("turn_id")
+            for c in contexts
+            if not str(c.get("turn_id") or "").startswith("auto-compact-")
+        ]
+        context_turns = list(dict.fromkeys(non_compact))
+        if len(context_turns) != 1 or (
+            started_turns and set(started_turns) != set(context_turns)
+        ):
+            raise refuse("native writer was resumed; a fresh declaration is required")
+        turn = context_turns[0]
         terminals = [
             e
             for e in events

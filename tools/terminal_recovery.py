@@ -242,7 +242,14 @@ def _aborted(
         )
     rows = _rows(Path(status["path"]))
     sessions = [r["payload"] for r in rows if r.get("type") == "session_meta"]
-    turns = [r.get("payload", {}) for r in rows if r.get("type") == "turn_context"]
+    turns = [
+        r.get("payload", {})
+        for r in rows
+        if r.get("type") == "turn_context"
+        and not str((r.get("payload") or {}).get("turn_id") or "").startswith(
+            "auto-compact-"
+        )
+    ]
     if (
         len(turns) != 1
         or turns[0].get("turn_id") != status["turn_id"]

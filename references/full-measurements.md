@@ -156,9 +156,13 @@ prerequisite.
 
 ### Fresh same-HEAD gate evidence when the gate exercises the sandbox
 
-A gate that exercises the native sandbox itself cannot run inside that same non-reentrant
-sandbox. Do not give `sandbox-exec`, a shell, an interpreter, or the whole gate a protected
-`no-sandbox` capability. The existing authorized host integration actor may produce the exact
+A gate that exercises the native sandbox itself — or a toolchain that writes outside the
+profile's writable roots into Darwin's per-user directories (`DARWIN_USER_TEMP_DIR` or
+`DARWIN_USER_CACHE_DIR`, such as SwiftPM/Xcode item replacement or clang module cache) — cannot
+run inside that same non-reentrant sandbox. Record a write-boundary denial (`PermissionError`
+errno 1 outside writable roots) as `NOT RUN` with this host-evidence route, never `FAIL`. Do not
+give `sandbox-exec`, a shell, an interpreter, or the whole gate a protected `no-sandbox`
+capability. The existing authorized host integration actor may produce the exact
 published full gate after every implementation/report writer is terminal, on the final committed
 implementation-report HEAD. The protected model gains no host executor. Its independent verdict,
 readings, negative controls, falsifiability and report-staging gate remain its own work.
