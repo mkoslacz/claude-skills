@@ -122,11 +122,7 @@ insufficient, and wiring an existing module is not by itself an architecture rew
 Every emitted finding carries an expected effect (`references/review-lifecycle.md`): the observable,
 how to read it, and its value at emission. An inadmissible expected effect is a defect of the
 finding, not the implementation, and ordinary `outcome-review` measures it without closing or mutating
-any prior outcome. The narrow `not-read-recovery` route in
-`references/outcome-measurement-recovery.md` independently remeasures an exact unavailable EFF batch
-after an external infrastructure repair. Its committed authenticated proof can close that original
-EFF without product work; it preserves the original report, emission cost and observation history.
-An ordinary Measurements table has no such authority, and recovery never supplies a terminal verdict.
+any prior outcome.
 
 A merge projection and a prototype implementation package are evidence/plan inputs, never effect
 sources. A combined delivery keeps its exact ordered original report paths, reaches one clean common

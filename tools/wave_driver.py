@@ -71,6 +71,7 @@ from tools.lifecycle_paths import (
     blob_at,
     canonical_ref,
     committed_physical_path,
+    committed_regular_path,
     physical_path,
     read_artifact,
 )
@@ -323,9 +324,7 @@ def _git_show_optional(root: Path, revision_path: str) -> str | None:
 def _committed_artifact_path(
     root: Path, commit: str, identity: LifecycleRef
 ) -> PhysicalPath:
-    from tools.outcome_measurement_recovery import _physical
-
-    _physical(root, commit, identity)
+    committed_regular_path(root, commit, identity)
     return committed_physical_path(root, commit, identity)
 
 
@@ -9158,7 +9157,6 @@ def launch_verify(
                 )
             )
     from tools import report_preflight
-    from tools.outcome_measurement_recovery import _physical
 
     guard = report_preflight._guard()
     canonical_guide = canonical_ref(inputs.guide)
@@ -9344,7 +9342,9 @@ def launch_verify(
     if verification is not None:
         verification = canonical_ref(verification)
     physical_verification = (
-        _physical(root, inputs.head, verification) if verification is not None else None
+        committed_regular_path(root, inputs.head, verification)
+        if verification is not None
+        else None
     )
     target = inputs.target or (out / "target")
 

@@ -135,12 +135,6 @@ implementation admission spends the next round once. Repeated read-only replay s
 The protected terminal owner uses this same reconstruction and still requires its independent
 Goal assessment and complete measurement evidence. A pending or unavailable effect is not success.
 
-For unavailable effects after external infrastructure repair, use
-`references/outcome-measurement-recovery.md`. Append the committed recovery report to the same
-ordered `--outcome` arguments at its publication point, retaining every root and original accounting.
-Replay records reading cost separately; recovery creates no implementation round or observation
-and grants no terminal verdict.
-
 A repair implementation report names its immutable `**Measurement repair supplement:**` path;
 the subsequent verification records `## Repair measurement verification` with `Adjudication`,
 `Outcome`, `Evidence` columns and `checked` per independently re-measured IV. Resume validates the

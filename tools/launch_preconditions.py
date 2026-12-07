@@ -2002,13 +2002,6 @@ def assert_verifier_readiness(
     existing route. This checks the original report mechanically, never runs a
     probe or substitutes a semantic verdict.
     """
-    if "outcome_measurement_recovery" in metadata:
-        from tools.outcome_measurement_recovery import (
-            validate_context as validate_recovery_context,
-        )
-
-        validate_recovery_context(dict(metadata))
-        return
     if "historical_reader_adjudication" in metadata:
         from tools.reader_adjudications import validate_historical_context
 

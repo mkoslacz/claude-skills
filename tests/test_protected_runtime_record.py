@@ -1051,7 +1051,7 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                 )
 
     def test_a_bare_codex_reproduction_applies_no_new_policy(self) -> None:
-        # `terminal_recovery` and `outcome_measurement_recovery` reproduce a retained
+        # `terminal_recovery` reproduces a retained
         # admission through a bare call: a pre-floor Luna record must still mint and
         # validate there, while the same native named as a new admission is refused.
         with tempfile.TemporaryDirectory() as directory:
@@ -1690,8 +1690,6 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         self.assertEqual(
             sites,
             {
-                "tools/outcome_measurement_recovery.py::_retained_admission": False,
-                "tools/outcome_measurement_recovery.py::collect": False,
                 "tools/protected_codex.py::AdmissionBroker.admit": True,
                 "tools/protected_runtime_record.py::_cli": True,
                 "tools/protected_runtime_record.py::emit_record": True,

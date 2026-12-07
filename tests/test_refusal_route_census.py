@@ -574,7 +574,6 @@ BASE_UNSWEPT: dict[str, dict[str, int]] = {
         "_refuse_verification_successor": 1,
         "_register_rows": 2,
         "_replan_predecessor": 6,
-        "_replay_not_read_recovery": 3,
         "_replay_outcome_group": 20,
         "_replay_scoped_outcome": 32,
         "_require_capture_owner": 2,

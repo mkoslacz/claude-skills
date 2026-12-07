@@ -32,7 +32,6 @@ ADMISSION_TOOLS = (
     "tools/codex_wave.py",
     "tools/inner_redispatch.py",
     "tools/lifecycle_gate_dispatch.py",
-    "tools/outcome_measurement_recovery.py",
     "tools/protected_runtime_record.py",
     "tools/round_close.py",
     "tools/round_evidence.py",
@@ -68,8 +67,6 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
         "exception",
         "an EFF guide's staged gate has no outcome accounting to replay",
     ),
-    ("tools/outcome_measurement_recovery.py", ""): ("oracle", "resume_machine"),
-    ("tools/outcome_measurement_recovery.py", "prepare"): ("oracle", "resume_machine"),
     ("tools/protected_runtime_record.py", ""): (
         "none",
         "the runtime floor of a protected owner; no lifecycle state",

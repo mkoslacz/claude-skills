@@ -461,8 +461,6 @@ class DefaultJobsTests(ConcurrentRunnerHarness):
 SPLIT_SHARDS = (
     "tests.test_terminal_owner_2",
     "tests.test_round_close_2",
-    "tests.test_round_close_outcome_recovery_2",
-    "tests.test_round_close_outcome_recovery_3",
     "tests.test_delivery_flow_e2e_2",
     # `docs/audits/pragmatic-review-report-v73.md`: five more shards, and the three
     # modules that now re-export the classes they gave up (each must still collect
@@ -471,7 +469,6 @@ SPLIT_SHARDS = (
     "tests.test_report_content_contract_3",
     "tests.test_terminal_owner",
     "tests.test_terminal_owner_3",
-    "tests.test_outcome_measurement_recovery_2",
     "tests.test_wave_driver",
     "tests.test_wave_driver_2",
     "tests.test_delivery_flow_e2e_3",

@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 import hashlib
 import json
-import math
 from pathlib import PurePosixPath
 import re
 import unicodedata
@@ -3508,91 +3507,6 @@ class EffectReplanEvidence:
         object.__setattr__(self, "card_sources", exact_card_sources)
 
 
-@dataclass(frozen=True)
-class NotReadRecoveryEvidence:
-    """One independently validated reading of an unchanged not-read EFF batch.
-
-    The Markdown/Git reader owns the permission, native execution and unchanged
-    subject proofs named by ``evidence_digest``. This boundary owns queue scope
-    and the only resulting state change: achieved EFF refs leave the open set.
-    """
-
-    report: str
-    source_report: str
-    exact_refs: frozenset[str]
-    achieved_refs: frozenset[str]
-    evidence_digest: str
-    measurement_cost_seconds: float
-    owner: str
-    original_classes: tuple[tuple[str, str], ...]
-
-    def __post_init__(self) -> None:
-        _exact_markdown_path(self.report, kind="not-read recovery report")
-        _exact_markdown_path(self.source_report, kind="not-read recovery source")
-        if self.report == self.source_report:
-            raise EvidenceViolation("not-read recovery requires an additive report")
-        for label, refs in (
-            ("exact refs", self.exact_refs),
-            ("achieved refs", self.achieved_refs),
-        ):
-            if type(refs) is not frozenset:
-                raise EvidenceViolation(
-                    f"not-read recovery {label} require a frozenset"
-                )
-            for ref in refs:
-                _exact_ref(ref, prefix="EFF-")
-        if not self.exact_refs or {
-            ref.rpartition("#")[0] for ref in self.exact_refs
-        } != {self.source_report}:
-            raise ScopeViolation(
-                "not-read recovery refs must belong to its exact source"
-            )
-        if not self.achieved_refs <= self.exact_refs:
-            raise ScopeViolation(
-                "not-read recovery achieved refs exceed its exact refs"
-            )
-        if (
-            type(self.original_classes) is not tuple
-            or any(
-                type(row) is not tuple
-                or len(row) != 2
-                or type(row[0]) is not str
-                or type(row[1]) is not str
-                or row[1] != "not read"
-                for row in self.original_classes
-            )
-            or len(self.original_classes) != len(self.exact_refs)
-            or {row[0] for row in self.original_classes} != self.exact_refs
-        ):
-            raise EvidenceViolation(
-                "not-read recovery requires exactly one original not read class per ref"
-            )
-        if (
-            type(self.evidence_digest) is not str
-            or SHA256_HEX.fullmatch(self.evidence_digest) is None
-        ):
-            raise EvidenceViolation(
-                "not-read recovery requires a SHA-256 evidence digest"
-            )
-        if (
-            type(self.measurement_cost_seconds) not in {int, float}
-            or not math.isfinite(self.measurement_cost_seconds)
-            or self.measurement_cost_seconds < 0
-        ):
-            raise EvidenceViolation(
-                "not-read recovery cost must be finite and nonnegative"
-            )
-        if (
-            type(self.owner) is not str
-            or not self.owner
-            or self.owner != self.owner.strip()
-            or any(ord(character) < 32 for character in self.owner)
-        ):
-            raise EvidenceViolation(
-                "not-read recovery requires an exact independent owner"
-            )
-
-
 def select_repair_cards(
     *,
     target_cards: frozenset[str],
@@ -4606,7 +4520,6 @@ class DeliveryPhaseMachine:
         self._unchanged_scope: tuple[UnchangedScopeEvidence, ...] = ()
         self._scoped_admissions: dict[str, ScopedOutcomeAdmission] = {}
         self._scoped_results: dict[str, ScopedOutcomeEvidence] = {}
-        self._not_read_recoveries: dict[str, NotReadRecoveryEvidence] = {}
         self._current_closing_scope: ClosingOutcomeScope | None = None
         self._closing_covered_refs: frozenset[str] = frozenset()
         self._empty_left_streak = 0
@@ -5819,76 +5732,6 @@ class DeliveryPhaseMachine:
             - parked
             - frozenset(self._card_closures)
         )
-
-    def finish_not_read_recovery(self, *, evidence: NotReadRecoveryEvidence) -> None:
-        """Consume one committed protected reading without spending a delivery round."""
-
-        if (
-            self.phase is not Phase.EFFECT_PLAN
-            or self.outcomes.root_pending
-            or self.outcomes.current_source is not None
-            or not self.outcomes.effect_pending
-            or self.pending_scoped_outcomes
-        ):
-            raise TransitionViolation(
-                "not-read recovery requires the idle first effect batch after all roots"
-            )
-        if type(evidence) is not NotReadRecoveryEvidence:
-            raise EvidenceViolation(
-                "not-read recovery requires exact NotReadRecoveryEvidence"
-            )
-        evidence = replace(evidence)
-        batch = self.outcomes.effect_pending[0]
-        if (
-            evidence.source_report != batch.source_report
-            or evidence.exact_refs != frozenset(batch.refs)
-        ):
-            raise ScopeViolation(
-                "not-read recovery must cover exactly the first queued batch"
-            )
-        if not evidence.exact_refs <= self.pointers.target_open_refs:
-            raise EvidenceViolation("not-read recovery batch must still be open")
-        self._require_fresh_artifact_path(
-            evidence.report, kind="not-read recovery report"
-        )
-        if any(
-            prior.owner == evidence.owner
-            or prior.evidence_digest == evidence.evidence_digest
-            for prior in self._not_read_recoveries.values()
-        ):
-            raise EvidenceViolation(
-                "not-read recovery owner and evidence must be fresh"
-            )
-        remaining = tuple(
-            ref for ref in batch.refs if ref not in evidence.achieved_refs
-        )
-        pending = list(self.outcomes.effect_pending[1:])
-        if remaining:
-            pending.insert(
-                0, EffectBatch(batch.branch_origin, batch.source_report, remaining)
-            )
-        target_open = self.pointers.target_open_refs - evidence.achieved_refs
-        changes: dict[str, Any] = {
-            "effect_queue": tuple(pending),
-            "target_open_refs": target_open,
-            "global_open_set": self.pointers.global_open_set - evidence.achieved_refs,
-            "global_left": evidence.achieved_refs,
-            "global_entered": frozenset(),
-            "target_subset": target_open,
-            "entering_ref_accounting": (),
-            "current_effect_source": pending[0].source_report if pending else None,
-        }
-        if pending:
-            changes.update(
-                work_source=pending[0].source_report,
-                effect_source=pending[0].source_report,
-            )
-        next_pointers = replace(self.pointers, **changes)
-        self._pointers = next_pointers
-        self.outcomes.effect_pending = pending
-        self._not_read_recoveries[evidence.report] = evidence
-        self._remember_report_path(evidence.report)
-        self.phase = Phase.EFFECT_PLAN if pending else Phase.OUTCOME
 
     def accept_effect_guide(
         self,

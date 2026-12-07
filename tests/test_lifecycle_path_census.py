@@ -31,8 +31,6 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/inner_redispatch.py:validate_hunt_brief": "Checks prior evidence paths named by a hunt brief before dispatch.",
     "tools/lifecycle_gate_dispatch.py:_declared_integration_gate": "Lists the integration-gate declaration file before reading its blob.",
     "tools/observation_correction.py:_blob": "Reads the round's open-ref snapshot and observation ledger blobs.",
-    "tools/outcome_measurement_recovery.py:_repair": "Reads the changed infrastructure files named in a repair proof.",
-    "tools/outcome_measurement_recovery.py:_source_subject_uncached": "Lists outcome-recovery plan files; lifecycle report blobs use the typed owner.",
     "tools/pr_export.py:_blob": "Reads a changed path exactly as git diff printed it at the source commit; a Git-printed physical name, never a folded identity.",
     "tools/pr_export.py:_schema_files_at": "Lists committed SQL schemas for change-summary column-type context, not lifecycle artifacts.",
     "tools/pr_export.py:_tree_entry": "Reads tree metadata for a changed path while preparing a source export.",

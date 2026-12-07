@@ -13,7 +13,6 @@ from unittest import mock
 
 from tests.artifact_layout import identity
 from tools import context_packet, lifecycle_paths, report_preflight, round_close
-from tools import outcome_measurement_recovery as recovery
 from tools import reader_adjudications
 from tools.refusal_route import next_step
 
@@ -89,8 +88,8 @@ class ThinCallerCharacterizationTests(_StateTrees):
     """
 
     def setUp(self) -> None:
-        recovery._physical.cache_clear()
-        self.addCleanup(recovery._physical.cache_clear)
+        lifecycle_paths.committed_regular_path.cache_clear()
+        self.addCleanup(lifecycle_paths.committed_regular_path.cache_clear)
 
     def answers(self, read: Any) -> dict[tuple[str, str], object]:
         result: dict[tuple[str, str], object] = {}
@@ -161,15 +160,14 @@ class ThinCallerCharacterizationTests(_StateTrees):
             },
         )
 
-    def test_outcome_recovery_physical(self) -> None:
+    def test_committed_regular_path(self) -> None:
         def ambiguous(value: str) -> str:
             return (
-                "refused: outcome recovery: source has missing or ambiguous "
-                f"physical identity: {value}"
+                f"refused: source has missing or ambiguous physical identity: {value}"
             )
 
         self.assertEqual(
-            self.answers(recovery._physical),
+            self.answers(lifecycle_paths.committed_regular_path),
             {
                 ("old", "exact"): BARE,
                 ("old", "other"): TOOLKIT,
@@ -182,17 +180,17 @@ class ThinCallerCharacterizationTests(_StateTrees):
             },
         )
 
-    def test_outcome_recovery_physical_refuses_a_symlink(self) -> None:
+    def test_committed_regular_path_refuses_a_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / identity("docs/audits")).mkdir(parents=True)
             (root / BARE).symlink_to("../../README.md")
             commit = _repository(root, {})
             with self.assertRaises(ValueError) as refusal:
-                recovery._physical(root, commit, BARE)
+                lifecycle_paths.committed_regular_path(root, commit, BARE)
         self.assertEqual(
             str(refusal.exception),
-            "outcome recovery: source must be a regular Git blob",
+            "source must be a regular Git blob",
         )
 
     def test_reader_adjudications_loader(self) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import json
 import re
@@ -52,11 +53,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
     effect_verification = "docs/impl-guides/effect-verify-report-20260101-1600.md"
     effect_outcome = "docs/audits/outcome-review-effect-20260101-1700.md"
 
-    # Hook for a partial-source subclass: root index -> finding numbers the
-    # First guide's cards never source. Empty by default — every finding of
-    # every root is selected, matching every other existing fixture/test.
-    unselected: dict[int, tuple[int, ...]] = {}
-
     # Hook: `Source reports` the First guide's implementation and verification
     # declare; None omits the field, as every other fixture does.
     first_source_reports: tuple[str, ...] | None = None
@@ -85,10 +81,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
             "| ID | Criterion | How to verify |\n|---|---|---|\n"
             "| BC-1 | marker is available | independent marker reading |\n",
         )
-        for index, (source, count) in enumerate(
-            zip(self.sources, self.root_counts, strict=True)
-        ):
-            rejected = self.unselected.get(index, ())
+        for source, count in zip(self.sources, self.root_counts, strict=True):
             text = (
                 "# Findings\n\n## Findings\n\n"
                 "| ID | Severity | Location | Problem | Recommendation |\n|---|---|---|---|---|\n"
@@ -102,36 +95,14 @@ class EffectBranchFixture(OutcomeResumeFixture):
                     for i in range(1, count + 1)
                 )
             )
-            if rejected:
-                # The toolkit's one closure outside `verified`: a finding no
-                # active guide plans, confirmed by the operator before this
-                # Goal ever selected its root's findings into cards.
-                text += (
-                    "\n## Finding decisions\n\n"
-                    "| Finding | Decision | Confirmed by | Reason | Revisit when |\n"
-                    "|---|---|---|---|---|\n"
-                    + "".join(
-                        f"| `{source}#OP-{i:02}` | rejected | operator | Not "
-                        "pursued this cycle; retained as evidence only. | if "
-                        "resubmitted by the operator |\n"
-                        for i in rejected
-                    )
-                )
             scope = ", ".join(f"`OP-{i:02}`" for i in range(1, count + 1))
-            if rejected:
-                # The decisions role becomes Scope's expected exact-ref role
-                # once this report carries any; name each decided finding by
-                # its full ref too, alongside every bare ID above.
-                scope += ", " + ", ".join(
-                    f"`{source}#OP-{i:02}`" for i in sorted(rejected)
-                )
             text += self.handoff(
                 "operator",
                 "open",
                 scope,
             )
             self.write(source, text)
-        self.card_sources = self._select_card_sources()
+        self.card_sources = self.build_card_sources()
         self.lineage = tuple(
             f"docs/cycle-state/evidence/marker-history-{index}.md"
             for index in range(1, 5)
@@ -236,28 +207,17 @@ class EffectBranchFixture(OutcomeResumeFixture):
     def ref(self, root_index: int, number: int) -> str:
         return f"{self.sources[root_index]}#OP-{number:02}"
 
-    def _unselected_refs(self) -> set[str]:
-        return {
-            self.ref(index, number)
-            for index, numbers in self.unselected.items()
-            for number in numbers
-        }
-
     @property
     def refs(self) -> tuple[str, ...]:
-        """Every finding this cycle targets — an `unselected` one never enters
-        this round's ledger; it was closed by an earlier operator decision."""
-        removed = self._unselected_refs()
+        """Every finding this cycle targets."""
         return tuple(
             self.ref(index, number)
             for index, count in enumerate(self.root_counts)
             for number in range(1, count + 1)
-            if self.ref(index, number) not in removed
         )
 
     def build_card_sources(self) -> dict[int, list[str]]:
-        """Overridable so a partial-source subclass can source a finding
-        elsewhere without duplicating this whole fixed map."""
+        """The fixed map from card number to the findings it sources."""
         return {
             1: [self.ref(0, 1)],
             2: [self.ref(1, 1), self.ref(5, 1)],
@@ -272,14 +232,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
             5: [self.ref(2, 1)],
             6: [self.ref(5, 2)],
             7: [self.ref(0, 2)],
-        }
-
-    def _select_card_sources(self) -> dict[int, list[str]]:
-        """Drop every `unselected` finding from whichever card sourced it."""
-        removed = self._unselected_refs()
-        return {
-            key: [ref for ref in refs if ref not in removed]
-            for key, refs in self.build_card_sources().items()
         }
 
     @property
@@ -464,27 +416,9 @@ class EffectBranchFixture(OutcomeResumeFixture):
         self.render_ledger()
         self.commit("append authorized evidence-bound correction")
 
-    def foreign_excluded_rows(self, index: int) -> dict[str, tuple[str, str]]:
-        """Hook: noise rows naming another root's finding, ignored by the reader."""
-        return {}
-
     def add_root_outcome(self, index: int) -> None:
         source, path = self.sources[index], self.root_outcomes[index]
-        unselected_numbers = self.unselected.get(index, ())
-        refs = [
-            self.ref(index, i)
-            for i in range(1, self.root_counts[index] + 1)
-            if i not in unselected_numbers
-        ]
-        excluded = {
-            self.ref(index, i): (
-                "Closed by an earlier operator `rejected` decision; the Goal's "
-                "First guide never sources it.",
-                "docs/plumbrule/audits/operator-decisions-20260101-1300-root-rejections.md",
-            )
-            for i in unselected_numbers
-        }
-        excluded.update(self.foreign_excluded_rows(index))
+        refs = [self.ref(index, i) for i in range(1, self.root_counts[index] + 1)]
         self.write(
             path,
             self.outcome_text(
@@ -493,7 +427,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 self.verification,
                 refs,
                 unavailable=self.ref(5, 2) if index == 5 else None,
-                excluded=excluded,
             ),
         )
         self.commit(f"publish protected root outcome {index + 1}")
@@ -506,21 +439,12 @@ class EffectBranchFixture(OutcomeResumeFixture):
         refs: list[str],
         *,
         unavailable: str | None = None,
-        excluded: dict[str, tuple[str, str]] | None = None,
     ) -> str:
         text = f"# Outcome review\n\n**Source report:** `{source}`\n**Closing report:** `{closing}`\n**Mode:** closing\n\n## Measurements\n\n| Finding | Class | Observable | Value at emission | Value now | Read how |\n|---|---|---|---|---|---|\n"
         text += "".join(
             f"| `{ref}` | {'not read' if ref == unavailable else 'achieved'} | product marker | absent | {'unavailable' if ref == unavailable else 'present'} | independent fixture read |\n"
             for ref in refs
         )
-        if excluded:
-            text += (
-                "\n## Excluded from measurement\n\n| Finding | Reason | Evidence |\n|---|---|---|\n"
-                + "".join(
-                    f"| `{ref}` | {reason} | `{evidence}` |\n"
-                    for ref, (reason, evidence) in excluded.items()
-                )
-            )
         if unavailable:
             card = (
                 f"{self.guide}#IMPL-6"
@@ -752,6 +676,43 @@ class EffectBranchResumeTests(unittest.TestCase):
         self.assertEqual(result["outcome_accounting"], before["outcome_accounting"])
         self.assertEqual(len(result["outcome_accounting"]["rows"][0]["provenance"]), 7)
         self.assertEqual(fixture.ledger.read_bytes(), fixture.historical_bytes)
+
+    def test_a_not_read_effect_closes_through_the_ordinary_eff_replan(self) -> None:
+        fixture = self.fixture
+        self.assertIsNone(
+            importlib.util.find_spec("tools.outcome_measurement_recovery")
+        )
+        status, out, err = fixture.cli(guide=fixture.guide)
+        self.assertEqual((status, err), (0, ""))
+        queued = json.loads(out)
+        self.assertEqual(
+            (queued["phase"], queued["next_action"], queued["cycle_complete"]),
+            (
+                "effect plan",
+                "plan the remaining emitted effects; success is not established",
+                False,
+            ),
+        )
+        self.assertEqual(
+            [
+                (item["refs"], item["branch_origin"])
+                for item in queued["effect_pending"]
+            ],
+            [
+                (
+                    [identity(f"{fixture.root_outcomes[5]}#EFF-01")],
+                    identity(fixture.sources[5]),
+                )
+            ],
+        )
+        fixture.complete_effect_branch()
+        status, out, err = fixture.cli()
+        self.assertEqual((status, err), (0, ""))
+        closed = json.loads(out)
+        self.assertEqual(
+            (closed["cycle_complete"], closed["effect_pending"], closed["stop_reason"]),
+            (True, [], None),
+        )
 
     def test_completed_branch_is_idempotent_and_retains_emission_cost(self) -> None:
         fixture = self.fixture

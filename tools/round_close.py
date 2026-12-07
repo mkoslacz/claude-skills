@@ -3938,7 +3938,6 @@ class _ClosingOutcomeReplay:
         self.consumed: set[str] = set()
         self.scoped_emitted: set[str] = set()
         self.done: list[str] = []
-        self.recoveries: list[dict[str, Any]] = []
         self.previous_commit: str | None = None
 
     def _populate_auto_scoped_accounting(
@@ -3979,21 +3978,6 @@ class _ClosingOutcomeReplay:
     ) -> None:
         contract = _phase_contract()
         group: list[str] = []
-        head = machine.pointers.verification_chain_head
-        for path, text in _head_texts(
-            self.root,
-            ("docs/audits/*.md", "docs/plumbrule/audits/*.md"),
-        ).items():
-            if (
-                _unquoted(_field(text, "Mode")) == "not-read-recovery"
-                and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
-                == head
-                and canonical_ref(path) not in self.named
-            ):
-                raise RoundCloseError(
-                    f"resume/outcome: committed recovery omitted from explicit replay: {path}"
-                    f"; {next_step(NEXT_RESUME_OUTCOME)}"
-                )
         current_head = machine.pointers.verification_chain_head
         if current_head is not None:
             target_sources = {
@@ -4085,16 +4069,7 @@ class _ClosingOutcomeReplay:
                 ):
                     break
             path = self.pending.pop(0)
-            if _unquoted(_package_field(text, "Mode")) == "not-read-recovery":
-                flush()
-                _replay_not_read_recovery(
-                    root=self.root,
-                    machine=machine,
-                    path=path,
-                    observation_commit=observation_commit,
-                    history=self,
-                )
-            elif mode == "scoped":
+            if mode == "scoped":
                 flush()
                 if canonical_ref(path) in self.auto_scoped:
                     self._populate_auto_scoped_accounting(
@@ -4127,95 +4102,7 @@ class _ClosingOutcomeReplay:
             "replayed_outcomes": self.done,
             "outcome_evidence_paths": self.evidence_paths,
             "outcome_accounting": self.retained,
-            **({"outcome_recoveries": self.recoveries} if self.recoveries else {}),
         }
-
-
-def _replay_not_read_recovery(
-    *,
-    root: Path,
-    machine: Any,
-    path: str,
-    observation_commit: str | None,
-    history: _ClosingOutcomeReplay,
-) -> None:
-    """Consume one independently proved reading without inventing product work."""
-    from tools.outcome_measurement_recovery import validate_report
-
-    contract = _phase_contract()
-    physical, text = _committed_text(root, path)
-    added = _adding_commit(
-        root, git(root, "resume/head", "rev-parse", "HEAD"), physical
-    )
-    for previous in (observation_commit, history.previous_commit):
-        if previous is not None and previous != AFTER_HEAD:
-            _require_history_order(
-                root, previous, added, where="outcome recovery publication", strict=True
-            )
-    try:
-        proof = validate_report(root, physical, text, publication_commit=added)
-        if proof.owner in history.used_owners:
-            raise ValueError(f"recovery needs a fresh independent owner; {next_step()}")
-        if (
-            canonical_ref(proof.closing_report)
-            != machine.pointers.verification_chain_head
-        ):
-            raise ValueError(
-                "recovery closing report differs from reconstructed head"
-                f"; {next_step()}"
-            )
-        for previous in (observation_commit, history.previous_commit):
-            if previous is not None and previous != AFTER_HEAD:
-                _require_history_order(
-                    root,
-                    previous,
-                    proof.measurement_commit,
-                    where="outcome recovery measurement",
-                )
-        machine.finish_not_read_recovery(
-            evidence=contract.NotReadRecoveryEvidence(
-                report=canonical_ref(physical),
-                source_report=canonical_ref(proof.source_report),
-                exact_refs=frozenset(map(canonical_ref, proof.effect_refs)),
-                achieved_refs=frozenset(map(canonical_ref, proof.achieved_refs)),
-                original_classes=tuple(
-                    (canonical_ref(ref), classification)
-                    for ref, classification in proof.original_classes
-                ),
-                evidence_digest=proof.evidence_digest,
-                measurement_cost_seconds=proof.measurement_cost_seconds,
-                owner=proof.owner,
-            )
-        )
-    except (ValueError, contract.ContractViolation) as error:
-        detail, route = step_route(str(error), None)
-        raise RoundCloseError(
-            f"resume/outcome recovery: {detail}; {next_step(route)}"
-        ) from error
-    history.used_owners.add(proof.owner)
-    history.previous_commit = added
-    history.done.append(physical)
-    # Protected terminal source packets carry Markdown originals. The recovery
-    # report embeds both complete measurements and binds the supplemental raw
-    # files; keep those raw paths in the recovery summary, not its source packet.
-    history.evidence_paths = sorted(
-        set(history.evidence_paths)
-        | {physical}
-        | {path for path in proof.evidence_paths if Path(path).suffix.lower() == ".md"}
-    )
-    history.recoveries.append(
-        {
-            "report": physical,
-            "source_report": proof.source_report,
-            "effect_refs": sorted(proof.effect_refs),
-            "achieved_refs": sorted(proof.achieved_refs),
-            "owner": proof.owner,
-            "measurement_commit": proof.measurement_commit,
-            "measurement_cost_seconds": proof.measurement_cost_seconds,
-            "evidence_digest": proof.evidence_digest,
-            "evidence_paths": list(proof.evidence_paths),
-        }
-    )
 
 
 def _replay_scoped_outcome(

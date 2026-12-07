@@ -17,7 +17,6 @@ from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from markdown_it import MarkdownIt
@@ -2767,7 +2766,6 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
             "## Finding decisions\n| Finding | Decision |\n|---|---|\n",
             "## Finding projection\n| Finding | Evidence |\n|---|---|\n",
             "## Expected effects\n| Finding | Observable | Read how | Value at emission |\n|---|---|---|---|\n",
-            "- **Mode:** not-read-recovery\n\n## Recovery evidence\n",
         )
         fixtures = [
             (f"role-{index}", f"# Report\n\n{legacy}\n{handoff}\n{shape}")
@@ -9251,116 +9249,21 @@ class ShardTwoReExportTests(unittest.TestCase):
         )
 
 
-class NotReadRecoveryClosureTests(_FindingGuardSupport, unittest.TestCase):
+class OrdinaryAchievedMeasurementTests(_FindingGuardSupport, unittest.TestCase):
     SOURCE_PATH = "docs/audits/outcome-review-original-20261002-1200.md"
-    REPORT_PATH = "docs/audits/outcome-review-recovery-20261002-1201.md"
+    REPORT_PATH = "docs/audits/outcome-review-closing-20261002-1201.md"
 
-    def fixture(self, root: Path) -> SimpleNamespace:
-        self.write(root, self.SOURCE_PATH, SOURCE.replace("CR-", "EFF-"))
-        refs = frozenset(
-            {
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_ordinary_achieved_row_adds_no_error_and_leaves_its_eff_open(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, self.SOURCE_PATH, SOURCE.replace("CR-", "EFF-"))
+            refs = {
                 identity(f"{self.SOURCE_PATH}#EFF-01"),
                 identity(f"{self.SOURCE_PATH}#EFF-02"),
             }
-        )
-        self.write(root, self.REPORT_PATH, self.report(refs))
-        return SimpleNamespace(
-            effect_refs=refs,
-            achieved_refs=frozenset({min(refs)}),
-            source_report=self.SOURCE_PATH,
-            owner="fresh-owner",
-            evidence_digest="a" * 64,
-            publication_commit="b" * 40,
-        )
-
-    def report(self, refs: frozenset[str]) -> str:
-        scope = ", ".join(f"`{ref}`" for ref in sorted(refs))
-        return f"""# Outcome Review — recovered reading
-
-## Review moment
-- **Mode:** not-read-recovery
-- **Source report:** `{self.SOURCE_PATH}`
-
-## Recovery evidence
-```json
-{{"schema": "outcome-measurement-recovery-proof-v1"}}
-```
-
-## Handoff
-- Source: `{self.SOURCE_PATH}`
-- Scope: {scope}
-- State: `reviewed`
-- Evidence: protected independent reading
-- Next: none
-"""
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_only_committed_validated_achievements_close_and_partition_listings(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            proof = self.fixture(root)
-            for publication in (None, "b" * 40):
-                with self.subTest(committed=publication is not None):
-                    proof.publication_commit = publication
-                    with patch(
-                        "tools.outcome_measurement_recovery.validate_report",
-                        return_value=proof,
-                    ) as validate:
-                        analysis = GUARD.analyze(root)
-                    self.assertEqual(analysis.errors, [])
-                    validate.assert_called_once_with(
-                        root,
-                        self.REPORT_PATH,
-                        (root / self.REPORT_PATH).read_text(),
-                        publication_commit=None,
-                    )
-                    expected = proof.achieved_refs if publication else frozenset()
-                    self.assertEqual(analysis.accepted_recovery_closures, expected)
-                    self.assertEqual(analysis.decided, set())
-                    opened = {ref for _, ref, _ in GUARD.open_findings(analysis)}
-                    closed = GUARD.closed_findings(analysis)
-                    self.assertEqual(opened, proof.effect_refs - expected)
-                    self.assertEqual({ref for _, ref, _ in closed}, expected)
-                    self.assertEqual(
-                        opened | {ref for _, ref, _ in closed}, analysis.findings
-                    )
-                    if expected:
-                        self.assertEqual(
-                            closed,
-                            [("2026-10-02", min(expected), self.REPORT_PATH)],
-                        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_invalid_recovery_evidence_never_hides_an_open_eff(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            proof = self.fixture(root)
-            with patch(
-                "tools.outcome_measurement_recovery.validate_report",
-                side_effect=ValueError("original protected failure is absent"),
-            ):
-                analysis = GUARD.analyze(root)
-            self.assertTrue(
-                any(
-                    "original protected failure is absent" in error
-                    for error in analysis.errors
-                )
-            )
-            self.assertEqual(analysis.accepted_recovery_closures, set())
-            self.assertEqual(
-                {ref for _, ref, _ in GUARD.open_findings(analysis)}, proof.effect_refs
-            )
-            self.assertEqual(GUARD.closed_findings(analysis), [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_ordinary_achieved_measurement_has_no_recovery_closure_authority(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            proof = self.fixture(root)
             self.write(
                 root,
                 self.REPORT_PATH,
@@ -9369,7 +9272,7 @@ class NotReadRecoveryClosureTests(_FindingGuardSupport, unittest.TestCase):
 ## Measurements
 | Finding | Class |
 |---|---|
-| `{min(proof.effect_refs)}` | achieved |
+| `{min(refs)}` | achieved |
 ## Handoff
 - Source: `{self.SOURCE_PATH}`
 - Scope: none
@@ -9378,97 +9281,9 @@ class NotReadRecoveryClosureTests(_FindingGuardSupport, unittest.TestCase):
 - Next: none
 """,
             )
-            with patch(
-                "tools.outcome_measurement_recovery.validate_report"
-            ) as validate:
-                analysis = GUARD.analyze(root)
-            validate.assert_not_called()
+            analysis = GUARD.analyze(root)
             self.assertEqual(analysis.errors, [])
-            self.assertEqual(analysis.accepted_recovery_closures, set())
-            self.assertEqual(
-                {ref for _, ref, _ in GUARD.open_findings(analysis)}, proof.effect_refs
-            )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_recovery_shape_scope_and_owner_reuse_are_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            proof = self.fixture(root)
-            original = (root / self.REPORT_PATH).read_text()
-            mutations = (
-                original.replace(
-                    "- **Mode:** not-read-recovery", "- **Mode:** closing"
-                ),
-                original.replace(
-                    "## Recovery evidence", "## Missing recovery evidence"
-                ),
-                original.replace(
-                    "- Scope: "
-                    + ", ".join(f"`{ref}`" for ref in sorted(proof.effect_refs)),
-                    "- Scope: none",
-                ),
-                original.replace(
-                    "## Handoff",
-                    "## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n| `docs/impl-guides/guide.md#IMPL-01` | verified | forged |\n\n## Handoff",
-                ),
-                original.replace("- Next: none", ""),
-            )
-            for mutation in mutations:
-                with self.subTest(mutation=mutation):
-                    self.write(root, self.REPORT_PATH, mutation)
-                    with patch(
-                        "tools.outcome_measurement_recovery.validate_report",
-                        return_value=proof,
-                    ):
-                        analysis = GUARD.analyze(root)
-                    self.assertTrue(analysis.errors)
-                    self.assertEqual(analysis.accepted_recovery_closures, set())
-            self.write(root, self.REPORT_PATH, original)
-            self.write(
-                root, "docs/audits/outcome-review-recovery-20261002-1202.md", original
-            )
-            with patch(
-                "tools.outcome_measurement_recovery.validate_report", return_value=proof
-            ):
-                analysis = GUARD.analyze(root)
-            self.assertTrue(
-                any("must not be reused" in error for error in analysis.errors)
-            )
-            duplicate = SimpleNamespace(**vars(proof))
-            duplicate.owner = "another-fresh-owner"
-            duplicate.evidence_digest = "c" * 64
-            with patch(
-                "tools.outcome_measurement_recovery.validate_report",
-                side_effect=(proof, duplicate),
-            ):
-                analysis = GUARD.analyze(root)
-            self.assertTrue(
-                any("already recovered EFF" in error for error in analysis.errors)
-            )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_hidden_recovery_contract_is_never_admitted(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            proof = self.fixture(root)
-            for wrap in (
-                lambda text: f"```markdown\n{text}\n```",
-                lambda text: f"<!--\n{text}\n-->",
-            ):
-                with self.subTest(wrapper=wrap):
-                    self.write(
-                        root, self.REPORT_PATH, wrap(self.report(proof.effect_refs))
-                    )
-                    with patch(
-                        "tools.outcome_measurement_recovery.validate_report"
-                    ) as validate:
-                        analysis = GUARD.analyze(root)
-                    validate.assert_not_called()
-                    self.assertEqual(analysis.accepted_recovery_closures, set())
-                    self.assertEqual(
-                        {ref for _, ref, _ in GUARD.open_findings(analysis)},
-                        proof.effect_refs,
-                    )
+            self.assertEqual({ref for _, ref, _ in GUARD.open_findings(analysis)}, refs)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,6 @@ from unittest.mock import Mock, patch
 from tools import (
     codex_native,
     codex_thread,
-    outcome_measurement_recovery,
     protected_runtime_record,
     terminal_owner,
     terminal_recovery,
@@ -101,7 +100,6 @@ class CodexRolloutCompressionTests(unittest.TestCase):
         )
         self.assertEqual(codex_native.rows(self.path), self.rows)
         self.assertEqual(protected_runtime_record._records(self.path), self.rows)
-        self.assertEqual(outcome_measurement_recovery._read(self.path), self.content)
         self.assertTrue(sibling.is_file())
 
     def test_plain_file_wins_without_opening_sibling(self) -> None:
@@ -137,8 +135,6 @@ class CodexRolloutCompressionTests(unittest.TestCase):
         self.assertEqual(
             str(protected_error.exception), f"cannot read native evidence: {self.path}"
         )
-        with self.assertRaises(FileNotFoundError):
-            outcome_measurement_recovery._read(self.path)
 
     @unittest.skipUnless(ZSTD is not None, "compression.zstd is unavailable")
     def test_corrupt_sibling_has_a_distinct_refusal(self) -> None:
@@ -219,11 +215,6 @@ class CodexRolloutCompressionTests(unittest.TestCase):
                 protected_runtime_record._records(self.path)
             self.assertIn(str(sibling), str(protected_error.exception))
             with self.assertRaisesRegex(
-                ValueError, "compression.zstd"
-            ) as recovery_error:
-                outcome_measurement_recovery._read(self.path)
-            self.assertIn(str(sibling), str(recovery_error.exception))
-            with self.assertRaisesRegex(
                 codex_native.RolloutReadError, "compression.zstd"
             ) as terminal_recovery_error:
                 terminal_recovery._rows(self.path)
@@ -256,17 +247,6 @@ class CodexRolloutCompressionTests(unittest.TestCase):
             ) as child_rollout_error:
                 self._child_rollouts(self.path)
             self.assertIn(str(sibling), str(child_rollout_error.exception))
-
-    def test_recovery_reader_refuses_symlink_sibling(self) -> None:
-        target = Path(self.temporary.name) / "target.zst"
-        target.write_bytes(b"compressed")
-        sibling = self.path.with_name(self.path.name + ".zst")
-        try:
-            sibling.symlink_to(target)
-        except OSError as error:
-            self.skipTest(f"symlinks unavailable: {error}")
-        with self.assertRaises(OSError):
-            outcome_measurement_recovery._read(self.path)
 
     def test_terminal_recovery_rows_read_plain_rollout(self) -> None:
         self.path.write_text(self.content)

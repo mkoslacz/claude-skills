@@ -13,7 +13,7 @@ disappear silently:
 - an omitted finding remains open rather than becoming resolved;
 - every plan, attempt, and verification uses exact references;
 - closure requires an independent `verified` outcome, an operator-confirmed decision row
-  (see `## Finding decisions`), or the constrained `not read` recovery below;
+  (see `## Finding decisions`);
 - a committed lifecycle artifact is immutable — corrections create a new linked file. Legacy
   documents without the five-field Handoff remain readable but are outside automatic state.
   If defective, see `references/committed-artifact-repair.md`.
@@ -23,8 +23,7 @@ every defect first. It also excludes `HAND-nn` conversion-review handoff-gap ide
 carry-forward is reviewer procedure until a dropped row triggers guard-vocabulary work
 (see `references/conversion-review-modes.md`).
 
-Ordinary Measurements add no closure. For recovery after external infrastructure repair with
-unchanged product, read `references/outcome-measurement-recovery.md`.
+Ordinary Measurements add no closure.
 
 ## Action-rule enforcement
 

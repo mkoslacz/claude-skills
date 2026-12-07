@@ -432,7 +432,6 @@ Every shipped tool needs a step.
 | capture integration HEAD; collect admitted writers | `<resolved-toolkit>/tools/round_evidence.py` capture/collect/admitted-state; `<resolved-toolkit>/tools/protected_gate_evidence.py` snapshot/bind/read |
 | preflight verification; mint/validate protected admission | `<resolved-toolkit>/tools/protected_runtime_record.py` |
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
-| on demand: remeasure eligible queued `not read` EFFs after external infrastructure repair | `<resolved-toolkit>/tools/outcome_measurement_recovery.py` prepare/launch/collect; first read `references/outcome-measurement-recovery.md` |
 | preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
 | stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |

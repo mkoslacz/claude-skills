@@ -67,10 +67,6 @@ SINGLE_LINE_READERS = frozenset({"_field", "get"})
 #: Every scope allowed to hand a Source label to a single-line field reader, each
 #: with why it is not a divergent reader.
 SINGLE_LINE_SOURCE_READS = {
-    ("tools/outcome_measurement_recovery.py", "_source_subject_uncached"): (
-        "its `_field` wraps `round_close._visible_fields`, which joins a Source "
-        "label's continuation lines"
-    ),
     ("tools/pre_admission_report.py", "pre_admission_blocked_report_errors"): (
         "writer-contract validator: a blocked Handoff Source must be the exact "
         "canonical tuple"
@@ -324,9 +320,7 @@ PHYSICAL_RESOLVERS = {
     "_committed_text": "round_close: artifact_file, then the committed bytes",
     "_blob_at": "round_close: an identity's bytes at a commit under either root",
     "committed_artifact_path": "context_packet: the physical name at a commit",
-    "_physical": "outcome_measurement_recovery: the physical name at a commit",
-    "_blob": "outcome_measurement_recovery: _physical, then the bytes",
-    "_first_commit": "outcome_measurement_recovery: _physical, then its first write",
+    "committed_regular_path": "lifecycle_paths: the one regular blob at a commit",
 }
 #: `finding_guard.parse_artifact` opens the path it is handed. Every other opener is
 #: derived per file: a function, method or nested loader whose `str` parameter

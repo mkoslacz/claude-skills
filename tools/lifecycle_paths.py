@@ -151,6 +151,22 @@ def committed_modes(root: Path, commit: str, value: str) -> dict[PhysicalPath, s
     return _modes(root, commit, _candidates(value))
 
 
+@lru_cache(maxsize=256)
+def committed_regular_path(root: Path, commit: str, value: str) -> PhysicalPath:
+    """The one regular Git blob that ``value`` names at ``commit``, else a ValueError."""
+    try:
+        modes = committed_modes(root, commit, value)
+    except GitReadFailed as failure:
+        raise ValueError(
+            f"source: exit {failure.returncode}: {failure.detail}"
+        ) from None
+    if not all(mode in {"100644", "100755"} for mode in modes.values()):
+        raise ValueError("source must be a regular Git blob")
+    if len(modes) != 1:
+        raise ValueError(f"source has missing or ambiguous physical identity: {value}")
+    return next(iter(modes))
+
+
 def committed_physical_path(root: Path, commit: str, value: str) -> PhysicalPath:
     """The one spelling of ``value`` that Git holds at ``commit``."""
     candidates = _candidates(value)
