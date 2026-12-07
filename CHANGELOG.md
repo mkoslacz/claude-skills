@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.73] - 2026-12-07
+
+Hotfix for multi-round scoped-outcome replay verified on the full published local quality gate (`ba2eacd0`: 6950/6950 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
+
+### Fixed
+- **Scoped outcome history order in `tools/round_close.py`** (`ba2eacd0`):
+  - `_replay_scoped_outcome()` previously passed `(added, observation_commit)` to `_require_history_order()` — reversing the prior-observation check used by its two siblings (`_replay_not_read_recovery()` and `_replay_outcome_group()`) and unconditionally refusing every scoped outcome emitting any `EFF` in round >= 2 or after `O(n)` with `scoped outcome observation contradicts committed history order`.
+  - Enforces `observation_commit < added` (strict, skipping `None`/`AFTER_HEAD`), matching the other two outcome replayers and keeping the negative control for out-of-order prior observations.
+
+### Known
+- The remaining eight medium/low items from `docs/audits/pragmatic-review-report-v167.md` (`CR-05..CR-12`) remain queued for `16.12.74`.
+
 ## [16.12.72] - 2026-12-06
 
 Two whole-class consumer fixes verified on the full published local quality gate (`e6d0d8a1`: 6949/6949 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
