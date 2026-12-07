@@ -704,7 +704,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
             )
         self.assertEqual(0, code)
         self.assertEqual(
-            {"model": "gpt-6-luna", "reasoning_effort": "max"},
+            {"model": "gpt-6-luna", "reasoning_effort": "high"},
             json.loads(output.getvalue())["arguments"],
         )
 
@@ -1515,7 +1515,7 @@ class SingleAuthorReportTests(unittest.TestCase):
                 )
         for runtime, pair in (
             ("claude-code", ("claude-sonnet-5-5", "high")),
-            ("codex", ("gpt-6-luna", "max")),
+            ("codex", ("gpt-6-luna", "high")),
         ):
             for name, outcomes in cases:
                 with self.subTest(runtime=runtime, outcomes=name):
@@ -1763,6 +1763,28 @@ class SingleAuthorReportTests(unittest.TestCase):
                 + next_step(round_close.NEXT_REPORT_SIGNER)
                 + "\n",
             ),
+        )
+
+    def test_codex_single_author_signer_accepts_legacy_max_and_refuses_low(
+        self,
+    ) -> None:
+        report = report_of("implemented", "implemented")
+        signed, _route = self.sign_alone(report, "codex")
+        record = subject.payload(signed)
+        assert record is not None
+        # Default resolves to `high`; legacy committed reports at `max` stay valid.
+        self.assertEqual(record["signer"]["resolution"]["resolved"]["effort"], "high")
+        record["signer"]["resolution"]["resolved"]["effort"] = "max"
+        record["signer"]["resolution"]["arguments"]["reasoning_effort"] = "max"
+        record["signer"]["launch_receipt"]["accepted_effort"] = "max"
+        self.assertEqual(subject.errors(subject.embed(report, record)), [])
+        # Arbitrary lower efforts remain refused.
+        record["signer"]["resolution"]["resolved"]["effort"] = "low"
+        record["signer"]["resolution"]["arguments"]["reasoning_effort"] = "low"
+        record["signer"]["launch_receipt"]["accepted_effort"] = "low"
+        self.assertIn(
+            "REPORT_AUTHORSHIP_ROUTE",
+            "; ".join(subject.errors(subject.embed(report, record))),
         )
 
 

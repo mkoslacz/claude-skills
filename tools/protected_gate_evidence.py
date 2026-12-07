@@ -75,11 +75,29 @@ def _json(data: bytes) -> dict[str, Any]:
     return dict(value)
 
 
-def _read(path: Path, limit: int = JSON_LIMIT) -> bytes:
-    _require(
-        path.is_absolute() and path.resolve(strict=True) == path,
-        "evidence path must be canonical",
+def _is_macos_root_alias(path: Path, resolved: Path) -> bool:
+    """True iff *path* differs from *resolved* solely by macOS's `/var` or `/tmp` root alias."""
+    return (
+        sys.platform == "darwin"
+        and path.is_absolute()
+        and len(path.parts) >= 2
+        and path.parts[1] in {"var", "tmp"}
+        and not path.is_symlink()
+        and resolved == Path("/private") / path.relative_to("/")
     )
+
+
+def _canonical_path(path: Path, message: str) -> Path:
+    if not path.is_absolute():
+        raise GateEvidenceError(message)
+    resolved = path.resolve(strict=True)
+    if resolved == path or _is_macos_root_alias(path, resolved):
+        return resolved
+    raise GateEvidenceError(message)
+
+
+def _read(path: Path, limit: int = JSON_LIMIT) -> bytes:
+    path = _canonical_path(path, "evidence path must be canonical")
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as stream:
         before = os.fstat(stream.fileno())
@@ -108,6 +126,7 @@ def _read(path: Path, limit: int = JSON_LIMIT) -> bytes:
 
 
 def _external(root: Path, path: Path, limit: int = LOG_LIMIT) -> bytes:
+    path = _canonical_path(path, "evidence path must be canonical")
     common = Path(
         round_evidence.git(
             root, "rev-parse", "--path-format=absolute", "--git-common-dir"
@@ -123,10 +142,7 @@ def _external(root: Path, path: Path, limit: int = LOG_LIMIT) -> bytes:
 
 
 def _state(root: Path) -> dict[str, Any]:
-    _require(
-        root.is_absolute() and root.resolve(strict=True) == root,
-        "source must be its physical canonical root",
-    )
+    root = _canonical_path(root, "source must be its physical canonical root")
     head = round_evidence._clean_head(root)
     tree = round_evidence.tree(root, head)
     inputs: dict[str, dict[str, str]] = {}
@@ -206,10 +222,7 @@ def _writers(rows: Any) -> list[dict[str, Any]]:
 
 
 def _empty_directory(path: Path) -> dict[str, Any]:
-    _require(
-        path.is_absolute() and path.resolve(strict=True) == path,
-        "identity directory must be canonical",
-    )
+    path = _canonical_path(path, "identity directory must be canonical")
     info = path.stat()
     _require(
         stat.S_ISDIR(info.st_mode) and not any(path.iterdir()),
@@ -288,6 +301,8 @@ def bind(
     _require(
         before.get("state") == _state(root), "source changed since pre-run snapshot"
     )
+    record_path = _canonical_path(record_path, "evidence path must be canonical")
+    log_path = _canonical_path(log_path, "evidence path must be canonical")
     record_bytes, log = _external(root, record_path), _external(root, log_path)
     record = round_evidence._full_gate_record(_json(record_bytes))
     now = _now()
@@ -472,6 +487,8 @@ def read(
         Path(descriptor["record"]["path"]),
         Path(descriptor["log"]["path"]),
     )
+    record_path = _canonical_path(record_path, "evidence path must be canonical")
+    log_path = _canonical_path(log_path, "evidence path must be canonical")
     record_bytes, log = _external(root, record_path), _external(root, log_path)
     _require(
         _digest(record_bytes) == descriptor["record"]["sha256"]
@@ -614,8 +631,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             directory = context["protected_dispatch"]["envelope"][
                 "protected_execution"
             ]["evidence_directory"]
+            admission_path = _canonical_path(
+                args.admission, "evidence path must be canonical"
+            )
+            expected_dir = _canonical_path(
+                Path(directory), "evidence path must be canonical"
+            )
             _require(
-                args.admission == Path(directory) / "admission.json",
+                admission_path == expected_dir / "admission.json",
                 "use the actual broker-owned admission file",
             )
             value = read(

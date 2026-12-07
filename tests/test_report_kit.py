@@ -900,6 +900,35 @@ class ReportKitTests(unittest.TestCase):
                 with self.subTest(role=role, at=at):
                     self.assertEqual(expected, json.loads(done.stdout))
 
+    def test_signer_brief_embeds_renderable_mechanical_facts_template(self) -> None:
+        from tools import report_preflight
+
+        self._write_receipt(["IMPL-1", "IMPL-2"])
+        report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[self.run_dir.relative_to(self.root)],
+            collections=[self.collection.relative_to(self.root)],
+            output_dir=self.output.relative_to(self.root),
+            runtime="codex",
+            catalogue=self.catalogue.relative_to(self.root),
+        )
+        brief = (self.output / "signer-brief.md").read_text(encoding="utf-8")
+        match = re.search(r"```json\n(\{.*?\})\n```", brief, re.DOTALL)
+        self.assertIsNotNone(match)
+        assert match is not None
+        facts = json.loads(match.group(1))
+        facts.pop("cost")
+        rendered = report_preflight.render_draft(
+            facts,
+            artifact_path="docs/impl-guides/fixture-impl-report-20261207-1400.md",
+            root=None,
+        )
+        self.assertIn("## Summary", rendered)
+        self.assertIn("## Card results", rendered)
+        self.assertIn("## Handoff", rendered)
+        self.assertIn("docs/impl-guides/fixture.md#IMPL-1", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

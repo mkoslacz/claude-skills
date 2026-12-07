@@ -428,6 +428,25 @@ class SameHeadGateEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "canonical"):
             subject.bind(self.root, self.before, self.record_path, alias)
 
+    def test_macos_var_root_alias_is_normalized_while_symlinks_stay_refused(
+        self,
+    ) -> None:
+        if sys.platform != "darwin" or not str(self.record_path).startswith(
+            ("/private/var/", "/private/tmp/")
+        ):
+            self.skipTest("macOS /private/{var,tmp} root alias test")
+        var_record = Path(str(self.record_path).removeprefix("/private"))
+        var_log = Path(str(self.log).removeprefix("/private"))
+        descriptor = subject.bind(self.root, self.before, var_record, var_log)
+        self.assertEqual(descriptor["record"]["path"], str(self.record_path))
+        self.assertEqual(descriptor["log"]["path"], str(self.log))
+        # A symlink inside the same /var directory is still refused.
+        alias = self.directory / "var-alias.log"
+        alias.symlink_to(self.log)
+        var_alias = Path(str(alias).removeprefix("/private"))
+        with self.assertRaisesRegex(ValueError, "canonical"):
+            subject.bind(self.root, self.before, var_record, var_alias)
+
     def test_public_reader_requires_actual_admission_path(self) -> None:
         context = self.directory / "context.json"
         admission = self.directory / "admission.json"

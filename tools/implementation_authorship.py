@@ -17,7 +17,12 @@ from typing import Any
 
 from markdown_it import MarkdownIt
 
-from tools import agy_models, claude_models, launch_preconditions as routes
+from tools import (
+    agy_models,
+    claude_models,
+    launch_preconditions as routes,
+    workflow_codex,
+)
 from tools.protected_runtime_record import (
     _duplicate_free,
     _reject_constant,
@@ -30,6 +35,49 @@ ROLES = {"drafter": "mechanical evidence gathering", "signer": "synthesis/integr
 #: Every readable non-empty card map has one standard/default author; committed
 #: reports that already carry drafter and signer records remain readable.
 SINGLE_AUTHOR_FLOOR = ("standard", "default")
+#: On Codex fast-tier models (e.g. `gpt-6-luna`), single-author report synthesis
+#: uses `high` instead of `max` to avoid heavy reasoning overhead on mechanical
+#: JSON assembly while still accepting committed historical reports signed at `max`.
+SIGNER_FAST_TIER_EFFORT = "high"
+
+
+def _codex_offered_efforts(
+    model: str, catalogue: Mapping[str, Any], *, transport: str
+) -> list[str]:
+    if transport == "native":
+        models = catalogue.get("models")
+        efforts = models.get(model) if isinstance(models, Mapping) else None
+        return (
+            [e for e in efforts if isinstance(e, str) and e]
+            if isinstance(efforts, list)
+            else []
+        )
+    result = catalogue.get("result", catalogue)
+    rows = result.get("data") if isinstance(result, Mapping) else None
+    if not isinstance(rows, list):
+        return []
+    for row in rows:
+        if isinstance(row, Mapping) and row.get("model") == model:
+            efforts = row.get("supportedReasoningEfforts")
+            if isinstance(efforts, list):
+                return [
+                    e["reasoningEffort"]
+                    for e in efforts
+                    if isinstance(e, Mapping)
+                    and isinstance(e.get("reasoningEffort"), str)
+                ]
+    return []
+
+
+def _codex_signer_effort(
+    model: str, default_effort: str, catalogue: Mapping[str, Any], *, transport: str
+) -> str:
+    if workflow_codex._is_fast_tier_default_model(model) and (
+        SIGNER_FAST_TIER_EFFORT
+        in _codex_offered_efforts(model, catalogue, transport=transport)
+    ):
+        return SIGNER_FAST_TIER_EFFORT
+    return default_effort
 
 
 class AuthorshipError(ValueError):
@@ -238,7 +286,29 @@ def resolve_route(
         )
         single.update(task_class=ROLES[role], authority="final")
         if runtime == "codex" and catalogue is not None:
-            single["catalogue"] = json.loads(catalogue.read_text())
+            loaded_catalogue = json.loads(catalogue.read_text())
+            single["catalogue"] = loaded_catalogue
+            transport = str(single.get("transport", "cli"))
+            listing_map = (
+                loaded_catalogue
+                if transport == "native"
+                else loaded_catalogue.get("catalogue", {})
+            )
+            if isinstance(listing_map, Mapping):
+                resolved = single.get("resolved")
+                arguments = single.get("arguments")
+                if isinstance(resolved, dict) and isinstance(arguments, dict):
+                    model_name = str(resolved.get("model", ""))
+                    default_effort = str(resolved.get("effort", ""))
+                    signer_effort = _codex_signer_effort(
+                        model_name, default_effort, listing_map, transport=transport
+                    )
+                    if signer_effort != default_effort:
+                        resolved["effort"] = signer_effort
+                        if "reasoning_effort" in arguments:
+                            arguments["reasoning_effort"] = signer_effort
+                        elif "effort" in arguments:
+                            arguments["effort"] = signer_effort
         return _with_claude_model_validity(single, runtime)
     alternative = role == "drafter" and runtime == "claude-code"
     reason = re.search(r"^\*\*Report drafter reason:\*\* (.+)$", contract, re.M)
@@ -641,7 +711,13 @@ def _validate_author(
         expected = routes.resolve_codex_pair(
             tier, profile, listing, transport=transport, contract=contract
         )
-        if (model, effort) != expected:
+        accepted = {expected}
+        if role == "signer" and outcomes is not None and single_author_class(outcomes):
+            signer_effort = _codex_signer_effort(
+                expected[0], expected[1], listing, transport=transport
+            )
+            accepted.add((expected[0], signer_effort))
+        if (model, effort) not in accepted:
             raise AuthorshipError(
                 "REPORT_AUTHORSHIP_ROUTE: Codex pair does not match its rung"
             )

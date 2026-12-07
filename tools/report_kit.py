@@ -103,6 +103,73 @@ def _probe_owed(guide_text: str) -> bool:
     return False
 
 
+def _facts_template(
+    *,
+    guide: str,
+    card_ids: Sequence[str],
+    summary_labels: Sequence[str],
+    sections: Sequence[str],
+    card_walk_table: tuple[str, str],
+    probe_table: tuple[str, str],
+) -> str:
+    """Exact `mechanical-report-v1` skeleton for `facts-signed.json`."""
+    effective_cards = list(card_ids) if card_ids else [f"{guide}#IMPL-1"]
+    summary_fields: dict[str, str] = {}
+    for label in summary_labels:
+        if label == "Source guide":
+            summary_fields[label] = f"`{guide}`"
+        elif label == "Previous verification-chain head":
+            summary_fields[label] = "`none`"
+        elif label == "Attempted card subset":
+            summary_fields[label] = ", ".join(f"`{card}`" for card in effective_cards)
+        elif label == "Total cards":
+            summary_fields[label] = str(len(effective_cards))
+        else:
+            summary_fields[label] = "<value>"
+    rows = [f"| `{card}` | implemented | <evidence> |" for card in effective_cards]
+    section_map: dict[str, Any] = {
+        "Summary": {"fields": summary_fields},
+        "Card results": "\n".join(
+            ["| Card | Outcome | Evidence |", "|---|---|---|", *rows]
+        ),
+    }
+    reserved = {
+        "Summary",
+        "Card results",
+        "Handoff",
+        "Runtime cost receipt",
+        "Protected independent admission",
+    }
+    for heading in sections:
+        if heading in reserved:
+            continue
+        if heading == "Card walk":
+            section_map[heading] = f"{card_walk_table[0]}\n{card_walk_table[1]}"
+        elif heading == "Probe results":
+            section_map[heading] = f"{probe_table[0]}\n{probe_table[1]}"
+        else:
+            section_map[heading] = "<section body>"
+    template = {
+        "schema": "mechanical-report-v1",
+        "role": "implementation",
+        "title": f"Implementation Report — {Path(guide).name}",
+        "delivery_round": "<n> of <bound>",
+        "sources": [guide, "none"],
+        "sections": section_map,
+        "cost": {
+            "artifact_commit": "<40-hex commit>",
+            "events": [],
+            "local": {},
+        },
+        "handoff": {
+            "State": "<state>",
+            "Evidence": "<evidence>",
+            "Next": "<next>",
+        },
+    }
+    return json.dumps(template, indent=2)
+
+
 def _brief(
     role: str,
     *,
@@ -159,6 +226,22 @@ def _brief(
         '(`"schema": "mechanical-report-v1"`, `"role": "implementation"`) '
         "that `round_close.py draft` renders. Use every Summary label and "
         "report section from the live implementation-report template exactly once.",
+        "",
+        "Format rules (do not read toolkit source files to guess the schema):",
+        "- Start from the JSON skeleton below; replace every `<...>` value with real evidence.",
+        "- Never add `Handoff`, `Runtime cost receipt`, or `Protected independent admission` inside `sections`; `round_close.py draft` generates them from top-level `handoff`/`cost`, and `round_close.py report-author --role signer` embeds `## Implementation report authorship`.",
+        "- Record bare integer gate exit codes (e.g. `0`) with completion evidence, or `blocked` with an exact reason — never append parenthetical prose to the exit code.",
+        "",
+        "```json",
+        _facts_template(
+            guide=guide,
+            card_ids=card_ids,
+            summary_labels=summary_labels,
+            sections=sections,
+            card_walk_table=card_walk_table,
+            probe_table=probe_table,
+        ),
+        "```",
         "",
         STAGED_GATE_DRY_RUN,
         "",
