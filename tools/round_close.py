@@ -3936,15 +3936,6 @@ class _ClosingOutcomeReplay:
         self.root = root
         self.pending = list(outcomes)
         self.named = {canonical_ref(path) for path in outcomes}
-        for path in outcomes:
-            physical, text = _committed_text(root, path)
-            if _unquoted(_package_field(text, "Mode")) == "scoped":
-                raise RoundCloseError(
-                    f"resume/outcome: {physical} is a scoped outcome report "
-                    "(Mode: scoped); scoped outcome is retired, so resume replays "
-                    "only closing outcome reports; omit it from --outcome"
-                    f"; {next_step(NEXT_RESUME_OUTCOME)}"
-                )
         self.typed, self.evidence_paths, self.retained = _outcome_accounting(
             root, accounting, current_cycle_cost=None, ledger=ledger
         )
@@ -4315,6 +4306,34 @@ def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]
         and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
         == closing_head
     }
+
+
+def _refuse_scoped_outcomes(
+    root: Path, outcomes: Sequence[str], verifications: Iterable[str]
+) -> None:
+    """Refuse by name every retired scoped outcome report resume would meet.
+
+    Scoped outcome is retired (OP-03, decision B-08). A committed `Mode: scoped`
+    report named by `--outcome`, or bound by its `Verification report` to any
+    verification of the reconstructed chain, refuses as soon as that chain is
+    known: ahead of the successor, head and outcome-order checks, so it is never
+    skipped nor reported as a generic order refusal.
+    """
+    chain = {canonical_ref(path) for path in verifications}
+    reports = dict(_committed_text(root, path) for path in outcomes)
+    reports.update(
+        (path, text)
+        for path, text in _head_texts(root, OUTCOME_REPORT_PATTERNS).items()
+        if canonical_ref(_unquoted(_field(text, "Verification report")) or "") in chain
+    )
+    for physical, text in reports.items():
+        if _unquoted(_package_field(text, "Mode")) == "scoped":
+            raise RoundCloseError(
+                f"resume/outcome: {physical} is a scoped outcome report "
+                "(Mode: scoped); scoped outcome is retired, so resume replays "
+                "only closing outcome reports"
+                f"; {next_step(NEXT_RESUME_OUTCOME)}"
+            )
 
 
 def closing_outcome_owner_errors(
@@ -6848,6 +6867,11 @@ def resume_machine(
         package=package,
         roots=roots,
         bound=bound,
+    )
+    _refuse_scoped_outcomes(
+        root,
+        outcomes,
+        (link[0] for segment in segments for link in segment.links),
     )
     from tools import global_gate_resumption as resumption
 

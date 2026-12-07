@@ -766,7 +766,12 @@ class OutcomeResumeTests(unittest.TestCase):
             ),
         )
         fixture.commit("publish a retired scoped outcome")
-        for outcomes in ([scoped, fixture.outcome], [fixture.outcome, scoped]):
+        # Bound to the chain's verification, it refuses even when not named.
+        for outcomes in (
+            [scoped, fixture.outcome],
+            [fixture.outcome, scoped],
+            [fixture.outcome],
+        ):
             with self.subTest(outcomes=outcomes):
                 status, out, error = fixture.cli(outcomes=outcomes)
                 self.assertEqual((status, out), (1, ""))
