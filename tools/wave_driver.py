@@ -8466,26 +8466,13 @@ def _validate_outcome_observation(
             )
         )
     if outcome_accounting_supplied:
-        source_ref = round_close.canonical_ref(source)
-        outcomes = [
-            path
-            for path, text in round_close._head_texts(
-                root, round_close.OUTCOME_REPORT_PATTERNS
-            ).items()
-            if round_close.canonical_ref(
-                round_close._unquoted(round_close._field(text, "Source report")) or ""
-            )
-            == source_ref
-            and round_close._unquoted(round_close._package_field(text, "Mode"))
-            == "scoped"
-        ]
         try:
             machine, _summary = round_close.resume_machine(
                 root=root,
                 guide=guide,
                 verification=verification,
                 ledger=ledger,
-                outcomes=outcomes,
+                outcomes=[],
                 outcome_accounting=outcome_accounting,
                 _effect_pending_only=True,
             )
