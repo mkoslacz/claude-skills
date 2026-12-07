@@ -158,7 +158,10 @@ TARGET_BYTES = 48_000
 HARD_CAP_BYTES = 50_000
 # Zero-Net-Growth ceiling for orchestration Python code (`tools/*.py` + `references/*.py`).
 # Prevents complexity from spilling out of `SKILL.md` into unbounded tool growth.
-ORCHESTRATION_CODE_CAP_BYTES = 4_420_000
+# Rule (OP-05, operator decision G-451 option c): ceiling = measured orchestration bytes M x 1.02,
+# rounded up to the next 1,000 B, computed in integers as -(-M*102//100000)*1000. Re-derived after the
+# debloat removals so reclaimed bytes are not left as headroom for regrowth.
+ORCHESTRATION_CODE_CAP_BYTES = 4_323_000
 
 # The rule every raise above states in prose, now executable (OP-04): the largest
 # surviving non-exempt skill x 1.10, rounded up to the next 1,000 B. `derived_target`
