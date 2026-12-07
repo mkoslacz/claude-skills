@@ -3918,6 +3918,8 @@ class _ClosingOutcomeReplay:
         outcomes: Sequence[str],
         accounting: Mapping[str, Any] | None,
         ledger: str | None = None,
+        *,
+        replay_committed_scoped: bool = False,
     ):
         if len(set(map(canonical_ref, outcomes))) != len(outcomes):
             raise RoundCloseError(
@@ -3927,6 +3929,8 @@ class _ClosingOutcomeReplay:
         self.root = root
         self.pending = list(outcomes)
         self.named = {canonical_ref(path) for path in outcomes}
+        self.replay_committed_scoped = replay_committed_scoped
+        self.auto_scoped: set[str] = set()
         self.typed, self.evidence_paths, self.retained = _outcome_accounting(
             root, accounting, current_cycle_cost=None, ledger=ledger
         )
@@ -3936,6 +3940,33 @@ class _ClosingOutcomeReplay:
         self.done: list[str] = []
         self.recoveries: list[dict[str, Any]] = []
         self.previous_commit: str | None = None
+
+    def _populate_auto_scoped_accounting(
+        self, physical: str, text: str, *, current_cycle_cost: int
+    ) -> None:
+        """Synthesize deterministic EFF accounting for a committed scoped report."""
+        contract = _phase_contract()
+        guard = report_preflight._guard()
+        artifact, _ = guard._artifact_from_text(physical, text)
+        if not artifact.findings:
+            return
+        rows_by_id: dict[str, list[str]] = {}
+        for line in guard._finding_sections(report_preflight._visible(text)):
+            cells = guard._cells(line)
+            if cells:
+                rows_by_id[cells[0]] = list(cells)
+        for finding in artifact.findings:
+            ref = f"{canonical_ref(physical)}#{finding}"
+            if ref in self.typed:
+                continue
+            row = rows_by_id.get(finding)
+            subject = " | ".join(row[1:]) if row and len(row) > 1 else finding
+            self.typed[ref] = contract.EnteringRefAccounting(
+                ref=ref,
+                subject=subject,
+                prior_cycle_count=0,
+                current_cycle_cost=max(1, current_cycle_cost),
+            )
 
     def replay(
         self,
@@ -3968,15 +3999,39 @@ class _ClosingOutcomeReplay:
             target_sources = {
                 ref.rpartition("#")[0] for ref in machine.terminal_target_lineage
             }
+            missing_scoped: list[str] = []
             for path, text in _committed_scoped_outcomes(
                 self.root, current_head
             ).items():
                 source = canonical_ref(_unquoted(_field(text, "Source report")) or "")
                 if source in target_sources and canonical_ref(path) not in self.named:
-                    raise RoundCloseError(
-                        f"resume/outcome: committed scoped report omitted from explicit replay: {path}"
-                        f"; {next_step(NEXT_RESUME_OUTCOME)}"
+                    if not self.replay_committed_scoped:
+                        raise RoundCloseError(
+                            f"resume/outcome: committed scoped report omitted from explicit replay: {path}"
+                            f"; {next_step(NEXT_RESUME_OUTCOME)}"
+                        )
+                    missing_scoped.append(path)
+            if missing_scoped:
+                head_sha = git(self.root, "resume/head", "rev-parse", "HEAD")
+                ordered_scoped: list[tuple[str, str]] = [
+                    (path, _adding_commit(self.root, head_sha, path))
+                    for path in missing_scoped
+                ]
+                ordered_scoped.sort(
+                    key=lambda item: (
+                        sum(
+                            1
+                            for other_path, other_sha in ordered_scoped
+                            if other_path != item[0]
+                            and _is_ancestor(self.root, other_sha, item[1])
+                        ),
+                        item[0],
                     )
+                )
+                for path, _sha in ordered_scoped:
+                    self.pending.append(path)
+                    self.named.add(canonical_ref(path))
+                    self.auto_scoped.add(canonical_ref(path))
 
         def flush() -> None:
             if group:
@@ -4041,6 +4096,10 @@ class _ClosingOutcomeReplay:
                 )
             elif mode == "scoped":
                 flush()
+                if canonical_ref(path) in self.auto_scoped:
+                    self._populate_auto_scoped_accounting(
+                        physical, text, current_cycle_cost=current_cycle_cost
+                    )
                 _replay_scoped_outcome(
                     root=self.root,
                     machine=machine,
@@ -7118,6 +7177,7 @@ def prospective_replan_errors(
             guide=physical,
             verification=predecessor[1],
             ledger=ledger,
+            _replay_committed_scoped=True,
         )
     except RoundCloseError as error:
         return [str(error)]
@@ -7717,6 +7777,7 @@ def resume_machine(
     _prospective_open_set: frozenset[str] | None = None,
     _prospective_correction: Mapping[str, Any] | None = None,
     _effect_pending_only: bool = False,
+    _replay_committed_scoped: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
     """Reconstruct a committed Goal-package delivery through the oracle.
 
@@ -8038,6 +8099,7 @@ def resume_machine(
         outcomes,
         outcome_accounting,
         ledger.resolve().relative_to(root).as_posix(),
+        replay_committed_scoped=_replay_committed_scoped,
     )
     for segment in segments:
         for _, verify_text, _, _, _ in segment.links:

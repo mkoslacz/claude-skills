@@ -563,6 +563,7 @@ def correct(
         verification=verification,
         global_gate_resumption=global_gate_resumption,
         _prospective_correction=record,
+        _replay_committed_scoped=True,
     )
     append(ledger, record)
     return {

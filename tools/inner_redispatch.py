@@ -1530,6 +1530,7 @@ def admit(
                     guide=guide_path,
                     verification=str(feedback),
                     ledger=root / record,
+                    _replay_committed_scoped=True,
                 )
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise InnerRedispatchError(

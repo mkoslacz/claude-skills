@@ -929,6 +929,60 @@ class ScopedOutcomeReplayTests(unittest.TestCase):
         ):
             self.replay(fixture, [])
 
+    def test_context_free_internal_replay_admits_committed_scoped_report_with_full_validation(
+        self,
+    ):
+        fixture = self.fixture(scoped="not read")
+        assert fixture.scoped_outcome is not None
+        # Public replay still refuses omitting the committed scoped report.
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "committed scoped report omitted from explicit replay",
+        ):
+            subject.resume_machine(
+                root=fixture.root,
+                guide=fixture.guide,
+                verification=fixture.verification,
+                ledger=fixture.ledger,
+            )
+
+        # Context-free internal callers replay committed scoped reports automatically
+        # with deterministic EFF accounting derived from the committed report.
+        machine, result = subject.resume_machine(
+            root=fixture.root,
+            guide=fixture.guide,
+            verification=fixture.verification,
+            ledger=fixture.ledger,
+            _replay_committed_scoped=True,
+        )
+        self.assertEqual(machine.phase, subject._phase_contract().Phase.VERIFY_CLEAN)
+        self.assertEqual(len(machine.scoped_outcomes), 1)
+        self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
+        self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
+        self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
+
+        # Negative control: corrupting the committed scoped report's admission payload
+        # is still refused even under _replay_committed_scoped=True.
+        scoped_file = fixture.root / fixture.scoped_outcome
+        scoped_text = scoped_file.read_text(encoding="utf-8")
+        tampered = scoped_text.replace(
+            "direct-protected-admission-v1", "tampered-admission-v0"
+        )
+        self.assertNotEqual(tampered, scoped_text)
+        scoped_file.write_text(tampered, encoding="utf-8")
+        fixture.commit("tamper scoped report admission")
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "resume/outcome: protected independent admission is missing or invalid",
+        ):
+            subject.resume_machine(
+                root=fixture.root,
+                guide=fixture.guide,
+                verification=fixture.verification,
+                ledger=fixture.ledger,
+                _replay_committed_scoped=True,
+            )
+
     def test_closing_reuses_an_achieved_scoped_finding_and_fresh_rows_still_refuse(
         self,
     ):

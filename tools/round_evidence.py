@@ -3462,7 +3462,11 @@ def _oracle_dispatch_reading(
 
     try:
         machine, state = round_close.resume_machine(
-            root=root, guide=guide, verification=verification, ledger=ledger
+            root=root,
+            guide=guide,
+            verification=verification,
+            ledger=ledger,
+            _replay_committed_scoped=True,
         )
         if state["stop_reason"] is not None:
             reason = str(state["stop_reason"]).upper()
