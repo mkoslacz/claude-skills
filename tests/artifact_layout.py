@@ -236,7 +236,6 @@ NOT_IN_LANE: dict[str, str] = {
     "test_lifecycle_gate_dispatch": _OUTSIDE_THE_LANE,
     "test_lightweight_contract": _OUTSIDE_THE_LANE,
     "test_measurement_corrections": _OUTSIDE_THE_LANE,
-    "test_observation_correction": _OUTSIDE_THE_LANE,
     "test_observation_targets": _OUTSIDE_THE_LANE,
     "test_observation_zero": _OUTSIDE_THE_LANE,
     "test_protected_codex_flow": _OUTSIDE_THE_LANE,

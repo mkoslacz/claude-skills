@@ -47,18 +47,8 @@ ROUTES: dict[str | tuple[str, str], tuple[str, str]] = {
     ),
     ("resume_machine.replay_observations", "{error}"): (
         "mirrored",
-        "observe's pre-write replay refuses a typed row's target subset first; a "
-        "committed row omitting a held target IV names correct-observation "
-        "--restore, and any other committed row was written past that check "
-        "(pragmatic v165 CR-02)",
-    ),
-    (
-        "resume_machine.replay_observations",
-        "observation-correction: correct-observation --restore",
-    ): (
-        "mirrored",
-        "observation_correction.correct replays resume_machine with the "
-        "prospective correction before it appends the block (pragmatic v165 CR-02)",
+        "observe's pre-write replay refuses a typed row's target subset first, "
+        "and a committed row was written past that check (pragmatic v165 CR-02)",
     ),
     ("correct_head", "correct-head: needs one implementation report"): (
         "correctable",

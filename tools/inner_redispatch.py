@@ -33,8 +33,6 @@ from tools.refusal_route import next_step, untail
 DEFAULT_LIMIT = 1
 HEADING = "## Internal dispatch cost"
 AMENDMENT_HEADING = "## Operator budget amendments"
-# `tools/observation_correction.py` appends this code-owned block after the cost table.
-CORRECTION_HEADING = "## Observation metadata correction"
 ABANDONMENT_HEADING = "## Planned dispatch abandonments"
 ABANDONMENT_COLUMNS = (
     "Abandoned dispatch",
@@ -372,7 +370,7 @@ def _cost_tail(text: str) -> str:
         return ""
     tail = body[start:]
     if any(
-        line.startswith("## ") and line not in {CORRECTION_HEADING, ABANDONMENT_HEADING}
+        line.startswith("## ") and line != ABANDONMENT_HEADING
         for line in tail.splitlines()
     ):
         raise InnerRedispatchError(

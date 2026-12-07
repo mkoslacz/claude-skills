@@ -428,35 +428,40 @@ class InnerRedispatchTests(RedispatchFixture):
             **flags,
         }
 
-    def test_a_trailing_observation_correction_keeps_its_bytes_beside_a_new_row(
+    def test_a_trailing_abandonment_appendix_keeps_its_bytes_beside_a_new_row(
         self,
     ) -> None:
-        # `observation_correction` appends its block after the cost table; a later
-        # reservation lands inside the table and leaves that block byte-identical.
-        self.admit(self.request())
+        # The abandonment appendix follows the cost table; a later reservation
+        # lands inside the table and leaves that appendix byte-identical.
+        original = self.request()
+        self.admit(original)
         self.commit()
-        correction = (
-            "\n" + budget.CORRECTION_HEADING + '\n\n```json\n{"iteration": 1}\n```\n'
-        )
-        self.ledger.write_text(self.ledger.read_text() + correction)
+        run, _ = self.prepared_run(original)
+        self.admit(self.request(abandons=self.abandons(original, run)))
         self.commit()
-        table = self.ledger.read_text()[: -len(correction)]
+        appendix = budget._cost_tail(self.ledger.read_text())
+        self.assertTrue(appendix.lstrip().startswith(budget.ABANDONMENT_HEADING))
+        table = self.ledger.read_text()[: -len(appendix)]
         admitted = self.admit(self.request("repair", 1))
         rows = budget._rows(self.ledger.read_text())
-        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(rows), 3)
         self.assertEqual(
             self.ledger.read_text(),
-            table.rstrip() + "\n| " + " | ".join(rows[1]) + " |\n" + correction,
+            table.rstrip() + "\n| " + " | ".join(rows[2]) + " |\n" + appendix,
         )
-        self.assertEqual(admitted["event"]["id"], rows[1][-1])
+        self.assertEqual(admitted["event"]["id"], rows[2][-1])
         self.assert_committed()
         self.commit()
-        self.ledger.write_text(self.ledger.read_text() + "\n## Other notes\n\nprose\n")
-        self.commit()
-        with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "cost section must end the execution record"
-        ):
-            self.admit(self.request(), wave=2, agents=("Agent 2",))
+        committed = self.ledger.read_text()
+        for heading in ("Other notes", "Observation metadata correction"):
+            with self.subTest(heading=heading):
+                self.ledger.write_text(committed + f"\n## {heading}\n\nprose\n")
+                self.commit()
+                with self.assertRaisesRegex(
+                    budget.InnerRedispatchError,
+                    "cost section must end the execution record",
+                ):
+                    self.admit(self.request(), wave=2, agents=("Agent 2",))
 
     def test_operator_grant_adds_two_cycles_without_rewriting_spent_cost_or_guide(
         self,

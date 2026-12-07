@@ -1,4 +1,4 @@
-"""Public reconstruction of an EFF branch after corrected, committed root history."""
+"""Public reconstruction of an EFF branch after committed root history."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from tests.artifact_layout import identity
 from tests.test_round_close import LEDGER, drive, git
 from tests.test_round_close_outcome_resume import OutcomeResumeFixture
-from tools import observation_correction, round_close as subject
+from tools import round_close as subject
 from tools import round_evidence
 from tools.protected_runtime_record import canonical_json
 from tools.refusal_route import next_step
@@ -39,7 +39,7 @@ def identity_text(text: str) -> str:
 
 
 class EffectBranchFixture(OutcomeResumeFixture):
-    """Seven roots, sixteen refs and a real corrected observation Git history."""
+    """Seven roots, sixteen refs and a real observation Git history."""
 
     sources = tuple(f"docs/audits/root-{index}.md" for index in range(1, 8))
     root_counts = (2, 3, 1, 2, 5, 2, 1)
@@ -120,7 +120,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
             self.write(path, "# Named marker subject history\n\n" + evidence + "\n")
         self.write(self.guide, self.guide_text(self.card_sources))
         self.rows: list[str] = []
-        self.appendix = ""
         self.record_observation(0, 0, set(self.refs), set(), set(self.refs))
         self.base = self.commit("initial seven-root package")
         self.write(
@@ -129,12 +128,8 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 self.guide, 1, range(1, 8), source_reports=self.first_source_reports
             ),
         )
-        self.record_observation(1, 1, set(self.refs), set(), set())
-        self.original = self.commit("attempt one with omitted target metadata")
-        self.record_observation(2, 1, set(self.refs), set(), set(self.refs))
-        self.appendix = "\n## Observation provenance\n\nObservation 2 only supplies omitted observation 1 target metadata. No separate attempt or measurement occurred.\n"
-        self.render_ledger()
-        self.redundant = self.commit("supply missing metadata only")
+        self.record_observation(1, 1, set(self.refs), set(), set(self.refs))
+        self.commit("attempt one records its complete target subset")
         self.write(
             self.verification,
             self.verification_text(
@@ -145,10 +140,9 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 source_reports=self.first_source_reports,
             ),
         )
-        self.record_observation(3, 1, set(), set(self.refs), set())
+        self.record_observation(2, 1, set(), set(self.refs), set())
         self.commit("independent clean verification closes sixteen refs")
-        self.correct_observations()
-        self.record_observation(4, 1, set(), set(), set())
+        self.record_observation(3, 1, set(), set(), set())
         self.observation_head = self.commit("genuine later unchanged observation")
         self.historical_bytes = self.ledger.read_bytes()
         self.historical_rows = tuple(self.rows)
@@ -340,7 +334,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 "\n## A prose section",
                 "\n" + "\n".join(self.rows) + "\n\n## A prose section",
             )
-            + self.appendix
         )
 
     def record_observation(
@@ -355,7 +348,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
         entered: set[str] | None = None,
     ) -> None:
         self.rows.append(
-            f"| {number} | {delivery} | {'package' if number == 0 else 'implementation' if number < 3 else 'verification'} | `{subject.open_set_digest(opened)}` · {len(opened)} | {subject._ref_cell(sorted(left))} | {subject._ref_cell(sorted(entered or set()))} | {subject._ref_cell(sorted(target))} | `{guide or self.guide}` | {0 if number == 0 else 1} | independently recorded | none | none |"
+            f"| {number} | {delivery} | {'package' if number == 0 else 'implementation' if number < 2 else 'verification'} | `{subject.open_set_digest(opened)}` · {len(opened)} | {subject._ref_cell(sorted(left))} | {subject._ref_cell(sorted(entered or set()))} | {subject._ref_cell(sorted(target))} | `{guide or self.guide}` | {0 if number == 0 else 1} | independently recorded | none | none |"
         )
         self.render_ledger()
         self.write(
@@ -375,46 +368,6 @@ class EffectBranchFixture(OutcomeResumeFixture):
                 }
             ),
         )
-
-    def correct_observations(self) -> None:
-        native = self.root / ".git/operator-native.json"
-        native.write_text(
-            json.dumps(
-                [
-                    {"type": "session_meta", "payload": {"id": "fixture-operator"}},
-                    {
-                        "type": "response_item",
-                        "payload": {
-                            "id": "metadata-authorization",
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "input_text",
-                                    "text": f"Authorize observation metadata correction: ledger.md; original {self.original}; redundant {self.redundant}. I confirm no separate implementation attempt, measurement, or state change occurred between these observations.",
-                                }
-                            ],
-                        },
-                    },
-                ]
-            )
-        )
-        correction = observation_correction.derive(
-            root=self.root,
-            ledger=self.ledger,
-            iteration=1,
-            redundant_iteration=2,
-            reason="Restore O1 omitted targets; O2 supplied metadata only.",
-            confirm_no_execution=True,
-            native=native,
-            message="metadata-authorization",
-        )
-        self.appendix += (
-            "\n## Observation metadata correction\n\n```json\n"
-            + json.dumps(correction, indent=2, sort_keys=True)
-            + "\n```\n"
-        )
-        self.render_ledger()
-        self.commit("append authorized evidence-bound correction")
 
     def add_root_outcome(self, index: int) -> None:
         source, path = self.sources[index], self.root_outcomes[index]
@@ -514,7 +467,7 @@ class EffectBranchFixture(OutcomeResumeFixture):
         )
         if observe:
             self.record_observation(
-                5,
+                4,
                 2,
                 set() if clean else {self.effect},
                 set(),
@@ -664,7 +617,7 @@ class EffectBranchResumeTests(unittest.TestCase):
                 before["raw_ledger_iteration"],
                 before["ledger_iteration"],
             ),
-            ("effect plan", 1, 4, 3),
+            ("effect plan", 1, 3, 3),
         )
         fixture.add_effect_guide()
         status, out, err = fixture.cli()
@@ -730,7 +683,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             (state["historical_rounds"], state["completed_current_rounds"]), (0, 2)
         )
         self.assertEqual(
-            (state["raw_ledger_iteration"], state["ledger_iteration"]), (5, 4)
+            (state["raw_ledger_iteration"], state["ledger_iteration"]), (4, 4)
         )
         self.assertEqual(
             [identity(path) for path in state["replayed_outcomes"]],
@@ -753,9 +706,9 @@ class EffectBranchResumeTests(unittest.TestCase):
             fixture.historical_snapshots,
             {path: path.read_bytes() for path in fixture.historical_snapshots},
         )
-        current_rows = observation_correction._rows(fixture.ledger.read_text())
+        lines = fixture.ledger.read_text().splitlines()
         self.assertEqual(
-            tuple(current_rows[index][0] for index in range(5)),
+            tuple(line for line in lines if line in fixture.historical_rows),
             fixture.historical_rows,
         )
 
@@ -1072,7 +1025,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             "--ledger",
             str(fixture.ledger),
             "--iter",
-            "5",
+            "4",
             "--delivery-round",
             "2",
             "--phase",
@@ -1089,7 +1042,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             "none",
             "--previous",
             str(
-                fixture.root / subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-4.json"
+                fixture.root / subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-3.json"
             ),
             "--outcome-accounting",
             str(accounting),
@@ -1210,7 +1163,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             "--ledger",
             str(fixture.ledger),
             "--iter",
-            "5",
+            "4",
             "--delivery-round",
             "2",
             "--phase",
@@ -1227,7 +1180,7 @@ class EffectBranchResumeTests(unittest.TestCase):
             "none",
             "--previous",
             str(
-                fixture.root / subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-4.json"
+                fixture.root / subject.EVIDENCE_ROOT / "round-1/ledger-open-refs-3.json"
             ),
             "--outcome-accounting",
             str(accounting),
@@ -1417,7 +1370,7 @@ class EffectBranchResumeTests(unittest.TestCase):
                     fixture.add_effect_verification()
                 else:
                     fixture.record_observation(
-                        5, 2, set(), set(), set(), guide=fixture.effect_guide
+                        4, 2, set(), set(), set(), guide=fixture.effect_guide
                     )
                     fixture.commit(
                         "observe completed attempt after already-published outcome"

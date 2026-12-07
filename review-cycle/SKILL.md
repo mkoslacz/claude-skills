@@ -434,7 +434,7 @@ Every shipped tool needs a step.
 | protected launch; broker evidence, probes, measurements | `<resolved-toolkit>/tools/protected_codex.py`, `<resolved-toolkit>/tools/protected_workspace.py`, `<resolved-toolkit>/tools/managed_measurement.py` |
 | preflight editable reports before publication; no semantic launch | `<resolved-toolkit>/tools/round_close.py draft` and `preflight`; `<resolved-toolkit>/tools/report_preflight.py`, `<resolved-toolkit>/tools/pre_admission_report.py`, `tools/reader_adjudications.py`, `tools/reader_dependencies.py`; `references/runtime-execution.md` → `### Draft report preflight` |
 | integrate; report | `<resolved-toolkit>/tools/round_close.py integrate` and `report`; `<resolved-toolkit>/tools/implementation_authorship.py`; report-kit `<resolved-toolkit>/tools/report_kit.py` |
-| stages, observations, corrections | `<resolved-toolkit>/tools/round_close.py` stage-row/observe/correct-observation; `<resolved-toolkit>/tools/observation_correction.py` |
+| stages, observations | `<resolved-toolkit>/tools/round_close.py` stage-row/observe |
 | render progress | `<resolved-toolkit>/tools/round_close.py progress` |
 | terminal owner and recovery | `<resolved-toolkit>/tools/round_close.py terminal`; `<resolved-toolkit>/tools/terminal_owner.py`, `<resolved-toolkit>/tools/terminal_recovery.py`; global-gate resumption `<resolved-toolkit>/tools/global_gate_resumption.py` |
 | bind four round behavioural judgments and comment decisions to reviewed diff | `<resolved-toolkit>/tools/review_evidence.py` |

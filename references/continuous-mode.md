@@ -108,7 +108,7 @@ that ref's emission. A later attempt does not rewrite an earlier EFF's accountin
 The accounting input is a retained invocation input, not another lifecycle state store.
 
 That path anchors historical observations to their original committed snapshots and first-write
-row provenance, validates their deltas, and applies authenticated metadata corrections. It
+row provenance, validates their deltas. It
 consumes each protected closing outcome through `finish_outcome`, preserves its exact EFF and
 accounting, and reconciles the resulting whole open set with the current canonical guard. Missing,
 changed or contradictory snapshots, admission, accounting or report order refuse. A later EFF

@@ -50,7 +50,7 @@ starts at the same commit without reserving again, while a run under the records
 already carry the dispatch keeps a second `prepare` refused. The one exception is that run's own
 `--run-id` while it holds no launch evidence (below): re-preparing it at its reservation commit renews
 an expired launch script's model evidence and spends nothing. Keep this section last (only the
-code-owned `## Observation metadata correction` and `## Planned dispatch abandonments` appendices
+code-owned `## Planned dispatch abandonments` appendix
 may follow it). Never create a second ledger or remove
 rows to make a new session, directory, dispatch ID, or edited limit regain budget.
 

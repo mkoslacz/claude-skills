@@ -150,16 +150,14 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
                 below_floor=frozenset({below}),
             ),
         )
-        self.assertEqual(
-            subject.NEXT_CORRECT_OBSERVATION.replace("<n>", "2")
-            + f" --restore {self.iv}",
+        self.assertIsNone(
             subject.target_subset_route(
                 iteration=2,
                 typed=frozenset({self.op}),
                 open_set=frozenset({self.op, self.iv}),
                 held_target_ivs=frozenset({self.iv}),
                 committed=True,
-            ),
+            )
         )
         self.assertIsNone(
             subject.target_subset_route(
@@ -236,17 +234,43 @@ class ObservationTargetAdmissionTests(unittest.TestCase):
         with patch.object(subject, "_validate_observation_targets"):
             fixture.succeeds(self, *self.arguments())
         self.helper.commit()
-        # The committed row is corrected, never re-typed: plain correct-observation
-        # restores its completely omitted subset.
+        # The committed row is never re-typed and has no command route.
         self.assertEqual(
             "round close blocked: ledger target subset must retain every still-open "
-            f"target ref; required {sorted([self.op, self.iv])}; a committed row is "
-            "corrected by correct-observation (--restore puts back an omitted held "
-            "target IV), and observe refuses any other such row before it writes it; "
-            + next_step(subject.NEXT_CORRECT_OBSERVATION.replace("<n>", "2"))
-            + "\n",
+            f"target ref; required {sorted([self.op, self.iv])}; observe refuses "
+            f"such a row before it writes it; {next_step()}\n",
             self.refused_without_mutation(),
         )
+
+    def test_resume_refuses_a_legacy_observation_correction_block_by_name(
+        self,
+    ) -> None:
+        ledger = self.helper.ledger
+        ledger.write_text(
+            ledger.read_text()
+            + '\n## Observation metadata correction\n\n```json\n{"iteration": 1}\n```\n'
+        )
+        self.helper.commit()
+        before = ledger.read_bytes()
+        code, out, error = fixture.drive(
+            "resume",
+            "--root",
+            str(self.root),
+            "--guide",
+            self.helper.guide,
+            "--verification",
+            self.helper.verification,
+            "--ledger",
+            str(ledger),
+        )
+        self.assertEqual((1, ""), (code, out))
+        self.assertEqual(
+            f"round close blocked: resume: {ledger} carries a "
+            "`## Observation metadata correction` block, which this toolkit no "
+            f"longer replays; {next_step()}\n",
+            error,
+        )
+        self.assertEqual(before, ledger.read_bytes())
 
     def test_malformed_and_duplicate_target_arguments_refuse_before_any_write(
         self,

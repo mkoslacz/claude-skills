@@ -207,10 +207,6 @@ NEXT_OBSERVE = (
     "--delivery-round <round> --phase <phase> --guide <guide> --round-cost <cost> "
     "--progress-render --gate <gate> --terminator <terminator> --previous <snapshot>"
 )
-NEXT_CORRECT_OBSERVATION = (
-    f"{_TOOL} correct-observation --root <target> --ledger <ledger> --guide <guide> "
-    "--verification <verification report> --iter <n> --reason <reason>"
-)
 NEXT_RETAIN = (
     f"{_TOOL} retain --root <target> --round <round> --from <records> --file <name>"
 )
@@ -1688,15 +1684,8 @@ def observe(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
-    demote: Sequence[str] = (),
-    demote_reason: str = "",
 ) -> dict[str, Any]:
     """Write one `O(n)` observation: digest, cardinality, left and entered.
-
-    ``demote`` names IVs an earlier committed row promoted from below the floor
-    (G-250) that no verifier carried: the row and one correction block that
-    removes them from the target lineage from their first naming row on are
-    validated together, because neither replays without the other (v117 CR-02).
 
     A missing `--previous` is a refusal at every iteration but the cycle's first
     (`OP-02`): `— (first observation)` is the iteration-0 row's own cell, so
@@ -1785,30 +1774,6 @@ def observe(
                 f"(`{kept.get('digest')}`); an observation never rewrites one"
                 f"; {next_step(NEXT_OBSERVE)}"
             )
-    correction = None
-    if demote:
-        from tools import observation_correction
-
-        if exact_targets & {canonical_ref(ref) for ref in demote}:
-            raise RoundCloseError(
-                "observe: a demoted IV cannot stay in --target-subset"
-                f"; {next_step(NEXT_OBSERVE)}"
-            )
-
-        named = {
-            int(row[0])
-            for _, row in observation_correction._rows(ledger.read_text()).values()
-            if {canonical_ref(ref) for ref in demote}
-            & {canonical_ref(ref) for ref in _ledger_refs(row[6])}
-        }
-        correction = observation_correction.derive(
-            root=root.resolve(),
-            ledger=ledger,
-            iteration=min(named - {0}, default=0),
-            redundant_iteration=None,
-            reason=demote_reason,
-            demote=demote,
-        )
     _validate_observation_targets(
         root=root.resolve(),
         ledger=ledger,
@@ -1817,13 +1782,10 @@ def observe(
         outcomes=outcomes,
         outcome_accounting=outcome_accounting,
         global_gate_resumption=global_gate_resumption,
-        correction=correction,
     )
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
     )
-    if correction is not None:
-        observation_correction.append(ledger, correction)
     snapshot = {
         "schema": "round-close-open-refs-v1",
         "iteration": iteration,
@@ -1919,11 +1881,9 @@ def target_subset_route(
     A typed row's route is `observe` with one `--target-subset` per lawful ref:
     the row's own refs, the open prior targets and the held target IVs, less refs
     outside the open set, decision-closed refs and held below-floor refs. A
-    committed row's route is `correct-observation --restore` per held target IV
-    it omitted, plain `correct-observation` for a completely omitted subset whose
-    prior targets hold every omitted IV, or none: observe's pre-write replay
-    mirrors every other refusal of a committed row (pragmatic v165 CR-02). A
-    replay under a Global-gate resumption act names that act on either route.
+    committed row has no route: observe's pre-write replay mirrors every refusal
+    of a committed row (pragmatic v165 CR-02). A replay under a Global-gate
+    resumption act names that act on the route.
     """
 
     act = (
@@ -1932,14 +1892,7 @@ def target_subset_route(
         else f" --global-gate-resumption {global_gate_resumption}"
     )
     if committed:
-        correction = NEXT_CORRECT_OBSERVATION.replace("<n>", str(iteration)) + act
-        allowed = open_set - decision_closed - below_floor
-        restore = sorted((held_target_ivs & allowed) - typed)
-        if (prior_targets & allowed) - typed - held_target_ivs:
-            return None if typed or set(restore) - prior_targets else correction
-        if not restore:
-            return None
-        return correction + "".join(f" --restore {ref}" for ref in restore)
+        return None
     lawful = (
         ((typed | prior_targets | held_target_ivs) & open_set)
         - decision_closed
@@ -1961,7 +1914,6 @@ def _validate_observation_targets(
     outcomes: Sequence[str] = (),
     outcome_accounting: Mapping[str, Any] | None = None,
     global_gate_resumption: str | None = None,
-    correction: Mapping[str, Any] | None = None,
 ) -> None:
     """Validate a prospective row through the same oracle before writing either file.
 
@@ -2004,7 +1956,6 @@ def _validate_observation_targets(
             global_gate_resumption=global_gate_resumption,
             _prospective_observation=cells,
             _prospective_open_set=current,
-            _prospective_correction=correction,
         )
         return
     # Before a completed verification there are no machine-held IVs. Retain the
@@ -3714,12 +3665,68 @@ def _resume_observations(
     return ordered
 
 
+def _historical_snapshot(
+    root: Path, ledger: Path, commit: str, row: Sequence[str]
+) -> dict[str, Any]:
+    """The retained refs snapshot of observation ``row``, bound to its first write."""
+    number, delivery = int(row[0]), int(row[1])
+    path = (
+        EVIDENCE_ROOT / f"round-{delivery}" / f"{ledger.stem}-open-refs-{number}.json"
+    ).as_posix()
+    shown = subprocess.run(
+        ["git", "-C", str(root), "show", f"{commit}:{path}"],
+        capture_output=True,
+        check=False,
+    )
+    if shown.returncode:
+        raise RoundCloseError(f"resume: {path} is absent at {commit}; {next_step()}")
+    file = root / path
+    if not file.is_file() or file.read_bytes() != shown.stdout:
+        raise RoundCloseError(
+            f"resume: original snapshot {path} must remain byte-identical to its "
+            f"first write at {commit}; {next_step()}"
+        )
+    try:
+        data = json.loads(shown.stdout)
+    except (ValueError, UnicodeError) as error:
+        raise RoundCloseError(
+            f"resume: invalid snapshot JSON in {path}; {next_step()}"
+        ) from error
+    fields = {"schema", "iteration", "delivery_round", "digest", "cardinality", "refs"}
+    if (
+        not isinstance(data, dict)
+        or set(data) != fields
+        or data["schema"] != "round-close-open-refs-v1"
+        or type(data["iteration"]) is not int
+        or data["iteration"] != number
+        or type(data["delivery_round"]) is not int
+        or data["delivery_round"] != delivery
+        or not isinstance(data["refs"], list)
+        or any(not isinstance(ref, str) for ref in data["refs"])
+    ):
+        raise RoundCloseError(
+            f"resume: snapshot shape or observation identity differs in {path}"
+            f"; {next_step()}"
+        )
+    refs = frozenset(canonical_ref(ref) for ref in data["refs"])
+    if (
+        len(refs) != len(data["refs"])
+        or type(data["cardinality"]) is not int
+        or data["cardinality"] != len(refs)
+        or data["digest"] != open_set_digest(refs)
+        or row[3] != f"`{data['digest']}` · {len(refs)}"
+    ):
+        raise RoundCloseError(
+            f"resume: snapshot {path} does not bind its original observation"
+            f"; {next_step()}"
+        )
+    return data
+
+
 def _historical_outcome_snapshots(
     root: Path, ledger: Path, rows: Sequence[tuple[int, list[str]]]
 ) -> dict[int, tuple[frozenset[str], str]]:
     """Each observation retains its own first-write bytes across EFF emissions."""
-    from tools import observation_correction
-
     head = git(root, "resume/head", "rev-parse", "HEAD")
     ledger_path = ledger.resolve().relative_to(root).as_posix()
     snapshots: dict[int, tuple[frozenset[str], str]] = {}
@@ -3730,13 +3737,15 @@ def _historical_outcome_snapshots(
             raise RoundCloseError(
                 f"resume: observation has no committed ledger provenance; {next_step()}"
             )
-        original_rows = observation_correction._rows(original.decode())
-        if original_rows[int(row[0])][1] != row:
+        _, _, original_rows = _register_rows(
+            original.decode().splitlines(), LEDGER_HEADER, step="resume/ledger"
+        )
+        if [cells for _, cells in original_rows if cells[0] == row[0]] != [row]:
             raise RoundCloseError(
                 f"resume: O({row[0]}) changed since its committed first write"
                 f"; {next_step()}"
             )
-        _, _, snapshot = observation_correction._snapshot(root, ledger, commit, row)
+        snapshot = _historical_snapshot(root, ledger, commit, row)
         snapshots[int(row[0])] = (
             frozenset(canonical_ref(ref) for ref in snapshot["refs"]),
             commit,
@@ -7662,7 +7671,6 @@ def resume_machine(
     _pending_attempt: attempt_identity.AttemptIdentity | None = None,
     _prospective_observation: tuple[str, ...] | None = None,
     _prospective_open_set: frozenset[str] | None = None,
-    _prospective_correction: Mapping[str, Any] | None = None,
     _effect_pending_only: bool = False,
     _replay_committed_scoped: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
@@ -7680,6 +7688,14 @@ def resume_machine(
     final current-open-set reconciliation to consumers that need a resume verdict.
     """
     root = root.resolve()
+    if re.search(
+        r"(?m)^## Observation metadata correction[ \t]*$",
+        _unfenced(ledger.read_text(encoding="utf-8")),
+    ):
+        raise RoundCloseError(
+            f"resume: {ledger} carries a `## Observation metadata correction` block, "
+            f"which this toolkit no longer replays; {next_step()}"
+        )
     # A BLOCKED handover's route ends with the caller's own command: `observe`
     # for its prospective row, which `resume` would refuse as unwritten.
     caller_command = (
@@ -7973,14 +7989,6 @@ def resume_machine(
             raise refusal from None
         late_refusal = refusal
         _LATE_READING.get().append((refusal, stopped))
-    from tools import observation_correction
-
-    observations = observation_correction.project(
-        root=root,
-        ledger=ledger,
-        observations=observations,
-        prospective=_prospective_correction,
-    )
     outcome_history = _ClosingOutcomeReplay(
         root,
         outcomes,
@@ -8177,7 +8185,7 @@ def resume_machine(
         later = remeasured_by_round.get(observation["delivery_round"], [])
         if observation["phase"] == "implement" or not later:
             continue
-        iteration = int(observation.get("original_iteration", observation["iteration"]))
+        iteration = int(observation["iteration"])
         try:
             row_commit = _row_commit(
                 root, history_head, ledger=ledger_path, iteration=iteration
@@ -8203,12 +8211,11 @@ def resume_machine(
         verification_report = verification_by_round.get(observation["delivery_round"])
         if verification_report is None:
             continue
-        original_iteration = int(observation.get("original_iteration", iteration))
         if _observation_inside_round(
             root,
             history_head,
             ledger=ledger_path,
-            iteration=original_iteration,
+            iteration=iteration,
             phase=observation["phase"],
             verification=verification_report,
         ):
@@ -8262,9 +8269,7 @@ def resume_machine(
             refuse_after_stop(f"O({observation['iteration']})")
             next_observation_commit = None
             if snapshot_history is not None:
-                next_observation_commit = snapshot_history[
-                    observation.get("original_iteration", observation["iteration"])
-                ][1]
+                next_observation_commit = snapshot_history[observation["iteration"]][1]
                 if machine.phase in {
                     contract.Phase.VERIFY_CLEAN,
                     contract.Phase.OUTCOME,
@@ -8279,9 +8284,7 @@ def resume_machine(
                         scoped_only=machine.phase is contract.Phase.VERIFY_DIRTY,
                     )
                 observation_commit = next_observation_commit
-            row_iteration = int(
-                observation.get("original_iteration", observation["iteration"])
-            )
+            row_iteration = int(observation["iteration"])
             prospective_row = (
                 _prospective_observation is not None
                 and row_iteration == int(_prospective_observation[0])
@@ -8337,28 +8340,6 @@ def resume_machine(
                     + "; the replay admits this --target-subset list; "
                     + next_step(target_subset_route(**subset_sets))
                 )
-            if restored := observation.get("restored", frozenset()) - frozenset(
-                machine.open_target_ivs
-            ):
-                raise RoundCloseError(
-                    "observation-correction: correct-observation --restore names "
-                    "only a held target IV; not held: "
-                    + ", ".join(sorted(restored))
-                    + "; "
-                    + next_step(
-                        target_subset_route(
-                            **{
-                                **subset_sets,
-                                "typed": typed - observation["restored"],
-                                "committed": True,
-                            }
-                        )
-                        # Nothing held is omitted: the ledger resumes uncorrected.
-                        or (
-                            NEXT_RESUME if _prospective_correction is not None else None
-                        )
-                    )
-                )
             snapshot = contract.IterationSnapshot.derive(
                 iteration=observation["iteration"],
                 previous_open=machine.pointers.global_open_set,
@@ -8413,9 +8394,7 @@ def resume_machine(
                     _row_commit,
                     root,
                     ledger=ledger_path,
-                    iteration=observation.get(
-                        "original_iteration", observation["iteration"]
-                    ),
+                    iteration=observation["iteration"],
                 )
             )
             if where not in segment_sources:
@@ -8471,8 +8450,7 @@ def resume_machine(
                     ("target subset must", "ledger target subset must")
                 ):
                     raise
-                # A committed row is mirrored by observe's pre-write replay, or
-                # restored by correct-observation when it omitted a held target IV.
+                # A committed row is mirrored by observe's pre-write replay.
                 route = target_subset_route(
                     **subset_sets, committed=not prospective_row
                 )
@@ -8481,9 +8459,7 @@ def resume_machine(
                     + (
                         "the replay admits this --target-subset list"
                         if prospective_row
-                        else "a committed row is corrected by correct-observation "
-                        "(--restore puts back an omitted held target IV), and "
-                        "observe refuses any other such row before it writes it"
+                        else "observe refuses such a row before it writes it"
                     )
                     + f"; {next_step(route)}"
                 ) from None
@@ -8854,11 +8830,7 @@ def resume_machine(
             analysis,
             reason=str(stopped[0].stop_reason),
             ledger=ledger_path,
-            iteration=int(
-                observations[-1].get(
-                    "original_iteration", observations[-1]["iteration"]
-                )
-            ),
+            iteration=int(observations[-1]["iteration"]),
         )
         if stopped and moved and (late_refusal or not _effect_pending_only)
         else ()
@@ -11009,13 +10981,6 @@ def _parser() -> argparse.ArgumentParser:
     observation.add_argument("--gate", required=True)
     observation.add_argument("--terminator", required=True)
     observation.add_argument(
-        "--demote",
-        action="append",
-        default=[],
-        help="an IV an earlier row named that replays held below the package floor",
-    )
-    observation.add_argument("--demote-reason", default="")
-    observation.add_argument(
         "--outcome",
         action="append",
         default=[],
@@ -11034,40 +10999,6 @@ def _parser() -> argparse.ArgumentParser:
             "but 0 must name one, and its absence is refused rather than written "
             "into the ledger as a first observation"
         ),
-    )
-
-    observation_fix = commands.add_parser(
-        "correct-observation",
-        help="append an original-state-proven target-metadata correction; never a new observation",
-    )
-    observation_fix.add_argument("--root", type=Path, default=Path.cwd())
-    observation_fix.add_argument("--ledger", type=Path, required=True)
-    observation_fix.add_argument("--guide", required=True)
-    observation_fix.add_argument("--verification", required=True)
-    observation_fix.add_argument("--iter", type=int, required=True)
-    observation_fix.add_argument("--redundant-iter", type=int)
-    observation_fix.add_argument("--reason", required=True)
-    observation_fix.add_argument(
-        "--native", type=Path, help="original native operator session record"
-    )
-    observation_fix.add_argument(
-        "--message",
-        help="original user message naming this ledger and both full commits",
-    )
-    observation_fix.add_argument(
-        "--global-gate-resumption",
-        help="the committed act the ledger's resume replays under",
-    )
-    observation_fix.add_argument(
-        "--restore",
-        action="append",
-        default=[],
-        help="a held target IV the committed row omitted; repeatable",
-    )
-    observation_fix.add_argument(
-        "--confirm-no-execution",
-        action="store_true",
-        help="confirm the original duplicate had no separate attempt, measurement, or state change; requires immutable Git/provenance proof",
     )
 
     progress = commands.add_parser("progress")
@@ -11400,28 +11331,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.outcome_accounting
                     else None,
                     global_gate_resumption=args.global_gate_resumption,
-                    demote=args.demote,
-                    demote_reason=args.demote_reason,
                 )
             if rendered is not None:
                 result["progress_display"] = rendered["display"]
-        elif args.command == "correct-observation":
-            from tools import observation_correction
-
-            result = observation_correction.correct(
-                root=args.root,
-                ledger=args.ledger,
-                guide=args.guide,
-                verification=args.verification,
-                iteration=args.iter,
-                redundant_iteration=args.redundant_iter,
-                reason=args.reason,
-                confirm_no_execution=args.confirm_no_execution,
-                native=args.native,
-                message=args.message,
-                restore=args.restore,
-                global_gate_resumption=args.global_gate_resumption,
-            )
         elif args.command == "progress":
             result = render_progress(args.root, args.guide)
             if not args.json:

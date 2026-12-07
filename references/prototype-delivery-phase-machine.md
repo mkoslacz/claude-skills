@@ -346,55 +346,6 @@ failure, malformed summary/table, inconsistent row count or absent source findin
 Deleting the only source report is not a closure. Actual independently verified closure may move
 the recorded set from sixteen refs to zero and continue through the ordinary outcome admission.
 
-### Observation metadata correction
-
-An already committed observation with a completely omitted target subset can be repaired by
-`round_close.py correct-observation --root <repo> --ledger <absolute-ledger-path> --guide
-<current-guide> --verification <exact-current-head> --iter <original-iteration> --reason
-<explanation>`. This is a narrow correction of unchanged observation metadata: the original and
-preceding snapshots must have the same open set, no departure or entry, the same guide and a
-nonempty preceding target subset. The command derives that subset from the original committed
-state and validates the projected history through ordinary resume before writing.
-
-The command appends one typed `Observation metadata correction` evidence block to the existing
-Markdown ledger. It binds the original commit, ledger bytes, exact row and snapshots by SHA-256,
-records the reason and derived subset, and leaves every original row and snapshot byte intact.
-Resume validates raw digests/deltas before applying the correction in memory. Physical iteration
-identities remain the anchors for historical decisions; only the in-memory observation sequence
-can change. The correction creates no finding disposition, implementation, verification, measured
-progress, cost reset or successor Goal package. One ledger admits one such correction, never a
-chain of corrections.
-
-An adjacent historical row incorrectly appended solely to supply the omitted metadata may be
-identified with `--redundant-iter <next-original-iteration> --confirm-no-execution`. The latter is
-an explicit operator declaration that there was no separate implementation attempt, measurement
-or state change; obtain that decision on the retained evidence before invoking it. Also supply
-`--native <absolute-original-Codex-record> --message <user-message-id>`. The whole original user
-message, after whitespace normalization, must equal:
-
-```text
-Authorize observation metadata correction: {ledger-relative-path}; original {full-original-commit}; redundant {full-duplicate-commit}. I confirm no separate implementation attempt, measurement, or state change occurred between these observations.
-```
-
-An assistant message, an unrelated approval or a denial merely mentioning those identities cannot
-authorize suppression. The writer reads the native source and embeds only this bound user message
-and minimal session provenance in the ledger; committed replay validates that immutable proof
-without requiring the host-local native file. This is original runtime-source provenance, not a
-cryptographic signature. The declaration alone is insufficient: the tool also requires original
-committed observation provenance, a direct
-parent-child commit pair, exactly the ledger and redundant snapshot as the changed paths, identical
-cost/phase/guide/progress/gate cells, an otherwise unchanged ledger and an identical snapshot except
-for its observation number. It binds these proofs and the original provenance into the correction.
-Equal finding sets alone never permit suppression. Git cannot establish the absence of undocumented
-transient actions; uncertainty about a separate execution leaves the redundant row uncorrected.
-
-Without proven redundancy the original observation still counts toward STALL. Real failed attempts,
-new measurements, altered scope or closures without independent verification or typed decision
-evidence refuse. Round bounds, held IVs, recurrence, scope gates and independent-verdict admission
-remain those of ordinary replay. A projected real STALL remains BLOCKED; later history after it
-refuses. Commit the reviewed correction through the ordinary ledger gate before public resume.
-Never edit, delete or renumber the retained observation rows or snapshots.
-
 ## Projection and package-admission binding
 
 A merge is a presentation projection only. It preserves active native `OP-nn`, `IV-nn`, and
@@ -473,8 +424,8 @@ Later EFF enters through `finish_outcome` after the authentic historical observa
 neither a caller-supplied empty open set nor a new synthetic observation replaces that boundary.
 Committed EFF guide chains replay those outcomes before `accept_effect_guide`, then replay the
 branch's ordinary implementation, verification and fresh outcome in order. Public resume and the
-protected terminal owner share that reconstruction, including the original emission cost and
-authenticated observation corrections; neither can replace the branch with a success bootstrap.
+protected terminal owner share that reconstruction, including the original emission cost;
+neither can replace the branch with a success bootstrap.
 
 EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
 proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union

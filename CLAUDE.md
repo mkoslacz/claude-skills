@@ -537,11 +537,6 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - Observation admission now validates target retention before writing, through the same oracle
   rule as resume; post-bootstrap findings must come from committed lifecycle bytes. Both paths
   accept counted, source-backed zero and refuse malformed or absent-source reads.
-  `round_close.py correct-observation` appends an immutable proof block for an omitted target
-  subset, preserving original rows/snapshots, costs and physical iteration IDs. Suppression of an
-  adjacent metadata-only duplicate additionally requires bound original Git evidence and an exact
-  original native user authorization. Real attempts and measurements still count toward STALL.
-  See [the repair and unapplied consumer procedure](docs/diagnostics/20261001-2255-observation-ledger-repair.md).
 - Codex terminal transport now diagnoses native abort separately from a missing completion.
   `terminal --status` reads retained evidence without publication; `--recover-aborted OLD --context NEW`
   admits one fresh protected replacement after an authenticated one-turn abort, preserving the

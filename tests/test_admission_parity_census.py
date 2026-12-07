@@ -88,7 +88,6 @@ ADMISSION_POINTS: dict[tuple[str, str], tuple[str, tuple[str, ...] | str]] = {
     ("tools/round_close.py", "ledger-init"): ("oracle", "observe, replay"),
     ("tools/round_close.py", "stage-row"): ("none", "a stage-table row"),
     ("tools/round_close.py", "observe"): ("oracle", "resume_machine"),
-    ("tools/round_close.py", "correct-observation"): ("oracle", "resume_machine"),
     ("tools/round_close.py", "progress"): ("none", "read-only display"),
     ("tools/round_close.py", "retain"): ("none", "evidence retention"),
     ("tools/round_close.py", "resume"): ("oracle", "resume_machine"),
