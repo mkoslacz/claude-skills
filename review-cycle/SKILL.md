@@ -152,12 +152,12 @@ regressed by the very repair made for a `partial` one.
 
 ### Scoped outcome beside repair
 
-After any accepted verification, scoped outcome may be selected for a source's eligible subset.
-See `references/prototype-delivery-phase-machine.md` → `## Scoped outcome admission`.
-For a selected measurement, call `begin_scoped_outcome` in the phase contract and run
-`/outcome-review {source report} {current verification report} --scoped
-{comma-separated exact finding refs}` in a fresh independent session pinned to the measured commit.
-A verification report remains mandatory; no eligible findings means no automatic invocation.
+**Opt-in only (never automatic).** Never auto-launch scoped `/outcome-review` on dirty or parked
+rounds (including continuous mode); wait for cumulative clean and run closing `/outcome-review` once.
+Run `--scoped` only when explicitly requested (`references/prototype-delivery-phase-machine.md` →
+`## Scoped outcome admission`, `begin_scoped_outcome`, `/outcome-review {source report} {current
+verification report} --scoped {comma-separated exact finding refs}` in a fresh pinned session). A
+verification report is mandatory.
 
 This is an additional measurement, not a transition to the closing `outcome` phase. Its admission
 and the exact dirty repair admission may coexist for the same guide. Keep the measurement checkout
@@ -513,7 +513,7 @@ planning scope. Otherwise: scope from the entry artifact.}
 | 1 | package | `/impl-guide {exact source report path} {floor}{PROFILE} --goal` or `/impl-guide {exact current guide or verification report} --goal` | no | always executed during bootstrap; plan a source once or reuse the existing guide; record guide, goal-doc, condition, roots, and resume artifact |
 | 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
 | 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
-| 4a | scoped measure | `/outcome-review {source report path} {current verification report} --scoped {exact finding refs}` | yes | eligible subset only; may overlap dirty repair; leaves all closing roots pending |
+| 4a | scoped measure | `/outcome-review {source report path} {current verification report} --scoped {exact finding refs}` | yes | opt-in only (never automatic); explicit request only; leaves closing roots pending |
 | 4b | closing measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
 | 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | its output replaces the current guide; continue at step 2 |
 | 6 | code re-review (`full` only) | `/redo-code-review`; target CRs: `/impl-guide {fresh report} {floor}{PROFILE}` → `accept_full_reaudit` | yes | at drained outcome: clean closes; target replaces the guide and resumes step 2, counters intact |

@@ -21,10 +21,11 @@ Guides compose *waves* by reasoning tier and file ownership; that is the intra-a
 
 ## Step 1 — enumerate candidates
 
-Enumerate each guide's owed implementation/verification candidate and any scoped outcome selected
-after verification from a source's eligible subset. Write exact invocations. Thus one guide may contribute
-both a dirty repair and a scoped outcome. An empty eligible subset contributes no scoped candidate;
-never invent work for a guide the cycle has not admitted.
+Enumerate each guide's owed implementation/verification candidate and any scoped outcome explicitly
+requested by the operator (never enumerate scoped outcomes automatically). Write exact invocations.
+Only when explicitly requested may one guide contribute both a dirty repair and a scoped outcome;
+an empty or unrequested subset contributes no scoped candidate. Never invent work for a guide the
+cycle has not admitted.
 
 ## Step 2 — derive legality by calling the contract
 

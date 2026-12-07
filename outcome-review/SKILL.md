@@ -126,8 +126,8 @@ second argument. Admission requires every card covering every selected finding t
 in that current report, or `not checked` there while its chain outcome is `verified` and no file
 of its declared scope changed since the verification that measured it `verified`. Refuse the invocation if any selected finding is ineligible,
 naming each blocking card and its outcome; never silently shrink an explicitly requested subset.
-An absent verification report is refused before measurement. An empty automatic eligible set
-creates no invocation and therefore no synthetic EFF work.
+An absent verification report is refused. Scoped mode is opt-in only:
+never run it automatically during dirty or parked rounds; wait for clean closing.
 
 When this outcome runs inside Review Cycle, read `references/prototype-delivery-phase-machine.md`
 for scoped admission, concurrent repair, and closing reuse. Use its executable oracle, not a prose waiver. A scoped report says

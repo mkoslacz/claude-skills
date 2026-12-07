@@ -210,10 +210,10 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 4. Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs.
    Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
    cumulatively dirty, admit the required IV guide before another implementation attempt.
-   After verification, a fresh scoped outcome may measure findings whose every covering card the
-   current report explicitly marks verified, concurrently with dirty repair. It binds that report
-   as its second argument, reconciles the measured and achieved refs, opens no effect branch
-   and consumes no closing root.
+   Scoped outcome is opt-in only (never automatic during dirty/parked rounds; wait for cumulative
+   clean closing). Only when explicitly requested after verification may a fresh scoped outcome
+   measure findings whose covering cards the current report marks verified, concurrently with dirty
+   repair; it binds that report as second argument, opens no effect branch, and consumes no closing root.
    Clean verification may enter closing outcome only with the current conformance branch's target
    OP/IV/EFF subset empty, complete global checks, and the supplied closing chain head. Join
    pending scoped runs before closing; the closing outcome's fresh reading owns every non-achieved
@@ -295,9 +295,10 @@ agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
 Najpierw napraw cumulatively dirty cards na tym samym guide; pełna regresja, gates i holistic audit.
 Każdy otwarty IV zachowaj w repair verify. IV guide dopiero po domknięciu dirty cards.
-Scoped outcome po verify mierzy tylko refs z kartami jawnie verified w tym raporcie (drugi
-argument), równolegle z repair; bez effect branch. Closing outcome dopiero po clean cumulative verify,
-pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.
+Scoped outcome jest wyłącznie opt-in (nigdy automatycznie przy dirty/parked cards; czekaj na
+closing). Gdy jawnie zlecone po verify, mierzy tylko refs z kartami verified w tym raporcie (drugi
+argument), bez effect branch. Closing outcome dopiero po clean cumulative verify, pustym target
+OP/IV/EFF bieżącej gałęzi i zielonych global gates.
 Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_floor, start_profile;
 --runtime-profile promoted tylko gdy start_profile=promoted.
 Każdy original root/effect source rozlicz w świeżej sesji:
