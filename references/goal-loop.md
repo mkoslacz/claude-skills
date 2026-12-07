@@ -295,10 +295,9 @@ agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
 Najpierw napraw cumulatively dirty cards na tym samym guide; pełna regresja, gates i holistic audit.
 Każdy otwarty IV zachowaj w repair verify. IV guide dopiero po domknięciu dirty cards.
-Scoped outcome jest wyłącznie opt-in (nigdy automatycznie przy dirty/parked cards; czekaj na
-closing). Gdy jawnie zlecone po verify, mierzy tylko refs z kartami verified w tym raporcie (drugi
-argument), bez effect branch. Closing outcome dopiero po clean cumulative verify, pustym target
-OP/IV/EFF bieżącej gałęzi i zielonych global gates.
+Scoped outcome wyłącznie opt-in (nigdy automatycznie; czekaj na closing) — tylko na zlecenie,
+refs z kartami verified w bieżącym raporcie (2. arg.), bez effect branch. Closing outcome dopiero po
+clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.
 Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_floor, start_profile;
 --runtime-profile promoted tylko gdy start_profile=promoted.
 Każdy original root/effect source rozlicz w świeżej sesji:
