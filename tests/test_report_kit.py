@@ -924,10 +924,18 @@ class ReportKitTests(unittest.TestCase):
             artifact_path="docs/impl-guides/fixture-impl-report-20261207-1400.md",
             root=None,
         )
-        self.assertIn("## Summary", rendered)
-        self.assertIn("## Card results", rendered)
-        self.assertIn("## Handoff", rendered)
-        self.assertIn("docs/impl-guides/fixture.md#IMPL-1", rendered)
+        artifact, _shape = report_preflight._guard()._artifact_from_text(
+            "docs/impl-guides/fixture-impl-report-20261207-1400.md",
+            rendered,
+        )
+        self.assertEqual(artifact.errors, [])
+        self.assertEqual(
+            sorted(artifact.results),
+            [
+                "docs/impl-guides/fixture.md#IMPL-1",
+                "docs/impl-guides/fixture.md#IMPL-2",
+            ],
+        )
 
 
 if __name__ == "__main__":
