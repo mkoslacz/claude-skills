@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.76] - 2026-12-07
+
+Signer speedup, embedded mechanical-report template, and macOS `/var` canonical-path fix verified on the full published local quality gate (`4e3a94ad`: 6954/6954 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
+
+### Changed
+- **Signer `facts-signed.json` skeleton in `tools/report_kit.py`** (`c87f51d3`, `4e3a94ad`):
+  - Embed a live, renderable `mechanical-report-v1` JSON skeleton (pre-populated with `Source guide`, `Attempted card subset`, `Total cards`, `Card results`, and all non-reserved sections, plus explicit bare-integer exit-code format rules) directly inside `signer-brief.md` so Signers stop reading toolkit source files to reverse-engineer the schema.
+- **Single-author Codex Signer effort on `gpt-6-luna`** (`c87f51d3`, `tools/implementation_authorship.py`):
+  - Resolve single-author Codex Signers on fast-tier `gpt-6-luna` releases to `high` instead of `max` (matching Claude's `sonnet/high` single-author signer) while keeping writers on `max` and accepting committed historical reports signed at `max`.
+
+### Fixed
+- **macOS `/var` and `/tmp` root alias in `tools/protected_gate_evidence.py`** (`c87f51d3`):
+  - Normalize macOS system root aliases (`/var` → `/private/var`, `/tmp` → `/private/tmp`) in `_canonical_path` when no user symlink is present, preventing false `SAME_HEAD_GATE_REFUSED: evidence path must be canonical` errors on `$TMPDIR` paths while continuing to refuse symlinked files and subdirectories.
+
+### Known
+- Direct IV closure inside repair verification, remaining non-blocking friction from Cheatboard R4/R5, the de-bloating phase (`not-read-recovery`, `measurement_repair`/`supplement`, `observation_correction`, and retiring scoped-outcome replay after active cycles close), and `docs/audits/pragmatic-review-report-v167.md` (`CR-05..CR-12`) remain queued for subsequent releases.
+
 ## [16.12.75] - 2026-12-07
 
 Skill and scheduling contract update making `--scoped` `/outcome-review` explicit opt-in only, verified on the full published local quality gate (`caabedf4`: 6951/6951 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
