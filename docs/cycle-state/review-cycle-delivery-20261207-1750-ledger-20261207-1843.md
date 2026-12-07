@@ -13,3 +13,4 @@
 | docs/impl-guides/operator-findings-20261207-1741-debloat-rare-mechanisms-impl-guide-20261207-1815.md | initial | 1 | 0 | planned | 1 | Agent 1 | dbl-w1 | launch:0a00d1b7bde20c943e040f960107de6345e3e5494e0c7d0d7dd7c97d03f0fda3 |
 | docs/impl-guides/operator-findings-20261207-1741-debloat-rare-mechanisms-impl-guide-20261207-1815.md | initial | 1 | 0 | planned | 2 | Agent 2 | dbl-w2 | launch:36b4f1d725097cbcdfe2318dc94bb56e612c223645071991c9e39b2caf7f1ed2 |
 | docs/impl-guides/operator-findings-20261207-1741-debloat-rare-mechanisms-impl-guide-20261207-1815.md | initial | 1 | 0 | planned | 3 | Agent 3 | dbl-w3 | launch:dfb586ff8c12011954805483b940198db1282e821ba10624819af140642c3abd |
+| docs/impl-guides/operator-findings-20261207-1741-debloat-rare-mechanisms-impl-guide-20261207-1815.md | initial | 1 | 0 | planned | 4 | Agent 4 | dbl-w4 | launch:5b6c99cf73715c81870d787504cb9601725a92bd403233faf09c20f0b68c0b0c |
