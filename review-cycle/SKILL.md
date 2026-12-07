@@ -99,9 +99,8 @@ The lists below are both persisted plan and executable procedure.
 3. If target cards are cumulatively dirty, repair the exact selection on the same guide, even
    with open target IVs. Record those IVs in `O(n)` and carry each through the repair verification.
    Only after no target card is cumulatively dirty, admit the required IV guide from the current head.
-4. After each verification, scoped `/outcome-review` may measure its explicitly verified findings
-   beside dirty-card repair, under the scoped entry below. Closing `/outcome-review` on every
-   original source and the closing report still requires cumulative clean; loop target IV/EFF work
+4. Closing `/outcome-review` on every
+   original source and the closing report requires cumulative clean; loop target IV/EFF work
    until a terminator fires.
 5. At drained `outcome`, run fresh `/redo-code-review`; `accept_full_reaudit` either closes a clean
    report or admits its target CRs through a new
@@ -109,8 +108,7 @@ The lists below are both persisted plan and executable procedure.
    `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`; planner is
    vendor-neutral.
 
-The delivery chain below uses **outcome** for the closing pass. Scoped measurement is the
-additional entry in `### Scoped outcome beside repair` and may run concurrently with dirty repair.
+The delivery chain below uses **outcome** for the closing pass.
 
 ### `delivery` — the loop alone
 
@@ -149,33 +147,6 @@ The regression sweep is never scoped by this mode: the full test suite, the full
 and the holistic regression audit cover the whole tree, every time, because the `IV-nn` downgrade
 rule needs that full look to catch a card an earlier committed report marked `verified` being
 regressed by the very repair made for a `partial` one.
-
-### Scoped outcome beside repair
-
-**Opt-in only (never automatic).** Never auto-launch scoped `/outcome-review` on dirty or parked
-rounds (including continuous mode); wait for cumulative clean and run closing `/outcome-review` once.
-Run `--scoped` only when explicitly requested (`references/prototype-delivery-phase-machine.md` →
-`## Scoped outcome admission`, `begin_scoped_outcome`, `/outcome-review {source report} {current
-verification report} --scoped {comma-separated exact finding refs}` in a fresh pinned session). A
-verification report is mandatory.
-
-This is an additional measurement, not a transition to the closing `outcome` phase. Its admission
-and the exact dirty repair admission may coexist for the same guide. Keep the measurement checkout
-pinned while repair writes elsewhere, under the runtime concurrency rule. Completion binds the
-frozen admission even if repair has since advanced the verification head. The report says `scoped`,
-names its measured commit and every measured finding/card ref, and retains their declared scopes.
-`finish_scoped_outcome` reconciles measured and achieved refs with admission and opens no effect
-branch; no original root leaves the closing queue.
-
-At closing, account for every original root. Re-measure a scoped `achieved` finding if and only if
-any file in any of its cards' declared scopes changed since the commit its scoped report names.
-Use the same `changed_declared_scope` facts and card selection rule as the Delivery phase snapshot;
-do not introduce another change predicate. An untouched achievement is carried by its exact scoped
-report/ref/commit evidence, not re-read. Missing provenance or change evidence cannot authorize
-reuse. Eligible findings without a reusable achievement receive the ordinary fresh reading; all
-other source findings retain named exclusions. Pending scoped runs must join before closing; the
-closing outcome freshly measures every non-achieved scoped finding. Closing still requires
-cumulative clean, all global gates, every root, and a drained ordinary effect queue for success.
 
 ### Verification gate reuse
 
@@ -370,7 +341,7 @@ sessions(full) = sessions + 2 # opening review and fresh re-review
 bytes(guide) = wc -c on the current guide # printed; no ceiling, see below
 ```
 
-`guide_sessions` counts initial and IV/EFF replans; `outcome_sessions` counts scoped and closing
+`guide_sessions` counts initial and IV/EFF replans; `outcome_sessions` counts closing
 outcome sessions, including closing sessions that carry only reused achievements. All
 waves stay in one attempt; dirty repair gets another. Defer a change entry's first agent
 count, and `bytes(guide)` with it, until its guide exists.
@@ -512,7 +483,6 @@ planning scope. Otherwise: scope from the entry artifact.}
 | 1 | package | `/impl-guide {exact source report path} {floor}{PROFILE} --goal` or `/impl-guide {exact current guide or verification report} --goal` | no | always executed during bootstrap; plan a source once or reuse the existing guide; record guide, goal-doc, condition, roots, and resume artifact |
 | 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
 | 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
-| 4a | scoped measure | `/outcome-review {source report path} {current verification report} --scoped {exact finding refs}` | yes | opt-in only (never automatic); explicit request only; leaves closing roots pending |
 | 4b | closing measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; reconcile fresh/reused achievements for every root; drain ordered effect branches |
 | 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}` | no | its output replaces the current guide; continue at step 2 |
 | 6 | code re-review (`full` only) | `/redo-code-review`; target CRs: `/impl-guide {fresh report} {floor}{PROFILE}` → `accept_full_reaudit` | yes | at drained outcome: clean closes; target replaces the guide and resumes step 2, counters intact |
@@ -534,8 +504,8 @@ never inline.
 For a convergent dirty card, skip only re-planning: repair on the same guide, emit a newer exact
 implementation report, then run the gate-appropriate verification; Goal and direct drivers agree.
 Rows 2–3 are one delivery round: all guide execution waves inside that `/start-impl` and its fresh
-verification; each dirty repair repetition of rows 2–3 is the next round. Row 4a requires current verified-card evidence; row 4b is legal only after
-cumulative clean. Neither consumes a round; an IV/EFF row 1 only prepares its later first attempt.
+verification; each dirty repair repetition of rows 2–3 is the next round. Row 4b is legal only after
+cumulative clean and consumes no round; an IV/EFF row 1 only prepares its later first attempt.
 
 ## Runtime checkpoints
 | Value | Resolution |
@@ -558,10 +528,7 @@ pending implementation admission, ordered queue, global `O(n)`/`left(n)`/`entere
 subset, and per-entering-ref subject/cycle/cost, per
 `references/prototype-delivery-phase-machine.md`. After staged-role check, commit, and digest, chat
 returns only the exact eight-field compact projection from `references/review-lifecycle.md`.
-`delivery_round` keeps the identity defined above. Carry scoped admissions/results with their exact
-source, current verification, measured commit, finding/card refs and declared scopes. Closing derives
-changed_declared_scope since each scoped report's named commit using the same card re-measurement
-rule; record fresh versus reused achieved refs with evidence.}
+`delivery_round` keeps the identity defined above.}
 
 ## Goal package and activation
 

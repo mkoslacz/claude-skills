@@ -194,7 +194,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 ## Loop playbook (what each turn does)
 1. A `delivery_round` is exactly one `/start-impl` implementation attempt plus its fresh independent
    verify. The initial guide prepares round 1; every dirty exact repair → fresh verify is the next
-   round. Scoped and closing outcomes, guide execution waves, workstreams, phases, and `O(n)` observations
+   round. Closing outcomes, guide execution waves, workstreams, phases, and `O(n)` observations
    do not consume a round; an IV/EFF guide spends one only at its first `/start-impl`. Before agents,
    `begin_implementation_attempt` admits that exact attempt and its cards; report acceptance spends none.
 2. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
@@ -210,19 +210,11 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 4. Cumulatively dirty cards repair their exact selection on the same guide, even with target IVs.
    Record every IV in `O(n)` and carry it through repair verification. Only after no target card is
    cumulatively dirty, admit the required IV guide before another implementation attempt.
-   Scoped outcome is opt-in only (never automatic during dirty/parked rounds; wait for cumulative
-   clean closing). Only when explicitly requested after verification may a fresh scoped outcome
-   measure findings whose covering cards the current report marks verified, concurrently with dirty
-   repair; it binds that report as second argument, opens no effect branch, and consumes no closing root.
    Clean verification may enter closing outcome only with the current conformance branch's target
-   OP/IV/EFF subset empty, complete global checks, and the supplied closing chain head. Join
-   pending scoped runs before closing; the closing outcome's fresh reading owns every non-achieved
-   scoped finding.
+   OP/IV/EFF subset empty, complete global checks, and the supplied closing chain head.
 5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
    Account for ordered original roots against that same head, then drain effect branches in order. An
-   emitted EFF replaces only its branch head; achieved emits nothing. Re-measure scoped achieved
-   refs iff declared card scope changed since their named commit, using
-   the existing card rule. Otherwise carry exact scoped evidence; every original root is still accounted for.
+   emitted EFF replaces only its branch head; achieved emits nothing.
 6. Run **Business-verify** for every BC and persist the complete pass/fail table in the authoritative
    terminal ledger before success. The compact reply carries only its artifact/digest proof.
 7. For `full`, construct the oracle with `requires_closing_reaudit=True`; drained outcomes stay at
@@ -295,16 +287,14 @@ agentów. Initial: /start-impl <guide>; repair: /start-impl <guide> <repair-IDs>
 <exact-verify-report>. Verify wymaga nowszego reportu: /impl-verify <guide> <exact-impl-report>.
 Najpierw napraw cumulatively dirty cards na tym samym guide; pełna regresja, gates i holistic audit.
 Każdy otwarty IV zachowaj w repair verify. IV guide dopiero po domknięciu dirty cards.
-Scoped outcome wyłącznie opt-in (nigdy automatycznie; czekaj na closing) — tylko na zlecenie,
-refs z kartami verified w bieżącym raporcie (2. arg.), bez effect branch. Closing outcome dopiero po
+Closing outcome dopiero po
 clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates.
 Re-plan przez /impl-guide kopiuje goal_doc, first_guide, parent_cycle, severity_floor, start_profile;
 --runtime-profile promoted tylko gdy start_profile=promoted.
 Każdy original root/effect source rozlicz w świeżej sesji:
 /outcome-review <current-source> <verification_chain_head> przeciw temu samemu head;
 opróżniaj effect_queue kolejno: EFF zastępuje tylko własny branch head, achieved nic nie emituje.
-Dołącz scoped runs; achieved mierz ponownie iff scope kart zmienił się od commita scoped reportu,
-zwykłą regułą kart; resztę przenieś z dowodem. Zapisz pass/fail {BC-1..BC-n}; nie osłabiaj testów.
+Zapisz pass/fail {BC-1..BC-n}; nie osłabiaj testów.
 Fresh /impl-verify, każdy /outcome-review i /redo-code-review: osobny no-history agent z jawnym model+effort i validated
 exact stdout `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root
 <resolved-toolkit>` bez zmian, zgodnie z references/worker-execution-protocol.md → Stable launch prefix.

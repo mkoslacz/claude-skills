@@ -28,8 +28,7 @@ target-IV replan guide's first pass is fed by its replan source verification, an
 also names that report as `--verification` and lists its cards with an explicit nonempty
 `--cards` (an EFF first pass adds `--attempt-context <repair-preflight JSON>`); an EFF replan
 guide's first pass, which has no verification yet, by its sole `**Source:**`, the committed
-`**Mode:** closing` outcome report whose `EFF-nn` findings are every card's source (`scoped` does not
-qualify); any later pass by
+`**Mode:** closing` outcome report whose `EFF-nn` findings are every card's source; any later pass by
 this guide's own exact verification head admitted by repair-preflight. It is never the report's
 previous verification-chain head (`report-draft-preflight.md`). `kind` is `planned`, `hunt`, `repair`, or
 `integration`; extra cycles start at 1. A repair cycle numbers the attempts of one `(guide, feedback)`

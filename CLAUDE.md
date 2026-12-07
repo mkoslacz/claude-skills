@@ -127,12 +127,10 @@ any prior outcome.
 A merge projection and a prototype implementation package are evidence/plan inputs, never effect
 sources. A combined delivery keeps its exact ordered original report paths, reaches one clean common
 verification-chain head for closing outcome and then accounts for each root in a fresh session.
-Scoped outcome may already measure each current verification report's eligible subset (cards it
-verified, or `not checked` cards verified earlier over an unchanged declared scope) beside dirty repair, without consuming a root. Closing reuses scoped `achieved` evidence iff none
+Closing reuses a verification report's `## Effect readings` row iff none
 of its cards' declared scope files changed since its named measured commit, under the existing card
-re-measurement rule, and reuses a verification report's `## Effect readings` row under the same rule
-(cited `reused: <report> at <commit>`; the report reader refuses one after a covering scope change);
-ordinary scoped EFF findings remain queued work. Any
+re-measurement rule
+(cited `reused: <report> at <commit>`; the report reader refuses one after a covering scope change). Any
 emitted `EFF-nn` replaces only its own branch; `references/prototype-delivery-phase-machine.md` owns
 that queue and its blocked gates, so no skill or package adds a second executor or state store.
 

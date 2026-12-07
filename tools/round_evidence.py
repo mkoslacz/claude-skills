@@ -3466,7 +3466,6 @@ def _oracle_dispatch_reading(
             guide=guide,
             verification=verification,
             ledger=ledger,
-            _replay_committed_scoped=True,
         )
         if state["stop_reason"] is not None:
             reason = str(state["stop_reason"]).upper()

@@ -1528,7 +1528,6 @@ def admit(
                     guide=guide_path,
                     verification=str(feedback),
                     ledger=root / record,
-                    _replay_committed_scoped=True,
                 )
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise InnerRedispatchError(
@@ -2212,19 +2211,10 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     guides = []
     implementations = []
     verifications = []
-    source_findings: dict[str, set[str]] = {}
     for source in dispatch.get("source_paths", []):
         # A tuple names canonical identities; a docs/plumbrule/ root commits there.
         text = _committed_lifecycle_text(root, "HEAD", str(source), optional=True)
         artifact, _ = _guard()._artifact_from_text(str(source), text)
-        if artifact.findings:
-            from tools import round_close
-
-            source_path = round_close.canonical_ref(str(source))
-            source_findings[source_path] = {
-                round_close.canonical_ref(f"{source_path}#{finding}")
-                for finding in artifact.findings
-            }
         if artifact.results:
             implementations.append(str(source))
         if artifact.verifications:
@@ -2248,26 +2238,8 @@ def protected_hunt(metadata: Mapping[str, Any], *, reserve: bool) -> None:
     ):
         return not_a_hunt()
     if tokens and tokens[0] == "/outcome-review":
-        if len(tokens) == 5 and tokens[3] == "--scoped" and tokens[2] in verifications:
-            from tools import round_close
-
-            source = round_close.canonical_ref(tokens[1])
-            raw_refs = tokens[4].split(",")
-            refs = [round_close.canonical_ref(ref) for ref in raw_refs if ref]
-            if (
-                not raw_refs
-                or any(not ref for ref in raw_refs)
-                or len(refs) != len(raw_refs)
-                or len(set(refs)) != len(refs)
-                or not set(refs) <= source_findings.get(source, set())
-            ):
-                raise InnerRedispatchError(
-                    "INNER_REDISPATCH: protected outcome invocation is neither the closing form nor the scoped form"
-                    f"; {next_step(OUTCOME_COMMAND)}"
-                )
-            return not_a_hunt()
         raise InnerRedispatchError(
-            "INNER_REDISPATCH: protected outcome invocation is neither the closing form nor the scoped form"
+            "INNER_REDISPATCH: protected outcome invocation is not the closing form"
             f"; {next_step(OUTCOME_COMMAND)}"
         )
     if not guides:

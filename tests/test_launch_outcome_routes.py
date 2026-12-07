@@ -74,12 +74,10 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         from tests.test_round_close_outcome_resume import OutcomeResumeFixture
 
         with tempfile.TemporaryDirectory() as directory:
-            fixture = OutcomeResumeFixture(Path(directory), scoped="not-read")
+            fixture = OutcomeResumeFixture(Path(directory))
             machine, summary = fixture.resume()
             refs = round_close.effect_pending_refs(machine)
             self.assertEqual({fixture.effect}, refs)
-            self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
-            self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
             self.assertEqual(
                 refs,
                 {ref for item in summary["effect_pending"] for ref in item["refs"]},
@@ -89,7 +87,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
                 "guide": fixture.guide,
                 "verification": fixture.verification,
                 "ledger": fixture.ledger,
-                "outcomes": [fixture.scoped_outcome, fixture.outcome],
+                "outcomes": [fixture.outcome],
                 "outcome_accounting": fixture.accounting,
             }
             with patch.object(round_close, "_open_refs_or_empty", return_value=()):
@@ -567,9 +565,10 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             fixture.root / "docs/audits/outcome-review-source-20260101-1200.md"
         )
         outcome_path.write_text(
-            "# Scoped outcome\n\n"
+            "# Closing outcome\n\n"
             f"**Source report:** `{fixture.SOURCE}`\n"
-            "**Mode:** scoped\n",
+            f"**Closing report:** `{fixture.VERIFICATION}`\n"
+            "**Mode:** closing\n",
             encoding="utf-8",
         )
         wave_driver._git(
@@ -579,7 +578,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             "docs/audits/outcome-review-source-20260101-1200.md",
         )
         wave_driver._git(
-            fixture.root, "commit", "--quiet", "--message", "record scoped outcome"
+            fixture.root, "commit", "--quiet", "--message", "record closing outcome"
         )
         fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
         machine = SimpleNamespace(
@@ -607,10 +606,6 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         self.assertEqual(fixture.VERIFICATION, replay.call_args.kwargs["verification"])
         self.assertEqual(fixture.ledger, replay.call_args.kwargs["ledger"])
         self.assertTrue(replay.call_args.kwargs["_effect_pending_only"])
-        self.assertEqual(
-            ["docs/audits/outcome-review-source-20260101-1200.md"],
-            replay.call_args.kwargs["outcomes"],
-        )
         self.assertEqual(accounting, replay.call_args.kwargs["outcome_accounting"])
 
     def test_latest_effect_pending_subset_without_accounting_keeps_the_refusal(self):
@@ -621,9 +616,10 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             fixture.root / "docs/audits/outcome-review-source-20260101-1200.md"
         )
         outcome_path.write_text(
-            "# Scoped outcome\n\n"
+            "# Closing outcome\n\n"
             f"**Source report:** `{fixture.SOURCE}`\n"
-            "**Mode:** scoped\n",
+            f"**Closing report:** `{fixture.VERIFICATION}`\n"
+            "**Mode:** closing\n",
             encoding="utf-8",
         )
         wave_driver._git(
@@ -633,7 +629,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             "docs/audits/outcome-review-source-20260101-1200.md",
         )
         wave_driver._git(
-            fixture.root, "commit", "--quiet", "--message", "record scoped outcome"
+            fixture.root, "commit", "--quiet", "--message", "record closing outcome"
         )
         fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
 
@@ -656,9 +652,10 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             fixture.root / "docs/audits/outcome-review-source-20260101-1200.md"
         )
         outcome_path.write_text(
-            "# Scoped outcome\n\n"
+            "# Closing outcome\n\n"
             f"**Source report:** `{fixture.SOURCE}`\n"
-            "**Mode:** scoped\n",
+            f"**Closing report:** `{fixture.VERIFICATION}`\n"
+            "**Mode:** closing\n",
             encoding="utf-8",
         )
         wave_driver._git(
@@ -668,7 +665,7 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             "docs/audits/outcome-review-source-20260101-1200.md",
         )
         wave_driver._git(
-            fixture.root, "commit", "--quiet", "--message", "record scoped outcome"
+            fixture.root, "commit", "--quiet", "--message", "record closing outcome"
         )
         fixture.head = wave_driver._git(fixture.root, "rev-parse", "HEAD")
         accounting_path = fixture.directory / "malformed-outcome-accounting.json"

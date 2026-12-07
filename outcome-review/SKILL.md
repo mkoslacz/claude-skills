@@ -117,33 +117,9 @@ measurement obligations stay the same; v1 continues to require complete original
 
 The integration capture is taken after every orchestrator commit the delegation it feeds will run above, and a further integration capture is owed before each admission-requiring delegation of the round, so a round with a verification and an outcome review takes two. This review consumes the collection only after that final capture; a stale collection refuses at the checkout's current `HEAD` and must be re-captured before this delegation.
 
-## Scoped admission
+The closing entry requires cumulative clean and accounts for every original root.
 
-For `--scoped`, the second input above is the current verification report, not a closing head.
-The additive scoped form is `/outcome-review {source report} {current verification report}
---scoped {comma-separated exact finding refs}`. It always retains the verification report as its
-second argument. Admission requires every card covering every selected finding to be `verified`
-in that current report, or `not checked` there while its chain outcome is `verified` and no file
-of its declared scope changed since the verification that measured it `verified`. Refuse the invocation if any selected finding is ineligible,
-naming each blocking card and its outcome; never silently shrink an explicitly requested subset.
-An absent verification report is refused. Scoped mode is opt-in only:
-never run it automatically during dirty or parked rounds; wait for clean closing.
-
-When this outcome runs inside Review Cycle, read `references/prototype-delivery-phase-machine.md`
-for scoped admission, concurrent repair, and closing reuse. Use its executable oracle, not a prose waiver. A scoped report says
-`scoped` and enumerates the exact measured finding refs, covering card refs, declared scopes and
-measured commit. A fresh pinned measurement may overlap dirty-card repair in another checkout;
-its accepted admission remains bound to its current report even if that repair advances the head.
-Scoped non-achievement stays in Measurements; closing re-measures it.
-
-The default closing entry still requires cumulative clean and accounts for every original root.
-At closing, re-measure a scoped `achieved` finding if and only if any file in its cards' declared
-scope changed since the commit the scoped report names, using the existing card re-measurement
-rule. Otherwise carry the exact scoped report/ref/commit evidence as an achieved result without
-re-reading it. Missing provenance or scope-change evidence cannot authorize reuse. Every other
-admitted finding follows the unchanged measurement procedure below.
-
-A verification report's `## Effect readings` row is reused the same way at closing: carry it as an
+A verification report's `## Effect readings` row is reused at closing: carry it as an
 `achieved` `## Measurements` row whose Value-now cell cites `reused: <verification report> at <commit>`
 when its value is the effect's target, its Read how equals the source row's, and
 `git diff --name-only <commit> HEAD` touches no file in the declared scope of any card covering that
@@ -159,16 +135,11 @@ finding. Measure every other finding fresh.
    `python3 "<skill-dir>/references/finding_guard.py" open --root .`. Every finding of the source
    report still listed there is **open** and out of scope. What remains is the closed set: the
    findings this skill measures.
-4. Read the verification report's card table and the guide it names. For scoped admission, select
-   only the exact requested findings `## Scoped admission` admits; any other refuses that selection
-   with the card outcome named. For closing admission, fold the exact verification chain: `not checked` abstains
+4. Read the verification report's card table and the guide it names. For closing admission, fold the exact verification chain: `not checked` abstains
    and preserves an earlier verified result, while a dirty card or unresolved downgrade IV remains
    forbidden. Repository-wide optimistic closure alone does not establish either admission.
-5. Apply closing scope reuse only at admission, under the phase reference: the fresh-reading set
-   excludes only scoped achievements whose declared scopes are proved untouched since their named
-   commits. Keep their exact evidence in the closing report. Reconcile *every* source finding as
+5. Reconcile *every* source finding as
    freshly measured, reused achieved, or excluded with a named reason, stating all three counts.
-   Scoped mode has no reuse and names exactly its admitted measured subset; the rest is excluded.
    A finding in none of these sets is lost work.
 
 ### Step 2 — decide admissibility
@@ -430,9 +401,6 @@ like a measurement.
   cells are re-read here exactly like an `## Expected effects` row, and that makes them structural.
   At closing, re-read only the row of a target-lineage finding or of this root's own inline repair
   (`references/inline-repair.md`); exclude any other `landed` row as outside this cycle's lineage.
-- **A card the scoped verification marks `not checked`** that `## Scoped admission` does not
-  admit. At closing, abstention preserves an earlier verified result in the
-  exact cumulative chain; it does not by itself exclude that finding.
 - **A card marked `partial`, `failed`, or `blocked`.** The work is still open at the lifecycle level
   and already travels forward there.
 - **Anything the finding was not about.** A new defect noticed while reading belongs in a review by
@@ -463,12 +431,10 @@ prospective card plus the independent verification ref required by the shared li
 - **Branch:** {branch}
 - **Commit:** {SHA} — {message}
 - **Source report:** {exact path}
-- **Mode:** {closing | scoped}
-- **Verification report:** {exact current report for scoped; exact closing chain head for closing}
-- **Closing report:** {exact closing report path | none — scoped}
+- **Mode:** closing
+- **Verification report:** {exact closing chain head}
+- **Closing report:** {exact closing report path}
 - **Guide:** {exact path, read from the verification report's Handoff}
-- **Scoped findings:** {every exact measured finding ref | none — closing}
-- **Scoped card evidence:** {each finding's covering card refs, each one's `verified` row, or its `not checked` row and the report that last verified it, and declared Files/New files scopes | none — closing}
 - **Findings:** {M} in source — {N} freshly measured, {R} reused achieved, {K} excluded ({reason: count, ...})
 - **Reviewer:** Claude (outcome-review skill)
 - **Toolkit version:** {version from version.txt}
@@ -500,16 +466,6 @@ The three rows above are the round's real measured cases, kept verbatim so the s
 `OP-03` belongs to a second source report and appears here only so each class is shown once; a real
 run measures one source report and its rows all share that path.
 A measured finding whose guide card's `**Critical business path:**` is not `none` is checked by `tools.critical_paths.outcome_errors`.
-
-## Reused scoped achievements (closing only)
-
-| Finding | Scoped report | Named measured commit | Covering cards and declared scope | Scope-change evidence |
-|---|---|---|---|---|
-| {exact finding ref} | {exact scoped report path} | {commit named by that report} | {all covering card refs and declared paths} | {existing changed_declared_scope reading since that commit; empty intersection} |
-
-These rows carry the earlier `achieved` result, never a new measurement. Together with fresh readings
-and explicit exclusions they reconcile every finding in each original root. A scope touch sends the
-finding to Measurements instead. Scoped reports omit this section.
 
 ## Excluded from measurement
 
@@ -581,13 +537,11 @@ terminates declaring success. This skill has already written that report twice.
 
 ### Nothing needs repair
 
-The admitted set was non-empty and every finding either classified `achieved`, carries a valid
-reused scoped achievement at closing, or became a `B — settled historical baseline` under the exact
+The admitted set was non-empty and every finding either classified `achieved` or became a `B — settled historical baseline` under the exact
 verified-guard rule. In particular, zero fresh readings with one or more valid reused achievements
 and no finding requiring an EFF is this branch, never a deferral. Nothing carries forward:
 write `Scope: none` and `Next: none`. Save the report anyway — `## Measurements` records fresh
-success and settled historical readings, while `## Reused scoped achievements` preserves the exact
-evidence carried at closing. Discarding either throws away the artifact the whole loop exists to produce.
+success and settled historical readings. Discarding it throws away the artifact the whole loop exists to produce.
 
 ### The eligible set was empty
 
@@ -632,7 +586,6 @@ Findings feed the normal loop, like any other review report:
   class for regression here; the row's evidence carries it.
 - **Keep the finding's identity exact.** `{report path}#{ID}` in every first cell. Similar wording is
   not identity, and a bare ID collides across reports.
-- **One source report per run.** A guide often draws on several. Each scoped run binds its own
-  current verification report; closing runs account for every original source against the same
+- **One source report per run.** A guide often draws on several. Closing runs account for every original source against the same
   closing chain head. Each run's fresh-plus-reused-plus-excluded count reconciles against exactly
   one source report's finding list.

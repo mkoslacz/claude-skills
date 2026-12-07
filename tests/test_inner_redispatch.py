@@ -1912,31 +1912,14 @@ class InnerRedispatchTests(RedispatchFixture):
             budget.protected_hunt(metadata, reserve=True)
         self.assertEqual(len(budget._rows(self.ledger.read_text())), 1)
 
-    def test_scoped_outcome_command_is_not_a_hunt_and_validates_its_refs(self) -> None:
-        import importlib.util
-        import sys
-
-        phase_path = (
-            Path(__file__).resolve().parents[1]
-            / "references"
-            / "review-cycle-phase-contract.py"
-        )
-        spec = importlib.util.spec_from_file_location(
-            "inner_redispatch_scoped_outcome_phase_contract", phase_path
-        )
-        assert spec is not None and spec.loader is not None
-        phase = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = phase
-        spec.loader.exec_module(phase)
-
+    def test_a_scoped_outcome_command_is_refused_as_not_the_closing_form(self) -> None:
         source = "docs/audits/source-report-20261019-1200.md"
         verification = "docs/impl-guides/fixture-verify-report-20261019-1200.md"
-        outcome = "docs/audits/scoped-outcome-report-20261019-1200.md"
         (self.root / "docs/audits").mkdir(parents=True, exist_ok=True)
         (self.root / "docs/impl-guides").mkdir(parents=True, exist_ok=True)
         (self.root / source).write_text(
             "# Source findings\n\n## Findings\n\n"
-            "| ID | Sev. | Finding |\n|---|---|---|\n| OP-01 | critical | A scoped finding. |\n",
+            "| ID | Sev. | Finding |\n|---|---|---|\n| OP-01 | critical | A finding. |\n",
             encoding="utf-8",
         )
         (self.root / verification).write_text(
@@ -1946,51 +1929,20 @@ class InnerRedispatchTests(RedispatchFixture):
             encoding="utf-8",
         )
         self.commit()
-        ref = f"{source}#OP-01"
-        admission = phase.ScopedOutcomeAdmission(
-            source_report=source,
-            verification_report=verification,
-            measurement_commit=self.git("rev-parse", "HEAD"),
-            outcome_report=outcome,
-            finding_refs=frozenset({ref}),
-            card_sources=(("docs/impl-guides/guide.md#IMPL-1", frozenset({ref})),),
-            verification_rows=(
-                ("docs/impl-guides/guide.md#IMPL-1", phase.CardOutcome.VERIFIED),
-            ),
-        )
         metadata: dict[str, object] = {
             "protected_dispatch": {
                 "root": str(self.root),
-                "instruction": admission.command,
+                "instruction": f"/outcome-review {source} {verification} "
+                f"--scoped {source}#OP-01",
                 "source_paths": ["guide.md", source, verification],
                 "envelope": {},
             }
         }
-        budget.protected_hunt(metadata, reserve=False)
-
-        dispatch = metadata["protected_dispatch"]
-        assert isinstance(dispatch, dict)
-        for instruction in (
-            f"/outcome-review {source} {verification} --scoped {source}#OP-99",
-            f"/outcome-review {source} {verification} --scoped "
-            f"{ref},docs/plumbrule/audits/{Path(source).name}#OP-01",
-        ):
-            dispatch["instruction"] = instruction
-            with (
-                self.subTest(instruction=instruction),
-                self.assertRaisesRegex(
-                    budget.InnerRedispatchError,
-                    "protected outcome invocation is neither the closing form nor the scoped form",
-                ),
-            ):
-                budget.protected_hunt(metadata, reserve=False)
-
-        hunt = self.hunt("/redo-code-review guide.md")
-        hunt.pop("execution_budget")
         with self.assertRaisesRegex(
-            budget.InnerRedispatchError, "launch needs exact execution_budget"
+            budget.InnerRedispatchError,
+            "protected outcome invocation is not the closing form",
         ):
-            budget.protected_hunt(hunt, reserve=False)
+            budget.protected_hunt(metadata, reserve=False)
 
     def test_closing_outcome_reads_its_sources_under_a_plumbrule_root(self) -> None:
         source = "docs/audits/source-report-20261019-1200.md"

@@ -257,22 +257,6 @@ CHAIN_MATRIX = (
     ),
     ChainCell(
         "legacy",
-        "scoped-outcome",
-        THROUGH_TERMINAL,
-        "tests.test_consumer_chain_e2e_6",
-        "LegacyScopedOutcomeTests.test_scoped_outcome",
-        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
-    ),
-    ChainCell(
-        "new",
-        "scoped-outcome",
-        THROUGH_TERMINAL,
-        "tests.test_consumer_chain_e2e_10",
-        "NewScopedOutcomeTests.test_scoped_outcome",
-        ("docs/audits/operator-findings-20261129-2129-consumer-chain-e2e.md#OP-02",),
-    ),
-    ChainCell(
-        "legacy",
         "agy",
         THROUGH_TERMINAL,
         "tests.test_agy_delivery_e2e",
@@ -709,7 +693,7 @@ class _SelfCheckProbe:
 
 
 class ChainCensusTests(unittest.TestCase):
-    def test_matrix_has_all_thirty_layout_shape_pairs_and_ends_at_terminal(
+    def test_matrix_has_all_twenty_eight_layout_shape_pairs_and_ends_at_terminal(
         self,
     ) -> None:
         expected = {
@@ -721,7 +705,6 @@ class ChainCensusTests(unittest.TestCase):
                 "discharge-residue",
                 "landed",
                 "decision-supplement",
-                "scoped-outcome",
                 "agy",
                 "attempt-context",
                 "refusal-route",

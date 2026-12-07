@@ -2287,12 +2287,8 @@ class DeliveryFlowFixture(unittest.TestCase):
         verification: str,
         *,
         finding_refs: tuple[str, ...] | None = None,
-        mode: str = "closing",
         guide: str | None = None,
         measured_commit: str | None = None,
-        scoped_measured_commit: str | None = None,
-        scoped_outcome: str | None = None,
-        scoped_card: str | None = None,
         stamp: str = "1200",
     ) -> str:
         """Publish a protected, mechanical outcome report for this fixture cycle.
@@ -2328,51 +2324,17 @@ class DeliveryFlowFixture(unittest.TestCase):
                 "root": str(self.root),
                 "toolkit_root": str(ROOT),
                 "expected_base": head,
-                "source_paths": [
-                    source,
-                    verification,
-                    delivered,
-                    *([scoped_outcome] if scoped_outcome else []),
-                ],
+                "source_paths": [source, verification, delivered],
                 "envelope": envelope,
-                "instruction": " ".join(
-                    ["/outcome-review", source, verification]
-                    + ([scoped_outcome] if scoped_outcome else [])
-                ),
+                "instruction": " ".join(["/outcome-review", source, verification]),
             },
         )
         moment: dict[str, Any] = {
             "Commit": f"`{measured_commit or head}`",
-            "Mode": mode,
+            "Mode": "closing",
+            "Guide": f"`{delivered}`",
+            "Closing report": f"`{verification}`",
         }
-        if mode == "closing":
-            moment.update(
-                {
-                    "Guide": f"`{delivered}`",
-                    "Closing report": f"`{verification}`",
-                    "Scoped findings": "none — closing",
-                    "Scoped card evidence": "none — closing",
-                }
-            )
-        if mode == "scoped":
-            assert scoped_card is not None
-            card = next(item for item in self.package_cards if item.card == scoped_card)
-            moment.update(
-                {
-                    "Guide": f"`{delivered}`",
-                    "Closing report": "none — scoped",
-                    "Scoped findings": f"`{findings[0]}`",
-                    "Scoped card evidence": (
-                        f"`{findings[0]}` → `{delivered}#{scoped_card}` verified; "
-                        f"Files: `{card.file}`; New files: none"
-                    ),
-                    "Findings": "1 in source — 1 freshly measured, 0 reused, 0 excluded",
-                    "Reviewer": "fixture",
-                    "Toolkit version": (ROOT / "version.txt")
-                    .read_text(encoding="utf-8")
-                    .strip(),
-                }
-            )
         sections: dict[str, Any] = {
             "Review moment": {"fields": moment},
             "Measurements": {
@@ -2397,27 +2359,6 @@ class DeliveryFlowFixture(unittest.TestCase):
                 ],
             },
         }
-        if mode == "closing" and scoped_outcome is not None:
-            assert scoped_card is not None
-            card = next(item for item in self.package_cards if item.card == scoped_card)
-            sections["Reused scoped achievements (closing only)"] = {
-                "columns": [
-                    "Finding",
-                    "Scoped report",
-                    "Named measured commit",
-                    "Covering cards and declared scope",
-                    "Scope-change evidence",
-                ],
-                "rows": [
-                    [
-                        f"{alias(self.artifact_root, source)}#{card.finding}",
-                        f"`{scoped_outcome}`",
-                        f"`{scoped_measured_commit or measured_commit}`",
-                        f"`{delivered}#{scoped_card}` Files: `{card.file}`; New files: none",
-                        "no declared scope changes since the named measured commit",
-                    ]
-                ],
-            }
         facts = {
             "schema": report_preflight.SCHEMA,
             "role": "outcome",
@@ -2426,7 +2367,7 @@ class DeliveryFlowFixture(unittest.TestCase):
             "admission": admission,
             "sections": sections,
             "handoff": {
-                "State": "reviewed" if mode == "scoped" else "achieved",
+                "State": "achieved",
                 "Evidence": "protected fixture measurement",
                 "Next": "none",
             },

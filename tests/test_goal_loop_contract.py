@@ -754,11 +754,6 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         planner = " ".join(
             (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
         )
-        self.assertIn(
-            "optional scoped outcome on each current verification's explicitly "
-            "verified subset alongside repair",
-            planner,
-        )
         self.assertRegex(
             planner,
             re.compile(

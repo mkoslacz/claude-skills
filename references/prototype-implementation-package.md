@@ -172,10 +172,8 @@ presentation projection only. The guide retains the exact ordered original repor
 native finding ref; it never turns the package, a package trace, or the merge into an outcome
 source. Closing retains its common-head dispatch: only one clean common verification-chain head
 conditionally dispatches one fresh outcome measurement per original report. Each closing session
-accounts for its root through fresh readings and permitted reused scoped achievements.
-A scoped entry may measure the current verification report's eligible subset beside repair; it
-opens no effect branch; the closing measurement owns its non-achieved findings and every original
-root. Only an `EFF-nn` emitted by one of those measurements may become
+accounts for its root through fresh readings and permitted reused achievements.
+Only an `EFF-nn` emitted by one of those measurements may become
 that branch's next `work_source` and `effect_source`; it replaces only its own queued branch, and
 an achieved reading emits nothing. Use `references/prototype-delivery-phase-machine.md` for this
 conditional dispatch and its global gates rather than duplicating queue or executor state here.

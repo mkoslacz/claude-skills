@@ -7,14 +7,11 @@ preflight of its draft.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import re
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
 
 from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
 from tests.test_round_close import LEDGER, REPORT, decision_report, drive, git
@@ -86,7 +83,7 @@ class OutcomeResumeFixture:
     second_outcome = "docs/audits/outcome-review-second-20260101-1300.md"
 
     def __init__(
-        self, root: Path, *, scoped: str | None = None, with_closing: bool = True
+        self, root: Path, *, achieved: bool = False, with_closing: bool = True
     ) -> None:
         self.root = root
         self.ledger = root / "ledger.md"
@@ -166,17 +163,8 @@ class OutcomeResumeFixture:
                 ", ".join(f"`{self.guide}#IMPL-{i}`" for i in (1, 2)),
             ),
         )
-        self.scoped_outcome: str | None = None
-        self.scoped_achieved = scoped == "achieved"
-        if scoped is not None:
-            self.verification_commit = self.commit("clean implementation verification")
-            self.add_scoped_outcome(achieved=self.scoped_achieved)
-            opened = (
-                set() if self.scoped_achieved else {f"{self.scoped_outcome}#EFF-01"}
-            )
-            self.observation(1, 1, opened, set(self.refs), target_subset=set())
-        else:
-            self.observation(1, 1, set(), set(self.refs))
+        self.achieved = achieved
+        self.observation(1, 1, set(), set(self.refs))
         self.observation_head = self.commit(
             "clean verification and authentic empty observation"
         )
@@ -184,10 +172,9 @@ class OutcomeResumeFixture:
         if with_closing:
             self.add_outcome()
         else:
-            scoped_row = self.scoped_accounting_row()
             self.accounting = {
                 "schema": "outcome-entering-ref-accounting-v1",
-                "rows": [scoped_row] if scoped_row is not None else [],
+                "rows": [],
             }
 
     @property
@@ -301,7 +288,6 @@ class OutcomeResumeFixture:
         second: bool = False,
         owner: str | None = None,
         achieved: bool = False,
-        reuse_scoped: bool = False,
     ) -> str:
         """A protected closing outcome's bytes; ``owner`` names the launch that admitted it.
 
@@ -309,29 +295,18 @@ class OutcomeResumeFixture:
         achieved too, so it emits no effect.
         """
         source = self.sources[1] if second else self.sources[0]
-        achieved = achieved or second or reuse_scoped
+        achieved = achieved or second
         classification = "achieved" if achieved else "not read"
         text = (
             f"# Outcome review\n\n**Source report:** `{source}`\n"
             f"**Closing report:** `{self.verification}`\n**Mode:** closing\n\n"
             "## Measurements\n\n| Finding | Class | Observable | Value at emission | Value now | Read how |\n|---|---|---|---|---|---|\n"
         )
-        if not reuse_scoped:
-            text += (
-                f"| `{source}#OP-01` | {classification} | product marker | absent | "
-                f"{'present' if achieved else 'unavailable'} | independent fixture read |\n"
-            )
-        else:
-            assert self.scoped_outcome is not None
-            text += (
-                "\n## Reused scoped achievements (closing only)\n\n"
-                "| Finding | Scoped report | Named measured commit | Covering cards and declared scope | Scope-change evidence |\n"
-                "|---|---|---|---|---|\n"
-                f"| `{source}#OP-01` | `{self.scoped_outcome}` | `{self.verification_commit}` | "
-                f"`{self.guide}#IMPL-1` Files: `src/product.py`; New files: none | "
-                "no declared scope changes since the named measured commit |\n"
-            )
-        if not achieved and not reuse_scoped:
+        text += (
+            f"| `{source}#OP-01` | {classification} | product marker | absent | "
+            f"{'present' if achieved else 'unavailable'} | independent fixture read |\n"
+        )
+        if not achieved:
             text += (
                 "\n## Findings\n\n| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n|---|---|---|---|---|---|---|\n"
                 f"| EFF-01 | not read | medium | `{source}#OP-01` | `{self.guide}#IMPL-1` | reading unavailable | obtain authorized reading |\n"
@@ -394,14 +369,11 @@ class OutcomeResumeFixture:
         path = self.second_outcome if second else self.outcome
         self.write(
             path,
-            self.closing_outcome_text(
-                second=second,
-                reuse_scoped=self.scoped_achieved and not second,
-            ),
+            self.closing_outcome_text(second=second, achieved=self.achieved),
         )
         self.commit("publish protected closing outcome")
         rows = []
-        if not self.scoped_achieved:
+        if not self.achieved:
             rows.append(
                 {
                     "ref": self.effect,
@@ -437,110 +409,10 @@ class OutcomeResumeFixture:
                     ],
                 }
             )
-        if (scoped_row := self.scoped_accounting_row()) is not None:
-            rows.append(scoped_row)
         self.accounting = {
             "schema": "outcome-entering-ref-accounting-v1",
             "rows": rows,
         }
-
-    def scoped_accounting_row(self) -> dict[str, object] | None:
-        if self.scoped_outcome is None or self.scoped_achieved:
-            return None
-        source = self.sources[0]
-        effect_line = (
-            f"| EFF-01 | not read | medium | `{source}#OP-01` | "
-            f"`{self.guide}#IMPL-1` | reading unavailable | obtain authorized reading |"
-        )
-        effect_cells = report_preflight._guard()._cells(effect_line)
-        return {
-            "ref": f"{self.scoped_outcome}#EFF-01",
-            "subject": " | ".join(effect_cells[1:]),
-            "prior_cycle_count": 0,
-            "current_cycle_cost": 1,
-            "provenance": [
-                {
-                    "path": report,
-                    "sha256": hashlib.sha256(
-                        (self.root / report).read_bytes()
-                    ).hexdigest(),
-                    "supports": supports,
-                    "reason": reason,
-                }
-                for report, supports, reason in (
-                    (
-                        self.scoped_outcome,
-                        ["subject"],
-                        "The scoped EFF retains its measured subject.",
-                    ),
-                    (
-                        self.guide,
-                        ["prior_cycle_count"],
-                        "The initial package has no prior scoped effect.",
-                    ),
-                    (
-                        self.verification,
-                        ["current_cycle_cost"],
-                        "The scoped measurement follows one verified delivery round.",
-                    ),
-                )
-            ],
-        }
-
-    @property
-    def scoped_effect(self) -> str:
-        assert self.scoped_outcome is not None
-        return f"{self.scoped_outcome}#EFF-01"
-
-    def scoped_outcome_text(self, *, achieved: bool) -> str:
-        source = self.sources[0]
-        outcome = "docs/audits/outcome-review-source-20260101-1150.md"
-        self.scoped_outcome = outcome
-        text = (
-            "# Outcome Review\n\n## Review moment\n"
-            "- **Date:** 2026-01-01 02:00:00\n"
-            "- **Branch:** main\n"
-            f"- **Commit:** `{self.verification_commit}` — measured tree\n"
-            f"- **Source report:** `{source}`\n"
-            "- **Mode:** scoped\n"
-            f"- **Verification report:** `{self.verification}`\n"
-            "- **Closing report:** none — scoped\n"
-            f"- **Guide:** `{self.guide}`\n"
-            f"- **Scoped findings:** `{source}#OP-01`\n"
-            f"- **Scoped card evidence:** `{source}#OP-01` → `{self.guide}#IMPL-1` verified; "
-            "Files: `src/product.py`; New files: none\n"
-            "- **Findings:** 1 in source — 1 freshly measured, 0 reused, 0 excluded\n"
-            "- **Reviewer:** fixture\n"
-            "- **Toolkit version:** fixture\n"
-            "\n## Measurements\n\n"
-            "| Finding | Class | Observable | Value at emission | Value now | Read how |\n"
-            "|---|---|---|---|---|---|\n"
-            f"| `{source}#OP-01` | {'achieved' if achieved else 'not read'} | product marker | absent | "
-            f"{'present' if achieved else 'unavailable'} | independent fixture read |\n"
-        )
-        if not achieved:
-            text += (
-                "\n## Findings\n\n"
-                "| ID | Class | Severity | Closed finding | Card | Problem | Recommendation |\n"
-                "|---|---|---|---|---|---|---|\n"
-                f"| EFF-01 | not read | medium | `{source}#OP-01` | `{self.guide}#IMPL-1` | "
-                "reading unavailable | obtain authorized reading |\n"
-                "\n## Expected effects\n\n"
-                "| Finding | Observable | Read how | Value at emission |\n"
-                "|---|---|---|---|\n"
-                f"| `{outcome}#EFF-01` | product marker | independent fixture read | unavailable |\n"
-            )
-        text += self.admission("scoped-outcome")
-        text += self.handoff(source, "reviewed", "`EFF-01`" if not achieved else "none")
-        return text
-
-    def add_scoped_outcome(self, *, achieved: bool) -> None:
-        assert hasattr(self, "verification_commit")
-        assert self.scoped_outcome is None
-        path = "docs/audits/outcome-review-source-20260101-1150.md"
-        self.scoped_outcome = path
-        self.write(path, self.scoped_outcome_text(achieved=achieved))
-        self.commit("publish protected scoped outcome")
 
     def resume(self, *, second: bool = False):
         return subject.resume_machine(
@@ -548,10 +420,7 @@ class OutcomeResumeFixture:
             guide=self.guide,
             verification=self.verification,
             ledger=self.ledger,
-            outcomes=(
-                ([self.scoped_outcome] if self.scoped_outcome is not None else [])
-                + [self.outcome, *([self.second_outcome] if second else [])]
-            ),
+            outcomes=[self.outcome, *([self.second_outcome] if second else [])],
             outcome_accounting=self.accounting,
         )
 
@@ -706,409 +575,6 @@ class PhysicalNewLayoutOutcomeResumeFixture(NewLayoutOutcomeResumeFixture):
     physical = True
 
 
-class ScopedOutcomeLayoutTests(unittest.TestCase):
-    """`docs/audits/pragmatic-review-report-v150.md#CR-03`: both layouts, both spellings."""
-
-    LAYOUTS = (
-        OutcomeResumeFixture,
-        NewLayoutOutcomeResumeFixture,
-        PhysicalNewLayoutOutcomeResumeFixture,
-    )
-
-    def replayed(self, layout: type[OutcomeResumeFixture], *, with_closing: bool):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        fixture = layout(
-            Path(temporary.name), scoped="achieved", with_closing=with_closing
-        )
-        assert fixture.scoped_outcome is not None
-        outcomes = [
-            fixture.scoped_outcome,
-            *([fixture.outcome] if with_closing else []),
-        ]
-        machine, result = subject.resume_machine(
-            root=fixture.root,
-            guide=fixture.guide,
-            verification=fixture.verification,
-            ledger=fixture.ledger,
-            outcomes=outcomes,
-            outcome_accounting=fixture.accounting,
-        )
-        physical = [
-            subject.artifact_file(fixture.root, path)
-            .relative_to(fixture.root.resolve())
-            .as_posix()
-            for path in outcomes
-        ]
-        return machine, result, physical
-
-    def test_a_scoped_outcome_replays_at_its_verification_in_every_layout(self):
-        contract = subject._phase_contract()
-        for layout in self.LAYOUTS:
-            with self.subTest(layout=layout.__name__):
-                machine, result, physical = self.replayed(layout, with_closing=False)
-                self.assertEqual(
-                    (contract.Phase.VERIFY_CLEAN, physical),
-                    (machine.phase, result["replayed_outcomes"]),
-                )
-
-    def test_closing_reuses_a_scoped_achievement_in_every_layout(self):
-        contract = subject._phase_contract()
-        for layout in self.LAYOUTS:
-            with self.subTest(layout=layout.__name__):
-                machine, result, physical = self.replayed(layout, with_closing=True)
-                self.assertEqual(
-                    (contract.Phase.OUTCOME, physical, 1),
-                    (
-                        machine.phase,
-                        result["replayed_outcomes"],
-                        len(machine.scoped_outcomes),
-                    ),
-                )
-
-
-class ScopedOutcomeReplayTests(unittest.TestCase):
-    def fixture(self, *, scoped: str, with_closing: bool = False):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        return OutcomeResumeFixture(
-            Path(temporary.name), scoped=scoped, with_closing=with_closing
-        )
-
-    def replay(self, fixture: OutcomeResumeFixture, outcomes: list[str]):
-        return subject.resume_machine(
-            root=fixture.root,
-            guide=fixture.guide,
-            verification=fixture.verification,
-            ledger=fixture.ledger,
-            outcomes=outcomes,
-            outcome_accounting=fixture.accounting,
-        )
-
-    def test_scoped_report_replays_before_its_effect_enters_the_observation(self):
-        fixture = self.fixture(scoped="not read")
-        machine, result = self.replay(fixture, [fixture.scoped_outcome])
-        self.assertEqual(machine.phase, subject._phase_contract().Phase.VERIFY_CLEAN)
-        self.assertEqual(len(machine.scoped_outcomes), 1)
-        self.assertEqual(machine.scoped_outcomes[0].measured_refs, {fixture.refs[0]})
-        self.assertEqual(machine.scoped_outcomes[0].achieved_refs, frozenset())
-        self.assertEqual(machine.outcomes.effect_pending, [])
-        self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
-        self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
-        self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
-
-    def test_scoped_report_published_after_observation_replays_and_observes_cleanly(
-        self,
-    ):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        fixture = OutcomeResumeFixture(
-            Path(temporary.name), scoped=None, with_closing=False
-        )
-        fixture.verification_commit = fixture.observation_head
-        fixture.add_scoped_outcome(achieved=False)
-        assert fixture.scoped_outcome is not None
-        scoped_row = fixture.scoped_accounting_row()
-        assert scoped_row is not None
-        fixture.accounting = {
-            "schema": "outcome-entering-ref-accounting-v1",
-            "rows": [scoped_row],
-        }
-        accounting_file = Path(temporary.name) / "accounting.json"
-        accounting_file.write_text(json.dumps(fixture.accounting), encoding="utf-8")
-        # 1. Resume after scoped publication and before O(2) succeeds cleanly.
-        machine, result = self.replay(fixture, [fixture.scoped_outcome])
-        self.assertEqual(machine.phase, subject._phase_contract().Phase.VERIFY_CLEAN)
-        self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
-        self.assertEqual(len(machine.scoped_outcomes), 1)
-
-        # 2. Recording O(2) after the scoped outcome and resuming afterwards succeeds
-        #    and keeps the scoped effect in global_open_set but out of target_open_refs.
-        previous_snapshot = str(
-            fixture.root
-            / "docs/cycle-state/evidence/round-1"
-            / f"{fixture.ledger.stem}-open-refs-1.json"
-        )
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            status = subject.main(
-                [
-                    "observe",
-                    "--root",
-                    str(fixture.root),
-                    "--guide",
-                    fixture.guide,
-                    "--ledger",
-                    str(fixture.ledger),
-                    "--iter",
-                    "2",
-                    "--delivery-round",
-                    "1",
-                    "--phase",
-                    "verify clean",
-                    "--round-cost",
-                    "1",
-                    "--progress",
-                    "**ELI5:** scoped outcome observed",
-                    "--gate",
-                    "scoped outcome recorded",
-                    "--terminator",
-                    "none",
-                    "--previous",
-                    previous_snapshot,
-                    "--outcome",
-                    fixture.scoped_outcome,
-                    "--outcome-accounting",
-                    str(accounting_file),
-                ]
-            )
-        self.assertEqual(status, 0, err.getvalue())
-        fixture.commit("record O(2) after scoped outcome")
-        after_o2 = git(fixture.root, "rev-parse", "HEAD")
-
-        machine_after, result_after = self.replay(fixture, [fixture.scoped_outcome])
-        self.assertEqual(
-            machine_after.phase, subject._phase_contract().Phase.VERIFY_CLEAN
-        )
-        self.assertEqual(result_after["replayed_outcomes"], [fixture.scoped_outcome])
-        self.assertEqual(result_after["ledger_iteration"], 2)
-        self.assertIn(fixture.scoped_effect, machine_after.pointers.global_open_set)
-        self.assertNotIn(fixture.scoped_effect, machine_after.pointers.target_open_refs)
-
-        # 3. Negative control: a prior observation commit that is strictly later than
-        #    the scoped report's publication still refuses history order.
-        history = subject._ClosingOutcomeReplay(
-            fixture.root,
-            [fixture.scoped_outcome],
-            fixture.accounting,
-        )
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "scoped outcome observation contradicts committed history order",
-        ):
-            subject._replay_scoped_outcome(
-                root=fixture.root,
-                machine=machine_after,
-                path=fixture.scoped_outcome,
-                current_cycle_cost=1,
-                observation_commit=after_o2,
-                history=history,
-            )
-
-    def test_nonachieved_scoped_reading_is_fresh_at_closing_and_closing_eff_opens_branch(
-        self,
-    ):
-        fixture = self.fixture(scoped="not read", with_closing=True)
-        contract = subject._phase_contract()
-        finish = contract.DeliveryPhaseMachine.finish_outcome
-        closing_fresh = []
-
-        def record_closing_scope(machine, *args, **kwargs):
-            if machine.current_closing_scope is not None:
-                closing_fresh.append(machine.current_closing_scope.fresh_refs)
-            return finish(machine, *args, **kwargs)
-
-        with patch.object(
-            contract.DeliveryPhaseMachine, "finish_outcome", record_closing_scope
-        ):
-            machine, _result = self.replay(
-                fixture, [fixture.scoped_outcome, fixture.outcome]
-            )
-
-        self.assertEqual(len(closing_fresh), 1)
-        self.assertIn(fixture.refs[0], closing_fresh[0])
-        self.assertEqual({fixture.effect}, subject.effect_pending_refs(machine))
-        self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
-        self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
-
-    def test_a_committed_scoped_report_must_be_named_for_replay(self):
-        fixture = self.fixture(scoped="not read")
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "committed scoped report omitted from explicit replay",
-        ):
-            self.replay(fixture, [])
-
-    def test_context_free_internal_replay_admits_committed_scoped_report_with_full_validation(
-        self,
-    ):
-        fixture = self.fixture(scoped="not read")
-        assert fixture.scoped_outcome is not None
-        # Public replay still refuses omitting the committed scoped report.
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "committed scoped report omitted from explicit replay",
-        ):
-            subject.resume_machine(
-                root=fixture.root,
-                guide=fixture.guide,
-                verification=fixture.verification,
-                ledger=fixture.ledger,
-            )
-
-        # Context-free internal callers replay committed scoped reports automatically
-        # with deterministic EFF accounting derived from the committed report.
-        machine, result = subject.resume_machine(
-            root=fixture.root,
-            guide=fixture.guide,
-            verification=fixture.verification,
-            ledger=fixture.ledger,
-            _replay_committed_scoped=True,
-        )
-        self.assertEqual(machine.phase, subject._phase_contract().Phase.VERIFY_CLEAN)
-        self.assertEqual(len(machine.scoped_outcomes), 1)
-        self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
-        self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
-        self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
-
-        # Negative control: corrupting the committed scoped report's admission payload
-        # is still refused even under _replay_committed_scoped=True.
-        scoped_file = fixture.root / fixture.scoped_outcome
-        scoped_text = scoped_file.read_text(encoding="utf-8")
-        tampered = scoped_text.replace(
-            "direct-protected-admission-v1", "tampered-admission-v0"
-        )
-        self.assertNotEqual(tampered, scoped_text)
-        scoped_file.write_text(tampered, encoding="utf-8")
-        fixture.commit("tamper scoped report admission")
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "resume/outcome: protected independent admission is missing or invalid",
-        ):
-            subject.resume_machine(
-                root=fixture.root,
-                guide=fixture.guide,
-                verification=fixture.verification,
-                ledger=fixture.ledger,
-                _replay_committed_scoped=True,
-            )
-
-    def test_closing_reuses_an_achieved_scoped_finding_and_fresh_rows_still_refuse(
-        self,
-    ):
-        fixture = self.fixture(scoped="achieved", with_closing=True)
-        machine, result = fixture.resume()
-        self.assertEqual(machine.phase, subject._phase_contract().Phase.OUTCOME)
-        self.assertEqual(len(machine.scoped_outcomes), 1)
-        self.assertEqual(
-            result["replayed_outcomes"], [fixture.scoped_outcome, fixture.outcome]
-        )
-
-        invalid = self.fixture(scoped="achieved")
-        invalid.write(invalid.outcome, invalid.closing_outcome_text(achieved=True))
-        invalid.commit("publish a closing report that measures a reused finding")
-        with self.assertRaisesRegex(
-            subject.RoundCloseError,
-            "closing outcome must measure exactly the scope's fresh refs",
-        ):
-            self.replay(invalid, [invalid.scoped_outcome, invalid.outcome])
-
-    def test_scope_changes_match_directory_prefixes_and_exact_declared_files(self):
-        fixture = self.fixture(scoped="achieved")
-        guide = fixture.root / fixture.guide
-        guide_text = guide.read_text()
-        guide_text = guide_text.replace(
-            "**Source:** `docs/audits/source.md#OP-01`\n",
-            "**Source:** `docs/audits/source.md#OP-01`\n"
-            "\n#### Scope\n- Files: `src/` (only product adapters)\n- New files: none\n",
-            1,
-        )
-        guide_text = guide_text.replace(
-            "**Source:** `docs/audits/second.md#OP-01`\n",
-            "**Source:** `docs/audits/second.md#OP-01`\n"
-            "\n#### Scope\n- Files: `docs/other.md`\n- New files: none\n",
-            1,
-        )
-        guide.write_text(guide_text)
-        measure = fixture.commit("declare scoped outcome paths")
-        fixture.write("src/product.py", "changed within directory\n")
-        fixture.write("docs/other.md", "changed exact file\n")
-        closing = "docs/impl-guides/first-guide-verify-report-20260101-1250.md"
-        fixture.write(closing, "# Closing verification\n")
-        fixture.commit("touch both scoped paths and add closing verification")
-        contract = subject._phase_contract()
-        cards = (
-            (f"{fixture.guide}#IMPL-1", frozenset({fixture.refs[0]})),
-            (f"{fixture.guide}#IMPL-2", frozenset({fixture.refs[1]})),
-        )
-        rows = tuple((card, contract.CardOutcome.VERIFIED) for card, _ in cards)
-        admissions = (
-            contract.ScopedOutcomeAdmission(
-                source_report=fixture.sources[0],
-                verification_report=fixture.verification,
-                measurement_commit=measure,
-                outcome_report="docs/audits/outcome-review-source-20260101-1151.md",
-                finding_refs=frozenset({fixture.refs[0]}),
-                card_sources=cards,
-                verification_rows=rows,
-            ),
-            contract.ScopedOutcomeAdmission(
-                source_report=fixture.sources[1],
-                verification_report=fixture.verification,
-                measurement_commit=measure,
-                outcome_report="docs/audits/outcome-review-second-20260101-1151.md",
-                finding_refs=frozenset({fixture.refs[1]}),
-                card_sources=cards,
-                verification_rows=rows,
-            ),
-        )
-        changes = subject.scoped_scope_changes(
-            fixture.root, fixture.guide, admissions, closing
-        )
-        self.assertEqual(
-            [row.changed_declared_scope for row in changes],
-            [
-                frozenset({f"{fixture.guide}#IMPL-1"}),
-                frozenset({f"{fixture.guide}#IMPL-2"}),
-            ],
-        )
-
-    def test_scope_changes_read_covering_card_from_its_own_guide_after_replan(self):
-        contract = subject._phase_contract()
-        for changed_path, expected in (
-            ("src/a.py", {"docs/impl-guides/first-guide.md#IMPL-1"}),
-            ("src/replan.py", set()),
-        ):
-            with self.subTest(changed_path=changed_path):
-                fixture = self.fixture(scoped="achieved")
-                first_guide = fixture.root / fixture.guide
-                first_text = first_guide.read_text(encoding="utf-8")
-                first_guide.write_text(
-                    first_text.replace(
-                        "- Files: `src/product.py`",
-                        "- Files: `src/a.py`",
-                        1,
-                    ),
-                    encoding="utf-8",
-                )
-                replan = "docs/impl-guides/replan-guide.md"
-                (fixture.root / replan).parent.mkdir(parents=True, exist_ok=True)
-                (fixture.root / replan).write_text(
-                    "# Replan\n\n### IMPL-1: Replanned product\n\n"
-                    "#### Scope\n- Files: `src/replan.py`\n- New files: none\n",
-                    encoding="utf-8",
-                )
-                measured = fixture.commit("record original and replan scopes")
-                fixture.write(changed_path, "changed\n")
-                closing = "docs/impl-guides/replan-verify-report-20260101-1250.md"
-                fixture.write(closing, "# Closing verification\n")
-                fixture.commit("change one declared scope file")
-                card = f"{fixture.guide}#IMPL-1"
-                admission = contract.ScopedOutcomeAdmission(
-                    source_report=fixture.sources[0],
-                    verification_report=fixture.verification,
-                    measurement_commit=measured,
-                    outcome_report="docs/audits/scoped-outcome.md",
-                    finding_refs=frozenset({fixture.refs[0]}),
-                    card_sources=((card, frozenset({fixture.refs[0]})),),
-                    verification_rows=((card, contract.CardOutcome.VERIFIED),),
-                )
-                changes = subject.scoped_scope_changes(
-                    fixture.root, replan, (admission,), closing
-                )
-                self.assertEqual(changes[0].changed_declared_scope, frozenset(expected))
-
-
 class WorkflowRouteFixture(OutcomeResumeFixture):
     """A Claude Workflow launch records three distinct labels, never one repeated value."""
 
@@ -1127,13 +593,13 @@ class OutcomeResumeTests(unittest.TestCase):
         self.fixture = OutcomeResumeFixture(Path(temporary.name))
 
     def test_public_observe_runs_at_the_outcome_commit_with_and_without_eff(self):
-        for scoped, target in ((None, "eff"), ("achieved", "empty")):
+        for achieved, target in ((False, "eff"), (True, "empty")):
             with (
                 self.subTest(target=target),
                 tempfile.TemporaryDirectory() as directory,
             ):
                 fixture = OutcomeResumeFixture(
-                    Path(directory), scoped=scoped, with_closing=True
+                    Path(directory), achieved=achieved, with_closing=True
                 )
                 head = git(fixture.root, "rev-parse", "HEAD")
                 self.assertEqual(
@@ -1173,8 +639,6 @@ class OutcomeResumeTests(unittest.TestCase):
                     "--previous",
                     str(previous),
                 ]
-                if fixture.scoped_outcome is not None:
-                    argv.extend(("--outcome", fixture.scoped_outcome))
                 argv.extend(
                     (
                         "--outcome",
@@ -1289,6 +753,26 @@ class OutcomeResumeTests(unittest.TestCase):
             "--collection <launch-verify collect-final.json>",
             result["next_action"],
         )
+
+    def test_resume_refuses_a_committed_scoped_outcome_by_name(self):
+        fixture = self.fixture
+        scoped = "docs/audits/outcome-review-source-20260101-1150.md"
+        fixture.write(
+            scoped,
+            fixture.closing_outcome_text(achieved=True).replace(
+                f"**Closing report:** `{fixture.verification}`\n**Mode:** closing",
+                f"**Verification report:** `{fixture.verification}`\n"
+                "**Closing report:** none — scoped\n**Mode:** scoped",
+            ),
+        )
+        fixture.commit("publish a retired scoped outcome")
+        for outcomes in ([scoped, fixture.outcome], [fixture.outcome, scoped]):
+            with self.subTest(outcomes=outcomes):
+                status, out, error = fixture.cli(outcomes=outcomes)
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(f"{scoped} is a scoped outcome report", error)
+                self.assertIn("Mode: scoped", error)
+                self.assertNotIn("does not follow the reconstructed chain", error)
 
     def test_missing_accounting_or_outcome_and_duplicate_outcome_refuse(self):
         fixture = self.fixture

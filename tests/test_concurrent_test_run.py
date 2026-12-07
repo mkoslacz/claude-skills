@@ -477,11 +477,9 @@ SPLIT_SHARDS = (
     "tests.test_consumer_chain_e2e_3",
     "tests.test_consumer_chain_e2e_4",
     "tests.test_consumer_chain_e2e_5",
-    "tests.test_consumer_chain_e2e_6",
     "tests.test_consumer_chain_e2e_7",
     "tests.test_consumer_chain_e2e_8",
     "tests.test_consumer_chain_e2e_9",
-    "tests.test_consumer_chain_e2e_10",
     "tests.test_delivery_flow_e2e_6",
 )
 

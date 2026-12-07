@@ -207,7 +207,7 @@ unique run's semantic inputs exactly equal the current package's ordered invocat
 ordered path tuple plus the untrusted-content rule and ban on implementation reasoning; a merely
 nonempty, wrong-actor, or truncated tuple blocks. Its separate mechanical envelope carries base/recovery, routing,
 owners, workspace, fallback, and escalation. Every duplicate-free writer of the pinned snapshot is terminal before
-admission; repair elsewhere preserves scoped admission.
+admission.
 Class, route, final authority, subject capability, and rung are exact and at least
 `standard/promoted` and `required_reasoning_tier`, which is derived as the maximum of that floor and
 the authoritative judged/closing/seeded-defect-required rung. A direct fresh protected verifier may
@@ -1094,7 +1094,7 @@ starts.
 | implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
 | two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
 | two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
-| outcome review beside anything | safe in separate pinned checkouts, including scoped repair overlap | safe: it runs no gate block |
+| outcome review beside anything | safe in separate pinned checkouts | safe: it runs no gate block |
 
 Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap
 up to the moment its gate blocks would run together. Per-agent isolation inside one wave belongs to
