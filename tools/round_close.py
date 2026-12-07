@@ -4551,11 +4551,11 @@ def _replay_scoped_outcome(
     emitted = tuple(
         f"{canonical_ref(physical)}#{finding}" for finding in artifact.findings
     )
-    if emitted and observation_commit is not None:
+    if observation_commit is not None and observation_commit != AFTER_HEAD:
         _require_history_order(
             root,
-            added,
             observation_commit,
+            added,
             where="scoped outcome observation",
             strict=True,
         )

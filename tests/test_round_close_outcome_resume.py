@@ -7,10 +7,12 @@ preflight of its draft.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -794,6 +796,104 @@ class ScopedOutcomeReplayTests(unittest.TestCase):
         self.assertIn(fixture.scoped_effect, machine.pointers.global_open_set)
         self.assertNotIn(fixture.scoped_effect, machine.pointers.target_open_refs)
         self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
+
+    def test_scoped_report_published_after_observation_replays_and_observes_cleanly(
+        self,
+    ):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        fixture = OutcomeResumeFixture(
+            Path(temporary.name), scoped=None, with_closing=False
+        )
+        fixture.verification_commit = fixture.observation_head
+        fixture.add_scoped_outcome(achieved=False)
+        assert fixture.scoped_outcome is not None
+        scoped_row = fixture.scoped_accounting_row()
+        assert scoped_row is not None
+        fixture.accounting = {
+            "schema": "outcome-entering-ref-accounting-v1",
+            "rows": [scoped_row],
+        }
+        accounting_file = Path(temporary.name) / "accounting.json"
+        accounting_file.write_text(json.dumps(fixture.accounting), encoding="utf-8")
+        # 1. Resume after scoped publication and before O(2) succeeds cleanly.
+        machine, result = self.replay(fixture, [fixture.scoped_outcome])
+        self.assertEqual(machine.phase, subject._phase_contract().Phase.VERIFY_CLEAN)
+        self.assertEqual(result["replayed_outcomes"], [fixture.scoped_outcome])
+        self.assertEqual(len(machine.scoped_outcomes), 1)
+
+        # 2. Recording O(2) after the scoped outcome and resuming afterwards succeeds
+        #    and keeps the scoped effect in global_open_set but out of target_open_refs.
+        previous_snapshot = str(
+            fixture.root
+            / "docs/cycle-state/evidence/round-1"
+            / f"{fixture.ledger.stem}-open-refs-1.json"
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = subject.main(
+                [
+                    "observe",
+                    "--root",
+                    str(fixture.root),
+                    "--guide",
+                    fixture.guide,
+                    "--ledger",
+                    str(fixture.ledger),
+                    "--iter",
+                    "2",
+                    "--delivery-round",
+                    "1",
+                    "--phase",
+                    "verify clean",
+                    "--round-cost",
+                    "1",
+                    "--progress",
+                    "**ELI5:** scoped outcome observed",
+                    "--gate",
+                    "scoped outcome recorded",
+                    "--terminator",
+                    "none",
+                    "--previous",
+                    previous_snapshot,
+                    "--outcome",
+                    fixture.scoped_outcome,
+                    "--outcome-accounting",
+                    str(accounting_file),
+                ]
+            )
+        self.assertEqual(status, 0, err.getvalue())
+        fixture.commit("record O(2) after scoped outcome")
+        after_o2 = git(fixture.root, "rev-parse", "HEAD")
+
+        machine_after, result_after = self.replay(fixture, [fixture.scoped_outcome])
+        self.assertEqual(
+            machine_after.phase, subject._phase_contract().Phase.VERIFY_CLEAN
+        )
+        self.assertEqual(result_after["replayed_outcomes"], [fixture.scoped_outcome])
+        self.assertEqual(result_after["ledger_iteration"], 2)
+        self.assertIn(fixture.scoped_effect, machine_after.pointers.global_open_set)
+        self.assertNotIn(fixture.scoped_effect, machine_after.pointers.target_open_refs)
+
+        # 3. Negative control: a prior observation commit that is strictly later than
+        #    the scoped report's publication still refuses history order.
+        history = subject._ClosingOutcomeReplay(
+            fixture.root,
+            [fixture.scoped_outcome],
+            fixture.accounting,
+        )
+        with self.assertRaisesRegex(
+            subject.RoundCloseError,
+            "scoped outcome observation contradicts committed history order",
+        ):
+            subject._replay_scoped_outcome(
+                root=fixture.root,
+                machine=machine_after,
+                path=fixture.scoped_outcome,
+                current_cycle_cost=1,
+                observation_commit=after_o2,
+                history=history,
+            )
 
     def test_nonachieved_scoped_reading_is_fresh_at_closing_and_closing_eff_opens_branch(
         self,
