@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.75] - 2026-12-07
+
+Skill and scheduling contract update making `--scoped` `/outcome-review` explicit opt-in only, verified on the full published local quality gate (`caabedf4`: 6951/6951 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
+
+### Changed
+- **Scoped `/outcome-review` is now explicit opt-in only** (`796d8f99`, `caabedf4`):
+  - Updated `review-cycle/SKILL.md`, `outcome-review/SKILL.md`, `references/goal-loop.md`, and `references/review-cycle-scheduling.md` so delivery loops (including continuous/unattended mode) never auto-launch `--scoped` `/outcome-review` during dirty or parked-card rounds.
+  - Default delivery waits for cumulative clean and runs closing `/outcome-review` once. Historical scoped-outcome replay code in `tools/round_close.py` and `references/review-cycle-phase-contract.py` stays intact so active cycles carrying committed scoped reports finish cleanly.
+
+### Known
+- The remaining eight medium/low items from `docs/audits/pragmatic-review-report-v167.md` (`CR-05..CR-12`) and the planned de-bloating phase (`not-read-recovery`, `measurement_repair`/`supplement`, `observation_correction`, and retiring scoped-outcome replay after active cycles close) remain queued for subsequent releases.
+
 ## [16.12.74] - 2026-12-07
 
 Whole-class fix for context-free internal oracle reads after a committed scoped outcome, verified on the full published local quality gate (`79525361`: 6951/6951 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
