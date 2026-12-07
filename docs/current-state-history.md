@@ -117,7 +117,8 @@ This file holds the release notes and delivery history that `CLAUDE.md` `## Curr
   anti-bloat guardrails (orchestration ceiling, closed hard-refusal invariants, subtractive repair triage),
   speed defaults (OP-01..OP-06), Cheatboard unblockers (v167 CR-01..CR-04), and in-memory guard speedups. 16.12.72:
   whole-class global-gate recovery card lifetime, parent spawn_agent native capability validation, and newest-line Luna fast tier. 16.12.73:
-  scoped outcome prior-observation history order in `_replay_scoped_outcome`.
+  scoped outcome prior-observation history order in `_replay_scoped_outcome`. 16.12.74:
+  context-free internal oracle reads replay committed scoped outcomes across replan staging, dispatch preflight, and observation correction.
 
 - **16.11.0: one project work root, a bounded wrap-up sweep, and four consumer repairs** (operator-approved 2026-11-01;
   pragmatic reviews v37, v38, v40, v41 and the 2026-11-01 learning ingest; guides `…-v38-impl-guide-20261101-0950.md`

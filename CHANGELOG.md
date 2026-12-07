@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.74] - 2026-12-07
+
+Whole-class fix for context-free internal oracle reads after a committed scoped outcome, verified on the full published local quality gate (`79525361`: 6951/6951 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
+
+### Fixed
+- **Context-free internal oracle replay of committed scoped outcomes** (`79525361`):
+  - Internal callers of `round_close.resume_machine()` that do not accept `--outcome` / `--outcome-accounting` (`round_close.prospective_replan_errors`, `inner_redispatch.admit`, `round_evidence._oracle_dispatch_reading`, and `observation_correction`) previously deadlocked target-IV replan staging and first-dispatch preflight whenever an earlier round had published a valid scoped outcome (`committed scoped report omitted from explicit replay`).
+  - Added internal `_replay_committed_scoped: bool = False` on `resume_machine()` / `_ClosingOutcomeReplay` and enabled it across all four context-free internal callers: committed scoped reports for `current_head` are queued in Git ancestry order and validated through the exact same `_replay_scoped_outcome()` checks with deterministic EFF accounting derived from their own `## Findings` rows and the replayed round cost. Public `resume` and `observe` keep `_replay_committed_scoped=False` and continue to refuse omitted explicit outcomes.
+
+### Known
+- The remaining eight medium/low items from `docs/audits/pragmatic-review-report-v167.md` (`CR-05..CR-12`) remain queued for `16.12.75`.
+
 ## [16.12.73] - 2026-12-07
 
 Hotfix for multi-round scoped-outcome replay verified on the full published local quality gate (`ba2eacd0`: 6950/6950 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
