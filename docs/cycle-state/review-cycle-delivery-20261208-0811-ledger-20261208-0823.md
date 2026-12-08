@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261208-0317-gate-routing-wave-speedup-impl-guide-20261208-0811.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | grws-w1 | launch:ba403747009453b6ee9d7be591940fe1bbea84db9e12413673f60cc7efc3bd5d |
+| docs/impl-guides/operator-findings-20261208-0317-gate-routing-wave-speedup-impl-guide-20261208-0811.md | docs/impl-guides/operator-findings-20261208-0317-gate-routing-wave-speedup-impl-guide-20261208-0811-verify-report-20261208-0953.md | 1 | 1 | repair | 1 | Agent 2 | grws-r2-w1 | launch:ed1eec38ca7b6b743511234b6b38419d49dc0db8faad717f86fed5b023cfb721 |
