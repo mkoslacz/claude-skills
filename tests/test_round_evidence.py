@@ -7785,10 +7785,6 @@ RECEIPT_ROLE_EXEMPTIONS = {
     "tests/test_runtime_execution_contract.py::ManagedProbeWorkspaceContractTests": (
         "`active_instruction_markdown` drops every `docs/` path before the count"
     ),
-    "tests/test_runtime_execution_contract.py::ProbeResultsReportTests": (
-        "reads only the `docs/*.md` artifacts added since HEAD, staged-new or "
-        "untracked, never a committed report"
-    ),
 }
 
 

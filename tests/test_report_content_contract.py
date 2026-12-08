@@ -7983,7 +7983,7 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
             with patch.dict(os.environ, environment):
                 self.assertEqual(staged_failure_register_errors(root=root), [])
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_bound_staged_failure_register_rows_carry_falsifying_evidence(self) -> None:
         # This is the gate-connected entry point. The dispatcher binds staged paths;
         # an ordinary whole-tree run has no staged subject and therefore audits no

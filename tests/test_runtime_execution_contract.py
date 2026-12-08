@@ -13829,7 +13829,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     with self.subTest(reading=reading):
                         self.assertIn(reading, collapsed)
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_a_probe_table_written_since_head_carries_the_documented_columns(
         self,
     ) -> None:

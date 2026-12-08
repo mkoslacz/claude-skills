@@ -6979,7 +6979,7 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
         self.assertIn(__name__, modules)
 
 
-@gate_scope(WHOLE_TREE_SCOPE)
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class StagedIvReachTests(unittest.TestCase):
     def test_staged_verification_reports_declare_iv_reach(self) -> None:
         staged = staged_subject_paths()
