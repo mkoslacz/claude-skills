@@ -3461,11 +3461,16 @@ def _oracle_dispatch_reading(
     from tools import round_close
 
     try:
+        outcomes, accounting = round_close.chain_closing_evidence(
+            root, guide=guide, verification=verification
+        )
         machine, state = round_close.resume_machine(
             root=root,
             guide=guide,
             verification=verification,
             ledger=ledger,
+            outcomes=outcomes,
+            outcome_accounting=accounting,
         )
         if state["stop_reason"] is not None:
             reason = str(state["stop_reason"]).upper()

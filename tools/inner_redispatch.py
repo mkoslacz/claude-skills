@@ -1523,11 +1523,16 @@ def admit(
             # A target-IV replan's first dispatch spends a round: admit only what
             # the phase oracle admits, by `resume`'s own reading of it.
             try:
+                outcomes, accounting = round_close.chain_closing_evidence(
+                    root, guide=guide_path, verification=str(feedback)
+                )
                 round_close.resume_machine(
                     root=root,
                     guide=guide_path,
                     verification=str(feedback),
                     ledger=root / record,
+                    outcomes=outcomes,
+                    outcome_accounting=accounting,
                 )
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise InnerRedispatchError(

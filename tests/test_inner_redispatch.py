@@ -3405,6 +3405,59 @@ class AttemptOwnerRoutingTests(RedispatchFixture):
         )
 
 
+class ReplanFirstPassEvidenceTests(RedispatchFixture):
+    """A target-IV replan's first dispatch replays the chain's committed closing evidence."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.guide.write_text("**Goal doc:** `goal.md`\n" + self.guide.read_text())
+        self.commit()
+
+    def first_pass(self, **discovery: object):
+        """`admit` with the replan's feedback read as its source head."""
+        from tools import round_close
+
+        with (
+            patch.object(
+                budget, "_attempt_feedback", return_value=("head.md", False, True)
+            ),
+            patch.object(round_close, "chain_closing_evidence", **discovery) as found,
+            patch.object(round_close, "resume_machine") as resumed,
+        ):
+            try:
+                self.admit(self.request(), reserve=False)
+            finally:
+                self.found, self.resumed = found, resumed
+
+    def test_the_discovered_outcomes_and_accounting_reach_the_oracle(self) -> None:
+        evidence = (("outcome.md",), {"schema": "accounting", "rows": []})
+        self.first_pass(return_value=evidence)
+        self.found.assert_called_once_with(
+            self.root.resolve(), guide="guide.md", verification="head.md"
+        )
+        self.assertEqual(
+            evidence,
+            (
+                self.resumed.call_args.kwargs["outcomes"],
+                self.resumed.call_args.kwargs["outcome_accounting"],
+            ),
+        )
+
+    def test_a_refused_discovery_is_the_oracles_refusal_of_the_replan(self) -> None:
+        from tools import round_close
+
+        with self.assertRaises(budget.InnerRedispatchError) as refusal:
+            self.first_pass(
+                side_effect=round_close.RoundCloseError("resume/outcome: no accounting")
+            )
+        self.assertEqual(
+            "INNER_REDISPATCH: the phase oracle refuses this target-IV replan: "
+            "resume/outcome: no accounting",
+            str(refusal.exception),
+        )
+        self.resumed.assert_not_called()
+
+
 class RefusalRouteTests(unittest.TestCase):
     """OP-03 (IMPL-17): each refusal of this file ends with its lawful next step."""
 

@@ -88,6 +88,7 @@ _PROSPECTIVE_GUIDE: contextvars.ContextVar[tuple[str, str] | None] = (
 RETAINED_SUFFIXES = frozenset({".json", ".txt", ".md"})
 RETAINED_BYTE_LIMIT = 256 * 1024
 EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
+ACCOUNTING_SCHEMA = "outcome-entering-ref-accounting-v1"
 #: The wave's own integration capture owner, and the only owner this module names.
 #: It is a threaded argument rather than a literal at the call site because a round
 #: takes more than one capture and two captures sharing an owner are refused as
@@ -3762,14 +3763,14 @@ def _outcome_accounting(
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
     """Retain cumulative accounting independently of transition-local pointers."""
     retained: dict[str, Any] = {
-        "schema": "outcome-entering-ref-accounting-v1",
+        "schema": ACCOUNTING_SCHEMA,
         "rows": [],
     }
     if supplied is None:
         return {}, [], retained
     if (
         set(supplied) != {"schema", "rows"}
-        or supplied["schema"] != "outcome-entering-ref-accounting-v1"
+        or supplied["schema"] != ACCOUNTING_SCHEMA
         or not isinstance(supplied["rows"], list)
     ):
         raise RoundCloseError(
@@ -4306,6 +4307,102 @@ def _committed_closing_outcomes(root: Path, closing_head: str) -> dict[str, str]
         and canonical_ref(_unquoted(_field(text, "Closing report")) or "")
         == closing_head
     }
+
+
+def chain_closing_evidence(
+    root: Path, *, guide: str, verification: str
+) -> tuple[tuple[str, ...], dict[str, Any] | None]:
+    """The committed closing outcomes and retained accounting an effect chain replays.
+
+    A context-free caller reconstructing a chain that holds an effect replan
+    would otherwise meet `resume_machine`'s refusal of an effect guide whose
+    closing outcomes it was never handed, though both are committed. This reads
+    the heads that precede each effect segment of the chain `resume_machine`
+    reconstructs for ``guide`` and ``verification``, collects their committed
+    `Mode: closing` outcomes in the original-root order the replay consumes, and,
+    when one emits an `EFF-nn`, the one retained `outcome-entering-ref-accounting-v1`
+    file under the evidence root that names an emitted ref. Equal parsed contents
+    are one candidate; none or several distinct ones refuse by name, and the
+    candidate's own shape and provenance are refused by `resume_machine` with the
+    accounting reader's reason. Only HEAD bytes are read. A chain with no effect
+    segment, or one `resume_machine` itself refuses to reconstruct, returns no
+    evidence, so that caller's behaviour and refusal are unchanged.
+    """
+    root = root.resolve()
+    try:
+        guide, guide_text = _committed_text(root, guide)
+        package = _resume_package_tuple(guide_text)
+        goal_text = _committed_text(root, package["Goal doc"])[1]
+        roots = tuple(
+            canonical_ref(path) for path in source_field(goal_text, "Source reports")
+        )
+        segments = _guide_segments(
+            root,
+            guide=guide,
+            verification=verification,
+            pending_attempt=None,
+            package=package,
+            roots=roots,
+            bound=int(_package_field(goal_text, "Round bound") or "0"),
+        )
+    except RoundCloseError:
+        return (), None
+    found: dict[str, tuple[int, str]] = {}
+    for segment in segments:
+        if segment.source_outcome is None or segment.source_head is None:
+            continue
+        for path, text in _committed_closing_outcomes(
+            root, segment.source_head
+        ).items():
+            source = canonical_ref(_unquoted(_field(text, "Source report")) or "")
+            found[path] = (
+                roots.index(source) if source in roots else len(roots),
+                text,
+            )
+    outcomes = tuple(sorted(found, key=lambda path: (found[path][0], path)))
+    guard = report_preflight._guard()
+    emitted = {
+        f"{canonical_ref(path)}#{finding}"
+        for path in outcomes
+        for finding in guard._artifact_from_text(path, found[path][1])[0].findings
+    }
+    if not emitted:
+        return outcomes, None
+    candidates: dict[str, tuple[str, dict[str, Any]]] = {}
+    for path, text in _head_texts(
+        root, ((EVIDENCE_ROOT / "*.json").as_posix(),)
+    ).items():
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if (
+            isinstance(data, dict)
+            and data.get("schema") == ACCOUNTING_SCHEMA
+            and isinstance(data.get("rows"), list)
+            and any(
+                isinstance(row, dict)
+                and isinstance(row.get("ref"), str)
+                and canonical_ref(row["ref"]) in emitted
+                for row in data["rows"]
+            )
+        ):
+            candidates.setdefault(canonical_json(data), (path, data))
+    if not candidates:
+        raise RoundCloseError(
+            "resume/outcome: no committed entering-ref accounting is retained for "
+            f"{', '.join(sorted(emitted))}; commit one {ACCOUNTING_SCHEMA} file under "
+            f"{EVIDENCE_ROOT.as_posix()}/ naming them"
+            f"; {next_step(NEXT_RESUME_OUTCOME)}"
+        )
+    if len(candidates) > 1:
+        raise RoundCloseError(
+            "resume/outcome: ambiguous retained entering-ref accounting: "
+            f"{', '.join(sorted(path for path, _ in candidates.values()))} "
+            "hold different contents"
+            f"; {next_step(NEXT_RESUME_OUTCOME)}"
+        )
+    return outcomes, next(iter(candidates.values()))[1]
 
 
 def _refuse_scoped_outcomes(
@@ -6191,11 +6288,16 @@ def prospective_replan_errors(
             if len(ledgers) != 1:
                 return []
             ledger = root / ledgers[0]
+        outcomes, accounting = chain_closing_evidence(
+            root, guide=physical, verification=predecessor[1]
+        )
         resume_machine(
             root=root,
             guide=physical,
             verification=predecessor[1],
             ledger=ledger,
+            outcomes=outcomes,
+            outcome_accounting=accounting,
         )
     except RoundCloseError as error:
         return [str(error)]

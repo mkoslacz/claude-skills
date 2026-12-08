@@ -1498,3 +1498,216 @@ class EffectBranchResumeTests(unittest.TestCase):
             )
             fixture.add_effect_guide()
             self.assertEqual(fixture.cli(), (1, "", SOURCE_REPORTS_REFUSAL))
+
+
+RETAINED_ACCOUNTING = (
+    "docs/cycle-state/evidence/round-1/closing-outcome-accounting-20260101-1210.json"
+)
+TARGET_IV_GUIDE = "docs/impl-guides/target-iv-impl-guide-20260101-1630.md"
+
+
+class ProspectiveReplanAfterEffectTests(unittest.TestCase):
+    """A target-IV replan over an effect chain replays its committed closing history."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = EffectBranchFixture(Path(temporary.name), round_bound=3)
+
+    def retain(
+        self,
+        accounting: dict | None = None,
+        path: str = RETAINED_ACCOUNTING,
+        *,
+        commit: bool = True,
+    ) -> None:
+        fixture = self.fixture
+        fixture.write(
+            path, json.dumps(fixture.accounting if accounting is None else accounting)
+        )
+        if commit:
+            fixture.commit("retain closing outcome accounting")
+
+    def replan(self, *, commit: bool = False) -> str:
+        """The effect chain's dirty verification, then a guide replanning its IV."""
+        fixture, bar, tick = self.fixture, "|", "`"
+        fixture.add_effect_guide()
+        fixture.add_effect_attempt()
+        text = fixture.verification_text(
+            fixture.effect_guide, fixture.effect_impl, 2, (8,), clean=True
+        )
+        iv = f"{fixture.effect_verification}#IV-01"
+        findings = (
+            "## Findings\n\n"
+            + f"{bar} ID {bar} Severity {bar} Card {bar} Problem {bar} Recommendation {bar}\n"
+            + f"{bar}---{bar}---{bar}---{bar}---{bar}---{bar}\n"
+            + f"{bar} IV-01 {bar} medium {bar} IMPL-8 {bar} follow-up check {bar} confirm marker {bar}\n\n"
+            + "## Handoff"
+        )
+        scope = f"- Scope: {tick}{fixture.effect_guide}#IMPL-8{tick}"
+        fixture.write(
+            fixture.effect_verification,
+            text.replace("## Handoff", findings, 1).replace(
+                scope, f"{scope}, {tick}IV-01{tick}", 1
+            ),
+        )
+        fixture.record_observation(
+            4, 2, {iv}, set(), {iv}, guide=fixture.effect_guide, entered={iv}
+        )
+        fixture.commit("effect verify with IV-01")
+        fixture.write(
+            TARGET_IV_GUIDE,
+            f"# Target IV Guide\n\n**Source:** {tick}{fixture.effect_verification}{tick}\n"
+            + fixture.package
+            + f"\n## Cards\n\n### IMPL-9: close IV-01\n\n**Source:** {tick}{iv}{tick}\n\n"
+            + f"## Handoff\n- Source: {tick}{fixture.effect_verification}{tick}\n"
+            + f"- Scope: {tick}{iv}{tick}\n- State: {tick}planned{tick}\n"
+            + f"- Evidence: {tick}{fixture.base}{tick}\n"
+            + f"- Next: {tick}/start-impl {TARGET_IV_GUIDE}{tick}\n",
+        )
+        if commit:
+            fixture.commit("target-IV replan guide")
+        else:
+            git(fixture.root, "add", TARGET_IV_GUIDE)
+        return TARGET_IV_GUIDE
+
+    def errors(self, guide: str) -> list[str]:
+        return subject.prospective_replan_errors(
+            self.fixture.root, guide, ledger=self.fixture.ledger
+        )
+
+    def reason(self, guide: str) -> str:
+        """The one refusal's reason, before its `Next:` tail."""
+        errors = self.errors(guide)
+        self.assertEqual(1, len(errors), errors)
+        return errors[0].split("; Next:")[0]
+
+    def test_the_committed_outcomes_and_accounting_admit_the_staged_replan(
+        self,
+    ) -> None:
+        self.retain()
+        self.assertEqual([], self.errors(self.replan()))
+
+    def test_the_outcomes_are_handed_over_in_original_root_order(self) -> None:
+        self.retain()
+        self.replan(commit=True)
+        fixture = self.fixture
+        outcomes, accounting = subject.chain_closing_evidence(
+            fixture.root,
+            guide=TARGET_IV_GUIDE,
+            verification=fixture.effect_verification,
+        )
+        self.assertEqual(fixture.root_outcomes, outcomes)
+        self.assertEqual(fixture.accounting, accounting)
+
+    def test_a_chain_without_an_effect_replan_hands_over_nothing(self) -> None:
+        fixture = self.fixture
+        self.retain()
+        self.assertEqual(
+            ((), None),
+            subject.chain_closing_evidence(
+                fixture.root, guide=fixture.guide, verification=fixture.verification
+            ),
+        )
+
+    def test_absent_accounting_is_refused_by_name(self) -> None:
+        reason = self.reason(self.replan())
+        self.assertEqual(
+            identity_text(
+                "resume/outcome: no committed entering-ref accounting is retained for "
+                f"{self.fixture.effect}; commit one {subject.ACCOUNTING_SCHEMA} file "
+                "under docs/cycle-state/evidence/ naming them"
+            ),
+            identity_text(reason),
+        )
+
+    def test_a_tampered_provenance_digest_is_refused_by_the_accounting_reader(
+        self,
+    ) -> None:
+        accounting = self.fixture.accounting
+        row = accounting["rows"][0]
+        self.retain(
+            dict(
+                accounting,
+                rows=[
+                    dict(
+                        row,
+                        provenance=[
+                            dict(proof, sha256="0" * 64) for proof in row["provenance"]
+                        ],
+                    )
+                ],
+            )
+        )
+        self.assertEqual(
+            "resume/outcome: accounting provenance digest differs",
+            self.reason(self.replan()),
+        )
+
+    def test_two_retained_files_with_distinct_contents_are_ambiguous(self) -> None:
+        accounting = self.fixture.accounting
+        self.retain()
+        self.retain(
+            dict(
+                accounting,
+                rows=[dict(accounting["rows"][0], subject="another marker")],
+            ),
+            RETAINED_ACCOUNTING.replace("round-1", "round-2"),
+        )
+        self.assertEqual(
+            "resume/outcome: ambiguous retained entering-ref accounting: "
+            f"{RETAINED_ACCOUNTING}, "
+            f"{RETAINED_ACCOUNTING.replace('round-1', 'round-2')} "
+            "hold different contents",
+            self.reason(self.replan()),
+        )
+
+    def test_two_retained_files_with_equal_contents_are_one_candidate(self) -> None:
+        self.retain()
+        self.retain(path=RETAINED_ACCOUNTING.replace("round-1", "round-2"))
+        self.assertEqual([], self.errors(self.replan()))
+
+    def test_a_row_for_an_effect_no_outcome_emitted_is_unused(self) -> None:
+        accounting = self.fixture.accounting
+        extra = dict(
+            accounting["rows"][0],
+            ref="docs/audits/outcome-review-unrelated-20260101-1250.md#EFF-01",
+        )
+        self.retain(dict(accounting, rows=[*accounting["rows"], extra]))
+        self.assertEqual(
+            "resume/outcome: unused entering-ref accounting", self.reason(self.replan())
+        )
+
+    def test_an_accounting_file_that_is_untracked_or_staged_is_never_read(
+        self,
+    ) -> None:
+        guide = self.replan()
+        self.retain(commit=False)
+        self.assertIn("no committed entering-ref accounting", self.reason(guide))
+        git(self.fixture.root, "add", RETAINED_ACCOUNTING)
+        self.assertIn("no committed entering-ref accounting", self.reason(guide))
+
+    def test_the_oracle_dispatch_reading_admits_the_committed_chain(self) -> None:
+        self.retain()
+        guide = self.replan(commit=True)
+        fixture = self.fixture
+        round_evidence._oracle_dispatch_reading(
+            fixture.root, guide, fixture.effect_verification, fixture.ledger, ["IMPL-9"]
+        )
+
+    def test_the_oracle_dispatch_reading_names_absent_accounting(self) -> None:
+        guide = self.replan(commit=True)
+        fixture = self.fixture
+        with self.assertRaises(round_evidence.RoundEvidenceError) as refusal:
+            round_evidence._oracle_dispatch_reading(
+                fixture.root,
+                guide,
+                fixture.effect_verification,
+                fixture.ledger,
+                ["IMPL-9"],
+            )
+        self.assertIn(
+            round_evidence.ORACLE_DISPATCH_REFUSAL
+            + "resume/outcome: no committed entering-ref accounting",
+            str(refusal.exception),
+        )
