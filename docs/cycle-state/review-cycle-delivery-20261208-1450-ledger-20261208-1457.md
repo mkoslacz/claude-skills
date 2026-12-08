@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261208-1436-b3-staged-e2e-speedup-and-close-round-ergonomics-impl-guide-20261208-1450.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3 | b3-w1 | launch:efc803b445a170a6d69a912771827cf06a9aa3832b38e337eeaf134df8ad1c55 |
+| docs/impl-guides/operator-findings-20261208-1436-b3-staged-e2e-speedup-and-close-round-ergonomics-impl-guide-20261208-1450.md | docs/impl-guides/operator-findings-20261208-1436-b3-staged-e2e-speedup-and-close-round-ergonomics-impl-guide-20261208-1450-verify-report-20261208-1615.md | 1 | 1 | repair | 1 | Agent 1 | b3-r2-w1 | launch:b5e827f8acef3598f564a396bec877011f49a5f2dbe8c23ac8da01fcd394694d |
