@@ -10449,7 +10449,9 @@ class RoundGapCallerPrefixTests(unittest.TestCase):
         )
         for word in ("launch-verify", "--integration-path", "--integration-repair"):
             self.assertIn(word, verify)
-        self.assertNotIn("close-round", verify)
+        # The route token, not the bare word: a toolkit checked out under a
+        # directory named close-round (the final clone) carries it in its path.
+        self.assertNotIn("wave_driver.py close-round", verify)
         outcome = self.refusal(
             lambda: evidence.round_gaps(
                 self.root,
@@ -10464,7 +10466,7 @@ class RoundGapCallerPrefixTests(unittest.TestCase):
             )
         )
         self.assertTrue(outcome.startswith("WAVE_DRIVER_OUTCOME: "), outcome)
-        self.assertIn("close-round", outcome)
+        self.assertIn("wave_driver.py close-round", outcome)
 
 
 class RefusalRouteTests(unittest.TestCase):
