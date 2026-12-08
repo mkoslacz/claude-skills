@@ -161,7 +161,7 @@ HARD_CAP_BYTES = 50_000
 # Rule (OP-05, operator decision G-451 option c): ceiling = measured orchestration bytes M x 1.02,
 # rounded up to the next 1,000 B, computed in integers as -(-M*102//100000)*1000. Re-derived after the
 # debloat removals so reclaimed bytes are not left as headroom for regrowth.
-ORCHESTRATION_CODE_CAP_BYTES = 4_323_000
+ORCHESTRATION_CODE_CAP_BYTES = 4_324_000
 
 # The rule every raise above states in prose, now executable (OP-04): the largest
 # surviving non-exempt skill x 1.10, rounded up to the next 1,000 B. `derived_target`
