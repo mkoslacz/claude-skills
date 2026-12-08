@@ -9191,5 +9191,169 @@ class StagedFindingClassTests(unittest.TestCase):
                 self.test_staged_outcome_reports_check_critical_path_coverage()
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class StagedFalsifiabilityZeroTests(unittest.TestCase):
+    """OP-04: a staged verification report's zero sample names an admissible reason."""
+
+    def test_staged_verification_reports_record_admissible_zero_samples(self) -> None:
+        selected = StagedFindingClassTests.staged_artifacts()
+        if selected is None:
+            self.skipTest("the staged gate has no bound subject")
+        if not selected["verification"]:
+            self.skipTest("the staged subject names no verification report")
+        from tests.test_runtime_execution_contract import artifact_target_root
+
+        target = artifact_target_root()
+        defects: list[str] = []
+        for relative in selected["verification"]:
+            text = (target / relative).read_text(encoding="utf-8")
+            if restated_verification(relative, text, root=target) is not None:
+                continue
+            if selects_pre_admission_blocked_form(
+                text
+            ) and not pre_admission_blocked_report_errors(text):
+                continue
+            defects.extend(
+                f"{relative}: {defect}"
+                for defect in report_preflight.falsifiability_zero_errors(text)
+            )
+        self.assertEqual(defects, [])
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class FalsifiabilityZeroRowTests(unittest.TestCase):
+    """OP-04: the reader's unit cases and the staged test's bound-subject cases."""
+
+    CARD = "`docs/impl-guides/guide.md#IMPL-1`"
+    REPORT_PATH = "docs/impl-guides/verify.md"
+
+    def table(self, sampled: str, *, with_a: bool = False, a: str = "9") -> str:
+        header = "| Card | Sampled | Mutation | Reddened | Restored |"
+        rule = "|---|---|---|---|---|"
+        row = f"| {self.CARD} | {sampled} | none | none | n/a |"
+        if with_a:
+            header = "| Card | `A` | Sampled | Mutation | Reddened | Restored |"
+            rule = "|---|---|---|---|---|---|"
+            row = f"| {self.CARD} | {a} | {sampled} | none | none | n/a |"
+        return f"# Verification\n\n## Falsifiability samples\n{header}\n{rule}\n{row}\n"
+
+    def test_a_zero_without_an_admissible_reason_is_one_defect_naming_the_card(
+        self,
+    ) -> None:
+        for sampled in (
+            "0",
+            "A = 0",
+            "0 — nothing to mutate",
+            "0 — not testable: <reason>",
+            "0 — not testable: {reason}",
+            "0 — not testable: …",
+            "0 — not testable: TBD",
+        ):
+            for with_a in (False, True):
+                with self.subTest(sampled=sampled, with_a=with_a):
+                    errors = report_preflight.falsifiability_zero_errors(
+                        self.table(sampled, with_a=with_a, a="0")
+                    )
+                    self.assertEqual(len(errors), 1)
+                    self.assertTrue(
+                        errors[0].startswith("docs/impl-guides/guide.md#IMPL-1:")
+                    )
+
+    def test_an_admissible_zero_a_nonzero_sample_and_a_missing_section_are_clean(
+        self,
+    ) -> None:
+        for sampled in (
+            "0 (docs-only)",
+            "0 — docs-only: documentation-only card, nothing to mutate",
+            "0 — record-only",
+            "A = 0 — config-only",
+            "0 — prose-only",
+            "0 — pre-admission blocked",
+            "0 — not testable: the card renames one fixture constant",
+            "3 — test_a, test_b, test_c",
+            "—",
+        ):
+            with self.subTest(sampled=sampled):
+                self.assertEqual(
+                    report_preflight.falsifiability_zero_errors(self.table(sampled)), []
+                )
+        self.assertEqual(
+            report_preflight.falsifiability_zero_errors("# Verification\n\nnone\n"), []
+        )
+
+    def test_the_sampled_column_is_read_by_name_not_by_position(self) -> None:
+        # Six columns: position 1 is `A`, which is zero here, and `Sampled` is nonzero.
+        self.assertEqual(
+            report_preflight.falsifiability_zero_errors(
+                self.table("3 — test_a", with_a=True, a="0")
+            ),
+            [],
+        )
+        self.assertEqual(
+            len(
+                report_preflight.falsifiability_zero_errors(
+                    self.table("0", with_a=True, a="9")
+                )
+            ),
+            1,
+        )
+
+    def test_the_template_zero_example_row_is_admitted(self) -> None:
+        template = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        section = template.split("## Falsifiability samples\n\n| Card", 1)[1]
+        section = (
+            "## Falsifiability samples\n\n| Card" + section.split("\n\nOne row", 1)[0]
+        )
+        zero_rows = [line for line in section.splitlines() if "| 0 | 0 " in line]
+        self.assertEqual(len(zero_rows), 1)
+        self.assertEqual(report_preflight.falsifiability_zero_errors(section), [])
+
+    def staged(self, text: str) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            path = target / self.REPORT_PATH
+            path.parent.mkdir(parents=True)
+            path.write_text(text, encoding="utf-8")
+            with (
+                mock.patch(
+                    f"{__name__}.staged_subject_paths",
+                    return_value=frozenset({self.REPORT_PATH}),
+                ),
+                mock.patch(
+                    "tests.test_runtime_execution_contract.artifact_target_root",
+                    return_value=target,
+                ),
+            ):
+                StagedFalsifiabilityZeroTests(
+                    "test_staged_verification_reports_record_admissible_zero_samples"
+                ).test_staged_verification_reports_record_admissible_zero_samples()
+
+    def test_the_staged_test_refuses_a_bare_zero_and_names_the_card(self) -> None:
+        report = "## Card verification\n\n" + self.table("0")
+        with self.assertRaisesRegex(AssertionError, "guide.md#IMPL-1"):
+            self.staged(report)
+        self.staged(
+            "## Card verification\n\n" + self.table("0 — docs-only: nothing to mutate")
+        )
+
+    def test_the_staged_test_skips_a_pre_admission_blocked_report(self) -> None:
+        blocked = canonical_pre_admission_report()
+        self.assertNotEqual(report_preflight.falsifiability_zero_errors(blocked), [])
+        self.staged(blocked)
+
+    def test_the_staged_test_skips_a_subject_with_no_verification_report(self) -> None:
+        with self.assertRaises(unittest.SkipTest):
+            self.staged("# Notes\n\nno verification heading\n")
+
+    def test_the_unbound_whole_tree_gate_reads_no_report(self) -> None:
+        with (
+            mock.patch(f"{__name__}.staged_subject_paths", return_value=None),
+            self.assertRaises(unittest.SkipTest),
+        ):
+            StagedFalsifiabilityZeroTests(
+                "test_staged_verification_reports_record_admissible_zero_samples"
+            ).test_staged_verification_reports_record_admissible_zero_samples()
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -32,6 +32,8 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from markdown_it import MarkdownIt
+
 from tests.contract_support import (
     ANY_FENCED_BLOCK,
     ROOT,
@@ -6456,6 +6458,140 @@ def _baseline_test_source(path: str) -> str | None:
         text=True,
     )
     return "" if missing.returncode == 0 else None
+
+
+def _code_spans_and_headings(text: str) -> tuple[set[str], set[str]]:
+    """The exact code spans and heading texts of `text`, read as CommonMark."""
+    tokens = MarkdownIt().parse(text)
+    spans = {
+        child.content
+        for token in tokens
+        if token.type == "inline" and token.children
+        for child in token.children
+        if child.type == "code_inline"
+    }
+    headings = {
+        tokens[index + 1].content.strip()
+        for index, token in enumerate(tokens)
+        if token.type == "heading_open" and index + 1 < len(tokens)
+    }
+    return spans, headings
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class CodeReviewRootCauseContractTests(unittest.TestCase):
+    """OP-03: both review skills bind the class reference and consolidate by root cause."""
+
+    CLASS_REFERENCE = "references/finding-class.md"
+    HEADING = "Root-cause consolidation"
+    REDO_CITED = (
+        "finding-class.md",
+        "ponytail-audit.md",
+        "ponytail-integration.md",
+        "convention-fit.md",
+        "canonical-layout.md",
+        "redo-code-review-templates.md",
+    )
+    ESCALATION = (
+        "**Recurring family:** when a prior audit already reported or closed a sibling of"
+        " the same defect family, whether still open or verified, emit no further"
+        " point-patch or `Class: singular` finding; escalate to one root-cause or"
+        " preventive-mechanism finding whose `Class:` sweep lists every instance."
+    )
+    ADMISSION = (
+        "Admit `New (in old code)` at `medium` or above only when it names a concrete"
+        " correctness, security, data-integrity or architectural invariant failure,"
+        " never a stylistic preference; a `low` one owes none."
+    )
+
+    def shipped(self) -> tuple[str, str]:
+        extended, redo = (
+            (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+            for skill in ("extended-code-review", "redo-code-review")
+        )
+        return extended, redo
+
+    def reading(self, extended: str, redo: str) -> tuple[bool, ...]:
+        extended_spans, extended_headings = _code_spans_and_headings(extended)
+        redo_spans, redo_headings = _code_spans_and_headings(redo)
+        return (
+            self.CLASS_REFERENCE in extended_spans,
+            self.CLASS_REFERENCE in redo_spans,
+            "references/ponytail-audit.md" in redo_spans,
+            self.HEADING in extended_headings,
+            self.HEADING in redo_headings,
+        )
+
+    def prose_defects(self, redo: str) -> list[str]:
+        flat = " ".join(redo.split())
+        return [
+            sentence
+            for sentence in (self.ESCALATION, self.ADMISSION)
+            if sentence not in flat
+        ]
+
+    def test_both_skills_bind_the_class_reference_and_consolidate(self) -> None:
+        extended, redo = self.shipped()
+        self.assertEqual(self.reading(extended, redo), (True, True, True, True, True))
+
+    def test_each_requirement_reddens_its_own_reading_when_removed(self) -> None:
+        extended, redo = self.shipped()
+        heading = f"### {self.HEADING}"
+        ponytail = "`references/ponytail-audit.md`"
+        span = f"`{self.CLASS_REFERENCE}`"
+        controls = {
+            0: (extended.replace(span, self.CLASS_REFERENCE), redo),
+            1: (extended, redo.replace(span, self.CLASS_REFERENCE)),
+            2: (extended, redo.replace(ponytail, "references/ponytail-audit.md")),
+            3: (extended.replace(heading, "### Merged findings"), redo),
+            4: (extended, redo.replace(heading, "### Merged findings")),
+        }
+        for index, (extended_copy, redo_copy) in controls.items():
+            with self.subTest(requirement=index):
+                expected = tuple(position != index for position in range(5))
+                self.assertEqual(self.reading(extended_copy, redo_copy), expected)
+
+    def test_redo_citations_stay_off_the_mandatory_path(self) -> None:
+        _, redo = self.shipped()
+        mandatory = sorted(set(self.REDO_CITED) & mandatory_references(redo))
+        self.assertEqual(mandatory, [])
+        unconditioned = redo.replace(
+            "When writing each `CR-nn` row, follow", "Writing each `CR-nn` row, follow"
+        )
+        self.assertEqual(
+            sorted(set(self.REDO_CITED) & mandatory_references(unconditioned)),
+            ["finding-class.md"],
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_redo_escalates_a_recurring_family_and_bars_stylistic_new_findings(
+        self,
+    ) -> None:
+        _, redo = self.shipped()
+        self.assertEqual(self.prose_defects(redo), [])
+        self.assertEqual(
+            self.prose_defects(redo.replace("whether still open or verified, ", "")),
+            [self.ESCALATION],
+        )
+        self.assertEqual(
+            self.prose_defects(redo.replace("never a stylistic preference", "")),
+            [self.ADMISSION],
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_redo_restores_the_ponytail_pass_beside_the_default_label(self) -> None:
+        _, redo = self.shipped()
+        paragraph = next(
+            block for block in redo.split("\n\n") if block.startswith("**Ponytail")
+        )
+        self.assertTrue(paragraph.startswith("**Ponytail complexity pass (default):**"))
+        self.assertEqual(
+            sorted(
+                {"references/ponytail-integration.md", "references/ponytail-audit.md"}
+                & _code_spans_and_headings(paragraph)[0]
+            ),
+            ["references/ponytail-audit.md", "references/ponytail-integration.md"],
+        )
 
 
 class ProseAssertionSubjectTests(unittest.TestCase):

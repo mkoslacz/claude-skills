@@ -60,7 +60,7 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 
 1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
-3. When code exists, C1's brief carries `references/convention-fit.md` with the whole tree as its subject.
+3. When code exists, apply `references/convention-fit.md` with the whole tree as its subject: C1's brief carries it, and a sequential review applies it itself. Run `git ls-files | python3 <resolved-toolkit>/tools/layout_census.py`. Area 2 records the listing of `tools/layout_census.py`.
 4. Audit the head of the branch that receives this report; committed onto another head, the report records `git diff --shortstat <audited commit> <that head>` as **Unreviewed range**.
 
 ### Step 3: Load the review areas checklist
@@ -109,8 +109,10 @@ cluster's checklist (the AI cluster records N/A when absent). Each launched agen
 The volatile tail contains no prior-audit path, bytes, IDs, or candidate matches. When agents
 launch, resolve each semantic agent at the resolved judgment floor via
 `references/runtime-execution.md`. For area 17, run available quality scripts and report actual
-metrics. For smaller projects, review sequentially at that floor or delegate. Skip an economy
+metrics; for area 4, emit its `untested-module inventory` whenever tests exist. For smaller projects, review sequentially at that floor or delegate. Skip an economy
 pass when its stable-protocol plus evidence cost does not show a same-run saving.
+
+**Ponytail complexity pass (default):** When the audited areas hold source, apply the bundled `ponytail-audit` skill to the fresh source inventory alongside the existing checks, carrying `references/ponytail-integration.md` and `references/ponytail-audit.md` to relevant reviewers; synthesis owns one findings set.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
 
@@ -120,6 +122,10 @@ If quality scripts exist — follow the Fallback Hierarchy in `references/qualit
    both areas noted.
 2. Sort all findings by severity (critical → medium → low).
 3. Continue to Step 4b with the complete merged current-tree finding list.
+
+### Root-cause consolidation
+
+Before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
 
 ### Step 4b: Freeze fresh findings before prior-audit access
 
@@ -172,6 +178,8 @@ the derived graph already knows whether exact verification closed it.
 - **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed). This measures whether new development introduces problems.
 - **NEW (in old code)** — finding in code that existed unchanged at v{N-1} but the previous audit did not detect it. This measures audit depth improvement, not codebase degradation.
 
+**Recurring family:** when a prior audit already reported or closed a sibling of the same defect family, whether still open or verified, emit no further point-patch or `Class: singular` finding; escalate to one root-cause or preventive-mechanism finding whose `Class:` sweep lists every instance. Admit `New (in old code)` at `medium` or above only when it names a concrete correctness, security, data-integrity or architectural invariant failure, never a stylistic preference; a `low` one owes none.
+
 **Convention adoption:**
 - **ADOPTED** — code was updated to follow a newly documented CLAUDE.md convention
 
@@ -199,50 +207,7 @@ Save as `{audit-directory}/code-review-report-v{N+1}.md` and display to the user
 - **Cost vector:** {independent tokens, spend, wall clock, coordination; runtime-only token/spend
   may be literal `unavailable`; retain local counts, timings, and prompt/context bytes}
 
-## Change Dashboard
-
-### Severity breakdown
-
-| Metric                   | v{N-1} | v{N} | Delta  | Trend |
-|--------------------------|--------|------|--------|-------|
-| Critical                 | X      | Y    | +/-Z   | ↑/↓/→ |
-| Medium                   | X      | Y    | +/-Z   | ↑/↓/→ |
-| Low                      | X      | Y    | +/-Z   | ↑/↓/→ |
-| **Total findings**       | X      | Y    | +/-Z   | ↑/↓/→ |
-
-### Overall trend
-
-**{Improving / Stable / Degrading}** — based on critical + medium finding counts.
-
-### Flow of statuses
-
-| Status                | Count | Findings                          |
-|-----------------------|-------|-----------------------------------|
-| Verified resolved     | N     | CR-01 (linked verification), ... |
-| Not observed at ref   | N     | CR-05 (no closure claim), ...    |
-| Improved              | N     | CR-09: medium->low (desc), ...   |
-| Persists              | N     | CR-03 (desc), CR-07 (desc), ...  |
-| Worsened              | N     | CR-04: low->medium (desc), ...   |
-| Regression            | N     | CR-X was verified resolved, came back |
-| New (in new code)     | N     | CR-12 (desc) — in code changed since v{N-1} |
-| New (in old code)     | N     | CR-14 (desc) — deeper audit found in unchanged code |
-| Removed w/code        | N     | CR-06 (file deleted), ...        |
-| Adopted               | N     | CR-08 (new convention followed), ... |
-
-### Additional metrics
-
-| Metric                           | v{N-1} | v{N} | Delta |
-|----------------------------------|--------|------|-------|
-| Files analyzed                   | X      | Y    | +/-Z  |
-| Areas OK                         | X      | Y    | +/-Z  |
-| Areas needing improvement        | X      | Y    | +/-Z  |
-| Areas with problems              | X      | Y    | +/-Z  |
-| Branch coverage (changed files)  | X%     | Y%   | +/-Z  |
-| Mutation score (if available)    | X%     | Y%   | +/-Z  |
-| Verification rate (verified/previous total) | —   | X%   | —     |
-| Regression rate (regressions/verified)  | —      | X%   | —     |
-| New code defect rate (new-in-new/total) | —      | X%   | —     |
-| Audit depth gain (new-in-old/total)     | —      | X%   | —     |
+[When writing the delta report, take `## Change Dashboard` from `references/redo-code-review-templates.md`.]
 
 ---
 
@@ -293,14 +258,7 @@ What does not hurt now but will in 3-6 months.
 ## Suggested CLAUDE.md Updates
 [Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only VERIFIED RESOLVED findings → RESOLVED; PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
 
-### Conventions That Worked
-[Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective.]
-
-### Conventions That Were Ignored
-[Patterns in CLAUDE.md still violated — documentation needs to be clearer or enforced via linting/tests.]
-
-### New Patterns to Document
-[Patterns that emerged organically in improved code but aren't in CLAUDE.md yet.]
+[Then take the three delta sub-sections from `references/redo-code-review-templates.md` when writing that section.]
 
 [Omit this section entirely if no updates are needed.]
 

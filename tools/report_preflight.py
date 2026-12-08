@@ -817,6 +817,43 @@ def finding_class_errors(text: str) -> list[str]:
     return finding_classes(text)[1]
 
 
+_ZERO_SAMPLE = re.compile(r"(?:a\s*=\s*)?0(?![\d.])", re.IGNORECASE)
+_ZERO_REASON = re.compile(
+    r"(?<![\w-])(?:docs-only|record-only|config-only|prose-only|pre-admission blocked)"
+    r"(?![\w-])",
+    re.IGNORECASE,
+)
+_NOT_TESTABLE_REASON = re.compile(r"not testable:\s*(?P<reason>.*)", re.IGNORECASE)
+_PLACEHOLDER_REASON = re.compile(
+    r"(?:<reason>|\{reason\}|…|\.\.\.|tbd)[\s.]*", re.IGNORECASE
+)
+
+
+def falsifiability_zero_errors(text: str) -> list[str]:
+    """Name each `## Falsifiability samples` row that records a zero with no admissible reason.
+
+    The table is read by header names, so the six-column template and a five-column
+    table without `A` read alike. Prospective: a staged reader calls it, never a sweep.
+    """
+    errors: list[str] = []
+    for row in _table_records(_section(_visible(text), "## Falsifiability samples")):
+        sampled = row.get("sampled", "").strip("`* ")
+        if _ZERO_SAMPLE.match(sampled) is None or _ZERO_REASON.search(sampled):
+            continue
+        not_testable = _NOT_TESTABLE_REASON.search(sampled)
+        if not_testable is not None and not _PLACEHOLDER_REASON.fullmatch(
+            not_testable["reason"].strip()
+        ):
+            continue
+        card = row.get("card", "").strip("` ") or "unnamed card"
+        errors.append(
+            f"{card}: Falsifiability samples row records a zero without an admissible"
+            " reason (docs-only, record-only, config-only, prose-only, pre-admission"
+            " blocked or not testable: {reason})"
+        )
+    return errors
+
+
 @dataclass(frozen=True)
 class _GuideCard:
     identifier: str

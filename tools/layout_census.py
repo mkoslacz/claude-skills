@@ -8,14 +8,16 @@ import sys
 from typing import TypedDict
 
 
-# Twenty direct files comes from D5-A (G-371). Three occurrences follows
+# Fifteen direct files is OP-05 (B-05), replacing D5-A's twenty (G-371), which missed
+# fifteen- to nineteen-file flat directories. Three occurrences follows
 # references/worker-execution-protocol.md, ### Step 3 ("3+ occurrences"); two
 # feature keys is "several", and the half share is the G-372 (5) coordinator default.
-SIZE_TRIGGER_FILES = 20
+SIZE_TRIGGER_FILES = 15
 KEY_TRIGGER_MINIMUM_FILES_PER_FEATURE = 3
 KEY_TRIGGER_MINIMUM_FEATURES = 2
 KEY_TRIGGER_MINIMUM_SHARE = 0.5
-# C-05's common role suffixes and prefixes (D6-A, G-372 (7)).
+# C-05's common role suffixes and prefixes (D6-A, G-372 (7)); OP-05 (B-05) adds the
+# cross-stack family words that left role-prefixed names with no key.
 ROLE_WORDS = (
     "screen",
     "page",
@@ -29,6 +31,21 @@ ROLE_WORDS = (
     "model",
     "container",
     "test",
+    "adapter",
+    "client",
+    "coordinator",
+    "handler",
+    "helper",
+    "hook",
+    "manager",
+    "provider",
+    "repository",
+    "router",
+    "service",
+    "state",
+    "store",
+    "util",
+    "viewmodel",
 )
 
 

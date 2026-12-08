@@ -119,6 +119,7 @@ C5, never an omission.
 - Test pyramid proportions: many unit, fewer integration, fewest E2E
 - Flag missing layers or inverted pyramid (ice cream cone)
 - Per-test duration distribution: mean, median, p90 deviants, and the tests consuming 80% of wall clock
+- `untested-module inventory`: whenever the repository already has tests (any count above zero), with or without a coverage script, compare its production business-logic modules against its test files and emit the material untested modules as one concrete `Class:` finding whose sweep lists every untested path, with its `## Expected effects` target
 
 ### 5. Security
 - Input validation, sanitization, injection attacks
@@ -212,7 +213,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Type checking works (if typed language)
 - Build passes
 
-**Tier 2 (projects with meaningful business logic — no measurement at all = high, thresholds not configured = medium):**
+**Tier 2 (projects with meaningful business logic — no measurement at all = medium, thresholds not configured = medium):**
 - Branch coverage measured and reported
 - Diff coverage gate on PR or pre-push
 

@@ -4,7 +4,7 @@ Read this file only when a step that cites it applies. That step keeps its subje
 
 ## The rule
 
-At the reviewed commit, identify the stack from its dependency manifests. Read the structure guidance published by the stack's maintainer. Record the page URL, access date, and its own version or last-updated line; quote the recommended organization and compare at the granularity the guidance uses: a directory tree, layers, or build modules. Reviews have web access. If the page cannot be read, the check fails by name with its URL and the reason. Do not use memory, secondary summaries, or a fallback reading.
+At the reviewed commit, identify the stack from its dependency manifests. Read the structure guidance published by the stack's maintainer. Record the page URL, access date, and its own version or last-updated line; quote the recommended organization and compare at the granularity the guidance uses: a directory tree, layers, or build modules. Reviews have web access. If the page cannot be read, record the exact span `web-doc-unavailable` with its URL and the reason, then judge the layout against the repository's documented conventions, the census and the four structural questions, still without memory or secondary summaries, instead of aborting.
 
 A departure named with a reason is not a finding when that reason is present in the repository's documented conventions or, for a card, in its Context. Those are the existing convention-fit inputs. Describing the current layout is not a reason; the layout must follow what is declared.
 
@@ -14,7 +14,7 @@ When the maintainer recommends no organization, or specifies only file conventio
 
 At the reviewed commit, use `git ls-files` to census each top-level source directory, recording its tracked-file count and the role the rule assigns it.
 
-Pipe `git ls-files` paths through `tools/layout_census.py` to list role directories with twenty or more direct files and no subdirectory (D5-A), or several name keys with at least three files each that together cover at least half the files; the latter uses the `references/worker-execution-protocol.md` `### Step 3` count, while its role words are the tool's role words. For each listed directory, judge its organization against the maintainer's rule; if that gives no organization, use the declared structure, or record the missing declaration in its finding (C-06).
+Pipe `git ls-files` paths through `tools/layout_census.py` to list role directories with fifteen or more direct files and no subdirectory (OP-05, replacing D5-A's twenty), or several name keys with at least three files each that together cover at least half the files; the latter uses the `references/worker-execution-protocol.md` `### Step 3` count, while its role words are the tool's role words. For each listed directory, judge its organization against the maintainer's rule; if that gives no organization, use the declared structure, or record the missing declaration in its finding (C-06).
 
 From paths alone, answer four questions: where presentation code lives; where data code lives; where code shared across features lives versus code for one feature; and where code for one build variant lives. Directories with the same role side by side form one answer. A question has no single answer if no directory answers it or if the relevant files sit among directories assigned another role.
 
@@ -24,4 +24,4 @@ For a subject that adds a file or directory, record where the rule places that r
 
 ## Recording
 
-For each unrecorded departure kind, write one finding of the citing skill. List the affected directories and their file counts, and cite the maintainer's page URL and access date. The finding is medium when any of the four questions has no single answer, and low otherwise (G-314). For a listed directory, propose one subdirectory per name key the tool lists and a grouping by judgment for its unkeyed files; record the latter as judgment. Its expected effect reads the census or the import count.
+For each unrecorded departure kind, write one finding of the citing skill. List the affected directories and their file counts, and cite the maintainer's page URL and access date. The finding is medium when any of the four questions has no single answer, when it is systemic flat-directory sprawl the census lists (a `size` or `keys` trigger), or when it is module-wide naming inconsistency, and low otherwise (G-314, OP-05). For a listed directory, propose one subdirectory per name key the tool lists and a grouping by judgment for its unkeyed files; record the latter as judgment. Its expected effect reads the census or the import count.

@@ -57,6 +57,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 **Key principles:**
 - Apply rules **proportionally** to project size and maturity — don't demand enterprise patterns in a 200-line CLI tool
 - Area 17 (Quality Feedback Loop) — apply proportionally per tier guidance in `references/quality-feedback-loop.md`
+- Area 4 — emit its `untested-module inventory` whenever tests exist
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
 **Ponytail complexity pass (default):** Read `references/ponytail-integration.md` and
@@ -64,8 +65,10 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 source inventory within the selected areas, alongside the existing checks. Carry both paths
 and the adapter's scope/report boundaries to relevant reviewers; synthesis owns one findings set.
 
-**Convention fit:** when the project holds code, C1's brief also carries
-`references/convention-fit.md`, with the whole project as its subject.
+**Convention fit:** when the project holds code, apply `references/convention-fit.md` with the
+whole project as its subject: C1's brief carries it, and a sequential review of fewer than ten
+source files applies it itself. Run `git ls-files | python3 <resolved-toolkit>/tools/layout_census.py`.
+Area 2 records the listing of `tools/layout_census.py`.
 
 **Pragmatic pillar (optional, off by default):** Ponytail covers code simplification; the broader
 cost/justification review remains opt-in. When the operator asks the subtractive question — is
@@ -116,6 +119,10 @@ hotspots and owns deduplication, semantic findings, clean/security meaning, and 
 1. Deduplicate by location — if two agents flagged the same file:line from different area perspectives, merge into one finding with both areas noted.
 2. Sort all findings by severity (critical → medium → low).
 3. Assemble into the report format below.
+
+### Root-cause consolidation
+
+Between steps 1 and 2, before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
 
 ---
 

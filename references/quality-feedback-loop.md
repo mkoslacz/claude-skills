@@ -13,7 +13,7 @@ A 200-line CLI doesn't need mutation testing. A 50-module production system does
 
 ### Tier 1 — Fundamentals (always set up)
 
-Brak = critical/high finding in review.
+Absence = critical/high finding in review.
 
 | Tool | What it gives you |
 |------|-------------------|
@@ -24,7 +24,7 @@ Brak = critical/high finding in review.
 
 ### Tier 2 — Coverage Feedback (projects with meaningful business logic)
 
-When the project has business logic worth regression-testing — not just config files or thin wrappers. Brak = medium finding in review.
+When the project has business logic worth regression-testing — not just config files or thin wrappers. Absence = medium finding in review.
 
 | Tool | What it gives you |
 |------|-------------------|
@@ -33,7 +33,7 @@ When the project has business logic worth regression-testing — not just config
 
 ### Tier 3 — Deep Quality (mature/production projects, optional)
 
-Mutation testing is the strongest signal but expensive to run. Security and size tracking are complementary. Brak = low/informational finding.
+Mutation testing is the strongest signal but expensive to run. Security and size tracking are complementary. Absence = low/informational finding.
 
 | Tool | What it gives you |
 |------|-------------------|

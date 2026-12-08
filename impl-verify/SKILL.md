@@ -325,6 +325,7 @@ in-run fallback. Use
 `## MUTATION-PROBE WORKSPACE`, not a custom driver.
 
 - `A = 0` — a documentation-only card with nothing to mutate — is a **recorded zero**: the row says `0` and names why. A walked card with **no row** is a *skipped* sample, never a passed one; its row set derives from `## Card verification`.
+- The staged reader refuses any other zero: `Sampled` names `docs-only`, `record-only`, `config-only`, `prose-only`, `pre-admission blocked` or `not testable: {reason}` with a real reason.
 - A sampled mutation that reddens nothing is a finding **about that test**, not a failed verification step: keep the card outcome, emit `IV-nn`; grouped neutral fail-stops.
 
 #### 2d. Layer and architecture
@@ -533,7 +534,7 @@ Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not
 | Card | `A` | Sampled | Mutation (old → new) | Reddened (set difference) | Restored |
 |------|-----|---------|----------------------|---------------------------|----------|
 | `{exact guide path}#IMPL-01` | 9 | 3 — `test_a`, `test_b`, `test_c` | `src/foo.ts:42` `>=` → `>` | `test_a` | byte-identical |
-| `{exact guide path}#IMPL-02` | 0 | 0 — documentation-only card, nothing to mutate | — | — | — |
+| `{exact guide path}#IMPL-02` | 0 | 0 — docs-only: documentation-only card, nothing to mutate | — | — | — |
 
 One row per card whose `## Card verification` outcome is not `not checked`; a **missing row reads as
 a skipped sample, not a passed one**. Keep headers; encode plan IDs, ordered membership,

@@ -108,7 +108,7 @@ class LayoutCensusTests(unittest.TestCase):
         )
 
         one_feature = [
-            f"lib/views/booking_step{index}_view.dart" for index in range(1, 20)
+            f"lib/views/booking_step{index}_view.dart" for index in range(1, 15)
         ]
         self.assertEqual(layout_census.census(one_feature), {"flat": []})
 
@@ -123,11 +123,6 @@ class LayoutCensusTests(unittest.TestCase):
                 "dialog",
                 "divider",
                 "dropdown",
-                "icon",
-                "loader",
-                "menu",
-                "modal",
-                "rating",
             )
         ] + [
             f"lib/widgets/{name}.dart"
@@ -142,7 +137,7 @@ class LayoutCensusTests(unittest.TestCase):
         ]
         self.assertEqual(layout_census.census(shared), {"flat": []})
 
-        no_prefix = [f"lib/views/view{index}.dart" for index in range(1, 20)]
+        no_prefix = [f"lib/views/view{index}.dart" for index in range(1, 15)]
         self.assertEqual(layout_census.census(no_prefix), {"flat": []})
 
         role_only = [
@@ -175,24 +170,77 @@ class LayoutCensusTests(unittest.TestCase):
             },
         )
 
-        unique_19 = unique_25[:19]
-        self.assertEqual(layout_census.census(unique_19), {"flat": []})
+        unique_14 = unique_25[:14]
+        self.assertEqual(layout_census.census(unique_14), {"flat": []})
         self.assertEqual(
-            layout_census.census(unique_19 + ["lib/views/zz_view.dart"]),
+            layout_census.census(unique_14 + ["lib/views/zz_view.dart"]),
             {
                 "flat": [
                     entry(
                         "lib/views",
-                        20,
+                        15,
                         ["size"],
                         {},
-                        20,
+                        15,
                     )
                 ]
             },
         )
         unique_25_subdir = unique_25 + ["lib/views/shared/divider.dart"]
         self.assertEqual(layout_census.census(unique_25_subdir), {"flat": []})
+
+    def test_fifteen_direct_files_trigger_size(self) -> None:
+        unique = [f"lib/views/{chr(97 + index)}a_view.dart" for index in range(15)]
+        self.assertEqual(layout_census.census(unique[:14]), {"flat": []})
+        self.assertEqual(
+            layout_census.census(unique),
+            {"flat": [entry("lib/views", 15, ["size"], {}, 15)]},
+        )
+        self.assertEqual(
+            layout_census.census(unique + ["lib/views/shared/divider.dart"]),
+            {"flat": []},
+        )
+
+    def test_role_prefixed_and_suffixed_cross_stack_families(self) -> None:
+        stacks = {
+            "Sources": [
+                f"Sources/{role}_{feature}.swift"
+                for feature in ("shortcut", "hotkey")
+                for role in ("manager", "service", "store")
+            ],
+            "app/src": [
+                f"app/src/{feature}{role}.kt"
+                for feature in ("Shortcut", "Hotkey")
+                for role in ("ViewModel", "Repository", "Adapter")
+            ],
+            "web/src": [
+                path
+                for feature in ("shortcut", "hotkey")
+                for path in (
+                    f"web/src/{feature}Store.ts",
+                    f"web/src/{feature}.service.ts",
+                    f"web/src/{feature}Handler.ts",
+                )
+            ],
+        }
+        for directory, paths in stacks.items():
+            with self.subTest(directory=directory):
+                self.assertEqual(
+                    layout_census.census(paths),
+                    {
+                        "flat": [
+                            entry(
+                                directory,
+                                6,
+                                ["keys"],
+                                {"hotkey": 3, "shortcut": 3},
+                                0,
+                            )
+                        ]
+                    },
+                )
+        self.assertIsNone(layout_census.name_key("store_manager.swift"))
+        self.assertEqual(layout_census.name_key("BookingViewModel.kt"), "booking")
 
     def test_widget_prefix_and_role_suffix(self) -> None:
         widget_prefix = [
@@ -245,16 +293,31 @@ class LayoutCensusTests(unittest.TestCase):
             sorted(layout_census.ROLE_WORDS),
             [
                 "activity",
+                "adapter",
+                "client",
                 "component",
                 "container",
                 "controller",
+                "coordinator",
                 "fragment",
+                "handler",
+                "helper",
+                "hook",
+                "manager",
                 "model",
                 "page",
                 "presenter",
+                "provider",
+                "repository",
+                "router",
                 "screen",
+                "service",
+                "state",
+                "store",
                 "test",
+                "util",
                 "view",
+                "viewmodel",
                 "widget",
             ],
         )
