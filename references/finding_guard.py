@@ -266,6 +266,9 @@ class Artifact:
     finding_carries: dict[str, str] = field(default_factory=dict)
     finding_subjects: dict[str, tuple[str, ...]] = field(default_factory=dict)
     carried_ivs: dict[str, frozenset[str]] = field(default_factory=dict)
+    # `## Resolved prior IVs`: a prior card-bound IV this repair verification
+    # closes by freshly verifying every card it names (ref -> those cards).
+    resolved_ivs: dict[str, frozenset[str]] = field(default_factory=dict)
     previous_verification: str | None = None
     # The committed verification report this one restates with only its
     # `Source reports` corrected (`source_reports_restatement`); its rows keep
@@ -369,6 +372,9 @@ class Analysis:
     # clean one.
     compared: Compared | None = None
     finding_aliases: dict[str, str] = field(default_factory=dict)
+    # Canonical finding -> the repair verification whose `## Resolved prior
+    # IVs` row admitted its closure (`resolved_iv_closures`).
+    resolved_findings: dict[str, str] = field(default_factory=dict)
 
     def canonical_finding(self, ref: str) -> str:
         ref = _canonical_artifact_path(ref)
@@ -1665,6 +1671,72 @@ def _parse_iv_carry(lines: list[str], artifact: Artifact) -> None:
             )
             continue
         artifact.carried_ivs[refs[0]] = frozenset(cards)
+    for line in _section(lines, "## Resolved prior IVs"):
+        cells = _cells(line)
+        if not cells or cells[0].lower() == "finding" or set(cells[0]) <= {"-", ":"}:
+            continue
+        refs = _extract_refs(cells[0])
+        cards = _extract_refs(cells[1]) if len(cells) == 3 else []
+        if (
+            len(refs) != 1
+            or not refs[0].rpartition("#")[2].startswith("IV-")
+            or not cards
+            or any(not ref.rpartition("#")[2].startswith("IMPL-") for ref in cards)
+            or not cells[2].strip(" `")
+            or refs[0] in artifact.resolved_ivs
+        ):
+            artifact.errors.append(
+                "Resolved prior IVs requires unique exact Finding | Cards | Evidence rows"
+            )
+            continue
+        artifact.resolved_ivs[refs[0]] = frozenset(cards)
+
+
+def resolved_iv_closures(
+    artifacts: Sequence[Artifact], aliases: Mapping[str, str]
+) -> tuple[dict[str, str], list[str]]:
+    """Admit each `## Resolved prior IVs` row, read from Markdown alone.
+
+    A row closes a prior card-bound IV only when the ref is a finding of, or
+    carried by, the report's exact `Previous verification-chain head`; its cards
+    equal that IV's non-empty bound cards; each is `verified` in this report's
+    own card results; and the ref is not also carried here. Returns the closed
+    canonical refs with the report that resolved each, plus one error per
+    refused row, which closes nothing.
+    """
+    reports = {artifact.ref_path: artifact for artifact in artifacts if artifact.active}
+    closed: dict[str, str] = {}
+    errors: list[str] = []
+    for path, artifact in reports.items():
+        predecessor = reports.get(artifact.previous_verification or "")
+        for ref, cards in artifact.resolved_ivs.items():
+            source_path, _, identifier = ref.rpartition("#")
+            source = reports.get(source_path)
+            if predecessor is None:
+                bound = None
+            elif ref in predecessor.carried_ivs:
+                bound = predecessor.carried_ivs[ref]
+            elif source is predecessor and identifier in predecessor.findings:
+                bound = finding_target_cards(predecessor, identifier)
+            else:
+                bound = None
+            failed = (
+                "it is not a finding of, or carried by, the exact previous "
+                "verification-chain head"
+                if bound is None
+                else "its cards must equal the IV's non-empty bound cards"
+                if not bound or cards != bound
+                else "it is also carried in Carried target IVs"
+                if ref in artifact.carried_ivs
+                else "every bound card must be verified in this report"
+                if any(artifact.verifications.get(card) != "verified" for card in cards)
+                else None
+            )
+            if failed is not None:
+                errors.append(f"{path}: resolved prior IV {ref} refused: {failed}")
+                continue
+            closed[aliases.get(ref, ref)] = artifact.path
+    return closed, errors
 
 
 def finding_identity_aliases(
@@ -3497,6 +3569,7 @@ def analyze(root: Path) -> Analysis:
     parse_errors.extend(_prove_restatements(root, artifacts))
     active = [artifact for artifact in artifacts if artifact.active]
     aliases, identity_errors = finding_identity_aliases(active)
+    resolved_findings, resolved_errors = resolved_iv_closures(active, aliases)
 
     def identity(ref: str) -> str:
         return aliases.get(ref, ref)
@@ -3505,6 +3578,7 @@ def analyze(root: Path) -> Analysis:
         list(discover_errors)
         + parse_errors
         + identity_errors
+        + resolved_errors
         + [
             f"{artifact.path}: {error}"
             for artifact in artifacts
@@ -3677,7 +3751,12 @@ def analyze(root: Path) -> Analysis:
                     f"expected {sorted(expected)}, got {sorted(actual)}"
                 )
     errors.extend(_inline_repair_errors(root, active, delivered))
-    return Analysis(artifacts, errors, finding_aliases=aliases)
+    return Analysis(
+        artifacts,
+        errors,
+        finding_aliases=aliases,
+        resolved_findings=resolved_findings,
+    )
 
 
 # Every one of this module's Git calls runs *inside the audited project*, whose
@@ -5757,7 +5836,7 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
     rows: list[tuple[str, str, str]] = []
     decided = analysis.decided
     for finding in sorted(analysis.findings):
-        if finding in decided:
+        if finding in decided or finding in analysis.resolved_findings:
             continue
         groups = by_finding.get(finding, {})
         if not groups:
@@ -5819,6 +5898,8 @@ def closed_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
     for finding in sorted(analysis.findings):
         if finding in decided:
             closers = sorted(set(deciding.get(finding, [])))
+        elif finding in analysis.resolved_findings:
+            closers = [analysis.resolved_findings[finding]]
         else:
             groups = by_finding.get(finding, {})
             landed = [

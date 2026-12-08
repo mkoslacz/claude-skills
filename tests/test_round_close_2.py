@@ -27,6 +27,7 @@ from unittest.mock import patch
 from tests import test_global_gate_resumption as gate
 from tests import test_round_close as base
 from tests.artifact_layout import identity
+from tests.gate_scope import WHOLE_TREE_SCOPE, gate_scope
 from tests.test_round_close import (
     ADMISSION_BLOCK,
     REPORT,
@@ -4756,6 +4757,228 @@ class RemeasurementResumeTests(unittest.TestCase):
             f"resume: implementation guide or feedback differs from verification{tail()}",
             str(raised.exception),
         )
+
+
+class _ResolvedRepairChain:
+    """OP-01 fixture: a dirty round 4 binds IV-01 to IMPL-2; round 5 repairs IMPL-2.
+
+    Built on `RemeasurementResumeTests`' setUp, reached through an instance so no
+    TestCase is collected twice. ``verify`` writes and commits the repair
+    verification with an optional `## Resolved prior IVs` body.
+    """
+
+    REPAIR_IMPL = "docs/impl-guides/first-guide-impl-report-20260101-1130.md"
+    REPAIR_VERIFY = "docs/impl-guides/first-guide-verify-report-20260101-1200.md"
+
+    def __init__(self, test: unittest.TestCase) -> None:
+        chain = RemeasurementResumeTests()
+        chain.setUp()
+        test.addCleanup(chain.doCleanups)
+        self.chain, self.helper, self.root = chain, chain.helper, chain.root
+        self.guide, self.iv1 = chain.guide_ref, chain.iv1
+        self.head = identity(self.helper.verification)
+
+    def implement(self) -> None:
+        guide, head = self.guide, self.head
+        package = "".join(
+            f"{line}\n"
+            for line in (self.root / self.helper.impl).read_text().splitlines()
+            if line.startswith("**")
+            and not line.startswith(("**Source:", "**Delivery round:"))
+        )
+        (self.root / self.REPAIR_IMPL).write_text(
+            "# Implementation report\n**Delivery round:** 5 of 50\n"
+            f"**Source:** `{guide}`, `{head}`\n{package}\n## Card results\n"
+            "| Card | Outcome | Evidence |\n|---|---|---|\n"
+            f"| `{guide}#IMPL-2` | implemented | repaired |\n\n## Handoff\n"
+            f"- Source: `{guide}`\n- Scope: `{guide}#IMPL-2`\n"
+            "- State: `implemented`\n- Evidence: `fixture`\n- Next: `none`\n"
+        )
+
+    def verify(self, resolved: str = "", *, outcome: str = "verified") -> None:
+        guide, head = self.guide, self.head
+        text = (self.root / self.helper.verification).read_text()
+        package, _, _ = text.partition("## Card verification")
+        package = (
+            package.replace(
+                f"**Source:** `{guide}`, `{identity(self.helper.impl)}`, `none`",
+                f"**Source:** `{guide}`, `{identity(self.REPAIR_IMPL)}`, `{head}`",
+            )
+            .replace(
+                "**Previous verification-chain head:** `none`",
+                f"- **Previous verification-chain head:** `{head}`",
+            )
+            .replace("**Delivery round:** 4 of 50", "**Delivery round:** 5 of 50")
+        )
+        (self.root / self.REPAIR_VERIFY).write_text(
+            package
+            + "## Card verification\n| Card | Outcome | Evidence |\n|---|---|---|\n"
+            + f"| `{guide}#IMPL-1` | not checked | outside the repair selection |\n"
+            + f"| `{guide}#IMPL-2` | {outcome} | repaired |\n"
+            + resolved
+            + f"\n## Handoff\n- Source: `{guide}`\n"
+            + f"- Scope: `{guide}#IMPL-1`, `{guide}#IMPL-2`\n- State: `verified`\n"
+            + "- Evidence: `fixture`\n- Next: `none`\n"
+        )
+        self.helper.commit()
+
+    def table(self, *rows: str) -> str:
+        return (
+            "\n## Resolved prior IVs\n| Finding | Cards | Evidence |\n|---|---|---|\n"
+            + "".join(f"{row}\n" for row in rows)
+        )
+
+    def row(self, ref: str | None = None, card: str = "IMPL-2") -> str:
+        return f"| `{ref or self.iv1}` | `{self.guide}#{card}` | freshly verified |"
+
+    def observe(self, *, open_refs: list[str]) -> tuple[int, str, str]:
+        previous = self.chain.snapshot(1, 4, [self.chain.op2, self.iv1])
+        subset = ["--target-subset", *open_refs] if open_refs else []
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            return drive(
+                "observe", "--root", str(self.root), "--ledger", str(self.helper.ledger),
+                "--guide", self.helper.guide, "--iter", "2", "--delivery-round", "5",
+                "--phase", "verify", "--round-cost", "1", "--progress", "fixture",
+                "--gate", "none", "--terminator", "none", "--previous", str(previous),
+                *subset,
+            )  # fmt: skip
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class ResolvedPriorIVGuardTests(unittest.TestCase):
+    """OP-01 — `finding_guard` closes an IV only through a valid resolution row."""
+
+    def setUp(self) -> None:
+        self.fixture = _ResolvedRepairChain(self)
+        self.fixture.implement()
+
+    def read(self) -> tuple[list[str], list[str], dict[str, str]]:
+        guard = report_preflight._guard()
+        analysis = guard.analyze(self.fixture.root)
+        return (
+            analysis.errors,
+            [ref for _state, ref, _why in guard.open_findings(analysis)],
+            {ref: by for _date, ref, by in guard.closed_findings(analysis)},
+        )
+
+    def test_a_valid_row_closes_the_iv_in_open_and_lists_it_in_closed(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        fixture.verify(fixture.table(fixture.row()))
+
+        errors, open_refs, closed = self.read()
+
+        self.assertEqual([], errors)
+        self.assertNotIn(fixture.iv1, open_refs)
+        self.assertEqual(fixture.REPAIR_VERIFY, closed.get(fixture.iv1))
+
+    def test_each_invalid_row_is_an_error_and_closes_nothing(self) -> None:
+        fixture = self.fixture
+        refused = f"resolved prior IV {fixture.iv1} refused"
+        unknown = f"{fixture.head}#IV-09"
+        carried = (
+            "\n## Carried target IVs\n| Finding | Card |\n|---|---|\n"
+            f"| `{fixture.iv1}` | `{fixture.guide}#IMPL-2` |\n"
+        )
+        cases = {
+            "other cards": (fixture.table(fixture.row(card="IMPL-1")), {}, refused),
+            "bound card partial": (
+                fixture.table(fixture.row()),
+                {"outcome": "partial"},
+                refused,
+            ),
+            "also carried": (carried + fixture.table(fixture.row()), {}, refused),
+            "not open on the head": (
+                fixture.table(fixture.row(unknown)),
+                {},
+                f"resolved prior IV {unknown} refused",
+            ),
+            "no evidence": (
+                fixture.table(f"| `{fixture.iv1}` | `{fixture.guide}#IMPL-2` | |"),
+                {},
+                "Resolved prior IVs requires unique exact",
+            ),
+        }
+        for name, (resolved, options, message) in cases.items():
+            with self.subTest(name):
+                fixture.verify(resolved, **options)
+
+                errors, open_refs, closed = self.read()
+
+                self.assertTrue(any(message in error for error in errors), errors)
+                self.assertNotIn(fixture.iv1, closed)
+
+    def test_a_holistic_iv_is_never_resolved(self) -> None:
+        fixture = self.fixture
+        head = fixture.root / fixture.helper.verification
+        head.write_text(
+            head.read_text().replace(
+                "| IV-01 | Blocker | ⚠️ med. | IMPL-2 |",
+                "| IV-01 | Blocker | ⚠️ med. | holistic |",
+            )
+        )
+        fixture.verify(fixture.table(fixture.row()))
+
+        errors, _open_refs, closed = self.read()
+
+        self.assertTrue(
+            any(f"resolved prior IV {fixture.iv1} refused" in e for e in errors),
+            errors,
+        )
+        self.assertNotIn(fixture.iv1, closed)
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class ResolvedPriorIVResumeTests(unittest.TestCase):
+    """OP-01 — `resume` replays a resolving repair round to `verify clean`."""
+
+    def setUp(self) -> None:
+        self.fixture = _ResolvedRepairChain(self)
+        self.fixture.implement()
+
+    def test_a_resolving_repair_verification_resumes_to_verify_clean(self) -> None:
+        fixture = self.fixture
+        fixture.verify(fixture.table(fixture.row()))
+
+        code, _out, err = fixture.observe(open_refs=[])
+        self.assertEqual(0, code, err)
+        fixture.helper.commit()
+        with patch.object(subject, "validate_record_bytes", return_value=[]):
+            result = subject.resume_machine(
+                root=fixture.root,
+                guide=fixture.helper.guide,
+                verification=fixture.REPAIR_VERIFY,
+                ledger=fixture.helper.ledger,
+            )[1]
+
+        self.assertEqual(
+            ("verify clean", fixture.REPAIR_VERIFY, []),
+            (
+                result["phase"],
+                result["verification_head"],
+                result["open_target_ivs"],
+            ),
+        )
+
+    def test_omitting_the_iv_without_the_table_still_refuses(self) -> None:
+        fixture = self.fixture
+        fixture.verify()
+
+        code, _out, err = fixture.observe(open_refs=[fixture.iv1])
+
+        self.assertEqual(1, code)
+        self.assertIn("must carry every target IV open on entry", err)
+        with (
+            patch.object(subject, "validate_record_bytes", return_value=[]),
+            self.assertRaises(subject.RoundCloseError),
+        ):
+            subject.resume_machine(
+                root=fixture.root,
+                guide=fixture.helper.guide,
+                verification=fixture.REPAIR_VERIFY,
+                ledger=fixture.helper.ledger,
+            )
 
 
 class ReplanSourceDecisionAfterStallTests(unittest.TestCase):

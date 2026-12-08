@@ -13,7 +13,12 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
-from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tests.gate_scope import (
+    PROSE_CONTRACT_SUBJECT,
+    WHOLE_TREE_SCOPE,
+    assertion_subject,
+    gate_scope,
+)
 from tests.test_skill_behaviour import (
     CONDITION_MARKERS,
     invocation_files,
@@ -13842,6 +13847,132 @@ class ExactRefTests(unittest.TestCase):
                 {value}, boundary="public input", label="sources"
             )
         self.assertIn(value, str(caught.exception))
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class ResolvedPriorIVTests(unittest.TestCase):
+    """OP-01 — a repair verification resolves a card-bound IV it freshly verifies."""
+
+    IV = f"{VERIFY_1}#IV-01"
+
+    def _repair_entry(self, bound: frozenset[str], *, holistic: bool = False) -> object:
+        """Round 1 leaves CARD_A dirty with IV-01 bound; round 2 attempts CARD_A."""
+
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "partial", CARD_B: "verified"},
+                target_ivs={self.IV: bound},
+                holistic_ivs=frozenset({self.IV}) if holistic else frozenset(),
+            )
+        )
+        current = frozenset({SOURCE_OP_01, self.IV})
+        subject.record_iteration(
+            CONTRACT.IterationSnapshot.derive(
+                iteration=1,
+                previous_open=frozenset({SOURCE_OP_01}),
+                current_open=current,
+                target_subset=current,
+            ),
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=self.IV,
+                    subject="card-bound IV",
+                    prior_cycle_count=0,
+                    current_cycle_cost=1,
+                ),
+            ),
+        )
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_A}), VERIFY_1)
+        )
+        return subject
+
+    def _repair(
+        self,
+        *,
+        outcome: str = "verified",
+        carried: dict[str, frozenset[str]] | None = None,
+        resolved: frozenset[str] = frozenset({IV}),
+    ) -> object:
+        return CONTRACT.VerificationEvidence(
+            report=VERIFY_2,
+            guide=GUIDE,
+            implementation_report=IMPL_2,
+            implementation_order=2,
+            previous_verification_report=VERIFY_1,
+            outcomes={CARD_A: outcome, CARD_B: "not checked"},
+            target_open_ivs=carried or {},
+            resolved_target_ivs=resolved,
+            global_checks=CHECKS,
+        )
+
+    def test_a_freshly_verified_bound_card_resolves_its_iv_to_verify_clean(
+        self,
+    ) -> None:
+        subject = self._repair_entry(frozenset({CARD_A}))
+
+        self.assertIsNone(subject.accept_verification(self._repair()))
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertEqual(subject.open_target_ivs, {})
+
+    def test_an_inadmissible_resolution_is_refused_and_changes_nothing(
+        self,
+    ) -> None:
+        cases = {
+            "silent drop": (
+                frozenset({CARD_A}),
+                False,
+                {"resolved": frozenset()},
+                "must carry every target IV open on entry",
+            ),
+            "holistic": (
+                frozenset(),
+                True,
+                {},
+                "holistic IV closes only through its own replan card",
+            ),
+            "bound card partial": (
+                frozenset({CARD_A}),
+                False,
+                {"outcome": "partial"},
+                "not freshly verified",
+            ),
+            "bound card not checked": (
+                frozenset({CARD_B}),
+                False,
+                {},
+                "not freshly verified",
+            ),
+            "not open on entry": (
+                frozenset({CARD_A}),
+                False,
+                {"resolved": frozenset({f"{VERIFY_1}#IV-09"})},
+                "not open on entry",
+            ),
+            "carried and resolved": (
+                frozenset({CARD_A}),
+                False,
+                {"carried": {self.IV: frozenset({CARD_A})}},
+                "also carried",
+            ),
+        }
+        for name, (bound, holistic, repair, message) in cases.items():
+            with self.subTest(name):
+                subject = self._repair_entry(bound, holistic=holistic)
+                before = dict(subject.open_target_ivs)
+
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_verification(self._repair(**repair))
+
+                self.assertEqual(subject.open_target_ivs, before)
+                self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
 
 
 class BelowFloorIvTests(unittest.TestCase):

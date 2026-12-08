@@ -640,6 +640,13 @@ Carry every still-open earlier IV by its original exact reference in `## Carried
 
 Carry a `Source=holistic` IV with `Card=holistic`.
 
+List a prior card-bound IV in `## Resolved prior IVs` instead of carrying it only when every card it
+names is freshly `verified` in this report. Never list a holistic IV, and never one in both tables.
+
+| Finding | Cards | Evidence |
+|---|---|---|
+| exact original report#IV-ID | exact guide#IMPL-ID | this report's fresh `verified` row |
+
 Retain these refs in Handoff Scope. Do not re-emit them in Findings or Expected effects. Use the
 guard's canonical identities for historical explicit copies; preserve their occurrence provenance.
 

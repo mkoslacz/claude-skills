@@ -2817,8 +2817,21 @@ class VerificationEvidence:
     remeasured_cards: frozenset[str] = frozenset()
     holistic_ivs: frozenset[str] = frozenset()
     iv_severities: tuple[VerificationIVSeverity, ...] = ()
+    # Prior card-bound target IVs this repair verification resolves by freshly
+    # verifying every card each one names (`## Resolved prior IVs`).
+    resolved_target_ivs: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "resolved_target_ivs",
+            _normalise_ref_set(
+                self.resolved_target_ivs,
+                boundary="verification",
+                label="resolved target IVs",
+                prefix="IV-",
+            ),
+        )
         object.__setattr__(
             self,
             "remeasured_cards",
@@ -2916,6 +2929,7 @@ def _normalise_verification_evidence(
         remeasured_cards=value.remeasured_cards,
         holistic_ivs=value.holistic_ivs,
         iv_severities=value.iv_severities,
+        resolved_target_ivs=value.resolved_target_ivs,
     )
 
 
@@ -6414,6 +6428,27 @@ class DeliveryPhaseMachine:
                     f"target IV {finding} names non-target cards: {sorted(outsiders)}"
                 )
         entry_target_ivs = frozenset(self.open_target_ivs)
+        resolved = evidence.resolved_target_ivs
+        for ref in sorted(resolved):
+            failed = (
+                "it is not open on entry"
+                if ref not in entry_target_ivs
+                else "a holistic IV closes only through its own replan card"
+                if not self.open_target_ivs[ref]
+                else "it is also carried in target_open_ivs"
+                if ref in target_open_ivs
+                else "a bound card is not freshly verified in this report"
+                if any(
+                    card not in measured_scope
+                    or outcomes[card] is not CardOutcome.VERIFIED
+                    for card in self.open_target_ivs[ref]
+                )
+                else None
+            )
+            if failed is not None:
+                raise EvidenceViolation(
+                    f"resolved target IV {ref} is not admissible: {failed}"
+                )
         if any(
             ref.rpartition("#")[0] != evidence.report
             for ref in evidence.holistic_ivs
@@ -6430,7 +6465,7 @@ class DeliveryPhaseMachine:
             # mirror image of the loss the replan-ordering refusal closes.  A
             # still-open IV is retained by its exact original ref. Historical
             # explicitly declared copies are reconciled by the artifact reader.
-            dropped_target_ivs = entry_target_ivs - target_open_ivs.keys()
+            dropped_target_ivs = entry_target_ivs - target_open_ivs.keys() - resolved
             if dropped_target_ivs:
                 raise EvidenceViolation(
                     "a repair verification must carry every target IV open on entry, "
@@ -6439,7 +6474,7 @@ class DeliveryPhaseMachine:
                 )
             if any(
                 target_open_ivs[ref] != self.open_target_ivs[ref]
-                for ref in entry_target_ivs
+                for ref in entry_target_ivs - resolved
             ):
                 raise EvidenceViolation(
                     "a carried target IV must retain its exact original card binding"

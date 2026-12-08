@@ -7860,10 +7860,18 @@ def resume_machine(
             target_ivs = _verification_ivs(
                 guard, verify_text, report, segment.guide_id, aliases
             )
+            # `## Resolved prior IVs`: closed by this report's fresh `verified`
+            # rows, so no decision closure is owed for them.
+            resolved = frozenset(
+                aliases.get(ref, ref)
+                for ref in guard._artifact_from_text(report, verify_text)[
+                    0
+                ].resolved_ivs
+            )
             closures = _decision_closures(
                 contract,
                 root,
-                frozenset(machine.open_target_ivs) - frozenset(target_ivs),
+                frozenset(machine.open_target_ivs) - frozenset(target_ivs) - resolved,
                 decided,
                 analysis,
                 anchor=partial(_adding_commit, root, path=report),
@@ -7892,6 +7900,7 @@ def resume_machine(
                         verify_text, corrections
                     ),
                     remeasured_cards=_remeasured_cards(check, selection),
+                    resolved_target_ivs=resolved,
                 ),
                 decision_closures=closures,
                 remeasurement=bool(remeasurement),
