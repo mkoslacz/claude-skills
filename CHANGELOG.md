@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.78] - 2026-12-08
+
+Package B-2 — direct IV closure in repair verification, staged-gate scope cleanup, E2E long-pole sharding and Node 22 hint removal — delivered through one bounded Review Cycle to `cycle_complete` in 1 of 5 rounds (closing outcome `4cca1d50`, OP-01..OP-04 achieved, no EFF; terminal ledger `7be17652`). Verified on the full published local quality gate (`3a216f68`: 6869/6869 tests across 189 modules, coverage floors, `LANE differential=0`, quality gates OK).
+
+### Added
+- **Direct closure of a repaired card-bound IV**: `VerificationEvidence.resolved_target_ivs` and a repair verification's `## Resolved prior IVs` table (`| Finding | Cards | Evidence |`) close a prior card-bound `IV-nn` whose every bound card the same report freshly verifies, read alike by the phase oracle, `finding_guard.py` (`open`/`closed`) and `round_close.py resume`, so no record-only replan round is spent. A silent drop, a holistic IV, an unverified bound card, a ref not open on entry and a ref carried at once still refuse (`docs/audits/operator-findings-20261208-1146-b2-gate-speed-and-direct-iv.md#OP-01`).
+
+### Changed
+- **Staged gate scope**: 651 reader self-tests whose run reads neither `LIFECYCLE_GATE_TARGET_ROOT` nor `LIFECYCLE_GATE_STAGED_PATHS` are declared `whole-tree`; the staged gate over a staged note selects 184 instead of 835 tests of the eleven reader modules, no test deleted. `assert_staged_blob_reader_is_staged_scoped` now guards the dispatcher-bound target instead of fixture repositories; eight synthetic reader classes carry `RECEIPT_ROLE_EXEMPTIONS` entries (`#OP-02`).
+- **E2E long poles sharded**: `test_admission_parity_e2e_4`, `_5`, `test_source_reports_admission_e2e`, `test_agy_delivery_e2e` and `test_refusal_route_chain_e2e` split by `TestCase` into six `_N` shards (per-family maxima `(2, 3, 1, 2, 1)`, all 20 tests kept); the longest module fell from 608 s to 302 s (`#OP-03`).
+
+### Removed
+- **Stale Node 22 hints** in `CLAUDE.md` and `handover/SKILL.md`; the host's default `node` on `PATH` is used (`#OP-04`).
+
+### Known
+- The full gate is now throughput-bound at 18 jobs (11,808 module-seconds, 656 s elapsed against 670 s at 16.12.77); a further speedup needs less E2E work, not more shards.
+- `impl-guide/SKILL.md` remains 48 B under the 48,000 B target.
+
 ## [16.12.77] - 2026-12-08
 
 Rare-mechanism debloat and gate-routing/wave-packing speedup, each delivered through its own bounded Review Cycle to `cycle_complete` (debloat: 3 of 5 rounds, closing outcome `352793bc`, OP-01..OP-05 achieved; speedup: 2 of 5 rounds, closing outcome `f24074c1`, OP-01..OP-04 achieved). Verified on the full published local quality gate (`4d4a0d79`: 6861/6861 tests across 183 modules, 5/5 coverage floors, `LANE differential=0`, quality gates 11/11).
