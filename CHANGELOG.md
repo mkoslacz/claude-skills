@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.79] - 2026-12-08
+
+Package B-3 — staged-gate reclassification, close-round context auto-admission, the post-close handover sequence and SKILL.md headroom — delivered through one bounded Review Cycle to `cycle_complete` in 2 of 5 rounds (closing outcome `ed0130cb`, OP-01..OP-04 achieved, no EFF; terminal ledger `87d176c2`), plus one routing fix (`7c4314c2`). Verified on the full published local quality gate (6877/6877 tests across 189 modules, coverage floors, `LANE differential=0`, quality gates OK).
+
+### Added
+- **Post-close sequence in the final handover**: a final `close-round`'s `handover.md` keeps `## Next command` and appends `## Post-close sequence`, the ordered resolved commands `round_close.py report-kit`, the signer Workflow launch with `args.launchedAt`, `report-author --role signer`, `round_close.py report` and `wave_driver.py launch-verify`, so a coordinator no longer re-derives them from its transcript (`docs/audits/operator-findings-20261208-1436-b3-staged-e2e-speedup-and-close-round-ergonomics.md#OP-03`).
+
+### Changed
+- **Staged gate scope**: every staged-selected reader test whose outcome cannot depend on the staged subject (synthetic fixtures and sweeps over this repository's own files) is declared `whole-tree`; the staged gate over a staged note selects 67 instead of 184 tests of the eleven reader modules, no test deleted, with `RECEIPT_ROLE_EXEMPTIONS` for the moved live readers. `dispatch_staged()` over a staged note falls from ~10.2 s to ~1.4 s and the full gate from 629.8 s to ~390 s (11,333 → 7,041 module-seconds; E2E 8,368 → 4,092) (`#OP-01`).
+- **Close-round admits its own context commits**: when `close()`'s `commit` step commits `context_budget_rerecord.py apply --advance-provenance` outputs, those paths join the effective integration paths and repairs, the integration capture is refreshed and `integration_head` moves to the post-context `HEAD` before `collect`, `readiness` and `handover.md`; a final close no longer refuses at `readiness` on its first run after a `SKILL.md` or `CLAUDE.md` change (`#OP-02`).
+- **SKILL.md headroom**: `impl-guide`, `impl-verify` and `start-impl` `SKILL.md` shrink to 45,812 / 45,973 / 45,565 B (from 47,952 / 47,667 / 47,614) by moving static templates and checklists into on-demand `references/impl-guide-templates.md`, `references/impl-verify-templates.md` and `references/start-impl-templates.md`; `skill_payload_budget.py` prints no headroom warning (`#OP-04`).
+- **Planning always delegated**: `/review-cycle` delegates initial and replan `/impl-guide` passes, and `operator-brief` source authoring, to a fresh no-history subagent whenever the runtime supports subagents, even when the orchestrator already meets the planning rung (`references/judgment-routing.md`, `review-cycle/SKILL.md`, pinned in `JudgmentRoutingContractTests`).
+
+### Known
+- The longest gate module is now `tests.test_wave_driver_2` (~227 s).
+- `skill_payload_budget`'s live-tree re-derivation test needs the largest skill at or above 45,455 B; `impl-verify/SKILL.md` sits 27 B under the 46,000 B soft line chosen here.
+
 ## [16.12.78] - 2026-12-08
 
 Package B-2 — direct IV closure in repair verification, staged-gate scope cleanup, E2E long-pole sharding and Node 22 hint removal — delivered through one bounded Review Cycle to `cycle_complete` in 1 of 5 rounds (closing outcome `4cca1d50`, OP-01..OP-04 achieved, no EFF; terminal ledger `7be17652`). Verified on the full published local quality gate (`3a216f68`: 6869/6869 tests across 189 modules, coverage floors, `LANE differential=0`, quality gates OK).
