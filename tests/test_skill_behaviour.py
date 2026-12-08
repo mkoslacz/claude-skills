@@ -660,13 +660,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 194_157,
-        "delta_bytes": 78_329,
+        "current_measured_max_bytes": 193_859,
+        "delta_bytes": 78_031,
         "trim_action": "none",
         "component_deltas": {
-            "redo-code-review/SKILL.md": 1_190,
+            "redo-code-review/SKILL.md": 540,
             "references/memory-schema.md": 3_404,
-            "references/review-areas.md": 1_785,
+            "references/review-areas.md": 2_137,
             "references/review-lifecycle.md": 20_139,
             "references/runtime-execution.md": 49_702,
             "references/artifact-roots.md": 2_011,
@@ -676,8 +676,8 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 239_700,
-        "delta_bytes": 112_109,
+        "current_measured_max_bytes": 239_909,
+        "delta_bytes": 112_318,
         "trim_action": "none",
         "component_deltas": {
             "start-impl/SKILL.md": 19_420,
@@ -692,9 +692,10 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
             "references/ponytail-integration.md": 1_793,
             "references/judgment-routing.md": 3_394,
             "references/untrusted-content.md": 98,
-            "impl-verify/SKILL.md": 7,
+            "impl-verify/SKILL.md": 207,
             "the delivery maximum changing hands from start-impl to impl-verify": -31,
             "references/measurement-corrections.md": 77,
+            "references/quality-feedback-loop.md": 9,
         },
     },
     "experience": {
