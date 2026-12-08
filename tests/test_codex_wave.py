@@ -304,7 +304,9 @@ class WaveServer:
         withhold_completion: int | None = None,
         faithful: bool = False,
         catalogue: bool = True,
+        model_list: Mapping[str, Any] | None = None,
     ) -> None:
+        self.model_list = model_list or model_catalogue_fixture()
         self.path = Path(SOCKET_NAME)
         self.agents = agents
         # `codex_wave` opens one catalogue connection before its N agents; a writer
@@ -525,7 +527,7 @@ class WaveServer:
                     if method == "initialize":
                         result: Mapping[str, Any] = {"userAgent": "fixture"}
                     elif method == "model/list":
-                        result = model_catalogue_fixture()
+                        result = self.model_list
                     elif method == "thread/start":
                         thread_number, thread_id = self._thread_identity()
                         start = message["params"]
@@ -720,7 +722,7 @@ class CodexWaveTests(unittest.TestCase):
             cards=("IMPL-2", "IMPL-9"),
             description="IMPL-2, IMPL-9",
             model="gpt-6-luna",
-            effort="max",
+            effort="high",
             issued_at=None,
             card_statuses={"IMPL-2": "FAILED", "IMPL-9": "OK"},
         )
@@ -742,7 +744,7 @@ class CodexWaveTests(unittest.TestCase):
         call = round_evidence.read_calls(prepared.calls)[0]
         self.assertEqual(["IMPL-2"], call["writer_dispatch"]["test_scope"]["cards"])
         self.assertEqual(retry, call["routing_retry"])
-        self.assertEqual(("gpt-6.1-sol", "ultra"), round_evidence.launch_pair(call))
+        self.assertEqual(("gpt-6-luna", "max"), round_evidence.launch_pair(call))
 
     def test_npm_launcher_keeps_installed_identity_separate_from_daemon(self) -> None:
         fixture = WaveFixture(self)
@@ -1353,7 +1355,7 @@ class CodexWaveTests(unittest.TestCase):
         self.assertEqual(len(agents), 2)
         self.assertEqual(
             {(row["model"], row["effort"]) for row in agents},
-            {("gpt-6.1-sol", "ultra"), ("gpt-6-luna", "max")},
+            {("gpt-6.1-sol", "ultra"), ("gpt-6-luna", "high")},
         )
         self.assertEqual(len({row["worktree"] for row in agents}), 2)
         self.assertEqual(len({row["context"] for row in agents}), 2)
@@ -2958,7 +2960,7 @@ TOOLKIT_REFERENCES = (
 #: The GPT-6 cell of the contract's `economy` row. Replacing it routes economy to Sol,
 #: so a contract carrying the replacement does not authorise the Luna collapse.
 ECONOMY_AT_LUNA = (
-    "| Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |"
+    "| Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50) |"
 )
 ECONOMY_AT_SOL = "| Sol at its strongest accepted effort ($2/$10) |"
 
@@ -3041,16 +3043,33 @@ def blob(text: str) -> str:
     return launch_preconditions.git_blob_oid(text.encode("utf-8"))
 
 
+def luna_without_high_catalogue() -> dict[str, Any]:
+    """The fixture `model/list` whose Luna offers no `high`, so `economy` is `max`."""
+
+    catalogue = model_catalogue_fixture()
+    for row in catalogue["data"]:
+        if row["model"] == "gpt-6-luna":
+            row["supportedReasoningEfforts"] = [
+                effort
+                for effort in row["supportedReasoningEfforts"]
+                if effort["reasoningEffort"] != "high"
+            ]
+    return catalogue
+
+
 class MixedTierWave:
     """One launched wave whose `standard` and `economy` agents share one pair.
 
     The plan is the wave fixture's own, with Agent 1 assigned `standard`; the
-    catalogue lists `gpt-6-luna` up to `max`, so the contract resolves both agents
-    to Luna at its strongest effort. The launch goes through the public
-    `execute_wave` against a fake app server writing faithful rollouts.
+    catalogue lists `gpt-6-luna` up to `max` without `high` (the fast-tier
+    `economy` effort is `high` only when offered), so the contract resolves both
+    agents to Luna at its strongest effort. With ``high_offered`` the catalogue
+    keeps `high` and the two agents resolve distinct pairs. The launch goes
+    through the public `execute_wave` against a fake app server writing faithful
+    rollouts.
     """
 
-    def __init__(self, case: unittest.TestCase) -> None:
+    def __init__(self, case: unittest.TestCase, *, high_offered: bool = False) -> None:
         self.case = case
         self.fixture = WaveFixture(case)
         guide = self.fixture.guide.read_text(encoding="utf-8")
@@ -3064,7 +3083,13 @@ class MixedTierWave:
         git(self.fixture.root, "commit", "--quiet", "--all", "-m", "mixed tiers")
         self.fixture.base = git(self.fixture.root, "rev-parse", "HEAD")
         self.fixture.refresh_prompts()
-        server = WaveServer(agents=2, faithful=True)
+        server = WaveServer(
+            agents=2,
+            faithful=True,
+            model_list=model_catalogue_fixture()
+            if high_offered
+            else luna_without_high_catalogue(),
+        )
         case.addCleanup(server.close)
         with redirect_stdout(io.StringIO()):
             self.result = subject.execute_wave(
@@ -3349,6 +3374,36 @@ class CodexWaveTierCalibrationTests(unittest.TestCase):
                 "bound in the launched prompt"
                 for tier in ("standard", "economy")
             ],
+        )
+
+    def test_an_economy_agent_at_luna_high_agrees_and_the_same_wave_at_max_does_not(
+        self,
+    ) -> None:
+        wave = MixedTierWave(self, high_offered=True)
+        self.assertEqual(
+            [(row["model"], row["effort"]) for row in wave.result["agents"]],
+            [self.LUNA, ("gpt-6-luna", "high")],
+        )
+        toolkit = wave.toolkit()
+        code, rows = wave.reading(wave.fixture.records, toolkit)
+        self.assertEqual(code, tier_honouring.EXIT_OK, rows)
+        self.assertEqual(
+            [(agent, verdict) for agent, verdict, _ in rows],
+            [("Agent 1", "agree"), ("Agent 2", "agree")],
+        )
+        # The same economy agent declared at `max` disagrees with the launch the
+        # contract resolved at `high`, since Luna offers it.
+        target = wave.variant("economy-at-max")
+
+        def at_max(payload: dict[str, Any]) -> None:
+            payload["agents"][1]["declared_effort"] = "max"
+
+        wave.edit_declaration(target, at_max)
+        code, rows = wave.reading(target, toolkit)
+        self.assertEqual(code, tier_honouring.EXIT_MISMATCH, rows)
+        self.assertEqual(
+            [(agent, verdict) for agent, verdict, _ in rows],
+            [("Agent 1", "agree"), ("Agent 2", "mismatch")],
         )
 
     def test_every_altered_or_foreign_fact_refuses_the_collapse(self) -> None:

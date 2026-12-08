@@ -636,7 +636,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         )
         record = copy.deepcopy(self.record)
         for role, pair in (
-            ("drafter", ("gpt-6-luna", "max")),
+            ("drafter", ("gpt-6-luna", "high")),
             ("signer", ("gpt-6.1-sol", "ultra")),
         ):
             route = subject.resolve_route(role, "codex", catalogue=catalogue)

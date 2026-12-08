@@ -754,6 +754,49 @@ print(json.dumps({'reading': reading, 'cache': str(cache), 'cwd': str(cwd),
                 self.metadata, catalogue, "gpt-6.1-sol", "high"
             )
 
+    def test_the_fast_tier_effort_split_leaves_the_judgment_floor_unchanged(self):
+        # Luna runs `economy` at `high` and `standard` at `max`; the judgment owner
+        # still resolves Sol at `ultra`, admits an explicit Astra pair and refuses a
+        # Luna pair as below the floor.
+        def row(model, *efforts):
+            return {
+                "model": model,
+                "supportedReasoningEfforts": [
+                    {"reasoningEffort": effort} for effort in efforts
+                ],
+            }
+
+        catalogue = {
+            "runtime": {"version": "codex-cli 0.160.0"},
+            "data": [
+                row("gpt-6-luna", "low", "medium", "high", "xhigh", "max"),
+                row("gpt-6.1-sol", "high", "ultra"),
+                row("gpt-6-astra", "high", "ultra"),
+            ],
+            "nextCursor": None,
+        }
+        metadata = json.loads(json.dumps(self.metadata))
+        envelope = metadata["protected_dispatch"]["envelope"]
+        envelope.update(
+            task_class="independent verification",
+            reasoning_tier="standard",
+            required_reasoning_tier="standard",
+            start_profile="default",
+        )
+        envelope.pop("model", None)
+        envelope.pop("effort", None)
+        self.assertEqual(
+            [
+                protected_codex.protected_pair(metadata, catalogue, None, None),
+                protected_codex.protected_pair(
+                    metadata, catalogue, "gpt-6-astra", "ultra"
+                ),
+            ],
+            [("gpt-6.1-sol", "ultra"), ("gpt-6-astra", "ultra")],
+        )
+        with self.assertRaisesRegex(ValueError, "REASONING_FLOOR"):
+            protected_codex.protected_pair(metadata, catalogue, "gpt-6-luna", "high")
+
     def test_judged_promoted_route_keeps_astra_and_standard_routes_use_sol(self):
         # The floor is the strongest envelope field over the runtime's high/default minimum.
         def row(model):

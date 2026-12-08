@@ -21,7 +21,6 @@ from tools import (
     agy_models,
     claude_models,
     launch_preconditions as routes,
-    workflow_codex,
 )
 from tools.protected_runtime_record import (
     _duplicate_free,
@@ -35,10 +34,6 @@ ROLES = {"drafter": "mechanical evidence gathering", "signer": "synthesis/integr
 #: Every readable non-empty card map has one standard/default author; committed
 #: reports that already carry drafter and signer records remain readable.
 SINGLE_AUTHOR_FLOOR = ("standard", "default")
-#: On Codex fast-tier models (e.g. `gpt-6-luna`), single-author report synthesis
-#: uses `high` instead of `max` to avoid heavy reasoning overhead on mechanical
-#: JSON assembly while still accepting committed historical reports signed at `max`.
-SIGNER_FAST_TIER_EFFORT = "high"
 
 
 def _codex_offered_efforts(
@@ -72,12 +67,13 @@ def _codex_offered_efforts(
 def _codex_signer_effort(
     model: str, default_effort: str, catalogue: Mapping[str, Any], *, transport: str
 ) -> str:
-    if workflow_codex._is_fast_tier_default_model(model) and (
-        SIGNER_FAST_TIER_EFFORT
-        in _codex_offered_efforts(model, catalogue, transport=transport)
-    ):
-        return SIGNER_FAST_TIER_EFFORT
-    return default_effort
+    """Single-author synthesis on a fast-tier model signs at `high`, still accepting `max`."""
+
+    return routes.fast_tier_effort(
+        model,
+        _codex_offered_efforts(model, catalogue, transport=transport),
+        default_effort,
+    )
 
 
 class AuthorshipError(ValueError):

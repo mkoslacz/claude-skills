@@ -907,7 +907,7 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 |---|---|---|
 | `high` | Opus 5.5 at `high` (planning effort `max`; $4/$20; `claude-opus-5-5`) or Fable 5.1 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (6.1; `default`; $2/$10) → Astra at its strongest accepted effort (`promoted`; $10/$50) |
 | `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `high` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
-| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |
+| `economy` | Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50) |
 
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
@@ -928,8 +928,13 @@ CLI route: `references/implementation-report-authorship.md` → `## Delegated Co
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5.5 `high` → sole
   retry Opus 5.5 `high`; promoted starts on Opus 5.5 `high` → sole retry high/Fable 5.1
   `xhigh`/`high`.
-  Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical
-  standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.
+  Codex: default Luna → sole retry Sol 6.1 (also economy, whose retry is the existing one-rung
+  rule: `standard/default` Luna at `max`); promoted starts on Sol 6.1 → sole retry high/Astra.
+- Fast-tier effort split: Luna runs `economy`, the cardless `coordination` and
+  `research and drafting` classes at `high` when offered, else its strongest accepted effort, while
+  `standard` writers keep `max`. Default `standard` judgment stays at the exact calibrated floor,
+  Sol at `ultra` (the newest Sol release the live catalogue offers); Astra at `ultra` only on
+  `promoted`, `high` or an explicit override or escalation, and an explicit Astra pair is never refused.
 - GPT-6 effort values are read from the active Codex call or `model/list`; do not carry the 2026-09-05
   GPT-5.6 effort catalogue forward. Record the exact effort token used.
 - A runtime exposing neither family follows the generic rule: strongest available option,

@@ -1850,6 +1850,45 @@ def execution_plan_card_assignments(
     return assignments, defects
 
 
+RESOLVED_FROM_PARENTHETICAL = re.compile(r"\(\s*resolved from\b", re.IGNORECASE)
+
+
+def pair_rank(pair: tuple[str, str]) -> tuple[int, int]:
+    """Order `(tier, profile)` as `economy` < `standard` < `high`, `default` < `promoted`."""
+    return TIER_WORDS.index(pair[0]), PROFILE_WORDS.index(pair[1])
+
+
+def stated_uplift_cards(
+    guide: str,
+    cards: dict[str, tuple[str, str]],
+    planned: dict[str, tuple[int, tuple[str, str]]],
+) -> set[str]:
+    """Cards of each agent whose line states a kept bundle's uplift, stated correctly.
+
+    A line states one when its `reasoning:` field carries a `(resolved from …)`
+    parenthetical and its resolved pair equals the maximum over all its cards, so no
+    card sits above the agent. Any other mismatch stays a defect of the reader.
+    """
+    admitted: set[str] = set()
+    for entries in agent_entries_by_wave(guide).values():
+        for entry in entries:
+            reasoning = REASONING_FIELD.search(entry)
+            card_list = AGENT_CARD_LIST.search(entry)
+            if (
+                reasoning is None
+                or card_list is None
+                or RESOLVED_FROM_PARENTHETICAL.search(reasoning.group(1)) is None
+            ):
+                continue
+            identifiers = card_list.group(1).replace(" ", "").split(",")
+            if any(i not in cards or i not in planned for i in identifiers):
+                continue
+            agent_pair = planned[identifiers[0]][1]
+            if pair_rank(agent_pair) == max(pair_rank(cards[i]) for i in identifiers):
+                admitted.update(identifiers)
+    return admitted
+
+
 def guide_card_plan_assignments(
     guide: str,
 ) -> tuple[
@@ -1863,6 +1902,7 @@ def guide_card_plan_assignments(
     planned, membership_defects = execution_plan_card_assignments(guide, agents)
     defects.extend(plan_defects)
     defects.extend(membership_defects)
+    uplifted = stated_uplift_cards(guide, cards, planned)
 
     for identifier, assignment in cards.items():
         planned_assignment = planned.get(identifier)
@@ -1872,7 +1912,10 @@ def guide_card_plan_assignments(
             )
             continue
         wave, agent_assignment = planned_assignment
-        if assignment != agent_assignment:
+        if assignment != agent_assignment and not (
+            identifier in uplifted
+            and pair_rank(assignment) < pair_rank(agent_assignment)
+        ):
             defects.append(
                 f"card {identifier} resolves {assignment!r}, but wave {wave} agent "
                 f"resolves {agent_assignment!r}"
@@ -4492,7 +4535,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                         claude_cache,
                         ("claude-sonnet-5-5", "high"),
                     ),
-                    ("codex", codex_cache, ("gpt-6-luna", "max")),
+                    ("codex", codex_cache, ("gpt-6-luna", "high")),
                 ):
 
                     def resolve(
@@ -7186,7 +7229,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
         )
         self.assertEqual(
-            codex, "Luna at its strongest accepted effort (`max` measured; $0.10/$0.50)"
+            codex,
+            "Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50)",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -7332,16 +7376,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     "`xhigh`/`high`",
                 ),
                 "Codex": (
-                    "default Luna → sole retry Sol 6.1 (also economy, advancing past the identical "
-                    "standard/default pair to standard/promoted)",
+                    "default Luna → sole retry Sol 6.1 (also economy, whose retry is the existing one-rung "
+                    "rule: `standard/default` Luna at `max`)",
                     "promoted starts on Sol 6.1 → sole retry high/Astra",
                 ),
             },
         )
 
         contradictory = reference.replace(
-            "Codex: default Luna → sole retry Sol 6.1 (also economy, advancing past the identical\n"
-            "  standard/default pair to standard/promoted); promoted starts on Sol 6.1 → sole retry high/Astra.",
+            "Codex: default Luna → sole retry Sol 6.1 (also economy, whose retry is the existing one-rung\n"
+            "  rule: `standard/default` Luna at `max`); promoted starts on Sol 6.1 → sole retry high/Astra.",
             "Claude: default Sonnet 5.5 `xhigh` → sole retry high/Opus 5.5 `max`; "
             "promoted starts on Opus 5.5 `xhigh` → sole retry high/Opus 5.5 `max`. "
             "Codex: default Luna → sole retry Sol; promoted starts on Sol → sole "
@@ -10270,6 +10314,105 @@ class ExecutionPlanTierTests(unittest.TestCase):
             high_defects,
         )
 
+    @staticmethod
+    def bundle_guide(
+        cards: tuple[tuple[str, str], ...],
+        wave_cell: str,
+        reasoning: str,
+        profile: str = "default",
+        extra: str = "",
+    ) -> str:
+        """One wave, one agent carrying every card: the shape a kept bundle takes."""
+        bar, tick = chr(124), chr(96)
+        identifiers = ", ".join(identifier for identifier, _ in cards)
+        blocks = "".join(
+            f"### {identifier}: card\n\n**Wave:** 1\n**Reasoning tier:** {tier}\n"
+            f"{extra if tier == 'standard' else ''}\n"
+            for identifier, tier in cards
+        )
+        return (
+            f"# G\n\n**Start profile:** {profile}\n\n## Cards\n\n{blocks}"
+            "## Execution plan\n\n### Guide execution wave 1 (sequential)\n"
+            f"- **Agent 1 — A** — {identifiers} — files: {tick}a.py{tick} — "
+            f"complexity: S — reasoning: {reasoning}\n\n"
+            f"{bar} Guide execution wave {bar} Agents {bar} Cards {bar} Complexity "
+            f"{bar} Reasoning {bar} Start profile {bar} Dependencies {bar}\n"
+            f"{bar}---{bar}---{bar}---{bar}---{bar}---{bar}---{bar}---{bar}\n"
+            f"{bar} 1 {bar} 1 {bar} {len(cards)} {bar} S {bar} {wave_cell} {bar} "
+            f"{profile} {bar} none {bar}\n"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_stated_uplift_bundle_is_admitted_and_every_other_mismatch_is_not(
+        self,
+    ) -> None:
+        pair = (("IMPL-1", "standard"), ("IMPL-2", "economy"))
+
+        def defects(
+            cards: tuple[tuple[str, str], ...], tier: str, reasoning: str
+        ) -> list[str]:
+            guide = self.bundle_guide(cards, tier, reasoning)
+            return guide_card_plan_assignments(guide)[2]
+
+        uplift = "standard (resolved from economy+standard; IMPL-2 pays the uplift)"
+        self.assertEqual(defects(pair, "standard", uplift), [])
+        # The notation the skill documents: an economy and a high card kept as high.
+        self.assertEqual(
+            defects(
+                (("IMPL-1", "economy"), ("IMPL-2", "high")),
+                "high",
+                "high (resolved from economy+high; IMPL-2 pays the uplift)",
+            ),
+            [],
+        )
+        for name, found in (
+            (
+                "a demotion",
+                defects(
+                    pair,
+                    "economy",
+                    "economy (resolved from economy+standard; IMPL-1 demoted)",
+                ),
+            ),
+            ("a bare tier range", defects(pair, "standard", "economy → standard")),
+            (
+                "a mismatch without the parenthetical",
+                defects(pair, "standard", "standard"),
+            ),
+            (
+                "an agent above the maximum",
+                defects(
+                    (("IMPL-1", "economy"), ("IMPL-2", "standard")),
+                    "high",
+                    "high (resolved from economy+standard; IMPL-2 pays the uplift)",
+                ),
+            ),
+            (
+                "a one-card agent above its card",
+                defects(
+                    (("IMPL-1", "economy"),),
+                    "standard",
+                    "standard (resolved from economy; IMPL-1 pays the uplift)",
+                ),
+            ),
+        ):
+            with self.subTest(name):
+                self.assertNotEqual(found, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_stated_uplift_bundle_keeps_the_mixed_start_profile_defect(self) -> None:
+        guide = self.bundle_guide(
+            (("IMPL-1", "standard"), ("IMPL-2", "standard")),
+            "standard",
+            "standard (resolved from standard+standard; IMPL-2 pays the uplift)",
+            extra="**Starting profile:** promoted\n",
+        )
+        self.assertIn(
+            "card IMPL-1 resolves ('standard', 'promoted'), expected "
+            "('standard', 'default')",
+            guide_card_plan_assignments(guide)[2],
+        )
+
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_shipped_plan_template_resolves_one_tier_per_agent(self) -> None:
         template = self.execution_plan_template()
@@ -10784,11 +10927,26 @@ STEP_FOUR_CONTEXT_BUDGET_EXCEPTION = (
     "stays unchanged for every other recorded value."
 )
 STEP_FOUR_POST_REMOVAL_SENTENCE = (
-    "4. **A card whose subject exists only after a sibling's removal** — it takes a "
-    "**later wave** than\n"
-    "   the removal card; an isolated worktree cannot measure that post-removal "
-    "subject before the\n"
-    "   sibling's deletion has been integrated."
+    "4. **A card whose subject exists only after a sibling's removal** — it never "
+    "runs concurrently\n"
+    "   beside the removal card's agent: it takes a **later wave** or ends that "
+    "card's own sequence;\n"
+    "   an isolated worktree cannot measure that post-removal subject before the "
+    "deletion has been\n"
+    "   integrated."
+)
+# Relations 1 and 4 forbid only a concurrent sibling: the measuring or post-removal
+# card may end that sibling's own sequence in one agent, so the packer need not
+# spend a wave on a pair that runs in order anyway.
+STEP_FOUR_MEASUREMENT_SENTENCE = (
+    "so it never runs concurrently beside a\n"
+    "   byte-changing sibling agent of its wave; it takes a **later wave** or ends "
+    "that sibling's own sequence."
+)
+STEP_FOUR_LINEAR_CHAIN_SENTENCE = (
+    "A linear dependent chain defaults to one sequential agent; it splits into "
+    "ordered waves only when the boundary unlocks later parallelism or bounds an "
+    "agent's context."
 )
 MIXED_TIER_TABLE_HEADER = (
     "| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile "
@@ -10831,6 +10989,12 @@ def step_four_relation_reading(planner: str) -> dict[str, int]:
         + count(r"actually touch[^.]{0,60}declared"),
         "post_removal_subject": count(r"remov[^.]{0,200}(?:later|subsequent) wave"),
         "fail_closed": count("fail clos"),
+        "linear_chain_one_agent": count(
+            r"linear dependent chain defaults to one sequential agent"
+        ),
+        "concurrent_sibling_only": count(
+            r"never runs concurrently\s+beside[^.]{0,120}(?:sibling|removal card)"
+        ),
     }
 
 
@@ -10956,6 +11120,44 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertEqual(
             step_four_relation_reading(without_relation)["post_removal_subject"], 0
         )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_linear_chain_defaults_to_one_sequential_agent(self) -> None:
+        planner = self.planner()
+        section = planner.split("### Step 4:")[1].split("### Step 5:")[0]
+        self.assertIn(STEP_FOUR_LINEAR_CHAIN_SENTENCE, " ".join(section.split()))
+        self.assertEqual(
+            step_four_relation_reading(planner)["linear_chain_one_agent"], 1
+        )
+        without_chain = planner.replace(
+            STEP_FOUR_LINEAR_CHAIN_SENTENCE,
+            "",
+            1,
+        )
+        self.assertEqual(
+            step_four_relation_reading(without_chain)["linear_chain_one_agent"], 0
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_relations_one_and_four_forbid_only_a_concurrent_sibling(self) -> None:
+        planner = self.planner()
+        self.assertIn(STEP_FOUR_MEASUREMENT_SENTENCE, planner)
+        self.assertIn(STEP_FOUR_POST_REMOVAL_SENTENCE, planner)
+        self.assertEqual(
+            step_four_relation_reading(planner)["concurrent_sibling_only"], 2
+        )
+        for sentence in (
+            STEP_FOUR_MEASUREMENT_SENTENCE,
+            STEP_FOUR_POST_REMOVAL_SENTENCE,
+        ):
+            without = planner.replace(sentence, "", 1)
+            with self.subTest(sentence=sentence[:48]):
+                self.assertEqual(
+                    step_four_relation_reading(without)["concurrent_sibling_only"], 1
+                )
+        # Neither relation sends the card to a later wave than *every* sibling any more.
+        self.assertNotIn("than *every*", planner.split("### Step 5:")[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_extends_relation_never_resolves_to_a_later_wave(self) -> None:

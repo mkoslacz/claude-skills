@@ -107,6 +107,11 @@ PROBE_SANDBOX = "read-only"
 VERIFICATION_TASK_CLASS = "verification"
 VERIFICATION_SANDBOX = "read-only"
 GUIDELESS_TASK_CLASSES = frozenset({PROBE_TASK_CLASS, VERIFICATION_TASK_CLASS})
+# A fast-tier Codex model (Luna) runs the auxiliary classes at `high`, not its
+# strongest effort: the `economy` row and the cardless classes below, whose route
+# is `standard/default`. A `standard` card keeps the strongest accepted effort.
+FAST_TIER_EFFORT = "high"
+FAST_TIER_AUXILIARY_TASK_CLASSES = frozenset({"coordination", "research and drafting"})
 
 # The launch precondition has one optional-by-input step.  Omitting its input is
 # still a decision, so it uses the same explicit ``--skip STEP=REASON`` grammar
@@ -657,6 +662,16 @@ def codex_grant_models() -> tuple[str, ...]:
     return tuple(ordered)
 
 
+def fast_tier_effort(model: str, offered: Sequence[str], strongest: str) -> str:
+    """`high` for a fast-tier model whose catalogue offers it, else *strongest*."""
+
+    from tools.workflow_codex import _is_fast_tier_default_model
+
+    if FAST_TIER_EFFORT in offered and _is_fast_tier_default_model(model):
+        return FAST_TIER_EFFORT
+    return strongest
+
+
 def resolve_codex_pair(
     tier: str,
     profile: str,
@@ -664,6 +679,7 @@ def resolve_codex_pair(
     *,
     transport: str = "cli",
     contract: str | None = None,
+    auxiliary: bool = False,
 ) -> tuple[str, str]:
     """Resolve one plan tier/profile through the contract and live catalogue.
 
@@ -671,6 +687,9 @@ def resolve_codex_pair(
     it, so one resolution reads one table; omitted, the shipped file is read.
     The calibrated identifier is its line's minimum: the newest release of that
     line the catalogue offers at or above it is selected (`codex_line_version`).
+    The `economy` row, the probe class and an ``auxiliary`` cardless class resolve
+    a fast-tier model at `high` when offered (`fast_tier_effort`); every other
+    row keeps the strongest accepted effort.
     """
 
     if contract is None:
@@ -682,6 +701,7 @@ def resolve_codex_pair(
             ) from error
     routes = _advisory_codex_routes(contract)
     arms = routes.get(PROBE_TASK_CLASS_TIER if tier == PROBE_TASK_CLASS else tier)
+    auxiliary = auxiliary or tier in (PROBE_TASK_CLASS, PROBE_TASK_CLASS_TIER)
     if arms is None:
         raise _delegated_pair_unresolved(f"advisory table names no tier {tier!r}")
     if profile == "default":
@@ -712,7 +732,9 @@ def resolve_codex_pair(
             raise _delegated_pair_unresolved(
                 f"advisory model {model!r} has no accepted effort on native transport"
             )
-        return model, efforts[-1]
+        return model, (
+            fast_tier_effort(model, efforts, efforts[-1]) if auxiliary else efforts[-1]
+        )
     if transport != "cli" or catalogue.get("schema") == "codex-native-capabilities-v1":
         raise _delegated_pair_unresolved(
             "CLI model/list required; native availability is not CLI evidence"
@@ -742,6 +764,13 @@ def resolve_codex_pair(
         raise _delegated_pair_unresolved(
             f"advisory model {model!r} has no readable strongest effort"
         )
+    if auxiliary:
+        offered = [
+            e["reasoningEffort"]
+            for e in efforts
+            if isinstance(e, Mapping) and isinstance(e.get("reasoningEffort"), str)
+        ]
+        effort = fast_tier_effort(model, offered, effort)
     return model, effort
 
 
@@ -2787,7 +2816,12 @@ def _codex_rung(
     source = "contract"
     if operator_pair is None:
         model, effort = resolve_codex_pair(
-            route.tier, route.profile, listing, transport=transport, contract=contract
+            route.tier,
+            route.profile,
+            listing,
+            transport=transport,
+            contract=contract,
+            auxiliary=task_class in FAST_TIER_AUXILIARY_TASK_CLASSES,
         )
         if transport == "cli":
             # The same availability and minimum-version check a launch runs.

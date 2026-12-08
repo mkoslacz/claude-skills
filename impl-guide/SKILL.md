@@ -281,14 +281,15 @@ individual wave, outcome, and `O(n)` observation do not increment it.
 
 A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the four logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
 An agent that runs a sequence of cards carries one tier, because that sequence resolves to one model and one effort.
+A linear dependent chain defaults to one sequential agent; it splits into ordered waves only when the boundary unlocks later parallelism or bounds an agent's context.
 
 **Four relations file ownership cannot see.** Derive each one for every pair of cards before
 packing, from what a card already declares — its `#### What to do`, `- Files:` list, Definition of
 Done, and `#### Test scenarios` — and, for the third, from what this repository binds to those paths:
 
 1. **A card records a measurement over another card's bytes** — its DoD states a byte count, payload
-   size or headroom figure over a path a sibling rewrites, so it takes a **later wave** than *every*
-   byte-changing sibling and never runs beside one.
+   size or headroom figure over a path a sibling rewrites, so it never runs concurrently beside a
+   byte-changing sibling agent of its wave; it takes a **later wave** or ends that sibling's own sequence.
 2. **A card extends an artifact a sibling creates this round** — both go to the **same agent**, never
    a later wave, because a later wave means committed and a committed lifecycle artifact is
    immutable; the DoD that adds a row to a report another card's DoD creates is how a planner sees
@@ -298,9 +299,10 @@ Done, and `#### Test scenarios` — and, for the third, from what this repositor
    beyond its declared list are that card's too, and two cards forced to rewrite one recorded
    value take an **ordered wave**. Derive it by running the reader that writes the value; no
    card's prose names it.
-4. **A card whose subject exists only after a sibling's removal** — it takes a **later wave** than
-   the removal card; an isolated worktree cannot measure that post-removal subject before the
-   sibling's deletion has been integrated.
+4. **A card whose subject exists only after a sibling's removal** — it never runs concurrently
+   beside the removal card's agent: it takes a **later wave** or ends that card's own sequence;
+   an isolated worktree cannot measure that post-removal subject before the deletion has been
+   integrated.
 
 The context-budget re-record is the integration writer's step, so two cards that both grow a mandatory-path file are not ordered by this relation; the integration writer reconciles their combined effect once, and the relation stays unchanged for every other recorded value.
 
@@ -315,14 +317,13 @@ files; the plan separates them into ordered waves or names the conflict as a pla
 either agent launches.
 
 An execution-plan agent line's files cell for a card that creates a minute-stamped artifact carries
-that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder
-— the ownership reader admits exactly the two forms, an exact path or a trailing slash prefix.
+that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder.
 
 An agent line's `files:` field is the union of its final cards' `- Files:`, `- New files:`, and
 required removal paths; a trailing-slash directory admits its prefix. A narrower line is a plan defect.
 
-In either derivation below, a path a step merely cites as its source, or forbids touching, is
-neither a required change nor a required creation, and joins neither `#### Scope` nor the agent line.
+In either derivation below, a path a step merely cites as its source or forbids touching joins
+neither `#### Scope` nor the agent line.
 
 A card's `- New files:` list and any path its own `#### What to do` requires deleted or removed are
 derived from the card's own instruction, not from what is on disk, and unioned into both the card's
@@ -337,9 +338,8 @@ A card delivering a prospective guide reader runs it first against the guide its
 skips — the round's own — and records those defects; a boundary may not be that commit without the
 record.
 
-File ownership and the dependency graph define workstreams first. Tier and start profile remain
-one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
-launch call. Compose in this order:
+File ownership and the dependency graph define workstreams first; whether an agent's one exact
+tier/start-profile pair creates a wave boundary depends on the resolved launch call. Compose in this order:
 
 1. **Group the cards by file ownership and dependencies.** Cards touching the same files/modules
    or depending on each other belong to one workstream or to ordered waves. Independent workstreams
@@ -367,10 +367,9 @@ uplift)` — so the cost is visible at plan time instead of emergent at run time
 resolves at execution is the adapter's rule (`references/runtime-execution.md` Step 2).
 
 **Cost accounting for a kept bundle.** A tier-only split costs an **extra guide-execution-wave
-boundary** — one more serialization point and one more orchestrator gate pass — and is justified
-only when the chosen call has one session-wide tier. A plan keeping a mixed bundle states that
-boundary cost and names the cards paying the uplift. It may **not** cite file ownership as the
-reason; cards can move to ordered waves.
+boundary** — one more serialization point and gate pass — and is justified only when the chosen
+call has one session-wide tier. A kept mixed bundle states that cost and names the cards paying the
+uplift. It may **not** cite file ownership as the reason; cards can move to ordered waves.
 
 ### Step 5: Identify new patterns this guide will introduce
 

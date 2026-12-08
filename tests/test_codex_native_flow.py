@@ -1067,7 +1067,7 @@ class NativeFlowTests(unittest.TestCase):
             shutil.copytree(source / part, toolkit / part, symlinks=True)
         contract = toolkit / "references" / "runtime-execution.md"
         text = contract.read_text(encoding="utf-8")
-        luna = "| Luna at its strongest accepted effort (`max` measured; $0.10/$0.50) |"
+        luna = "| Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50) |"
         self.assertEqual(1, text.count(luna))
         contract.write_text(
             text.replace(luna, "| Sol at its strongest accepted effort ($2/$10) |"),

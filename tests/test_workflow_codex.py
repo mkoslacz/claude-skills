@@ -198,6 +198,35 @@ class WorkflowCodexTests(DelegatedRunFixture):
         )
         self.assertEqual(round_evidence.writer_launch_pair(call), ("gpt-6-luna", "max"))
 
+    def test_an_economy_wave_resolves_luna_at_high_where_standard_keeps_max(self):
+        # The `standard` wave of every sibling test resolves `("gpt-6-luna", "max")`.
+        guide = self.root / fixtures.GUIDE_PATH
+        text = guide.read_text(encoding="utf-8")
+        wave_one, rest = text.split("### IMPL-3:", 1)
+        plan, tail = rest.split("### Guide execution wave 2", 1)
+        guide.write_text(
+            wave_one.replace(
+                "**Reasoning tier:** standard", "**Reasoning tier:** economy"
+            )
+            + "### IMPL-3:"
+            + plan.replace("reasoning: standard", "reasoning: economy")
+            + "### Guide execution wave 2"
+            + tail,
+            encoding="utf-8",
+        )
+        fixtures.git(self.root, "commit", "-qam", "an economy wave")
+        self.base = fixtures.git(self.root, "rev-parse", "HEAD")
+        prepared = self.prepare(run_id="economy-wave")
+        self.assertEqual(
+            [(a["executor_model"], a["executor_effort"]) for a in prepared["agents"]],
+            [("gpt-6-luna", "high")] * 2,
+        )
+        declared = json.loads(Path(prepared["tier_resolution"]).read_text())["agents"]
+        self.assertEqual(
+            [(a["declared_model"], a["declared_effort"]) for a in declared],
+            [("gpt-6-luna", "high")] * 2,
+        )
+
     def test_a_changed_codex_js_after_prepare_refuses_its_launcher_identity(self):
         binary = fake_codex(self.directory / "codex.js")
         with patch.dict(os.environ, {"PLUMBRULE_CODEX_BINARY": str(binary)}):

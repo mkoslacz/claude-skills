@@ -103,7 +103,10 @@ def _expected_pair_from_table(
         and item["model"].rsplit("-", 1)[-1] == display_name.casefold()
     )
     model_row = next(item for item in data if item["model"] == model)
-    return model, model_row["supportedReasoningEfforts"][-1]["reasoningEffort"]
+    efforts = [e["reasoningEffort"] for e in model_row["supportedReasoningEfforts"]]
+    if "at `high` when offered" in arm and "high" in efforts:
+        return model, "high"
+    return model, efforts[-1]
 
 
 class ModuleContractTests(unittest.TestCase):
@@ -146,7 +149,7 @@ class CodexPairResolverTests(unittest.TestCase):
             ("high", "promoted", ("gpt-6-astra", "ultra")),
             ("standard", "default", ("gpt-6-luna", "max")),
             ("standard", "promoted", ("gpt-6.1-sol", "ultra")),
-            ("economy", "default", ("gpt-6-luna", "max")),
+            ("economy", "default", ("gpt-6-luna", "high")),
         )
         for tier, profile, expected in cases:
             with self.subTest(tier=tier, profile=profile):
@@ -203,7 +206,120 @@ class CodexPairResolverTests(unittest.TestCase):
         )
         self.assertEqual(
             launch_preconditions.probe_launch_coordinates(catalogue),
-            ("gpt-6-luna", "max", "read-only"),
+            ("gpt-6-luna", "high", "read-only"),
+        )
+
+    @staticmethod
+    def fast_tier_catalogues(
+        luna_efforts: list[str], luna: str = "gpt-6-luna"
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """A CLI `model/list` and a native file naming Luna, Sol and Astra."""
+
+        models = {
+            luna: luna_efforts,
+            "gpt-6.1-sol": ["high", "ultra"],
+            "gpt-6-astra": ["high", "ultra"],
+        }
+        cli = {
+            "data": [
+                {
+                    "model": model,
+                    "supportedReasoningEfforts": [
+                        {"reasoningEffort": effort} for effort in efforts
+                    ],
+                }
+                for model, efforts in models.items()
+            ],
+            "nextCursor": None,
+        }
+        native = {"schema": "codex-native-capabilities-v1", "models": models}
+        return cli, native
+
+    def test_economy_and_the_probe_class_resolve_luna_at_high_on_both_transports(
+        self,
+    ) -> None:
+        efforts = ["low", "medium", "high", "xhigh", "max"]
+        for transport, catalogue in zip(
+            ("cli", "native"), self.fast_tier_catalogues(efforts), strict=True
+        ):
+            for tier in ("economy", launch_preconditions.PROBE_TASK_CLASS):
+                with self.subTest(transport=transport, tier=tier):
+                    self.assertEqual(
+                        launch_preconditions.resolve_codex_pair(
+                            tier, "default", catalogue, transport=transport
+                        ),
+                        ("gpt-6-luna", "high"),
+                    )
+
+    def test_standard_keeps_the_strongest_effort_and_never_the_fast_tier_one(
+        self,
+    ) -> None:
+        efforts = ["low", "medium", "high", "xhigh", "max"]
+        for transport, catalogue in zip(
+            ("cli", "native"), self.fast_tier_catalogues(efforts), strict=True
+        ):
+            with self.subTest(transport=transport):
+                self.assertEqual(
+                    launch_preconditions.resolve_codex_pair(
+                        "standard", "default", catalogue, transport=transport
+                    ),
+                    ("gpt-6-luna", "max"),
+                )
+                self.assertEqual(
+                    launch_preconditions.resolve_codex_pair(
+                        "standard", "promoted", catalogue, transport=transport
+                    ),
+                    ("gpt-6.1-sol", "ultra"),
+                )
+
+    def test_a_luna_without_high_resolves_economy_at_its_strongest_effort(
+        self,
+    ) -> None:
+        for transport, catalogue in zip(
+            ("cli", "native"),
+            self.fast_tier_catalogues(["low", "medium"]),
+            strict=True,
+        ):
+            with self.subTest(transport=transport):
+                self.assertEqual(
+                    launch_preconditions.resolve_codex_pair(
+                        "economy", "default", catalogue, transport=transport
+                    ),
+                    ("gpt-6-luna", "medium"),
+                )
+
+    def test_a_newer_luna_release_resolves_at_high_and_a_non_luna_row_does_not(
+        self,
+    ) -> None:
+        efforts = ["low", "high", "max"]
+        for transport, catalogue in zip(
+            ("cli", "native"),
+            self.fast_tier_catalogues(efforts, luna="gpt-6.1-luna"),
+            strict=True,
+        ):
+            with self.subTest(transport=transport):
+                self.assertEqual(
+                    launch_preconditions.resolve_codex_pair(
+                        "economy", "default", catalogue, transport=transport
+                    ),
+                    ("gpt-6.1-luna", "high"),
+                )
+        # A contract routing `economy` to a model outside the fast tier keeps that
+        # model's strongest accepted effort.
+        contract = _live_contract()
+        lines = contract.splitlines()
+        index = next(
+            i for i, line in enumerate(lines) if line.startswith("| `economy` |")
+        )
+        cells = lines[index].split("|")
+        cells[3] = " Sol at its strongest accepted effort (6.1; $2/$10) "
+        lines[index] = "|".join(cells)
+        cli, _ = self.fast_tier_catalogues(["low", "high", "max"])
+        self.assertEqual(
+            launch_preconditions.resolve_codex_pair(
+                "economy", "default", cli, contract="\n".join(lines) + "\n"
+            ),
+            ("gpt-6.1-sol", "ultra"),
         )
 
     def test_a_probe_coordinate_may_only_agree_with_the_resolver(self) -> None:
@@ -1485,7 +1601,7 @@ class CardlessRungTests(unittest.TestCase):
             pair = (
                 "gpt-6-luna:"
                 + launch_preconditions.resolve_codex_pair(
-                    "economy", "default", catalogue_data
+                    "standard", "default", catalogue_data
                 )[1]
             )
             for contract, source in ((luna, "operator"), (live, None)):
@@ -1518,6 +1634,30 @@ class CardlessRungTests(unittest.TestCase):
             )[0],
         )
 
+    def test_an_operator_pair_is_placed_by_the_fast_tier_rule(self) -> None:
+        # Luna `high` is the `economy/default` pair and Luna `max` the
+        # `standard/default` one, so a `final` route refuses each by that placement.
+        contract = _live_contract()
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = self.codex_catalogue(directory)
+            for effort, placed in (("high", "economy"), ("max", "standard")):
+                with (
+                    self.subTest(effort=effort),
+                    self.assertRaisesRegex(
+                        ValueError,
+                        f"RUNG_OPERATOR_BELOW.*gpt-6-luna/{effort} equals {placed}/default",
+                    ),
+                ):
+                    launch_preconditions.resolve_cardless_rung(
+                        contract,
+                        task_class="semantic review",
+                        runtime="codex",
+                        selectors="model,effort",
+                        catalogue=catalogue,
+                        operator_pair=f"gpt-6-luna:{effort}",
+                        reason="named",
+                    )
+
     def test_a_codex_agent_resolves_its_row_through_the_live_catalogue(self) -> None:
         contract = _live_contract()
         with tempfile.TemporaryDirectory() as directory:
@@ -1525,6 +1665,7 @@ class CardlessRungTests(unittest.TestCase):
             for task_class, variant, tier, profile in (
                 (EVIDENCE_CLASS, None, "economy", "default"),
                 ("coordination", None, "standard", "default"),
+                ("research and drafting", None, "standard", "default"),
                 ("planning", "default", "high", "default"),
                 ("planning", "high", "high", "default"),
                 ("semantic review", None, "high", "default"),
@@ -1536,6 +1677,11 @@ class CardlessRungTests(unittest.TestCase):
                     model, effort = _expected_pair_from_table(
                         tier, profile, model_catalogue_fixture(), contract
                     )
+                    if (
+                        task_class
+                        in launch_preconditions.FAST_TIER_AUXILIARY_TASK_CLASSES
+                    ):
+                        effort = "high"
                     code, out, err = self.rung(
                         "--task-class",
                         task_class,
@@ -2704,7 +2850,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 "--sandbox",
                 "read-only",
                 "-c",
-                "model_reasoning_effort=max",
+                "model_reasoning_effort=high",
                 "--cd",
                 ".",
                 (directory / "writer-brief.txt").read_text(),
@@ -2712,11 +2858,11 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         )
         call = round_evidence.read_calls(directory / "calls.json")[0]
         self.assertEqual(call["argv"], executed)
-        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6-luna", "max"))
+        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6-luna", "high"))
         declaration = json.loads((directory / "tier-resolution.json").read_text())
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"],
-            "resolved: gpt-6-luna/max from economy/default",
+            "resolved: gpt-6-luna/high from economy/default",
         )
 
     def test_a_probe_launch_refuses_a_typed_model_that_disagrees(self) -> None:
@@ -2753,7 +2899,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(
             result.stderr.strip(),
             "delegated launch blocked: DELEGATED_PAIR_DISAGREES: probe pins "
-            "gpt-5.4-mini/max against resolved gpt-6-luna/max",
+            "gpt-5.4-mini/high against resolved gpt-6-luna/high",
         )
         self.assertFalse((directory / "calls.json").exists())
 
@@ -2807,9 +2953,9 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         call = round_evidence.read_calls(inventories[0])[0]
         self.assertEqual(call["argv"], executed)
         self.assertEqual(call["provenance"], launch_preconditions.PROBE_TASK_CLASS)
-        self.assertEqual((call["model"], call["effort"]), ("gpt-6-luna", "max"))
+        self.assertEqual((call["model"], call["effort"]), ("gpt-6-luna", "high"))
         self.assertEqual(call["calls"], str(inventories[0]))
-        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6-luna", "max"))
+        self.assertEqual(round_evidence.launch_pair(call), ("gpt-6-luna", "high"))
         self.assertFalse((directory / "tier-resolution.json").exists())
 
     def test_a_same_host_verifier_records_no_worker_declaration(self) -> None:
@@ -2968,7 +3114,7 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         declaration = json.loads((directory / "tier-resolution.json").read_text())
         self.assertEqual(
             declaration["agents"][0]["resolution_reason"],
-            "resolved: gpt-6-luna/max from economy/default",
+            "resolved: gpt-6-luna/high from economy/default",
         )
 
     def test_a_context_with_neither_guide_nor_probe_class_is_still_refused(

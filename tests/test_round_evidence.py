@@ -1382,7 +1382,7 @@ class RoundEvidenceTests(unittest.TestCase):
         )
         # Every lower rung retries on the next pair that differs from its own.
         expected = {
-            ("economy", "default"): ("standard", "promoted", "gpt-6.1-sol", "ultra"),
+            ("economy", "default"): ("standard", "default", "gpt-6-luna", "max"),
             ("standard", "default"): ("standard", "promoted", "gpt-6.1-sol", "ultra"),
             ("standard", "promoted"): ("high", "promoted", "gpt-6-astra", "ultra"),
             ("high", "default"): ("high", "promoted", "gpt-6-astra", "ultra"),

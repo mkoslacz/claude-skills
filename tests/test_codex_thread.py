@@ -24,13 +24,13 @@ from tests.test_codex_wave import (
     WaveServer,
     blob,
     git,
+    luna_without_high_catalogue,
     refused,
     shipped_reference,
     toolkit_fixture,
 )
 from tests.test_launch_preconditions import (
     launch_fixture,
-    model_catalogue_fixture,
     probe_launch_fixture,
     verifier_launch_fixture,
 )
@@ -941,20 +941,20 @@ class CodexThreadTests(unittest.TestCase):
         )
         self.assertEqual(server.messages[2]["params"]["model"], "gpt-6-luna")
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
-        self.assertEqual(server.messages[3]["params"]["effort"], "max")
+        self.assertEqual(server.messages[3]["params"]["effort"], "high")
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
         agent = declaration["agents"][0]
         self.assertEqual(
             agent["launcher"]["argv"],
             command
             + ["--socket", SOCKET_NAME]
-            + ["--model", "gpt-6-luna", "--effort", "max", "--sandbox", "read-only"],
+            + ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
         )
         self.assertEqual(agent["declared_model"], "gpt-6-luna")
-        self.assertEqual(agent["declared_effort"], "max")
+        self.assertEqual(agent["declared_effort"], "high")
         self.assertEqual(
             agent["resolution_reason"],
-            "resolved: gpt-6-luna/max from economy/default",
+            "resolved: gpt-6-luna/high from economy/default",
         )
 
     def test_cli_probe_form_refuses_a_typed_model_that_disagrees(self):
@@ -988,7 +988,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(
             result.stderr.strip(),
             "delegated thread blocked: DELEGATED_PAIR_DISAGREES: probe pins "
-            "gpt-5.4-mini/max against resolved gpt-6-luna/max",
+            "gpt-5.4-mini/high against resolved gpt-6-luna/high",
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
@@ -1064,7 +1064,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(set(probe) & {"agent"}, set())
         self.assertEqual(
             probe["launcher"]["argv"][-6:],
-            ["--model", "gpt-6-luna", "--effort", "max", "--sandbox", "read-only"],
+            ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
         )
 
     def test_list_threads_follows_pagination_and_reports_an_empty_list(self):
@@ -1142,10 +1142,10 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(len(inventories), 1)
         call = round_evidence.read_calls(inventories[0])[0]
         self.assertEqual(call["provenance"], subject.PROBE_TASK_CLASS)
-        self.assertEqual((call["model"], call["effort"]), ("gpt-6-luna", "max"))
+        self.assertEqual((call["model"], call["effort"]), ("gpt-6-luna", "high"))
         self.assertEqual(
             call["argv"][-6:],
-            ["--model", "gpt-6-luna", "--effort", "max", "--sandbox", "read-only"],
+            ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
@@ -1194,7 +1194,7 @@ class CodexThreadTests(unittest.TestCase):
         )
         self.assertEqual(server.messages[2]["params"]["model"], "gpt-6-luna")
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
-        self.assertEqual(server.messages[3]["params"]["effort"], "max")
+        self.assertEqual(server.messages[3]["params"]["effort"], "high")
         inventories = sorted(self.directory.glob("launch-calls-*.json"))
         self.assertEqual(len(inventories), 1)
         call = round_evidence.read_calls(inventories[0])[0]
@@ -1203,7 +1203,7 @@ class CodexThreadTests(unittest.TestCase):
             call["argv"],
             command
             + ["--socket", SOCKET_NAME]
-            + ["--model", "gpt-6-luna", "--effort", "max", "--sandbox", "read-only"],
+            + ["--model", "gpt-6-luna", "--effort", "high", "--sandbox", "read-only"],
         )
         self.assertFalse((self.directory / "tier-resolution.json").exists())
 
@@ -1946,8 +1946,8 @@ class DirectWriterLaunchTests(unittest.TestCase):
 
     `tools/codex_wave.py` retains each agent's result manifest itself; a writer
     launched directly through `codex_thread.py` retained nothing at the record its
-    declaration names. The plan's `standard` and `economy` agents both resolve to
-    `gpt-6-luna/max`, the collapse `tier_honouring` exempts only for a row whose
+    declaration names. Against a catalogue whose Luna offers no `high`, the plan's
+    `standard` and `economy` agents both resolve to `gpt-6-luna/max`, the collapse `tier_honouring` exempts only for a row whose
     launch evidence the calibration reader re-derives. Each direct launch declares
     only its own agent (`record_launch` declares the one call it records), so the
     reader is exercised per launch, exactly as `tier_honouring.compare` calls it.
@@ -1989,7 +1989,9 @@ class DirectWriterLaunchTests(unittest.TestCase):
         )
         self.worktrees.append(worktree)
         catalogue = records / "model-list.json"
-        catalogue.write_text(json.dumps(model_catalogue_fixture()), encoding="utf-8")
+        catalogue.write_text(
+            json.dumps(luna_without_high_catalogue()), encoding="utf-8"
+        )
         brief = self.fixture.prompts[index]
         context = records / f"agent-{number}-launch-context.json"
         context.write_text(
@@ -2013,7 +2015,7 @@ class DirectWriterLaunchTests(unittest.TestCase):
         model, effort = launch_preconditions.resolve_codex_pair(
             agent.plan.assigned_tier,
             agent.plan.start_profile,
-            model_catalogue_fixture(),
+            luna_without_high_catalogue(),
         )
         self.assertEqual((model, effort), self.LUNA)
         return [
@@ -2091,7 +2093,7 @@ class DirectWriterLaunchTests(unittest.TestCase):
         )
 
     def test_the_launch_declares_itself_and_retains_the_record_it_names(self):
-        catalogue = json.dumps(model_catalogue_fixture()).encode("utf-8")
+        catalogue = json.dumps(luna_without_high_catalogue()).encode("utf-8")
         contract = shipped_reference(launch_preconditions.RUNTIME_CONTRACT_PATH)
         for index, (records, agent) in enumerate(
             zip(self.records, self.agents, strict=True)
