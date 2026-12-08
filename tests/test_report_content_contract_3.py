@@ -63,6 +63,7 @@ from tests.test_report_content_contract_2 import (
     REPORTED_ARTIFACT_RULE_COMMIT,
     STAGED_ARTIFACT_SCOPE,
     TABLE_BARRIER_FIXTURES,
+    WHOLE_TREE_SCOPE,
     _has_direct_protected_admission_json,
     bound_dispatch_report_corpus,
     bound_dispatch_report_errors,
@@ -334,7 +335,7 @@ class BoundDispatchReportTests(unittest.TestCase):
 class ProducedReportSectionContractTests(unittest.TestCase):
     """IMPL-02: produced reports carry live headings and their mandated tables."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_parser_rejects_prose_and_incomplete_tables_but_accepts_the_mandated_form(
         self,
     ) -> None:
@@ -358,7 +359,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
         self.assertTrue(produced_section_violates(incomplete, contract))
         self.assertFalse(produced_section_violates(valid, contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_empty_card_walk_is_legal_but_empty_verification_samples_are_not(
         self,
     ) -> None:
@@ -377,7 +378,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                     contract.role == "verification",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_mandatory_data_cell_rejects_raw_or_entity_blank_for_both_roles(
         self,
     ) -> None:
@@ -404,7 +405,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                     ):
                         self.assertTrue(produced_section_violates(report, contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_indented_entity_blank_rows_are_seen_then_rejected_for_both_roles(
         self,
     ) -> None:
@@ -509,7 +510,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                     self.assertEqual(post, [(record, report)])
                     self.assertTrue(produced_section_violates(post[0][1], contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_non_table_prose_after_produced_table_remains_legal(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             columns = mandated_report_columns(
@@ -529,7 +530,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 self.assertIsNotNone(report_section_table(report, contract.heading))
                 self.assertFalse(produced_section_violates(report, contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_to_six_backslashes_before_pipe_remain_produced_prose(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             columns = mandated_report_columns(
@@ -631,7 +632,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                     self.assertEqual(post, [(record, report)])
                     self.assertTrue(produced_section_violates(post[0][1], contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_index_visible_uncommitted_reports_are_subjects_before_their_commit(
         self,
     ) -> None:
@@ -716,7 +717,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
             + "\n\n".join(rendered_cards)
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_unnamed_floor_and_above_floor_findings_are_refused(self) -> None:
         guide = self.guide(
             triage=(
@@ -748,7 +749,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
         self.assertEqual(len(wrapped_errors), 1, wrapped_errors)
         self.assertIn(self.CARRY_ONE, wrapped_errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_deliberate_omission_passes_and_a_below_floor_finding_is_not_demanded(
         self,
     ) -> None:
@@ -769,7 +770,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_omission_paragraph_passes_when_every_eligible_finding_is_carded(
         self,
     ) -> None:
@@ -805,7 +806,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
             guide_floor_coverage_errors(guide, open_findings={}, source_texts={})[0],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_body_cannot_masquerade_as_the_omission_paragraph(self) -> None:
         guide = self.guide(
             contexts={"IMPL-1": f"{DELIBERATE_OMISSION_LEAD} `{self.MEDIUM}`"}
@@ -816,7 +817,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(self.MEDIUM, errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_conversion_p1_hypothesis_is_below_a_medium_floor(self) -> None:
         guide = self.guide().replace(self.REPORT, self.CONVERSION_REPORT)
         source = (
@@ -834,7 +835,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_conversion_axes_are_read_from_declared_evidence_and_never_guessed(
         self,
     ) -> None:
@@ -874,7 +875,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
         self.assertEqual(len(unmapped), 1, unmapped)
         self.assertIn("refusing to guess", unmapped[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_product_and_legal_rows_use_their_own_exact_severity_columns(self) -> None:
         product_guide = self.guide(floor="critical").replace(
             self.REPORT, self.PRODUCT_REPORT
@@ -910,7 +911,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
         self.assertEqual(len(legal_errors), 1, legal_errors)
         self.assertIn(self.LEGAL_HIGH, legal_errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_projection_source_preserves_the_original_finding_identity(self) -> None:
         guide = self.guide().replace(self.REPORT, self.PROJECTION_REPORT)
         projection = (
@@ -942,7 +943,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_closure_claims_missing_from_the_claimed_card_sources_are_refused(
         self,
     ) -> None:
@@ -956,7 +957,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
         self.assertTrue(any(self.CARRY_ONE in error for error in errors), errors)
         self.assertTrue(any(self.CARRY_TWO in error for error in errors), errors)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_closure_claim_carried_by_the_claimed_card_passes(self) -> None:
         guide = self.guide(
             card_sources={"IMPL-1": (self.MEDIUM, self.CARRY_ONE, self.CARRY_TWO)},
@@ -969,7 +970,7 @@ class GuideFindingCoverageTests(unittest.TestCase):
         )
         self.assertEqual(guide_prose_closure_errors(guide), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_negated_or_unrelated_closure_language_mints_no_claim(self) -> None:
         guide = self.guide(
             card_sources={"IMPL-1": (self.MEDIUM,)},
@@ -1089,7 +1090,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
             "\n## Failed / skipped cards\n\nnone\n"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unreported_required_artifact_is_exactly_one_named_error(self) -> None:
         errors = reported_artifact_errors(
             self.report(), guides={self.GUIDE: self.guide()}
@@ -1099,7 +1100,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
         self.assertIn("step 1", errors[0])
         self.assertIn("`table`", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_recorded_deviation_discharges_the_obligation(self) -> None:
         errors = reported_artifact_errors(
             self.report(
@@ -1112,7 +1113,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_deviation_that_names_no_card_leaves_the_obligation_open(self) -> None:
         errors = reported_artifact_errors(
             self.report(deviation="- the table was skipped.\n"),
@@ -1120,7 +1121,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
         )
         self.assertEqual(len(errors), 1, errors)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_carried_artifact_needs_no_particular_heading(self) -> None:
         errors = reported_artifact_errors(
             self.report(extra="## Architectural changes\n\nThe event-class table:\n\n"),
@@ -1128,7 +1129,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_code_path_destination_raises_no_obligation(self) -> None:
         errors = reported_artifact_errors(
             self.report(),
@@ -1136,7 +1137,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_conditional_step_raises_no_report_artifact_obligation(self) -> None:
         conditional = (
             "Prefer importing the real reader over parsing its source. If import cost "
@@ -1152,7 +1153,7 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
             ["tradeoff"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_with_no_such_step_yields_no_error(self) -> None:
         guide = "### IMPL-02: something else\n\n#### What to do\n\n1. Fix the parser.\n"
         report = (
@@ -1239,7 +1240,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
             "`probe-payload:v1:abc` | `run-probes` | match | `test_name` |\n"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_three_named_probes_with_one_row_name_the_two_uncovered_bullets(
         self,
     ) -> None:
@@ -1252,7 +1253,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
         self.assertIn("DoD bullet 2", errors[0])
         self.assertIn("DoD bullet 3", errors[1])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_adding_the_two_rows_clears_it(self) -> None:
         rows = "".join(self.row(f"PROBE-0{index}") for index in (1, 2, 3))
         self.assertEqual(
@@ -1262,7 +1263,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_stated_reason_per_uncovered_bullet_clears_it(self) -> None:
         reasons = (
             f"- No probe owed — `{self.GUIDE}#IMPL-01` DoD 2: the reader has no "
@@ -1278,7 +1279,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_blank_stated_reason_does_not_clear_it(self) -> None:
         reasons = f"- No probe owed — `{self.GUIDE}#IMPL-01` DoD 2, 3: \n\n"
         errors = probe_coverage_errors(
@@ -1287,7 +1288,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
         )
         self.assertEqual(len(errors), 2, errors)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_grouped_row_covers_only_the_bullets_it_names(self) -> None:
         rows = self.row("PROBE-01", note=" DoD 1, 2")
         errors = probe_coverage_errors(
@@ -1296,7 +1297,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("DoD bullet 3", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_probe_word_manufactures_no_owed_row(self) -> None:
         bullets = (
             "- [ ] `python3 references/scratch_workspace.py run-probes` is documented.\n"
@@ -1310,7 +1311,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_with_no_probe_bullet_keeps_an_empty_probe_table_legal(self) -> None:
         bullets = "- [ ] Ruff is clean.\n- [ ] mypy is clean.\n"
         report = self.report(dod="DoD 2/2")
@@ -1318,7 +1319,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
         self.assertEqual(probe_coverage_errors(report, guides=guides), [])
         self.assertEqual(dod_figure_errors(report, guides=guides), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unevidenced_probe_bullet_lowers_the_dod_ceiling(self) -> None:
         errors = dod_figure_errors(
             self.report(probe_rows=self.row("PROBE-01"), dod="DoD 4/4"),
@@ -1327,7 +1328,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("above the 2 DoD bullets", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_lowered_figure_passes(self) -> None:
         self.assertEqual(
             dod_figure_errors(
@@ -1337,7 +1338,7 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_figure_above_the_bullet_count_errors_independently_of_probes(
         self,
     ) -> None:
@@ -1391,7 +1392,7 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
             "\n## Card results\n\nnone\n"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_unequal_counts_error_once_naming_the_agent(self) -> None:
         errors = installation_field_errors(
             self.report("tracked 29; claude 29; codex 20")
@@ -1401,18 +1402,18 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
         self.assertIn("20", errors[0])
         self.assertIn("29", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_equal_counts_produce_no_error(self) -> None:
         self.assertEqual(
             installation_field_errors(self.report("tracked 29; claude 29; codex 29")),
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_not_applicable_produces_no_error(self) -> None:
         self.assertEqual(installation_field_errors(self.report("not applicable")), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_only_the_leading_evidence_segment_is_interpreted(self) -> None:
         self.assertEqual(
             installation_field_errors(
@@ -1440,13 +1441,13 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
         self.assertIn("20", errors[0])
         self.assertIn("29", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_omitted_field_is_exactly_one_error(self) -> None:
         errors = installation_field_errors(self.report(None))
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(INSTALLATION_FIELD, errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_deliberately_skipped_agent_records_its_reason(self) -> None:
         self.assertEqual(
             installation_field_errors(
@@ -1455,19 +1456,19 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_blank_value_fails(self) -> None:
         errors = installation_field_errors(self.report(""))
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("blank", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_count_with_no_agent_is_compared_against_nothing(self) -> None:
         errors = installation_field_errors(self.report("tracked 29"))
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("no agent", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_value_that_records_no_tracked_count_errors(self) -> None:
         errors = installation_field_errors(self.report("ran ./install.sh"))
         self.assertEqual(len(errors), 1, errors)
@@ -1507,7 +1508,7 @@ class CardResultPlaceholderTests(unittest.TestCase):
         "but names no commit, so the reading it copies cannot be dated to any tree"
     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_placeholder_only_cell_names_no_commit_and_passes(self) -> None:
         for evidence in (
             "Uncovered: on this host the real `{root}` has no Codex trust entry",
@@ -1521,7 +1522,7 @@ class CardResultPlaceholderTests(unittest.TestCase):
             with self.subTest(evidence=evidence):
                 self.assertEqual(shard_1.card_result_reading_errors(fixture), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_real_undated_reading_is_still_refused_beside_a_placeholder(
         self,
     ) -> None:

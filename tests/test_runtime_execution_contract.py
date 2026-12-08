@@ -4502,7 +4502,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_policy_names_each_task_class_exactly_once(self) -> None:
         self.assertEqual(task_class_policy_defects(self.reference()), [])
 
@@ -4605,7 +4605,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                             (*semantic_route, "final", *semantic_pair),
                         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_task_class_census_rejects_an_omitted_research_row(self) -> None:
         reference = self.reference()
@@ -4620,7 +4620,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
             task_class_policy_defects(reference.replace(row + "\n", "", 1)),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_protected_work_starts_promoted_and_preserves_stronger_rungs(self) -> None:
         reference = self.reference()
         self.assertEqual(task_class_policy_defects(reference), [])
@@ -4636,7 +4636,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
             with self.subTest(task_class=task_class):
                 self.assertIn("`standard/promoted`", cells[task_class])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_coordination_and_evidence_cannot_become_protected_verdict_owners(
         self,
     ) -> None:
@@ -4650,7 +4650,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                 self.assertNotEqual(mutated, reference)
                 self.assertNotEqual(task_class_policy_defects(mutated), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_wall_clock_waits_do_not_change_the_reasoning_floor(self) -> None:
         reference = self.reference()
         mutated = reference.replace(
@@ -4660,7 +4660,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_capability_records_a_fallback_or_blocks(self) -> None:
         reference = self.reference()
         mutated = reference.replace(
@@ -4670,7 +4670,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_semantic_inadequacy_escalates_to_a_fresh_stronger_reviewer(
         self,
     ) -> None:
@@ -4678,7 +4678,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         mutated = reference.replace("seeded-defect miss", "seeded-defect pass", 1)
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_coordination_row_binds_a_delegated_child_not_the_main_session(
         self,
     ) -> None:
@@ -4693,7 +4693,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
             ["coordination missing delegated coordination child"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_a_top_rung_seeded_defect_miss_stops_at_an_operator_gate(self) -> None:
         # LCR-11: Codex semantic review starts at Astra, the top rung, so "fresh
@@ -4719,7 +4719,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
         self.assertIn("report `BLOCKED`", paragraph)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_measurement_waits_for_writers_and_serializes_same_tree_global_gates(
         self,
     ) -> None:
@@ -4746,7 +4746,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_top_level_entrypoints_are_neutral_pointers_not_routing_tables(
         self,
     ) -> None:
@@ -4841,11 +4841,11 @@ class JudgmentRoutingContractTests(unittest.TestCase):
             },
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_shipped_obligations_and_citations_are_all_present(self) -> None:
         self.assertEqual(judgment_routing_defects(*self.shipped()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_stub_in_place_of_the_procedure_names_every_obligation(self) -> None:
         _, skills = self.shipped()
         stub = "# Coordination and judgment owners\n\nRead when coordinating a cycle.\n"
@@ -4857,7 +4857,7 @@ class JudgmentRoutingContractTests(unittest.TestCase):
             ],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_deleting_one_obligation_names_that_obligation_alone(self) -> None:
         text, skills = self.shipped()
         sentences = judgment_sentences(text)
@@ -4874,7 +4874,7 @@ class JudgmentRoutingContractTests(unittest.TestCase):
                     [f"judgment-routing.md omits: {name}"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_reworded_obligation_that_keeps_its_terms_passes(self) -> None:
         text, skills = self.shipped()
         sentence = (
@@ -4891,7 +4891,7 @@ class JudgmentRoutingContractTests(unittest.TestCase):
             judgment_routing_defects(flat.replace(sentence, reworded), skills), []
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_skill_that_stops_citing_the_judgment_section_is_named(self) -> None:
         text, skills = self.shipped()
         for skill in JUDGMENT_ROUTING_CITING_SKILLS:
@@ -4984,7 +4984,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
             implementation_rung=self.implementation_rung(),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documented_direct_record_and_verifier_template_are_complete(self) -> None:
         self.assertEqual(
             direct_protected_admission_document_defects(
@@ -5025,7 +5025,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
         assert defect is not None
         self.assertIn("issued_by", defect)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_pre_admission_block_is_narrow_and_mutually_exclusive(self) -> None:
         reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
         verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
@@ -5054,7 +5054,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_compaction_retains_the_prior_verifier_obligations(self) -> None:
         verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
         self.assertEqual(retained_impl_verify_contract_defects(verifier), [])
@@ -5070,7 +5070,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                         [],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_static_contract_rejects_missing_receipt_fields_or_resealed_r2(
         self,
     ) -> None:
@@ -5668,7 +5668,7 @@ class ProtectedLaunchDocumentationTests(unittest.TestCase):
             for path in sorted({path for path, _ in LAUNCH_CONTEXT_PRODUCER_SECTIONS})
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_protected_launch_cites_canonical_resolution_and_retains_evidence(
         self,
@@ -5684,7 +5684,7 @@ class ProtectedLaunchDocumentationTests(unittest.TestCase):
             [PROTECTED_MODEL_LAUNCH_DEFECT],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_every_documented_producer_invocation_names_its_launch_context(
         self,
@@ -5759,7 +5759,7 @@ class RepairCardSubsetDeclarationTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_generated_round_inputs_names_the_repair_subset_form(self) -> None:
         body = generated_round_inputs_body(self.reference())
         self.assertTrue(body, "### Generated round inputs section not found")
@@ -5817,7 +5817,7 @@ class SiblingClosedRepairDeclarationTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_generated_round_inputs_names_the_cross_wave_and_closed_by_forms(
         self,
     ) -> None:
@@ -5874,7 +5874,7 @@ class SiblingClosedStartImplDeclarationTests(unittest.TestCase):
     def reference(self) -> str:
         return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_repair_admission_names_the_sibling_closed_card(self) -> None:
         self.assertEqual(sibling_closed_start_impl_defects(self.reference()), [])
 
@@ -6073,11 +6073,11 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_receipt_keeps_four_budgets_as_a_vector(self) -> None:
         self.assertEqual(cycle_economics_defects(self.reference()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_delegation_baseline_is_recorded_and_well_formed(self) -> None:
         # IMPL-17 / OP-05. Nothing asserted that a delegation cost baseline exists, so a
         # later finding could claim "delegation is cheaper" against no recorded prior
@@ -6128,7 +6128,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_baseline_defects(one_absent), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_no_baseline_statement_is_admitted_and_is_not_a_baseline(self) -> None:
         # The honest artifact while the A/B is unauthorized: one sentence, no table. It
         # is admitted, it still may not rank the two executors, and dropping the
@@ -6226,7 +6226,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
             defects,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_baseline_carrying_a_comparative_claim_names_the_sentence(self) -> None:
         # This round records the baseline and nothing else; whether one executor costs
         # what the other does is a later reading taken against these cells. A verdict
@@ -6242,13 +6242,13 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
             defects,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_hidden_telemetry_is_unavailable_and_never_guessed(self) -> None:
         reference = self.reference()
         mutated = reference.replace("never estimate.", "estimate when hidden.", 1)
         self.assertNotEqual(cycle_economics_defects(mutated), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_retries_and_aborted_actions_are_always_counted(self) -> None:
         reference = self.reference()
         for old, new in (
@@ -6262,7 +6262,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_forbidden_d2_shortcut_is_rejected(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6306,11 +6306,11 @@ class OptimizationShadowContractTests(unittest.TestCase):
     def reference(self) -> str:
         return OPTIMIZATION_SHADOW_REFERENCE.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_surviving_b0_procedure_is_closed(self) -> None:
         self.assertEqual(optimization_shadow_contract_defects(self.reference()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_contract_left_the_mandatory_invocation_path(self) -> None:
         """A file-content trim, not a reconditioned citation.
 
@@ -6333,7 +6333,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
         self.assertIn("Skip it otherwise.", collapsed)
         self.assertTrue(OPTIMIZATION_SHADOW_REFERENCE.is_file())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_deleted_apparatus_is_described_as_if_it_still_ran(self) -> None:
         """Relocating dead text is the failure this card exists to avoid.
 
@@ -6368,7 +6368,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
             with self.subTest(deleted=absent):
                 self.assertNotIn(absent, reference)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_two_surviving_observer_splitters_are_still_named(self) -> None:
         """The one half of the apparatus that outlived it is code, so it is checked
         against the code rather than against the prose that describes it."""
@@ -6385,7 +6385,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                 self.assertIn(f"def {symbol}(", source)
                 self.assertIn(symbol, reference)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_b0_route_primary_metric_or_tolerance_refuses(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6415,7 +6415,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_comparator_and_candidate_overhead_cannot_be_described_away(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6453,7 +6453,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_semantic_projection_cannot_become_a_caller_assertion(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6483,7 +6483,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_retry_or_post_result_binding_cannot_be_relaxed(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6513,7 +6513,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_successful_observation_requires_external_raw_result_handoff(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6543,7 +6543,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_protected_verifier_recomputes_the_clean_base_and_seed_bindings(
         self,
     ) -> None:
@@ -6575,7 +6575,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_report_head_is_derived_after_commit_not_self_referential(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6601,7 +6601,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_producer_observer_lines_cannot_be_hidden_or_malformed(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6631,7 +6631,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_economy_and_candidate_cannot_own_the_verdict_or_default(self) -> None:
         reference = self.reference()
         mutations = (
@@ -6661,7 +6661,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_lifecycle_second_policy_left_with_the_contract(self) -> None:
         """`### V3 shadow-result handoff` described a helper, a marker reader and an
         eight-row fallback table that no longer exist. It was the second home for a
@@ -7013,13 +7013,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         return dict(RUNTIME_LABELS)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_runtime_adapter_exists_and_is_reachable(self) -> None:
         self.assertTrue(RUNTIME_REFERENCE.is_file())
         start_impl = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("references/runtime-execution.md", start_impl)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_verify_requires_a_launched_verifier_with_explicit_selectors(
         self,
     ) -> None:
@@ -7108,7 +7108,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                             "states a fresh session without stating the launch",
                         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_declared_runtime_gets_a_tier_mapping(self) -> None:
         reference = self.runtime_reference()
         for directory, label in self.declared_runtimes().items():
@@ -7120,7 +7120,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 ]
                 self.assertTrue(rows, f"{label} has no tier-mapping row")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_adapter_covers_every_execution_path(self) -> None:
         # Structural, not literal: each path is a section of its own, so deleting
         # one from the reference turns this red.
@@ -7143,7 +7143,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             None,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_adapter_resolves_tiers_against_the_live_environment(self) -> None:
         reference = self.runtime_reference()
         # A hardcoded model list is exactly what LCR-01 was about; the mapping
@@ -7163,7 +7163,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("run time", reference)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_the_adapter_calibrates_three_tiers_with_a_dated_table(self) -> None:
         # OP-02: the vocabulary gains `economy`, and the calibration is dated
@@ -7210,7 +7210,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("enumerated", body)
         self.assertIn("always win", body)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_economy_codex_row_is_runtime_neutral_and_keeps_both_tiers(self) -> None:
         reference = self.runtime_reference()
@@ -7233,7 +7233,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50)",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_standard_claude_cell_keeps_the_two_rung_pairs_unannotated(
         self,
@@ -7249,7 +7249,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Opus 5.5 at `high` (`promoted`)",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_direct_admission_maps_both_runtimes_without_vendor_models(self) -> None:
         reference = self.runtime_reference()
         body = direct_protected_admission_body(reference)
@@ -7263,7 +7263,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the dated runtime record map must not become a second model calibration table",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_admission_forbids_a_commit_between_writer_barrier_and_admission(
         self,
     ) -> None:
@@ -7307,7 +7307,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ["executor omits writer provenance barrier"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_intervening_commit_barrier_is_a_caller_checked_precondition(
         self,
     ) -> None:
@@ -7343,7 +7343,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the precondition, not replace it",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_standard_start_profile_is_explicit_runtime_neutral_and_bounded(
         self,
     ) -> None:
@@ -7360,7 +7360,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("standard/default", reference)
         self.assertIn("standard/promoted", reference)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_standard_retry_ladder_is_unique_and_matches_every_runtime_rung(
         self,
     ) -> None:
@@ -7451,7 +7451,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     standard_failure_defects,
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_promoted_guide_with_zero_standard_cards_keeps_global_profile(
         self,
     ) -> None:
@@ -7513,7 +7513,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             execution_plan_assignments(duplicate_metadata)[2],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delivery_skills_speak_the_three_tier_vocabulary(self) -> None:
         # OP-02: cards are authored, executed, and verified by three skills;
         # any one of them missing the vocabulary makes the tier dead text.
@@ -7532,7 +7532,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("tier/start-profile/model/effort", verifier)
         self.assertIn("never `economy`", verifier)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_adapter_states_the_verification_tier_floor(self) -> None:
         # OP-02: the citation in impl-verify/SKILL.md must resolve to real text here,
         # not just to the file that owns tier resolution in general. Normalized before
@@ -7562,7 +7562,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(len(blocks), 1, "one verification-report template, no more")
         return " ".join(blocks[0].split())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_reasoning_tier_applied_label_matches_across_both_templates(
         self,
     ) -> None:
@@ -7587,7 +7587,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(len(verify_labels), 1, verification)
         self.assertEqual(impl_labels[0], verify_labels[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_runtime_row_resolves_both_coordinates_per_agent(self) -> None:
         # S. Structural on purpose: the coordinate names come out of Step 2's own
         # sentence and the row set out of `install.sh`, so this cannot be satisfied by
@@ -7614,7 +7614,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     SELECTOR_GRANULARITY, cell, f"{label} resolves neither coordinate"
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_delegated_routing_authority_refuses_inheritance(self) -> None:
         reference = " ".join(
@@ -7628,7 +7628,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("strongest-judged-rung floor", reference)
         self.assertIn("even for a single-tier wave", reference)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_orchestrating_session_pair_is_its_observed_live_value(self) -> None:
         authority = " ".join(
@@ -7644,7 +7644,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             with self.subTest(clause=clause):
                 self.assertIn(clause, authority)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_dispatch_skills_cite_binding_delegated_execution_sections(self) -> None:
         required = (
@@ -7666,7 +7666,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 with self.subTest(skill=skill, citation=citation):
                     self.assertEqual(missing(text.replace(citation, "")), [citation])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_dispatch_skills_cite_the_scope_rule_in_its_owner_section(self) -> None:
         for skill in ("review-cycle", "start-impl"):
@@ -7698,7 +7698,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                         text,
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_off_scale_effort_answer_is_named_and_never_folds_into_the_model(
         self,
     ) -> None:
@@ -7729,7 +7729,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     "a single sentence",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_effort_resolution_cites_the_binding_authority(self) -> None:
         step_two = " ".join(
@@ -7748,7 +7748,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotIn("running off-table is an outcome", step_two)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_a_failed_card_escalates_one_step_and_the_report_records_it(self) -> None:
         # P. OP-04. A failure is the strongest evidence a card is harder than its tier
@@ -7791,7 +7791,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_implementation_card_resolves_downward_with_the_ladder_as_recovery(
         self,
     ) -> None:
@@ -7834,7 +7834,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_two_keeps_five_upward_clauses_against_a_live_downward_one(
         self,
     ) -> None:
@@ -7869,7 +7869,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertGreater(downward_hits, 0, "Step 2 owes at least one downward clause")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_report_records_requested_coordinates_and_decision_refs(self) -> None:
         # P. The adapter states the obligation; `start-impl`'s template is where it is
@@ -7911,7 +7911,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             verification_template,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_start_impl_states_its_own_resolved_tier_before_launching(self) -> None:
         # P. State the session's coordinates while keeping delegated routing bound
@@ -7940,7 +7940,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             worker_protocol,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_start_impl_announces_wave_place_and_reprints_progress_at_boundaries(
         self,
     ) -> None:
@@ -7966,7 +7966,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             executor,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_start_impl_stages_its_own_report_before_re_running_gates(self) -> None:
         executor = " ".join(
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -7985,7 +7985,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("never executes Markdown", executor)
         self.assertNotIn("grep -l tracked_markdown_records", executor)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_verify_stages_its_own_report_before_re_running_gates(self) -> None:
         verifier = " ".join(
             (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -8003,7 +8003,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("never executes Markdown", verifier)
         self.assertNotIn("grep -l tracked_markdown_records", verifier)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_verify_remeasures_report_claims_against_current_evidence(
         self,
     ) -> None:
@@ -8065,7 +8065,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             verifier_claim_evidence_defects(contradictory_step),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_published_launch_brief_reader_is_positive_and_bounded(self) -> None:
         executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
         items, names_host_fact = effect_reader_launch_brief(executor)
@@ -8122,7 +8122,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             operative_workspace_verification_item(fenced_marker)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_two_emitters_share_one_pointer_and_the_reference_owns_detail(
         self,
     ) -> None:
@@ -8144,7 +8144,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("maps closed IDs to frozen argv", detail)
         self.assertIn("`shell=False`", detail)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_lifecycle_artifact_staging_derives_its_markdown_reader_gate(self) -> None:
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"
@@ -8162,7 +8162,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("Markdown (including `Read how`) is inert data", section)
         self.assertNotIn("grep -l tracked_markdown_records", section)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
         # C, two-sided. The enumeration is plural and per call, and the retired singular
         # framing is asserted *absent*: a presence-only check stays green on a file that
@@ -8205,7 +8205,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertNotRegex(step_one, RETIRED_NO_EFFORT_MARKER)
         self.assertIn(CYCLE_LAUNCH_ROUTE, step_one)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_one_names_a_launch_call_for_every_mapped_runtime(self) -> None:
         # IMPL-80. Step 1 obliges a session to enumerate its launch calls and then
         # discharged that obligation with one worked example, while the Step 2
@@ -8251,7 +8251,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             section_body(self.runtime_reference(), EXECUTOR_AXIS_HEADING).split()
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_adapter_names_an_execution_runtime_beside_the_one_it_detects(
         self,
     ) -> None:
@@ -8280,7 +8280,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(EXECUTOR_STEP_ONE_SENTENCE, step_one)
         self.assertIn("never the execution runtime a card is dispatched to", step_one)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_executor_axis_scopes_delegation_by_operator_choice(self) -> None:
         # IMPL-84 / OP-04 (…-1656) replaces IMPL-14's fixed ceiling in place. The whole
         # scope contract is derived at once — both values, the default, the
@@ -8302,7 +8302,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the executor axis must not become a second model calibration",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_narrow_scope_is_the_default_and_the_ceiling_cannot_return(
         self,
     ) -> None:
@@ -8332,7 +8332,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_scope_defects(restored), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegation_selects_the_process_and_never_the_rung(self) -> None:
         # IMPL-84 / OP-04. The wrong resolution a widened scope invites is running a
         # delegated card at a lower rung than its tier calibrates to. Both halves are
@@ -8352,7 +8352,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_scope_defects(moved), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_two_pins_the_unrelated_per_turn_opt_in_bullet(self) -> None:
         # IMPL-84 / OP-04. After this card the only `never does` left inside the span
         # the finding's ceiling reader slices belongs to Step 2's multi-agent opt-in
@@ -8372,7 +8372,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_scope_defects(reworded), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_executor_choice_lasts_one_cycle_invocation_and_never_start_profile(
         self,
@@ -8391,7 +8391,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(EXECUTOR_START_PROFILE_PROHIBITION, axis)
         self.assertIn("corrupts package agreement on resume", axis)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_delegated_executor_keeps_step_three_and_stays_out_of_a_probe(
         self,
     ) -> None:
@@ -8404,7 +8404,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("works in the workspace the orchestrating runtime gives it", axis)
         self.assertIn("never runs in a managed mutation probe checkout", axis)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_delegated_card_report_cites_the_records_that_prove_its_rung(
         self,
     ) -> None:
@@ -8433,7 +8433,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     f"citing it: {literal}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_returned_values_are_a_claim_set_never_evidence(self) -> None:
         # IMPL-18 / OP-01 (…-2154). A delegated answer arrived with exit status `0`, the
         # requested shape, and one wrong field the reply gave no way to spot — and the
@@ -8453,7 +8453,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_guide_wave_pins_one_parallel_launch_per_agent(self) -> None:
         texts = {
             path: (ROOT / path).read_text(encoding="utf-8")
@@ -8483,7 +8483,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     [f"{path} omits the parallel delegated-wave sentence"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_claim_set_rule_and_the_rung_rule_are_separately_guarded(self) -> None:
         # IMPL-18 asks for exactly this separation: the claim-set rule binds the
         # substance of what a delegated runtime returns, while the delegated-card bullet
@@ -8513,7 +8513,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertEqual(delegated_execution_defects(without_rung_rule), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_delegated_launch_contract_pins_one_exact_sandbox_value(self) -> None:
         # IMPL-19 / IV-07. Refusing `--dangerously-bypass-approvals-and-sandbox` by name
         # buys nothing when the operator's own `~/.codex/config.toml` already sets
@@ -8561,7 +8561,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # The widest value stays inadmissible, and no launch spelling of it appears.
         self.assertNotIn("--sandbox danger-full-access", reference)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_delegated_runtime_never_commits_and_the_orchestrator_does(
         self,
     ) -> None:
@@ -8582,7 +8582,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ["the delegated-execution contract omits the never-commits rule"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_probe_is_a_task_class_whose_pair_comes_from_the_resolver(self) -> None:
         # IMPL-1 (…-0421) / OP-01. The section decided a probe's sandbox and said
         # nothing about its pair, so this cycle's probes ran whatever model the recipe
@@ -8601,7 +8601,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ["the delegated-execution contract routes no probe to a tier"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_probe_or_a_listing_launches_outside_every_guide_wave(self) -> None:
         # IMPL-3 (…-0836) / OP-03, the third attempt at this subject. The section
         # already routed a probe to a tier and a sandbox, and every launch route still
@@ -8622,7 +8622,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ["the delegated-execution contract launches no probe outside a guide wave"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_child_thread_rollout_is_bound_to_a_writer_row(self) -> None:
         # IMPL-7 (…-0421) / OP-07 / EFF-01. The adapter has read child rollouts by
         # `parentThreadId` since round 5, while the contract still called their
@@ -8637,7 +8637,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             ["the delegated-execution contract binds no child rollout to a writer row"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_coordinates_are_pinned_and_checked_before_launch(self) -> None:
         reference = self.runtime_reference()
         self.assertEqual(delegated_execution_defects(reference), [])
@@ -8652,7 +8652,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     [f"the delegated-execution contract omits the {label}"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_launch_route_clauses_are_independently_load_bearing(
         self,
     ) -> None:
@@ -8667,7 +8667,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     [f"the delegated-execution contract omits the {label}"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_codex_calibration_carries_seven_models_and_no_single_model(
         self,
     ) -> None:
@@ -8701,7 +8701,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             delegated_catalogue_defects(planted),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_codex_calibration_names_no_accepted_effort_list(self) -> None:
         calibration = " ".join(
@@ -8730,7 +8730,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 self.assertNotIn("fresh app-server catalogue accepts", text)
                 self.assertNotRegex(text, r"`low`, `medium`, `high`, `xhigh`")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_on_demand_reference_carries_authorship_and_workflow_details(self) -> None:
         runtime = self.runtime_reference()
@@ -8830,7 +8830,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             with self.subTest(cost_clause=clause):
                 self.assertIn(clause, cost_controls)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_claude_workflow_launch_instant_is_documented(self) -> None:
         workflow = " ".join(
@@ -8842,7 +8842,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("`wave_driver.py prepare` generates", workflow)
         self.assertIn("WORKFLOW_LAUNCH_INSTANT_REQUIRED", workflow)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_terminal_claude_pair_uses_newest_in_family_evidence(self) -> None:
         terminal = (ROOT / "references/prototype-delivery-phase-machine.md").read_text(
@@ -8857,7 +8857,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             with self.subTest(clause=clause):
                 self.assertIn(clause, terminal)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_round_delivery_contract_clauses_are_independently_load_bearing(
         self,
     ) -> None:
@@ -8886,17 +8886,17 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             [f"the delegated-execution contract omits the {label}"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_process_inspection_denial_is_independently_required(
         self,
     ) -> None:
         self.assert_delegated_gate_clause(0)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_whole_tree_verdict_owner_is_independently_required(self) -> None:
         self.assert_delegated_gate_clause(1)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_whole_tree_gate_is_interpreted_by_the_resolved_gate_owner(
         self,
     ) -> None:
@@ -8918,13 +8918,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             [f"the delegated-execution contract omits the {label}"],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delegated_unavailable_gate_disposition_is_independently_required(
         self,
     ) -> None:
         self.assert_delegated_gate_clause(2)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_wave_mixing_an_unadmitted_tier_with_delegation_splits_or_refuses(
         self,
     ) -> None:
@@ -8964,7 +8964,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # constraint on every wave.
         self.assertIn(DELEGATED_WAVE_INERT, step_two)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_detection_escape_hatch_fires_on_a_concluded_absence(self) -> None:
         # IMPL-80. The shipped hatch fired only on ambiguity, and a session that
         # *concludes* there is no launch call is not ambiguous — so the branch never
@@ -8983,7 +8983,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("a wrong negative is never discovered at all", step_one)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_one_separates_a_launch_call_name_from_a_model_name(self) -> None:
         # IMPL-80. Naming concrete launch calls sits next to this file's opening rule
         # against vendor model names, so the distinction has to be written down rather
@@ -9007,7 +9007,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the live-session instruction no longer covers all of the worked examples",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_two_resolves_a_rung_for_an_agent_that_carries_no_card(self) -> None:
         # IMPL-11. Every rule in Step 2 resolved the tier of a *card*; a review,
         # research or evidence fan-out carries none, so the orchestrator launching it
@@ -9032,7 +9032,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "as a Step 2 rule",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cardless_read_only_agent_routes_through_the_mechanical_row(self) -> None:
         # IMPL-11. The routing table already carried the row such a fan-out needs, so
         # the rule wires it rather than adding a ninth class. Two halves are asserted:
@@ -9052,7 +9052,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_cardless_missing_selectors_use_the_same_authority(self) -> None:
         step_two = " ".join(
@@ -9062,7 +9062,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Missing selectors follow [Delegated routing authority]", step_two
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_cardless_rung_clause_names_a_resolver_that_runs(self) -> None:
         # Defect C (2026-09-28). IMPL-11 fixed the cardless rung in prose only, and it
         # recurred: an evidence fan-out launched on a model-only call inherited the
@@ -9109,7 +9109,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (task_class, tier, authority),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_launch_call_is_chosen_by_rule_and_recorded(self) -> None:
         # C. Enumerating the calls is worthless if the choice between them is silent:
@@ -9141,7 +9141,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         record = " ".join(section_body(reference, REPORT_RECORD_HEADING).split())
         self.assertIn("which sub-agent launch call was used, and why", record)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cards_and_execution_plans_carry_no_vendor_model_name(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
         self.assertFalse(
@@ -9152,7 +9152,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("**Requires:**", planner)
         self.assertIn("| Reasoning |", planner)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_shared_directory_path_is_a_first_class_option(self) -> None:
         reference = self.runtime_reference()
         shared = section_body(reference, "## Shared working directory")
@@ -9162,7 +9162,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("serially", shared.lower())
         self.assertIn("first-class", shared.lower())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_workspace_mode_binds_verification_and_launch_environment(self) -> None:
         step_three = " ".join(
             section_body(
@@ -9198,7 +9198,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("explicit bounds above the harness default", collapsed_launch)
         self.assertIn("a bound-kill is not a gate failure", collapsed_launch)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_isolated_workspace_owns_stale_base_and_build_input_setup(self) -> None:
         isolated_body = section_body(self.runtime_reference(), "## Isolated workspace")
@@ -9254,7 +9254,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             if WORKER_BASE_MISMATCH_STOP.search(block)
         ]
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_isolated_workspace_carries_the_agent_facing_exact_base_stop(self) -> None:
         """IMPL-2: a sandboxed writer stops instead of attempting a Git state write."""
@@ -9309,7 +9309,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("remote tracking ref", section)
         self.assertIn("provisioning defect", section)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_exact_base_stop_negative_control_rejects_mismatch_proceed(self) -> None:
         """The live reader must reject a clause that lets a mismatched worker proceed."""
         text = self.runtime_reference()
@@ -9323,7 +9323,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the same reader used by the live assertion accepted mismatch proceed",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_isolated_workspace_reader_excludes_unexecutable_candidates(self) -> None:
         """IMPL-2's observable: the worker-facing section names no rejected command."""
@@ -9337,7 +9337,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             with self.subTest(rejected=rejected):
                 self.assertNotIn(rejected, observed)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_workspace_write_measurement_rejected_every_candidate(self) -> None:
         """The decision is pinned to the card's literal linked-worktree measurement."""
         measurement = WORKSPACE_WRITE_RECOVERY_MEASUREMENT
@@ -9366,7 +9366,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def cross_invocation_body(self) -> str:
         return section_body(self.runtime_reference(), CROSS_INVOCATION_HEADING)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_section_answers_the_findings_own_reader(self) -> None:
         """OP-01 (…-1713): the reader that returned `[]` at emission now names the section.
 
@@ -9384,7 +9384,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn(CROSS_INVOCATION_HEADING, headings)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_tree_collision_is_remedied_by_isolation(self) -> None:
         """The first dimension, pinned alone: deleting its paragraph reddens only this."""
         paragraph = cross_invocation_paragraph(
@@ -9398,7 +9398,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Its remedy is the one the other dimension does not have.
         self.assertNotIn(MACHINE_CONTENTION_REMEDY, paragraph)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_machine_contention_is_not_cured_by_isolation(
         self,
     ) -> None:
@@ -9419,7 +9419,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Naming isolation as this dimension's remedy is the defect the finding measured.
         self.assertNotIn(TREE_COLLISION_REMEDY, paragraph)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_two_measuring_runs_rule_now_lives_in_exactly_one_binding_file(
         self,
     ) -> None:
@@ -9443,7 +9443,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         without_section = reference.replace(self.cross_invocation_body(), "")
         self.assertFalse(TWO_MEASURING_RUNS_READER.search(without_section))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_tree_collision_carries_the_checkout_half_of_the_rule(
         self,
     ) -> None:
@@ -9458,7 +9458,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # exactly what the welded original sentence failed to do.
         self.assertNotIn(TWO_GATE_BLOCKS_RULE, paragraph)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_machine_contention_carries_the_gate_half_and_its_evidence(
         self,
     ) -> None:
@@ -9479,7 +9479,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Isolation is never offered as this cause's cure, in this sentence or any other.
         self.assertNotRegex(paragraph, r"[Ii]solation (?:fixes|cures|answers) this")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_table_classifies_each_pair_under_both_dimensions(
         self,
     ) -> None:
@@ -9507,7 +9507,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "unsafe", by_pair["two verifications"][header.index("Machine contention")]
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cross_invocation_section_does_not_restate_per_agent_isolation(
         self,
     ) -> None:
@@ -9519,7 +9519,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertNotIn("git tag impl-save/", body)
         self.assertIn("`## Isolated workspace`", body)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_head_precondition_is_mandatory_and_evidenced(self) -> None:
         precondition = section_body(
             self.runtime_reference(), "## Mandatory HEAD precondition"
@@ -9528,7 +9528,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # The incident that made this mandatory rather than advisory.
         self.assertIn(STALE_BASE_COMMIT, precondition)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_the_head_precondition_prescribes_pre_dispatch_verification_and_stop(
         self,
@@ -9599,7 +9599,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(SECOND_INCIDENT_EVIDENCE, collapsed)
         self.assertIn("linked-worktree measurement", collapsed)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_worker_protocol_scopes_every_testing_instruction(self) -> None:
         """OP-02 (…-2339): a wave of N agents must not run the whole suite N times.
 
@@ -9656,7 +9656,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "skill does not have",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_workstream_report_derives_one_run_versus_integration_gate_field(
         self,
     ) -> None:
@@ -9682,7 +9682,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             " ".join(WORKER_PROTOCOL.read_text(encoding="utf-8").split()),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_executor_and_verifier_agree_the_verifier_measures_the_whole_tree(
         self,
     ) -> None:
@@ -9766,7 +9766,7 @@ class TierEnforcedAtTheWaveTests(unittest.TestCase):
     def executor_text(self) -> str:
         return EXECUTOR_SKILL.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_two_states_the_record_compare_stop_tier_enforcement_clauses(
         self,
     ) -> None:
@@ -9813,7 +9813,7 @@ class TierEnforcedAtTheWaveTests(unittest.TestCase):
         # Still matrix-free.
         self.assertIn("This stays matrix-free", step_two)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_six_names_the_tier_gate_separately_with_its_own_exit_status(
         self,
     ) -> None:
@@ -9825,7 +9825,7 @@ class TierEnforcedAtTheWaveTests(unittest.TestCase):
         self.assertIn("record its own exit status", collapsed)
         self.assertEqual(tier_gate_chaining_defects(text), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_version_chaining_the_two_gates_into_one_command_fails(self) -> None:
         """Negative control: joining the tier check into the worker-gate's own fenced
         command must be caught rather than read as satisfying "its own command"."""
@@ -9862,7 +9862,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(len(blocks), 1, "one implementation-card template, no more")
         return blocks[0]
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_template_records_an_optional_test_baseline(self) -> None:
         template = self.implementation_card_template()
         fields = re.findall(r"(?m)^\*\*([^*]+):\*\*", template)
@@ -9886,7 +9886,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             template,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_start_impl_reads_baselines_and_falls_back_for_legacy_guides(self) -> None:
         executor = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         before_start = executor[
@@ -9904,7 +9904,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertNotIn("Run the existing tests; record count", before_start)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_start_impl_admits_a_recorded_baseline_on_exactly_two_conditions(
         self,
     ) -> None:
@@ -9944,7 +9944,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             collapsed,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_wave_reconcile_names_the_admitted_baseline_as_its_before_side(
         self,
     ) -> None:
@@ -9969,7 +9969,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         write_cells = re.findall(r"(?m)^- \*\*Baseline[^*]*:\*\*", executor)
         self.assertEqual(write_cells, ["- **Baseline tests:**"], write_cells)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_worker_protocol_separates_integrator_reuse_from_fresh_verification(
         self,
@@ -9995,7 +9995,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             collapsed,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_baseline_reader_counts_across_the_three_role_facing_contracts(
         self,
     ) -> None:
@@ -10054,7 +10054,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(reading["card_baseline_fields"], 1, reading)
         self.assertEqual(reading["impl_report_baseline_write_cells"], 1, reading)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_execution_plan_template_records_all_target_test_lanes(self) -> None:
         template = self.execution_plan_template()
         for cell in ("Target repository", "Fast lane", "Wave lane", "Full lane"):
@@ -10182,7 +10182,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             )
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_fast_lane_requires_opt_in_and_falls_back_without_it(self) -> None:
         executor = " ".join(
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -10413,7 +10413,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             guide_card_plan_assignments(guide)[2],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_shipped_plan_template_resolves_one_tier_per_agent(self) -> None:
         template = self.execution_plan_template()
         self.assertTrue(agent_entries(template), "the template shows no agent line")
@@ -10444,7 +10444,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             },
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_planner_conditions_tier_boundaries_on_the_launch_call(
         self,
     ) -> None:
@@ -10474,7 +10474,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             planner,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_published_wave_reader_stays_inside_ownership_first_planning(self) -> None:
         planner = self.planner()
         self.assertGreater(effect_reader_per_agent_count(planner), 0)
@@ -10557,7 +10557,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertEqual(effect_reader_per_agent_count(session_wide_clause), 0)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_planner_and_adapter_share_the_tier_boundary_policy(self) -> None:
         planner = " ".join(self.planner().split())
         adapter = " ".join(
@@ -10582,7 +10582,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "Default and `promoted` standard cards are distinct pairs", adapter
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_template_carries_the_source_reading_and_emission_value(self) -> None:
         template = self.implementation_card_template()
         headings = re.findall(r"(?m)^#### (.+)$", template)
@@ -10669,7 +10669,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(hits, 1, f"expected exactly one {clause!r} to splice out")
         return mutated
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_format_span_binds_both_context_and_definition_of_done(self) -> None:
         planner = self.planner()
         self.assert_card_format_binds_context_and_dod(planner)
@@ -10719,7 +10719,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 f"the scoped file's bytes; missing: {clause!r}",
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_agent_line_section_derives_a_required_modification_path(self) -> None:
         planner = self.planner()
         self.assert_agent_line_derives_a_modification(planner)
@@ -10760,7 +10760,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "nothing left to name",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:
         planner = " ".join(self.planner().split())
         self.assertIn("extra guide-execution-wave boundary", planner)
@@ -10768,7 +10768,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         # The escape clause OP-01 (1413) removed: ownership never forces the mixture.
         self.assertIn("may **not** cite file ownership as the reason", planner)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_execution_waves_do_not_consume_delivery_rounds(self) -> None:
         planner = " ".join(self.planner().split())
         executor = " ".join(
@@ -10791,7 +10791,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             executor,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_runtime_uses_guide_execution_waves_not_rounds_for_scheduling(self) -> None:
         reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         required = (
@@ -10872,7 +10872,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         if sweeping_the_whole_corpus():
             self.assertEqual(homes, [EFFORT_RULE_HOME])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_adapter_owns_the_kept_bundle_resolution(self) -> None:
         reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         self.assertIn("runs at the strongest tier among its cards", reference)
@@ -10880,7 +10880,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "the guide-execution-wave boundary the split would have cost", reference
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_planner_and_executor_cite_the_adapter_for_a_kept_bundle(self) -> None:
         # The two citations. Each must reach the section that carries the statement,
         # not just the file that owns tier resolution in general.
@@ -11049,7 +11049,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertEqual(guide_wave_dependency_reading(plan).defects, ())
         self.assertFalse(hasattr(module, "cross_owner_import_relation_defects"))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_four_names_four_derivable_wave_relations(self) -> None:
         planner = self.planner()
         reading = step_four_relation_reading(planner)
@@ -11061,7 +11061,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             (section.count("does not own"), section.count("not its own")), (0, 0)
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_same_agent_and_fail_closed_sentences_are_load_bearing(self) -> None:
         planner = self.planner()
         self.assertIn(STEP_FOUR_EXTENDS_SENTENCE, planner)
@@ -11076,7 +11076,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             step_four_relation_reading(without_fail_closed)["fail_closed"], 0
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_bound_measurement_sentence_is_load_bearing(self) -> None:
         # The relation a declaration-only packer cannot reach: the card's own text names
         # no fixture, so only the binding between a file and the value recorded over it
@@ -11093,7 +11093,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             0,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_context_budget_rerecord_is_the_relation_three_integration_exception(
         self,
     ) -> None:
@@ -11109,7 +11109,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             "the exception must not erase relation four itself",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_post_removal_relation_sentence_is_load_bearing(self) -> None:
         planner = self.planner()
         self.assertIn(STEP_FOUR_POST_REMOVAL_SENTENCE, planner)
@@ -11121,7 +11121,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             step_four_relation_reading(without_relation)["post_removal_subject"], 0
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_linear_chain_defaults_to_one_sequential_agent(self) -> None:
         planner = self.planner()
         section = planner.split("### Step 4:")[1].split("### Step 5:")[0]
@@ -11138,7 +11138,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             step_four_relation_reading(without_chain)["linear_chain_one_agent"], 0
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_relations_one_and_four_forbid_only_a_concurrent_sibling(self) -> None:
         planner = self.planner()
@@ -11159,7 +11159,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         # Neither relation sends the card to a later wave than *every* sibling any more.
         self.assertNotIn("than *every*", planner.split("### Step 5:")[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_extends_relation_never_resolves_to_a_later_wave(self) -> None:
         section = self.planner().split("### Step 4:")[1].split("### Step 5:")[0]
         extends = section[section.index("**A card extends an artifact") :]
@@ -11168,7 +11168,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertIn("never", extends[: extends.index("later wave")])
         self.assertIn("immutable", extends)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_emitted_plan_names_the_relation_that_forced_each_ordering(
         self,
     ) -> None:
@@ -11201,7 +11201,7 @@ class WaveAxisRelationTests(unittest.TestCase):
                     lines[index + 1],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_template_wave_headings_no_longer_carry_a_tier(self) -> None:
         blocks = [
             block
@@ -11382,7 +11382,7 @@ class BlockedRoundRecardingContractTests(unittest.TestCase):
     def lifecycle(self) -> str:
         return (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_guide_documents_the_blocked_round_re_carding_route(self) -> None:
         planner = self.planner()
         self.assertIn(BLOCKED_ROUND_RECARD_HEADING, planner)
@@ -11390,7 +11390,7 @@ class BlockedRoundRecardingContractTests(unittest.TestCase):
         without_route = planner.replace(BLOCKED_ROUND_RECARD_HEADING, "", 1)
         self.assertNotIn(BLOCKED_ROUND_RECARD_HEADING, without_route)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_lifecycle_states_a_record_only_re_card_closes_on_the_reading(
         self,
     ) -> None:
@@ -12823,7 +12823,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             errors="replace",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_lifecycle_contract_has_all_mechanical_boundaries(self) -> None:
         lifecycle = self.lifecycle_contract()
         for clause in MANAGED_PROBE_CLAUSES:
@@ -12836,7 +12836,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         self.assertIn("Distinct owners may execute concurrently", lifecycle)
         self.assertIn("refusal never falls back", lifecycle)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_worker_and_verifier_receive_distinct_owner_invocations(self) -> None:
         worker = self.worker_protocol_section()
         verifier = self.verifier_section()
@@ -12936,7 +12936,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         if sweeping_the_whole_corpus():
             self.assertEqual(set(routes), grammar)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_owner_local_closeout_precedes_the_post_join_global_audit(self) -> None:
         worker = self.worker_protocol_section()
         join_marker = (
@@ -12976,7 +12976,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             verifier.index(GLOBAL_PROBE_AUDIT_COMMAND),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delivery_report_templates_retain_probe_capacity_and_closeout(self) -> None:
         for skill in ("start-impl", "impl-verify"):
             text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
@@ -13022,7 +13022,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             )
         self.assertNotIn("git clone --", "\n".join(mentions.values()))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_managed_route_preserves_the_shared_directory_boundary(self) -> None:
         adapter = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         self.assertTrue(
@@ -13145,7 +13145,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
 class HarnessConstraintInstructionTests(unittest.TestCase):
     """IMPL-06 — refusal evidence has one explicit target-owned carrier route."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_worker_and_fresh_verifier_contracts_carry_the_carrier_gate(self) -> None:
         protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
             encoding="utf-8"
@@ -13189,7 +13189,7 @@ class HarnessConstraintInstructionTests(unittest.TestCase):
             "harness-constraint-receipt-v1",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_mutating_the_carrier_gate_text_is_not_silent(self) -> None:
         protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
             encoding="utf-8"
@@ -13257,7 +13257,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         return headers["start-impl"]
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_documented_columns_cannot_collapse(self) -> None:
         # The pair itself, first. `DELIVERY_TEMPLATES` is what "both delivery templates"
         # means for the column rule and for the two prose rules below, so a tuple that
@@ -13296,7 +13296,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     f"one; header is {header}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_four_column_probe_table_is_a_defect(self) -> None:
         # Non-vacuity, and the card's own words: a report emitting four columns must
         # fail. The fixture is the shape `IV-12` measured — four columns, two rows
@@ -13616,7 +13616,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         self.assertEqual(nested[0].line, 1)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_module_that_throws_on_load_is_refused_not_reddened(self) -> None:
         """The class the anchor's old name covered and its body never checked.
 
@@ -13687,7 +13687,7 @@ class ProbeResultsReportTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(node_title_members(as_code_span(title)), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_documented_template_row_passes_both_predicates(self) -> None:
         # The other direction, without which the two predicates could simply refuse
         # everything: the worked row the templates ship must be clean under both.
@@ -13758,7 +13758,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         return prose, table[0], table[1]
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_probe_row_names_the_run_probes_invocation_that_produced_it(
         self,
     ) -> None:
@@ -13804,7 +13804,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     with self.subTest(clause=clause):
                         self.assertIn(clause, collapsed)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_probe_row_whose_set_moves_with_the_index_records_the_tree_state(
         self,
     ) -> None:
@@ -13943,7 +13943,7 @@ class IntegrationCaptureOrderingContractTests(unittest.TestCase):
             for name in INTEGRATION_CAPTURE_ORDERING_FILES
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_skill_files_state_the_ordering_and_per_delegation_obligation(
         self,
     ) -> None:
@@ -14075,7 +14075,7 @@ class IntegrationCaptureFreshnessContractTests(unittest.TestCase):
 
 
 class ReportReadingsInstructionTests(unittest.TestCase):
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_report_template_and_authorship_route_require_per_card_readings(
         self,

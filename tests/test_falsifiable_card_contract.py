@@ -1039,7 +1039,7 @@ def prose_beside_gate_fence(path: Path) -> str:
     return "\n".join(kept)
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class CardPointStatesAClaimTests(unittest.TestCase):
     """IMPL-01 / OP-01 — the card template asks for a claim, not a circumstance.
 
@@ -1146,7 +1146,7 @@ def card_walk_step(steps: list[str]) -> str:
     return walking[0]
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class MandatoryCardWalkTests(unittest.TestCase):
     """IMPL-02 / OP-02 — a walk is a measurement, never a prediction.
 
@@ -1390,7 +1390,7 @@ class MandatoryCardWalkTests(unittest.TestCase):
         self.assertRegex(prose, r"(?i)a missing row is a skipped walk")
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class ProbeConditionedWalkTests(unittest.TestCase):
     """IMPL-2 / OP-02 — the walk binds a card whose DoD names a probe, and only it.
 
@@ -1562,6 +1562,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
             if re.search(pattern, text, re.IGNORECASE) is None
         }
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_live_walk_carries_every_grouping_truth_condition(self) -> None:
         self.assertEqual(self.missing_rules(self.walk), set())
 
@@ -1575,6 +1576,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
                 self.assertEqual(count, 1, f"fixture cannot isolate {name}")
                 self.assertEqual(self.missing_rules(mutated), {name})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_group_ids_and_counters_use_existing_card_walk_cells(self) -> None:
         section = section_of_block(self.report, "## Card walk")
         self.assertEqual(
@@ -1592,6 +1594,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
             r"(?i)group IDs/counters go in existing cells",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_probe_results_header_is_unchanged_and_skipped_is_a_verdict(self) -> None:
         section = section_of_block(self.report, "## Probe results")
         self.assertEqual(
@@ -1609,7 +1612,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
         self.assertRegex(normalized(section), r"Verdicts:.*`skipped`")
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
     """IMPL-03 / OP-03 — 2c asks whether a test can fail, and samples to find out.
 
@@ -1743,7 +1746,7 @@ class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class FalsifiabilitySampleGroupingTests(unittest.TestCase):
     """IMPL-04: verifier samples preserve identities and grouped evidence."""
 
@@ -1936,7 +1939,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
         )
         self.assertIn("must be inherited", "\n".join(rejected.plan_errors))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_skill_surfaces_keep_G_C_F_actions_and_pilot_costs(self) -> None:
         procedure = section_outside_fences(
             worker_protocol_text(), "## HOW TO IMPLEMENT A CARD"
@@ -2209,7 +2212,7 @@ class TestCommandOutputReadingTests(unittest.TestCase):
                         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class BatchedProbeSpecDisjointnessTests(unittest.TestCase):
     """IMPL-06 / OP-06 — batched mutations must target disjoint assertions.
 
@@ -2305,7 +2308,7 @@ class BatchedProbeSpecDisjointnessTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class RoutingPolicyProbeContractTests(unittest.TestCase):
     """IMPL-07: every handover/routing rule has a disjoint reversible probe."""
 
@@ -2529,6 +2532,7 @@ class RemeasureTaskClassCitationTests(unittest.TestCase):
         flat = normalized(section)
         return {row for row in rows if f"`{row}`" in flat}
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_remeasure_section_cites_two_resolvable_task_classes(self) -> None:
         section = self.remeasure_section(self.LIFECYCLE.read_text(encoding="utf-8"))
         rows = self.policy_rows(self.RUNTIME.read_text(encoding="utf-8"))
@@ -2567,6 +2571,7 @@ class RemeasureTaskClassCitationTests(unittest.TestCase):
                 self.assertNotIn(removed, rows)
                 self.assertNotIn(removed, self.cited_classes(section, rows))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_lifecycle_file_does_not_answer_the_route_itself(self) -> None:
         section = self.remeasure_section(self.LIFECYCLE.read_text(encoding="utf-8"))
         flat = normalized(section)
@@ -2579,7 +2584,7 @@ class RemeasureTaskClassCitationTests(unittest.TestCase):
         self.assertNotRegex(section, r"(?m)^\|\s*Task class\s*\|")
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class RemeasureCostBoundTests(unittest.TestCase):
     """IMPL-9: the re-measure procedure bounds its own cost.
 
@@ -2694,7 +2699,7 @@ class RemeasureCostBoundTests(unittest.TestCase):
             )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class RemeasureExpensiveReadHowTests(unittest.TestCase):
     """IMPL-10: an expensive `Read how` is reported unread, under a named authority.
 
@@ -2796,7 +2801,7 @@ class RemeasureExpensiveReadHowTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class IncompletePredictionRuleTests(unittest.TestCase):
     """IMPL-57 / IV-03 — both mismatch cases are published, and once.
 
@@ -2916,7 +2921,7 @@ class IncompletePredictionRuleTests(unittest.TestCase):
                 self.assertNotIn("incomplete prediction", probes.lower())
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class ExecutedReadingDiscriminatesTests(unittest.TestCase):
     """IMPL-28 / OP-02 — the author runs the reading before the row is committed.
 
@@ -3094,7 +3099,7 @@ class ExecutableReadHowTests(unittest.TestCase):
             and re.search(r"(?i)`Read how`", bullet)
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_reading_must_run_at_all_before_the_row_is_committed(self) -> None:
         bullet = self.execution_bullet()
         self.assertTrue(
@@ -3210,7 +3215,7 @@ class ExecutableReadHowTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class ReportedArtifactObligationTests(unittest.TestCase):
     """IMPL-55 / IV-03 — a guide step naming a required report artifact is reportable.
 
@@ -3295,7 +3300,7 @@ class ReportedArtifactObligationTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class ProbeCoverageObligationTests(unittest.TestCase):
     """IMPL-56 / IV-03 — DoD-named probes owe a row, and the DoD figure has a ceiling.
 
@@ -3385,7 +3390,7 @@ class ProbeCoverageObligationTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class InstallationObligationTests(unittest.TestCase):
     """IMPL-59 / IV-02 — installation is part of the final check and of its report.
 
@@ -3561,6 +3566,7 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             )
         return carrying[0]
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_requires_a_durable_location_at_wave_integration(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3575,6 +3581,7 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             "be deferred past the sweep it exists to survive",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_defines_durable_by_what_it_survives(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3590,6 +3597,7 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             "only in orchestrator context would satisfy the words",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_is_a_precondition_of_the_implementation_report(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3609,6 +3617,7 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             "which is exactly the reverse engineering OP-01 measured",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_cheap_variant_is_named_sufficient(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3628,6 +3637,7 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             "the rule does not say what committing per wave buys on top",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_mandates_the_property_and_not_a_path(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3713,7 +3723,7 @@ class OpenSetDoDBulletTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.lifecycle = normalized(LIFECYCLE.read_text(encoding="utf-8"))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_lifecycle_states_the_base_commit_check(self) -> None:
         self.assertIn(
             "A DoD bullet asserting that a ref **stays open** is checked against the "
@@ -3855,6 +3865,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         )
         return bullets[0]
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_names_the_proxy_shapes_and_the_negative_control(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3881,6 +3892,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             "unfalsifiable half of the defect this rule exists to end",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_leaves_the_row_at_four_cells(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3907,6 +3919,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             "the worked table no longer carries exactly the four mandatory cells",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_exact_structural_reading_is_exempt_by_name(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -3921,10 +3934,12 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             "the exemption names no worked shape a reader can recognise",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_matched_negative_control_is_a_defect_at_emission(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(rule, r"(?i)defect of the row at emission, not a warning")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_reaches_no_row_committed_before_it_landed(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -4037,6 +4052,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         )
         self.assertEqual(proxy_reading_defects(self.table(manual)), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_documented_worked_row_carries_no_defect(self) -> None:
         """The one live subject: the worked row the section teaches authors from.
 
@@ -4122,10 +4138,12 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
     def test_staged_source_reports_have_no_undeclared_proxy_readings(self) -> None:
         self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_unbound_subject_stays_none(self) -> None:
         with mock.patch(f"{__name__}.staged_subject_paths", return_value=None):
             self.assertIsNone(self.staged_source_reports())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_non_audit_and_non_markdown_subjects_are_excluded(self) -> None:
         existing_paths = (
             "docs/impl-guides/consumer.md",
@@ -4147,6 +4165,7 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
             ):
                 self.assertEqual(self.staged_source_reports(), ())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_target_only_staged_report_is_read_by_the_proxy_reader(self) -> None:
         path = "docs/audits/operator-findings-20991231-2359-target-only.md"
         text = "# target-only\n"
@@ -4173,6 +4192,7 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
                 self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
                 reader.assert_called_once_with(text)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_target_only_staged_report_with_missing_positive_control_names_row(
         self,
     ) -> None:
@@ -4206,6 +4226,7 @@ class StagedSourceProxyReadingTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "OP-99"):
                     self._assert_staged_source_reports_have_no_undeclared_proxy_readings()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_target_report_wins_when_path_also_exists_in_toolkit_root(self) -> None:
         # Both roots are synthetic: the toolkit root carries the same path with other
         # bytes, so a reader resolving the staged path against it would be called with
@@ -4384,6 +4405,7 @@ class SubjectReadingReadsTheFindingTests(unittest.TestCase):
         )
         return bullets[0]
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_reads_the_subject_not_a_reproduction(self) -> None:
         rule = self.rule(self.text)
         self.assertRegex(
@@ -4393,6 +4415,7 @@ class SubjectReadingReadsTheFindingTests(unittest.TestCase):
             "subject rather than a standalone reproduction",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_states_the_mechanical_check(self) -> None:
         """`IV-04` of the round-12 verification: the verdict is pinned too.
 
@@ -4562,6 +4585,7 @@ class NegativeControlKeyCoverageTests(unittest.TestCase):
             ]
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rule_is_stated(self) -> None:
         self.rule(self.text)
 
@@ -4610,6 +4634,7 @@ class NegativeControlKeyCoverageTests(unittest.TestCase):
         table = self.table(read_how, "``{'a': True}``")
         self.assertEqual(negative_control_key_coverage_defects(table), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_documented_worked_row_carries_no_defect(self) -> None:
         blocks = [
             block
@@ -4709,6 +4734,7 @@ class PreMeasurementRefusalParagraphTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_bullet_exists(self) -> None:
         self.assertIsNotNone(
             pre_measurement_refusal_bullet(self.text),
@@ -5469,6 +5495,7 @@ class WallClockDoDTests(unittest.TestCase):
             wall_clock_dod_defects(self.card(self.COUNT_AND_EXIT_STATUS_BULLET)), []
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_guide_states_a_dod_bullet_may_not_be_a_host_timing_threshold(
         self,
     ) -> None:
@@ -5538,6 +5565,7 @@ class UnsatisfiableGateDoDTests(unittest.TestCase):
     def test_a_block_carrying_no_dod_heading_reads_nothing(self) -> None:
         self.assertEqual(unsatisfiable_gate_dod_defects(self.CI_BULLET), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_card_template_carries_no_unsatisfiable_gate_bullet(self) -> None:
         """The template is the subject: every rendered card inherits its bullets."""
         template = template_block("impl-guide", "card")
@@ -5690,6 +5718,7 @@ class DoDBulletScopeTests(unittest.TestCase):
             all(card_reading_command(block) is not None for _, block in blocks)
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_step_three_forbids_a_dod_bullet_pinning_a_repository_global_count(
         self,
     ) -> None:
@@ -6037,6 +6066,7 @@ class ControlKeyScopeTests(unittest.TestCase):
         )
         self.assertEqual(control_key_scope_defects([("IMPL-1", card)]), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_guide_documents_the_control_key_scope_rule(self) -> None:
         step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
         self.assertIn(
@@ -6221,6 +6251,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
             ],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_lifecycle_states_the_forward_half_of_discrimination(self) -> None:
         rule = normalized(LIFECYCLE.read_text(encoding="utf-8"))
         self.assertIn(
@@ -6240,6 +6271,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
             rule,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_review_lifecycle_requires_a_positive_control_for_bespoke_readings(
         self,
@@ -6254,6 +6286,7 @@ class PinnedLiteralKeyTests(unittest.TestCase):
             rule,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_guide_obliges_the_planner_to_check_every_printed_key(self) -> None:
         step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
         self.assertIn(
@@ -6479,7 +6512,7 @@ class NonExecutingReadingTests(unittest.TestCase):
         (defect,) = recorded_reading_defects(guide)
         self.assertIn("IMPL-1", defect)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rubric_states_the_rule_and_names_the_defect_owner(self) -> None:
         text = LIFECYCLE.read_text(encoding="utf-8")
         bullets = [
@@ -6754,7 +6787,7 @@ class TranscriptObservableTests(unittest.TestCase):
         self.assertIn("agent-*.jsonl", str(command))
         self.assertIsNone(transcript_reading_defect(cell))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_rubric_states_the_rule(self) -> None:
         text = LIFECYCLE.read_text(encoding="utf-8")
         bullets = [
@@ -6883,11 +6916,11 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
         restored = mutated.replace("Missing input validation", declared, 1)
         self.assertEqual(iv_reach_defects(restored), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_live_template_has_no_reach_defect(self) -> None:
         self.assertEqual(iv_reach_defects(self.live_template()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_template_pins_the_four_reach_classes(self) -> None:
         text = normalized((ROOT / "impl-verify" / "SKILL.md").read_text())
@@ -6905,7 +6938,7 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
             r"repository or product behaviour\)\.",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_impl_guide_defaults_unreachable_iv_triage_to_rejected(self) -> None:
         from tests import test_report_content_contract as contract
@@ -8275,6 +8308,7 @@ class StagedFindingClassTests(unittest.TestCase):
         errors.extend(source_errors)
         return guide_text, sources, errors
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_unbound_subject_stays_none(self) -> None:
         with mock.patch(f"{__name__}.staged_subject_paths", return_value=None):
             self.assertIsNone(self.staged_artifacts())
@@ -8657,6 +8691,7 @@ class StagedFindingClassTests(unittest.TestCase):
                 )
         self.assertEqual(defects, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_consumer_source_requires_prior_fix(self) -> None:
         path = "docs/audits/operator-findings-20991231-2359-consumer.md"
         class_clause = (
@@ -8707,6 +8742,7 @@ class StagedFindingClassTests(unittest.TestCase):
                 )
                 self.test_staged_source_reports_have_no_class_defects()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_instance_only_source_reddens_and_class_wide_passes(self) -> None:
         path = "docs/audits/operator-findings-20991231-2359-class.md"
         report = class_finding_report("", "`grep -c execute src/a.py`", "1")
@@ -8736,6 +8772,7 @@ class StagedFindingClassTests(unittest.TestCase):
                 )
                 self.test_staged_source_reports_have_no_class_defects()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_verification_rejects_one_instance_fix_and_accepts_class_wide(
         self,
     ) -> None:
@@ -8801,6 +8838,7 @@ class StagedFindingClassTests(unittest.TestCase):
                 )
                 self.test_staged_verification_reports_have_class_and_control_readings()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_guide_checks_scope_and_refuses_an_unreadable_source(self) -> None:
         guide_path = "docs/impl-guides/guide.md"
         source_path = "docs/audits/source.md"
@@ -8863,6 +8901,7 @@ class StagedFindingClassTests(unittest.TestCase):
         ]
         self.assertEqual(defects, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_guide_dod_reader_names_unmarked_card_and_bullet(self) -> None:
         guide_path = "docs/impl-guides/guide.md"
         guide = (
@@ -8898,6 +8937,7 @@ class StagedFindingClassTests(unittest.TestCase):
                 )
                 self.test_staged_guides_require_dod_readings()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_new_layout_target_opens_every_cited_artifact_under_its_root(
         self,
     ) -> None:
@@ -8982,6 +9022,7 @@ class StagedFindingClassTests(unittest.TestCase):
                     ):
                         route()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_new_layout_target_still_refuses_a_cited_artifact_it_lacks(
         self,
     ) -> None:
@@ -9012,6 +9053,7 @@ class StagedFindingClassTests(unittest.TestCase):
             ):
                 self.test_staged_guides_check_class_scope_and_missing_sources()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_implementation_report_checks_writer_resweep(self) -> None:
         guide_path = "docs/impl-guides/guide.md"
         source_path = "docs/audits/source.md"

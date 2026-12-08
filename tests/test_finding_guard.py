@@ -2840,7 +2840,7 @@ class LegacyCardGrammarTests(_FindingGuardSupport, unittest.TestCase):
 
 @test_level(E2E_LEVEL)
 class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_immutability_bullet_states_the_handoff_scope_the_guard_enforces(
         self,
@@ -4030,7 +4030,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual(cells[2], "`grep -c x file &#124; wc -l`")
             self.assertEqual(cells[3], "219")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_delivery_skills_carry_the_same_literal_pipe_rule(self) -> None:
         """The promise is deleted from both, in the same words, byte for byte.
 
@@ -4053,7 +4053,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                 self.assertNotIn(forbidden, text)
                 self.assertNotIn("is escaped as", text)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_analyze_states_its_contract_and_its_one_mutation(self) -> None:
         """CR-39: the module's only in-place mutation was invisible and threefold.
 
@@ -4757,7 +4757,7 @@ class FindingGuardTests(_FindingGuardSupport, unittest.TestCase):
                     self.assertEqual(artifact.verifications, {})
                     self.assertTrue(artifact.active)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_fence_parsing_code_of_this_repository_survives(self) -> None:
         """The card's whole value, stated as an assertion rather than a claim.
 
@@ -8620,7 +8620,7 @@ class GateScopeDeclarationTests(unittest.TestCase):
     names it.
     """
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_live_subject_reader_here_is_declared_whole_tree(self) -> None:
         """The dangerous direction, closed by derivation rather than by a list.
 
@@ -8689,7 +8689,7 @@ class GateScopeDeclarationTests(unittest.TestCase):
             f"{CORPUS_SWEEP_SCOPE!r}",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_test_declares_exactly_one_gate_class(self) -> None:
         cases = module_test_cases(__name__)
         self.assertEqual(
@@ -9207,7 +9207,7 @@ class ShardTwoReExportTests(unittest.TestCase):
 
     RE_EXPORTED_NAMES = ("FindingGuardTestsShard2",)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_moved_name_resolves_by_attribute_on_this_module(self) -> None:
         module = sys.modules[__name__]
         unresolved = sorted(
@@ -9221,7 +9221,7 @@ class ShardTwoReExportTests(unittest.TestCase):
             "these names IMPL-5's shard split moved no longer resolve on this module",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_re_exported_test_case_does_not_run_twice_under_default_discovery(
         self,
     ) -> None:

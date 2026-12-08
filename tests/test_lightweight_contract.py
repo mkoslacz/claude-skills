@@ -1301,7 +1301,7 @@ class LightweightContractTests(unittest.TestCase):
                 with self.subTest(skill=skill_file.parent.name, term=term):
                     self.assertNotIn(term, text)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_workflow_skills_use_one_text_lifecycle(self) -> None:
         for name in WORKFLOW_SKILLS:
             with self.subTest(skill=name):
@@ -1314,7 +1314,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("stores no graph", lifecycle)
         self.assertTrue((ROOT / "references" / "finding_guard.py").is_file())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_finding_producers_use_stable_rows_and_lossless_check(self) -> None:
         expectations = {
             "extended-code-review": "CR-nn",
@@ -1333,7 +1333,7 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertIn(prefix, text)
                 self.assertIn("lossless check", text)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_product_review_emits_only_the_current_product_prefix(self) -> None:
         text = (ROOT / "product-review" / "SKILL.md").read_text(encoding="utf-8")
         producer_directive = text.split("Read `references/untrusted-content.md`", 1)[0]
@@ -1347,7 +1347,7 @@ class LightweightContractTests(unittest.TestCase):
             "product-review must not teach legacy PR IDs in a new-report template",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_session_wrap_up_derives_the_open_set_before_closing(self) -> None:
         # OP-01: the wrap-up is the mandated checkpoint that keeps open findings
         # visible; a session in a lifecycle repository must not end without
@@ -1361,7 +1361,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("path#ID", text)
         self.assertIn("/open-threads", text)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_session_wrap_up_sweeps_project_and_legacy_work_roots(self) -> None:
         text = (ROOT / "session-wrap-up" / "SKILL.md").read_text(encoding="utf-8")
@@ -1382,7 +1382,7 @@ class LightweightContractTests(unittest.TestCase):
         summary = phase.split("Session wrap-up complete:", 1)[1].split("```", 1)[0]
         self.assertIn("Work root sweep:", summary)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_wrap_up_and_handover_scratch_lines_use_the_work_root_resolver(
         self,
@@ -1401,7 +1401,7 @@ class LightweightContractTests(unittest.TestCase):
             self.assertNotIn("mktemp -d", line)
             self.assertNotIn("outside the repository", line)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_threads_sweeps_unmerged_lifecycle_branches(self) -> None:
         # OP-02: lifecycle artifacts that exist only on unmerged branches must
         # surface in the snapshot instead of vanishing from every derivation.
@@ -1418,7 +1418,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("visibility only", text)
         self.assertIn("write `none` in place of", text)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_loop_measure_reads_parked_delivery(self) -> None:
         # OP-05: the loop's progress measure took `O(0)` from a working-tree-only
         # reader, so delivery parked on an unmerged branch was invisible to it and
@@ -1449,7 +1449,7 @@ class LightweightContractTests(unittest.TestCase):
                 with self.subTest(skill=skill_file.parent.name, reference=reference):
                     self.assertTrue((ROOT / "references" / reference).is_file())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_impl_guide_package_admission_has_one_explicit_rooted_input_contract(
         self,
@@ -1648,7 +1648,7 @@ class LightweightContractTests(unittest.TestCase):
                         f"references/{cited}, which does not exist",
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_committed_artifact_repair_quotes_match_the_guard(self) -> None:
         """IMPL-03 repair (`VPROBE-02`): a quote is only checkable if something reads
         the guard to confirm it, not just the reference that repeats it.
@@ -1719,7 +1719,7 @@ class LightweightContractTests(unittest.TestCase):
             "_validate_scope actually returns",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_ci_runs_the_lossless_guard(self) -> None:
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         self.assertIn(
@@ -1849,7 +1849,7 @@ class LightweightContractTests(unittest.TestCase):
         )
         self.assertIn('!= "true"', fail_block)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_coverage_source_pins_tools_and_references(self) -> None:
         """IV-08: nothing in the suite pinned `[tool.coverage.run] source`, so
         deleting those two lines left all 362 tests AND both coverage-floor gates
@@ -1868,7 +1868,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("tools", source)
         self.assertIn("references", source)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_mypy_files_pins_tools_and_references(self) -> None:
         """IMPL-16: the mypy strict gate must open every .py file under tools/
         and references/. The `files` config was narrowed to only
@@ -1894,7 +1894,7 @@ class LightweightContractTests(unittest.TestCase):
             "the directory form can reach hyphenated names",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_coverage_floor_inventory_is_derived_not_published(self) -> None:
         """CR-08: v13's CR-03 closed the floor *enforcement* half — four
         `--include=` patterns, byte-identical across CLAUDE.md/AGENTS.md/README.md,
@@ -2417,7 +2417,7 @@ class LearningWorkflowContractTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_learning_workflows_carry_every_source_constraint(self) -> None:
         self.assertEqual(
             learning_workflow_contract_defects(self.session_text, self.ingest_text),
@@ -2832,7 +2832,7 @@ class DocumentedTemplateTests(unittest.TestCase):
             fill(templates["verification-report"]),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documented_templates_pass_the_lossless_check(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2842,7 +2842,7 @@ class DocumentedTemplateTests(unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_only_the_guide_template_defines_cards(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2857,7 +2857,7 @@ class DocumentedTemplateTests(unittest.TestCase):
                 [f"{FIXTURE_GUIDE_PATH}#IMPL-01", f"{FIXTURE_GUIDE_PATH}#IMPL-02"],
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_identity_is_created_only_by_the_planning_skill(self) -> None:
         # The guide's heading only becomes a card once `{NR}` is a number, so the
         # positive case is asserted on the rendered template.
@@ -2878,7 +2878,7 @@ class DocumentedTemplateTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_delivery_template_table_has_a_separator_row(self) -> None:
         """`IV-07`: the separator predicate ran over the emitters only.
 
@@ -3377,7 +3377,7 @@ class TriageVerdictDecayContractTests(unittest.TestCase):
         )
         return " ".join("\n".join(lines[start + 1 : end]).split())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_triage_step_says_a_verdict_is_a_timestamped_measurement(self) -> None:
         element = self.open_set_element()
         self.assertRegex(
@@ -3615,7 +3615,7 @@ class RepeatableArtifactTests(unittest.TestCase):
                     f"{role}: a rewritten fixed name should deadlock, got {errors}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_repeatable_producers_document_a_minute_stamp(self) -> None:
         stamped_output = {
             "impl-guide": "-impl-guide-YYYYMMDD-HHMM.md",
@@ -3969,7 +3969,7 @@ class AllowlistContractTests(unittest.TestCase):
     entry surviving in either is a live grant, not a stale example.
     """
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_allowlist_entry_matches_the_documented_destructive_set(self) -> None:
         sources = {
             ".claude/settings.json": live_allowlist_entries(),
@@ -4049,7 +4049,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"{sorted(offending)}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_destructive_prefixes_are_parsed_from_every_not_included_bullet(
         self,
     ) -> None:
@@ -4074,7 +4074,7 @@ class AllowlistContractTests(unittest.TestCase):
             "the subject set loudly, not shrink it silently",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_find_is_narrowed_to_the_used_shapes_in_both_files(self) -> None:
         sources = {
             ".claude/settings.json": set(live_allowlist_entries()),
@@ -4089,7 +4089,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"{source} is missing the narrowed find shape(s) {sorted(missing)}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_git_stash_is_narrowed_to_reversible_subcommands_in_both_files(
         self,
     ) -> None:
@@ -4106,7 +4106,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"{source} is missing the narrowed git stash shape(s) {sorted(missing)}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_baseline_allowlist_documents_the_stash_drop_and_clear_exclusion(
         self,
     ) -> None:
@@ -4121,7 +4121,7 @@ class AllowlistContractTests(unittest.TestCase):
             "(`git checkout*`/`git clean*`) carry, not just a bare listing",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_baseline_allowlist_tier2_carries_the_still_undone_cr39_cr54_additions(
         self,
     ) -> None:
@@ -4143,7 +4143,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"references/baseline-allowlist.md is missing {sorted(missing)}",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documented_allowlist_rejects_direct_probe_runner_approvals(
         self,
     ) -> None:
@@ -4176,7 +4176,7 @@ class AllowlistContractTests(unittest.TestCase):
             {"Bash(python3 tools/probe_runner.py*)"},
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_baseline_allowlist_documents_the_probe_runner_exclusion(self) -> None:
         text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
         not_included = text.split("## NOT included", 1)[1]
@@ -4188,7 +4188,7 @@ class AllowlistContractTests(unittest.TestCase):
             "convention its `git stash drop`/`clear` neighbours carry",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_agent_permission_files_reject_clone_approvals(self) -> None:
         sources = agent_permission_entries()
         self.assertTrue(
@@ -4207,7 +4207,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"clones: {sorted(offending)}",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_agent_permission_files_reject_direct_probe_runner_approvals(
         self,
     ) -> None:
@@ -4228,7 +4228,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"probe runner: {sorted(offending)}",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_and_documented_allowlists_reject_the_delegated_bypass_flag(
         self,
     ) -> None:
@@ -4305,7 +4305,7 @@ class AllowlistContractTests(unittest.TestCase):
             delegated_bypass_permission_entries(live_allowlist_entries()), set()
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_delegated_launch_grant_is_pinned_and_lives_only_in_settings(
         self,
     ) -> None:
@@ -4354,7 +4354,7 @@ class AllowlistContractTests(unittest.TestCase):
             "every new project inherits",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path(
         self,
     ) -> None:
@@ -4384,7 +4384,7 @@ class AllowlistContractTests(unittest.TestCase):
         self.assertIn(planted, defects[0])
         self.assertIn(DELEGATED_REFUSED_SANDBOX, defects[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_delegated_grants_pin_the_model_before_the_final_sandbox_token(
         self,
     ) -> None:
@@ -4432,7 +4432,7 @@ class AllowlistContractTests(unittest.TestCase):
                 self.assertTrue(defects)
                 self.assertTrue(any("model" in defect for defect in defects), defects)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_managed_launcher_replaces_every_bare_exec_grant(self) -> None:
         granted = delegated_launch_permission_entries(live_allowlist_entries())
         self.assertEqual(len(granted), len(expected_delegated_grant_matrix()))
@@ -4445,7 +4445,7 @@ class AllowlistContractTests(unittest.TestCase):
             )
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_python_client_has_its_own_pinned_grant_reader(self) -> None:
         granted = delegated_thread_permission_entries(live_allowlist_entries())
         admitted_models = set(codex_grant_models())
@@ -4503,7 +4503,7 @@ class AllowlistContractTests(unittest.TestCase):
             self.assertIn(planted, delegated_thread_permission_entries([planted]))
             self.assertTrue(delegated_grant_defects([planted]))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_delegated_launch_omitting_the_pinned_sandbox_is_not_granted(
         self,
     ) -> None:
@@ -4562,7 +4562,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"a grant admits the refused widest sandbox: {wider}",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_routed_model_can_be_launched_read_only(self) -> None:
         """IMPL-1 (…-0421) / IV-01 (…-2320): the probe posture must be grantable.
 
@@ -4712,7 +4712,7 @@ class PolishOutputProfileContractTests(unittest.TestCase):
     *położyć→połóż*, *wrócić→wróć*); `wdroż` is not a word.
     """
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_profile_prescribes_the_correct_imperative_not_the_misspelling(
         self,
     ) -> None:
@@ -4987,11 +4987,11 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 errors.append("summary block omits the substitution obligation")
         return errors
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_shipped_repair_contract_is_complete_and_bootstrapped(self) -> None:
         self.assertEqual(self.contract_errors(self.skill_text()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_attempted_set_binds_a_new_report_and_history_reads_card_results(
         self,
@@ -5153,7 +5153,7 @@ class ReportStagingBulletTests(unittest.TestCase):
     def collapsed(self) -> str:
         return " ".join((ROOT / "CLAUDE.md").read_text(encoding="utf-8").split())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_retired_grep_recipe_is_absent(self) -> None:
         self.assertEqual(
             [],
@@ -5162,7 +5162,7 @@ class ReportStagingBulletTests(unittest.TestCase):
             "the staged-role dispatcher replaced it",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_role_dispatcher_is_named(self) -> None:
         self.assertTrue(
             self.DISPATCHER.search(self.collapsed()),
@@ -5371,7 +5371,7 @@ class GatedCommitContractTests(unittest.TestCase):
             for name in GATED_COMMIT_FILES
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_all_three_files_carry_the_byte_identical_gated_commit_sentence(
         self,
     ) -> None:
@@ -5394,7 +5394,7 @@ class GatedCommitContractTests(unittest.TestCase):
                     [f"{name} omits the gated-commit sentence"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_op_02_published_reading_moves_only_the_forbidden_commit_count(
         self,
     ) -> None:
@@ -5417,7 +5417,7 @@ class VerifierAdmissionContractTests(unittest.TestCase):
             for name in VERIFIER_ADMISSION_FILES
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_skills_carry_the_byte_identical_admission_sentence(self) -> None:
         shipped = self.shipped()
         self.assertEqual(verifier_admission_defects(shipped), [])
@@ -5439,7 +5439,7 @@ class VerifierAdmissionContractTests(unittest.TestCase):
                     [f"{name} omits admission before verifier launch"],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_op_06_published_reading_names_the_probe_form_in_both_skills(self) -> None:
         """The step both skills publish must be one a caller can actually run.
 
@@ -5483,11 +5483,11 @@ class GateRepetitionBoundTests(unittest.TestCase):
             for name in GATE_BOUND_FILES
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_copies_carry_the_whole_rule(self) -> None:
         self.assertEqual(gate_repetition_defects(self.shipped()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_finding_s_own_reader_returns_a_non_zero_repetition_bound(self) -> None:
         protocol = (ROOT / GATE_BOUND_FILES[0]).read_text(encoding="utf-8")
         self.assertGreater(
@@ -5553,7 +5553,7 @@ class WholeTreeOncePerRoundTests(unittest.TestCase):
             name: (ROOT / name).read_text(encoding="utf-8") for name in GATE_BOUND_FILES
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_copies_carry_the_once_per_round_rule(self) -> None:
         self.assertEqual(whole_tree_once_per_round_defects(self.shipped()), [])
 
@@ -5637,7 +5637,7 @@ class ResultCommitTemplateLineTests(unittest.TestCase):
     def shipped(self) -> str:
         return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_template_line_is_present_verbatim_and_once(self) -> None:
         shipped = self.shipped()
         self.assertEqual(result_commit_template_defects(shipped), [])
@@ -5686,7 +5686,7 @@ class BriefModuleWallClockTests(unittest.TestCase):
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_clause_is_present_verbatim_and_once(self) -> None:
         shipped = self.shipped()
         self.assertEqual(brief_module_wall_clock_defects(shipped), [])
@@ -5738,7 +5738,7 @@ class RestartedAgentReadsItsWorktreeTests(unittest.TestCase):
             .split()
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_sentence_is_present_verbatim_and_once(self) -> None:
         shipped = self.shipped()
         self.assertEqual(restarted_agent_defects(shipped), [])
@@ -5809,13 +5809,13 @@ class SpecificationTwoCommitRouteTests(unittest.TestCase):
     def lifecycle(self) -> str:
         return (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_halves_are_present(self) -> None:
         self.assertEqual(
             specification_commit_route_defects(self.brief(), self.lifecycle()), []
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_brief_states_the_ordering_and_not_only_the_count(self) -> None:
         collapsed = " ".join(self.brief().split())
         self.assertRegex(collapsed, r"(?i)docs/specs`? first")
@@ -6463,7 +6463,7 @@ class ProseAssertionSubjectTests(unittest.TestCase):
     """OP-01: text contracts are declared; action contracts exercise behaviour."""
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_lifecycle_contract_names_the_rule_and_its_measured_basis(self) -> None:
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"

@@ -267,6 +267,7 @@ def parse_report(text: str) -> Any:
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)
 class ReviewCycleChangeBriefContractTests(unittest.TestCase):
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_change_routes_dispatch_to_shared_research_before_op_emission(
         self,
     ) -> None:
@@ -285,6 +286,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("Both callers **MUST** complete this contract", contract)
         self.assertIn("before allocating an operator-findings report path", contract)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_capability_brief_requires_reference_evidence(self) -> None:
         skill = read(SKILL_PATH)
         capability_entry_text = normalized(capability_entry(skill))
@@ -312,6 +314,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             ),
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_direct_change_brief_needs_no_review_or_reference(self) -> None:
         skill = read(SKILL_PATH)
         direct_entry_text = normalized(direct_change_entry(skill))
@@ -410,6 +413,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             with self.subTest(pointer=path.name):
                 self.assertIn("`operator-brief`", read(path))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_owner_keeps_the_three_emission_rules_and_the_route_keeps_its_five(
         self,
     ) -> None:
@@ -433,6 +437,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             skill,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_requested_outcome_gets_a_source_identity(self) -> None:
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
         self.assertIn(
@@ -463,6 +468,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertEqual(set(artifact.handoff), GUARD.HANDOFF_FIELDS)
         self.assertEqual(artifact.handoff["Scope"], "`OP-01`, `OP-02`")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_representative_report_keeps_the_researched_trace_and_preview(self) -> None:
         report = REPRESENTATIVE_DIRECT_CHANGE_REPORT
         headings = (
@@ -504,6 +510,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("`Web: skip`", section(report, "## Gate decisions"))
         self.assertIn("no assumptions", preview)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_handoff_replans_from_the_latest_verification(self) -> None:
         skill = normalized(read(SKILL_PATH))
@@ -516,6 +523,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             re.compile(r"(?:becomes|make|replace\w*)[^.]*current guide", re.I),
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_legacy_findings_stay_outside_the_first_guide(self) -> None:
         direct_entry_text = normalized(direct_change_entry(read(SKILL_PATH)))
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
@@ -531,6 +539,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             entry_reference,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_multi_source_delivery_dispatches_without_adopting_legacy_work(
         self,
@@ -562,6 +571,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("never become target cards", phase_reference)
         self.assertIn("ends the current run as blocked", phase_reference)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_each_terminator_report_ends_with_one_wrap_up_question(self) -> None:
         text = read(SKILL_PATH)
@@ -591,6 +601,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             any("/session-wrap-up" in line for line in moved_terminators.splitlines())
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cycle_plan_emits_the_complete_start_and_verify_interface_matrix(
         self,
     ) -> None:
@@ -612,6 +623,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, skill)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cycle_plan_preserves_the_explicit_runtime_profile_on_every_plan(
         self,
     ) -> None:
@@ -640,6 +652,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
         self.assertIn("placeholder never persists", entry_reference)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_full_reaudit_replan_preserves_floor_and_profile(self) -> None:
         skill_raw = read(SKILL_PATH)
         full = normalized(
@@ -760,6 +773,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                 self.assertNotIn("<PROFILE>", resolved)
                 self.assertFalse(contains_vendor_model(resolved))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_iteration_prints_exact_open_set_deltas_and_target_refs(self) -> None:
         skill = read(SKILL_PATH)
         progress = normalized(
@@ -780,6 +794,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             skill,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_direct_entry_runs_by_default_and_plan_only_stops_before_impl(
         self,
     ) -> None:
@@ -808,6 +823,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertLess(step_6, step_7)
         self.assertIn("`plan-only` prints the package and stops", procedure)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_tagged_mode_brief_matches_the_mode_resolution_rule(self) -> None:
         cases = [
             case
@@ -870,6 +886,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         for observable in ("ponowienie", "powód błędu", "test regresji"):
             self.assertIn(observable, one_shot)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_entry_route_selection_has_all_five_decision_cases(self) -> None:
         skill = normalized(read(SKILL_PATH))
         entry = normalized(read(ENTRY_REFERENCE_PATH))
@@ -885,6 +902,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                 haystack = skill if name == "full" else entry
                 self.assertIn(phrase, haystack)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_midflight_delivery_reuses_the_existing_guide_for_goal_bootstrap(
         self,
     ) -> None:
@@ -936,6 +954,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             "/impl-guide {exact current guide or verification report} --goal", cycle
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_delivery_resume_defaults_to_run_and_replays_the_committed_phase(
         self,
     ) -> None:
@@ -962,6 +981,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             goal_loop,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_full_plan_only_runs_the_opening_review_to_build_its_package(self) -> None:
         cycle_raw = read(SKILL_PATH)
         cycle = normalized(cycle_raw)
@@ -984,6 +1004,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertLess(package, plan_only_stop)
         self.assertLess(plan_only_stop, run_activation)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_full_route_has_a_compatible_opening_and_closing_code_review(self) -> None:
         cycle = normalized(read(SKILL_PATH))
         phase_reference = normalized(
@@ -1005,6 +1026,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("requires_closing_reaudit=True", phase_reference)
         self.assertIn("preserving the cycle-wide `delivery_round`", phase_reference)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_new_repository_artifacts_are_english(self) -> None:
         report = REPRESENTATIVE_DIRECT_CHANGE_REPORT
 
@@ -1033,6 +1055,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             artifact.errors,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_delegates_emission_and_is_a_recorded_delivery_gap(
         self,
     ) -> None:
@@ -1182,6 +1205,7 @@ class HandoverExclusionContractTests(unittest.TestCase):
             defects.add("review-cycle redirect")
         return defects
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_future_cycle_handover_refuses_every_pre_receiving_side_effect(
         self,
     ) -> None:
@@ -1256,6 +1280,7 @@ class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
             defects.add("vendor model mapping")
         return defects
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_consumes_the_single_runtime_policy_home(self) -> None:
         text = read(SKILL_PATH)
         self.assertEqual(self.defects(text), set())
@@ -1279,7 +1304,7 @@ class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
         )
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class SourceAuthoringJudgmentRoutingTests(unittest.TestCase):
     """LCR-06: change-entry source authoring is dispatched to a judgment owner.
 
@@ -1419,6 +1444,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
         self.section = section(self.skill, SCHEDULING_HEADING)
         self.reference = read(SCHEDULING_REFERENCE_PATH)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_source_reader_now_finds_a_scheduling_heading(self) -> None:
         headings = [
             heading
@@ -1430,6 +1456,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
         )
         self.assertIn(SCHEDULING_HEADING, headings)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_step_carries_three_reasons_it_never_collapses(self) -> None:
         collapsed = normalized(self.section)
         for reason in SCHEDULING_REASONS:
@@ -1441,6 +1468,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
             "the three reasons may collapse into one undifferentiated exclusion",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_legality_is_derived_by_calling_the_phase_contract(self) -> None:
         self.assertIn("`references/review-cycle-phase-contract.py`", self.section)
         contract = read(PHASE_CONTRACT_PATH)
@@ -1457,6 +1485,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
                     "the procedure cites a phase-contract call that no longer exists",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_procedure_reaches_the_cross_invocation_concurrency_home(self) -> None:
         self.assertIn(f"`{CONCURRENCY_HEADING}`", self.reference)
         self.assertIn(
@@ -1465,6 +1494,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
             "serialisation is derived from a heading its owner no longer carries",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_worked_example_returns_three_rows_carrying_three_reasons(self) -> None:
         schedules = [
             rows
@@ -1487,11 +1517,13 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
         conflicting = rows[reasons.index("legal but conflicting")]
         self.assertRegex(conflicting[-1], r"`[\w./-]+\.(?:md|py)`")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_single_candidate_and_no_candidate_both_still_print(self) -> None:
         edges = normalized(section(self.reference, "## Edge cases"))
         self.assertIn("one-row schedule", edges)
         self.assertIn("Never print an empty schedule with no explanation.", edges)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_procedure_is_cited_only_when_the_step_runs(self) -> None:
         citing = [
             sentence
@@ -1524,6 +1556,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
             defects.add("claims authority the contract does not grant")
         return defects
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_section_claims_no_scope_or_refusal_authority(self) -> None:
         self.assertEqual(self.authority_defects(self.section), set())
 

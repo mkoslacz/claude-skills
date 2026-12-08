@@ -384,7 +384,7 @@ class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
                     missing, [], goal_tuple_failure_message(record, missing)
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_tuple_membership_is_read_from_the_contract_that_owns_it(self) -> None:
         # Shape, not words: an assertion listing the five labels would reintroduce the
         # constant the derivation exists to avoid. What is pinned is that the sentence
@@ -402,7 +402,7 @@ class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
             tuple(label for label, _ in goal_tuple_field_patterns()), labels
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_field_reader_takes_bullets_and_bold_lines_and_not_prose(self) -> None:
         # Both directions, constructed rather than read from the live corpus. The prose
         # case is the one that matters: a verification report discussing a missing label
@@ -439,7 +439,7 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
     def review_cycle(self) -> str:
         return REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_termination_contract_boundary_and_gate_list_are_guarded(self) -> None:
         text = self.review_cycle()
 
@@ -599,7 +599,7 @@ class IterationLedgerContractTests(unittest.TestCase):
         )
         return headings[0]
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_ledger_heading_no_longer_targets_the_plan_file(self) -> None:
         heading = self.ledger_heading()
         self.assertNotIn(
@@ -608,7 +608,7 @@ class IterationLedgerContractTests(unittest.TestCase):
             "the heading still instructs appending to the committed plan file",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject("prose-contract")
     def test_the_ledger_prose_names_the_guard_and_the_separate_artifact(self) -> None:
         # The explanatory prose sits after the fence closes, in the same `## Cycle
@@ -765,7 +765,7 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         )
         return " ".join("\n".join(lines[start:end]).split())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_triage_counts_a_subjects_prior_cycles_before_carding_it(self) -> None:
         item = self.triage_item()
         self.assertEqual(
@@ -815,7 +815,7 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
             with self.subTest(ratification=claim):
                 self.assertIn(claim, item)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_paperwork_spinning_is_a_separate_self_clearing_gate(self) -> None:
         item = self.paperwork_item()
         self.assertEqual(
@@ -839,7 +839,7 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         self.assertIn("This gate is self-clearing and takes no ratification", item)
         self.assertIn("the count starts again from zero", item)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_recurrence_threshold_has_exactly_one_home(self) -> None:
         # Derived from the invariant rather than from the two files this card touched:
         # a second statement anywhere in the active instructions reddens this.
@@ -857,7 +857,7 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         )
         self.assertEqual(homes, ["impl-guide/SKILL.md"])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_cycle_skill_states_why_the_open_set_cannot_see_a_subject(self) -> None:
         termination = section_body(
             REVIEW_CYCLE_SKILL.read_text(encoding="utf-8"), TERMINATION_HEADING
@@ -884,7 +884,7 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
             "the termination element restates the threshold instead of citing it",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_operator_gate_list_counts_itself(self) -> None:
         text = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
         gates = section_body(text, OPERATOR_GATES_HEADING)
@@ -914,7 +914,7 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
             f"{len(paperwork)} named it",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_emitted_plan_carries_the_recurrence_row(self) -> None:
         # The element is only real if the plan the skill emits carries it: a
         # termination element absent from the template is a rule no plan ever states.
@@ -957,7 +957,7 @@ class LandedDecisionContractTests(unittest.TestCase):
     def bullet(self) -> str:
         return landed_decision_bullet(self.source())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_published_reader_matches_inside_the_owned_landed_item(
         self,
     ) -> None:
@@ -965,7 +965,7 @@ class LandedDecisionContractTests(unittest.TestCase):
         self.assertTrue(landed_published_reader(source))
         self.assertTrue(landed_published_reader_matches_owned_unit(source))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_owned_reader_rejects_removed_relocated_and_out_of_window_producers(
         self,
     ) -> None:
@@ -1028,7 +1028,7 @@ class LandedDecisionContractTests(unittest.TestCase):
             self.assertTrue(landed_published_reader(fenced))
             self.assertFalse(landed_published_reader_matches_owned_unit(fenced))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_judging_pass_resolves_and_proves_the_delivery_commit(self) -> None:
         bullet = self.bullet()
         for name, pattern in (
@@ -1039,11 +1039,11 @@ class LandedDecisionContractTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertRegex(bullet, pattern)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_sha_cell_is_git_derived_and_peeled(self) -> None:
         self.assertRegex(self.bullet(), LANDED_SHA_PROVENANCE)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_owned_landed_unit_rejects_a_contradictory_fallback(self) -> None:
         self.assertFalse(
             landed_unit_has_contradictory_fallback(self.bullet()),
@@ -1051,7 +1051,7 @@ class LandedDecisionContractTests(unittest.TestCase):
             "blank and type a plausible SHA",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_semantic_guard_catches_a_lexical_fallback_variant(self) -> None:
         blank_tail_mutation = (
             "A later review pass can leave all three tail cells blank."
@@ -1079,7 +1079,7 @@ class LandedDecisionContractTests(unittest.TestCase):
             landed_unit_has_contradictory_fallback(landed_decision_bullet(mutated))
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_impl_guide_step_six_keeps_the_acting_instruction_and_lifecycle_citation(
         self,
     ) -> None:
@@ -1096,7 +1096,7 @@ class LandedDecisionContractTests(unittest.TestCase):
             item,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_landed_normative_rule_has_one_active_instruction_home(self) -> None:
         # This is the same derived active-instruction sweep used by the one-home
         # runtime contracts. Derive the compatible vocabulary from the owned unit so
@@ -2127,7 +2127,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 ],
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_valid_canonical_record_binds_the_parseable_existing_envelope(self) -> None:
         self.assertEqual(direct_protected_admission_report_errors(self.report()), [])
 
@@ -2136,7 +2136,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
         "run\ntook the direct route instead and did not block.\n"
     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_prose_mention_of_the_marker_stays_on_the_direct_branch(self) -> None:
         # IMPL-02 (`…-2118.md#IMPL-02`, source `…-2049.md#IV-04`): the exact tax the
         # previous whole-text selector charged. A report with a valid direct record
@@ -2148,7 +2148,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
         self.assertFalse(selects_pre_admission_blocked_form(text))
         self.assertEqual(verification_admission_report_errors(text), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_reverting_to_whole_text_matching_reddens_the_prose_test(self) -> None:
         # Mutation visibility for the test above, in the module's own idiom: put the
         # retired substring predicate back and the prose case must fail again. Without
@@ -2171,7 +2171,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
         finally:
             globals()["selects_pre_admission_blocked_form"] = original
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_report_that_emitted_the_finding_reads_under_the_direct_branch(
         self,
     ) -> None:
@@ -2201,7 +2201,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
             "one prose word changed the branch a committed report is read under",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_canonical_blocked_field_beside_a_direct_record_stays_an_error(
         self,
     ) -> None:
@@ -2224,7 +2224,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
             "pre-admission blocked report contains direct-admission JSON", errors
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_exact_json_shape_rejects_extra_missing_and_duplicate_fields(self) -> None:
         top_extra = self.record()
         top_extra["copied"] = "receipt"
@@ -2304,7 +2304,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                     )
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_semantics_reject_copy_replay_and_mismatched_facts(self) -> None:
         replay = self.record()
         receipt = replay["direct_launch_receipt"]
@@ -2412,7 +2412,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                     )
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_envelope_and_verification_moment_bind_every_direct_identity(self) -> None:
         missing_envelope = self.report().replace(
             f"- **Protected admission:** complete; "
@@ -2522,7 +2522,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 )
         self.assertEqual(direct_protected_admission_report_errors(suffix_commit), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_section_refuses_omission_malformed_uppercase_multiple_and_prose_fences(
         self,
     ) -> None:
@@ -2963,7 +2963,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 * 2,
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_legacy_pre_rule_reports_are_not_reclassified(self) -> None:
         legacy = "# Implementation Verification Report — historical fixture\n"
         self.assertTrue(direct_protected_admission_report_errors(legacy))
@@ -3129,7 +3129,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             )
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_canonical_pre_admission_block_passes_and_normal_reports_stay_direct(
         self,
     ) -> None:
@@ -3143,7 +3143,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             "without the exact marker, every report must return to the direct-record path",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_only_the_verification_moment_field_line_selects_the_blocked_branch(
         self,
     ) -> None:
@@ -3176,7 +3176,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
                 # vocabulary rather than the blocked branch's.
                 self.assertTrue(verification_admission_report_errors(mutated))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_duplicated_or_miscased_marker_field_still_selects_and_still_fails(
         self,
     ) -> None:
@@ -3202,7 +3202,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
                     )
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_coordinate_and_launch_call_are_required_and_bound_to_the_direct_contract(
         self,
     ) -> None:
@@ -3282,7 +3282,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
         finally:
             globals()["tracked_report_corpus"] = original_corpus
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_marker_is_mutually_exclusive_with_direct_json_and_section(self) -> None:
         text = self.report(
             extra=(
@@ -3312,7 +3312,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             pre_admission_blocked_report_errors(inline_escaped_json),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_blocked_form_rejects_every_semantic_or_partial_substitute(self) -> None:
         altered_samples = [
             (card, *PRE_ADMISSION_BLOCKED_SAMPLE_CELLS) for card in self.CARDS
@@ -3537,14 +3537,14 @@ def canonical_pre_admission_report() -> str:
 class CanonicalPreAdmissionFixtureTests(unittest.TestCase):
     """The fixture both guards read is itself the canonical form."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_shared_fixture_validates_with_zero_errors(self) -> None:
         text = canonical_pre_admission_report()
         self.assertTrue(selects_pre_admission_blocked_form(text))
         self.assertEqual(pre_admission_blocked_report_errors(text), [])
         self.assertEqual(verification_admission_report_errors(text), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_ordinary_blocked_card_outcome_is_a_report_content_error(self) -> None:
         # The negative half of the same fixture, and the half `tests.test_finding_guard`
         # measures the IV-required downgrade on. The pre-admission form abstains; it
@@ -3559,7 +3559,7 @@ class CanonicalPreAdmissionFixtureTests(unittest.TestCase):
             pre_admission_blocked_report_errors(text),
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_iv_row_or_a_non_blocked_handoff_state_is_rejected(self) -> None:
         # The canonical form forbids findings, and the abstention cannot be borrowed by
         # a report whose Handoff State is anything but `blocked`.
@@ -3971,7 +3971,7 @@ class ReportCellReaderIntegrationTests(unittest.TestCase):
             f"{evidence} |\n"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_card_reader_can_refuse_through_report_payload_violations(
         self,
     ) -> None:
@@ -4014,7 +4014,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
     def declared(self, role: str, value: str) -> str:
         return f"- **{REPORT_COMMIT_LABEL[role]}:** {value}\n"
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_delimiter_forms_are_admitted_for_every_role(self) -> None:
         for role in REPORT_COMMIT_LABEL:
             for shape, value in (
@@ -4027,7 +4027,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
                         self.commit,
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_trailing_prose_after_the_value_is_never_captured(self) -> None:
         """`{SHA} — {message}` is the exact shape the committed reports carry."""
         for role in REPORT_COMMIT_LABEL:
@@ -4043,7 +4043,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
                         self.commit,
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_neither_form_admits_a_wrong_length_or_uppercase_value(self) -> None:
         for role in REPORT_COMMIT_LABEL:
             for name, value in (
@@ -4060,7 +4060,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
                     ):
                         report_result_commit(self.declared(role, shape), role)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_second_declared_line_is_refused_whichever_forms_are_mixed(self) -> None:
         other = "b" * 40
         for role in REPORT_COMMIT_LABEL:
@@ -4078,7 +4078,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
                 ):
                     report_result_commit(report, role)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_value_the_reader_does_not_see_as_the_declared_line_is_refused(
         self,
     ) -> None:
@@ -4103,7 +4103,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
                 ):
                     report_result_commit(text, role)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_bullet_colon_and_indent_variations_survive_the_widening(self) -> None:
         for role, label in REPORT_COMMIT_LABEL.items():
             for value in (f"`{self.commit}`", self.commit):
@@ -4123,7 +4123,7 @@ class DeclaredResultCommitGrammarTests(unittest.TestCase):
 class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
     """IMPL-01: canonical payloads round-trip and every post-rule row replays."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_policy_and_both_templates_project_one_canonical_representation(
         self,
     ) -> None:
@@ -4153,7 +4153,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                 )
                 self.assertEqual(evidence.target, target)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_multiline_and_literal_table_delimiter_round_trip_exactly(self) -> None:
         evidence = ProbePayloadEvidence(
             target="src/example.py",
@@ -4171,7 +4171,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             b"alpha\nleft|right\nsecond line\nomega",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_duplicate_atomic_old_is_replayable_only_with_unique_context(self) -> None:
         target = b"one: value\ntwo: value\n"
         contextual = ProbePayloadEvidence(
@@ -4188,7 +4188,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         self.assertEqual(replay_payload_errors(contextual, target), [])
         self.assertIn("occurs 2 times", replay_payload_errors(ambiguous, target)[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_payload_old_absent_from_the_target_is_a_direct_failure(self) -> None:
         evidence = ProbePayloadEvidence(
             target="src/example.py", before="", old="missing", new="new", after=""
@@ -4197,7 +4197,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("occurs 0 times", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_crlf_and_non_utf8_preflight_agrees_with_the_runner(self) -> None:
         crlf_bytes = b"before\r\nold\r\nafter"
         crlf_evidence = ProbePayloadEvidence(
@@ -4256,7 +4256,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                 ["target is not readable UTF-8 text"],
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_target_pipe_entity_decodes_to_the_same_safe_git_path(self) -> None:
         evidence = ProbePayloadEvidence(
             target="src/a|b.py", before="", old="old", new="new", after=""
@@ -4348,7 +4348,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                     else:
                         self.assertEqual(violations, [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_empty_probe_table_is_no_claim_but_a_blank_data_row_fails(self) -> None:
         empty = _empty_probe_report()
         self.assertFalse(claims_probe_evidence(empty))
@@ -4454,7 +4454,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                 expected,
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_claim_detector_ignores_reader_invisible_and_protocol_only_text(
         self,
     ) -> None:
@@ -4509,7 +4509,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         self.assertFalse(claims_probe_evidence(malformed))
         self.assertEqual(report_payload_violations(malformed, "verification"), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_malformed_direct_evidence_tables_do_not_mask_probe_claims(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             columns = mandated_report_columns(
@@ -4540,7 +4540,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                         [],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_probe_cells_reject_entity_blank_after_one_decode(self) -> None:
         evidence = ProbePayloadEvidence(
             target="src/example.py", before="", old="old", new="new", after=""
@@ -4576,7 +4576,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                             ["required Probe results table is missing or malformed"],
                         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_named_zero_width_space_flows_through_all_three_report_tables(
         self,
     ) -> None:
@@ -4618,7 +4618,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             with self.subTest(role=contract.role):
                 self.assertTrue(produced_section_violates(report, contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_summaries_ellipsis_and_flattened_payloads_are_not_canonical(self) -> None:
         for rendered in (
             "",
@@ -4631,7 +4631,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             with self.subTest(rendered=rendered), self.assertRaises(ValueError):
                 decode_probe_payload(rendered)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_report_row_uses_its_own_role_commit_and_exact_decoded_target(self) -> None:
         evidence = ProbePayloadEvidence(
             target="src/example.py",
@@ -4663,7 +4663,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             report_payload_violations(mismatch, "implementation")[0],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_omitted_or_ambiguous_representation_fails_a_probe_row(self) -> None:
         omitted = _synthetic_probe_report("implementation", "…")
         self.assertIn(
@@ -5095,7 +5095,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                         ],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_non_table_prose_after_probe_scaffold_remains_legal(self) -> None:
         report = (
             f"{_empty_probe_report()}\n"
@@ -5110,7 +5110,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertEqual(report_payload_violations(report, role), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_to_six_backslashes_before_pipe_remain_probe_prose(self) -> None:
         for slash_count in range(1, 7):
             slashes = "\\" * slash_count
@@ -5174,7 +5174,7 @@ class IndexBackedReportCorpusTests(unittest.TestCase):
                     self.assertEqual(post, [(record, staged_bad)])
                     self.assertTrue(produced_section_violates(post[0][1], contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_index_reader_refuses_missing_unmerged_symlink_gitlink_and_non_utf8(
         self,
     ) -> None:
@@ -5458,11 +5458,11 @@ class CycleCostAndProjectionTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_durable_and_compact_projection_contract_is_exact(self) -> None:
         self.assertEqual(projection_contract_defects(self.lifecycle), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_documented_fence_is_the_producer_field_tuple_in_order(self) -> None:
         # IMPL-63: the direct comparison, so the failure names the field rather than
         # only "not the exact eight-field schema". Ordered on purpose — a fence with
@@ -5475,7 +5475,7 @@ class CycleCostAndProjectionTests(unittest.TestCase):
         )
         self.assertIs(PROJECTION_FIELDS, durable_projection.PROJECTION_FIELDS)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_renaming_or_reordering_a_producer_field_reddens_and_names_it(self) -> None:
         # Renaming `cost_vector` in the producer, and reordering the documented fence
         # without reordering the producer, are the two divergences the hand-typed twin
@@ -5500,7 +5500,7 @@ class CycleCostAndProjectionTests(unittest.TestCase):
         ):
             self.assertNotEqual(projection_contract_defects(self.lifecycle), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_projection_stays_presentation_only_for_the_lifecycle_guard(
         self,
     ) -> None:
@@ -5509,7 +5509,7 @@ class CycleCostAndProjectionTests(unittest.TestCase):
         guard = (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
         self.assertNotIn("durable_projection", guard)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_projection_field_and_authority_boundary_is_load_bearing(
         self,
     ) -> None:
@@ -5518,7 +5518,7 @@ class CycleCostAndProjectionTests(unittest.TestCase):
                 mutated = self.lifecycle.replace(f"\n{field}\n", "\n", 1)
                 self.assertNotEqual(projection_contract_defects(mutated), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_compact_cost_projection_is_code_owned_and_refusal_preserves_full_evidence(
         self,
     ) -> None:
@@ -5551,7 +5551,7 @@ class CycleCostAndProjectionTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_selective_reports_keep_every_card_and_cumulative_closure(self) -> None:
         self.assertEqual(selective_verification_contract_defects(self.impl_verify), [])
         for old, new in (
@@ -5593,13 +5593,13 @@ class RoutingEvidenceContractTests(unittest.TestCase):
             for name in DELIVERY_REPORT_SKILLS
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_delivery_report_template_keeps_routing_and_cost_evidence(
         self,
     ) -> None:
         self.assertEqual(routing_evidence_contract_defects(self.skills), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_report_surface_is_independently_mutation_sensitive(self) -> None:
         for skill in DELIVERY_REPORT_SKILLS:
             for fragment in ("**Routing receipt:**", "**Cost vector:**"):
@@ -5625,7 +5625,7 @@ class RoutingEvidenceContractTests(unittest.TestCase):
                     defects,
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_expected_base_started_head_and_workspace_are_distinct_fields(self) -> None:
         receipt_fields = "expected base; started HEAD; workspace"
         omissions = {
@@ -5646,7 +5646,7 @@ class RoutingEvidenceContractTests(unittest.TestCase):
                     defects = routing_evidence_contract_defects(mutated)
                     self.assertIn(f"{skill} report metadata omits {field}", defects)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_moving_a_durable_row_to_an_inert_comment_does_not_preserve_it(
         self,
     ) -> None:
@@ -5725,7 +5725,7 @@ class CostVectorPredicateTests(unittest.TestCase):
             "## Card results\n"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_field_stating_a_byte_number_is_clean(self) -> None:
         field = self.field(
             "tokens `unavailable`; money `unavailable`; wall clock 61 s; coordination "
@@ -5735,7 +5735,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         assert field is not None
         self.assertIsNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_field_naming_a_file_instead_of_a_number_is_a_defect(self) -> None:
         # The measured defect, in the wording the round actually committed: it names the
         # fixture holding the count and declines to read it.
@@ -5751,7 +5751,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         assert defect is not None
         self.assertIn("never by naming the file that holds it", defect)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_field_omitting_the_dimension_entirely_is_a_defect(self) -> None:
         field = self.field(
             "tokens unavailable; money unavailable; wall clock not measured; "
@@ -5762,7 +5762,7 @@ class CostVectorPredicateTests(unittest.TestCase):
             cost_vector_defect(field), "names no prompt/context byte dimension at all"
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_round_reaching_no_mandatory_family_discharges_without_a_number(
         self,
     ) -> None:
@@ -5774,7 +5774,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         assert field is not None
         self.assertIsNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_count_that_carries_no_byte_unit_does_not_discharge(self) -> None:
         # A `Cost vector` is full of numbers that are not byte counts. Discharging on a
         # bare digit would let "2 retries" answer a question about context size.
@@ -5785,7 +5785,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         assert field is not None
         self.assertIsNotNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_byte_figure_before_the_dimension_does_not_discharge_it(self) -> None:
         # The discharge is read from the dimension onward, so a byte figure quoted for
         # another purpose earlier in the row cannot answer a dimension left open later.
@@ -5796,7 +5796,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         assert field is not None
         self.assertIsNotNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_field_is_read_across_the_wrapped_lines_of_one_bullet(self) -> None:
         # Reports wrap this field over several lines; a line-at-a-time read would see
         # the lead-in only and call every wrapped report defective.
@@ -5810,7 +5810,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         self.assertIn("149,190 B", field)
         self.assertIsNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_dimension_is_matched_whatever_its_case_or_number(self) -> None:
         # The recorded `Read how` swept case-sensitively for `prompt/context byte`,
         # while every delivered report writes `Prompt/context bytes`. Both spellings
@@ -5821,7 +5821,7 @@ class CostVectorPredicateTests(unittest.TestCase):
                 assert field is not None
                 self.assertIsNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_impl_verify_template_row_filled_with_a_number_is_clean(self) -> None:
         # `pragmatic-review-report-v114.md#CR-01`: a verifier that read "retain ...
         # prompt/context bytes" wrote "prompt bytes 35,477", which the gate refused.
@@ -5832,7 +5832,7 @@ class CostVectorPredicateTests(unittest.TestCase):
         assert field is not None
         self.assertIsNone(cost_vector_defect(field))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_report_only_quoting_the_field_in_a_table_carries_no_field(self) -> None:
         # The finding report and this package's guide both do exactly this. A whole-file
         # substring sweep counts them as carriers; reading the bullet does not.

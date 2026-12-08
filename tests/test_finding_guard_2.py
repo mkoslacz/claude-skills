@@ -13,7 +13,6 @@ from unittest.mock import patch
 from tests.gate_scope import (
     E2E_LEVEL,
     PROSE_CONTRACT_SUBJECT,
-    STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
     assertion_subject,
     gate_scope,
@@ -2545,7 +2544,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             self.assertFalse(active)
             self.assertEqual(errors, ["git show timed out (60s)"])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_git_call_site_is_isinstance_checked(self) -> None:
         """Site six, and any site after it: derived from source, not a list.
 
@@ -4412,7 +4411,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 self.assertEqual(INLINE_REFUSED in result.stderr, not closes)
                 self.assertNotIn(ref, result.stdout)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_contract_states_the_landed_closure_and_its_reading(self) -> None:
         """The rule half. Deleting any of it leaves the parser green and the
         contract silent, which is CLAUDE.md's sixth vacuous-guard shape."""
@@ -4439,7 +4438,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
                 self.assertIn(required, lifecycle)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_inline_repair_rule_states_its_bound_windows_and_g64_boundary(
         self,
     ) -> None:
@@ -4470,7 +4469,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             lifecycle,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_confirmed_by_states_its_own_carve_out(self) -> None:
         """The contract must say `Confirmed by`'s content is unenforced.
 
@@ -4492,7 +4491,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             lifecycle,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_contract_states_the_naming_cell_rule(self) -> None:
         """The contract half of the narrowed downgrade rule, pinned.
 
@@ -4514,7 +4513,7 @@ class FindingGuardTestsShard2(_FindingGuardSupport, unittest.TestCase):
             lifecycle,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_contract_decides_what_a_naming_cell_may_hold(self) -> None:
         """The `holistic / IMPL-4` decision, pinned in the contract text.
 

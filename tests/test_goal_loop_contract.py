@@ -54,7 +54,6 @@ from tests.contract_support import (
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
     PROSE_CONTRACT_SUBJECT,
-    STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
     assertion_subject,
     gate_scope,
@@ -710,7 +709,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 "not references/goal-loop.md",
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_goal_loop_reference_states_the_bound_the_constant_carries(self) -> None:
         # Provenance, both ways: this constant is not invented, and a harness change
         # that updates the reference but not this file (or the reverse) fails loudly
@@ -724,7 +723,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "reference dropped one of its two statements",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_states_the_reason_without_the_number(self) -> None:
         text = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
         self.assertNotRegex(
@@ -748,7 +747,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "states — a reason, not a number",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_impl_guide_goal_summary_keeps_outcome_after_cumulative_clean(self) -> None:
         planner = " ".join(
@@ -765,7 +764,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             planner.index("fresh impl-verify"), planner.index("cumulative clean")
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_goal_profile_is_recorded_and_preserved_without_inference(self) -> None:
         self.assertIn(
             "**Start profile:** {default | promoted, copied from the first guide}",
@@ -798,7 +797,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             profile_clause,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_second_generation_verification_resume_resolves_original_goal_package(
         self,
     ) -> None:
@@ -1018,7 +1017,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             loop,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_the_unattempted_package_migration_rule_is_published_by_every_owner(
         self,
@@ -1058,7 +1057,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             verifier,
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_parent_review_cycle_activates_goal_without_a_second_user_prompt(
         self,
     ) -> None:
@@ -1106,7 +1105,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             with self.subTest(activation_obligation=obligation):
                 self.assertIn(obligation, activation_payload)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_full_pipeline_condition_carries_the_closing_code_rereview(self) -> None:
         collapsed = " ".join(self.goal_loop_text.split())
         activation_payload = " ".join(self.template.split())
@@ -1127,7 +1126,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self.assertIn("accept_full_reaudit", activation_payload)
         self.assertIn("dopiero wtedy state=success", activation_payload)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_review_cycle_goal_directive_carries_per_turn_multi_agent_opt_in(
         self,
     ) -> None:
@@ -1143,7 +1142,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "later explicit operator activation is a new run request", runtime
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_phase_delivery_dispatch_keeps_bootstrap_and_blocked_state_visible(
         self,
     ) -> None:
@@ -1244,7 +1243,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
 
 
 class PackageIntakeTargetFindingsTests(unittest.TestCase):
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_package_intake_states_the_target_findings_rule_for_uncarded_findings(
         self,
@@ -1800,7 +1799,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             "escalation": "block when unavailable",
         }
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_independent_measurements_share_one_fail_closed_admission(self) -> None:
         self.assertEqual(
             protected_admission_contract_defects(self.runtime, self.actors, self.goal),
@@ -2116,7 +2115,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     )
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority(
         self,
     ) -> None:
@@ -2186,7 +2185,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_verify_outcome_and_rereview_dispatch_is_no_history_and_strength_bounded(
         self,
     ) -> None:
