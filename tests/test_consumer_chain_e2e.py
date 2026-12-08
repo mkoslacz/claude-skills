@@ -90,7 +90,8 @@ NO_CHAIN_SHAPE: dict[str, str] = {
     identity("docs/audits/pragmatic-review-report-v159.md"): (
         "an admission and correction defect of one report field, not a chain shape: a"
         " target-IV replan's verification naming `Source reports` resume refuses is"
-        " refused before commit (tests/test_source_reports_admission_e2e.py) and a"
+        " refused before commit (tests/test_source_reports_admission_e2e.py and its shard"
+        " tests/test_source_reports_admission_e2e_2.py) and a"
         " committed one is corrected, then observed and resumed"
         " (tests/test_source_reports_correction_e2e.py), both layouts each"
     ),
@@ -104,7 +105,9 @@ NO_CHAIN_SHAPE: dict[str, str] = {
         "an admission-parity class: each repair-round point reads its later point's"
         " predicate; the landed and below-floor repair rounds close through resume"
         " and the other shapes stop at their earliest refusal, both layouts each in"
-        " tests/test_admission_parity_e2e_4.py and tests/test_admission_parity_e2e_5.py;"
+        " tests/test_admission_parity_e2e_4.py and tests/test_admission_parity_e2e_5.py and"
+        " their shards tests/test_admission_parity_e2e_4_2.py,"
+        " tests/test_admission_parity_e2e_5_2.py and tests/test_admission_parity_e2e_5_3.py;"
         " the operator-continued repair round closes through resume in"
         " tests/test_admission_parity_e2e_6.py"
     ),
@@ -267,7 +270,7 @@ CHAIN_MATRIX = (
         "new",
         "agy",
         THROUGH_TERMINAL,
-        "tests.test_agy_delivery_e2e",
+        "tests.test_agy_delivery_e2e_2",
         "NewAgyChainTests.test_agy",
         ("docs/audits/operator-findings-20261202-2109-antigravity-delivery.md#OP-04",),
     ),
@@ -357,7 +360,7 @@ CHAIN_MATRIX = (
         "new",
         "refusal-route",
         THROUGH_TERMINAL,
-        "tests.test_refusal_route_chain_e2e",
+        "tests.test_refusal_route_chain_e2e_2",
         "NewRefusalRouteChainTests.test_refusal_route",
         (
             identity(

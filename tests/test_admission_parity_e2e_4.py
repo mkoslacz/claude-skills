@@ -305,17 +305,5 @@ class NewLandedRowTests(LandedRowCell):
         self.exercise_landed_row("new_landed_row")
 
 
-class LegacyBelowFloorProbeTests(BelowFloorProbeCell):
-    def test_a_below_floor_probe_defect_admits_its_measurement_repair(self) -> None:
-        self.exercise_below_floor_probe("legacy_below_floor_probe")
-
-
-class NewBelowFloorProbeTests(BelowFloorProbeCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    def test_a_below_floor_probe_defect_admits_its_measurement_repair(self) -> None:
-        self.exercise_below_floor_probe("new_below_floor_probe")
-
-
 if __name__ == "__main__":
     unittest.main()

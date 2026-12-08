@@ -481,6 +481,15 @@ SPLIT_SHARDS = (
     "tests.test_consumer_chain_e2e_8",
     "tests.test_consumer_chain_e2e_9",
     "tests.test_delivery_flow_e2e_6",
+    # `docs/audits/operator-findings-20261208-1146-b2-gate-speed-and-direct-iv.md#OP-03`:
+    # the five longest end-to-end modules, split by TestCase so no one module sets the
+    # run's floor.
+    "tests.test_admission_parity_e2e_4_2",
+    "tests.test_admission_parity_e2e_5_2",
+    "tests.test_admission_parity_e2e_5_3",
+    "tests.test_source_reports_admission_e2e_2",
+    "tests.test_agy_delivery_e2e_2",
+    "tests.test_refusal_route_chain_e2e_2",
 )
 
 

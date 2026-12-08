@@ -411,10 +411,3 @@ class SourceReportsAdmissionCell(ReplanVerificationFixture):
 class LegacySourceReportsAdmissionTests(SourceReportsAdmissionCell):
     def test_every_admission_point_refuses_the_consumer_source_reports(self) -> None:
         self.exercise("legacy_source_reports_admission")
-
-
-class NewSourceReportsAdmissionTests(SourceReportsAdmissionCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    def test_every_admission_point_refuses_the_consumer_source_reports(self) -> None:
-        self.exercise("new_source_reports_admission")

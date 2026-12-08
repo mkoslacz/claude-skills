@@ -8,7 +8,6 @@ import re
 import shlex
 import subprocess
 import sys
-import unittest
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -339,25 +338,3 @@ class LegacyRefusalRouteChainTests(RefusalRouteChainCell):
         self.assertEqual(PROVENANCE, cell.provenance)
         self.assertEqual(chain.THROUGH_TERMINAL, cell.steps)
         self.exercise_attempt("legacy_refusal_route_chain")
-
-
-class NewRefusalRouteChainTests(RefusalRouteChainCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        if new_layout_selected():
-            # The import hook already moves every legacy spelling under the new
-            # root, so a second, explicit new root would be moved twice.
-            raise unittest.SkipTest("the new cell names its root; the hook moves none")
-        super().setUpClass()
-
-    def test_refusal_route(self) -> None:
-        cell = next(
-            cell
-            for cell in chain.CHAIN_MATRIX
-            if (cell.layout, cell.shape) == ("new", "refusal-route")
-        )
-        self.assertEqual(PROVENANCE, cell.provenance)
-        self.assertEqual(chain.THROUGH_TERMINAL, cell.steps)
-        self.exercise_attempt("new_refusal_route_chain")

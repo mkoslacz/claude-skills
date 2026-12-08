@@ -399,40 +399,5 @@ class LegacyRootsTests(RootsCell):
         self.exercise_roots()
 
 
-class NewRootsTests(RootsCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    def test_ledger_init_names_both_root_lists_and_the_side_resume_reads(self) -> None:
-        self.exercise_roots()
-
-
-class LegacyParallelVerificationTests(ParallelVerificationCell):
-    def test_a_parallel_verification_is_refused_where_resume_and_observe_agree(
-        self,
-    ) -> None:
-        self.exercise_parallel_verification("legacy_parallel_verification")
-
-
-class NewParallelVerificationTests(ParallelVerificationCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    def test_a_parallel_verification_is_refused_where_resume_and_observe_agree(
-        self,
-    ) -> None:
-        self.exercise_parallel_verification("new_parallel_verification")
-
-
-class LegacyPlannedAfterRepairTests(PlannedAfterRepairCell):
-    def test_a_planned_dispatch_after_its_repair_is_refused_as_a_repair(self) -> None:
-        self.exercise_planned_after_repair("legacy_planned_after_repair")
-
-
-class NewPlannedAfterRepairTests(PlannedAfterRepairCell):
-    artifact_root = base.LAYOUT_NEW_ROOT
-
-    def test_a_planned_dispatch_after_its_repair_is_refused_as_a_repair(self) -> None:
-        self.exercise_planned_after_repair("new_planned_after_repair")
-
-
 if __name__ == "__main__":
     unittest.main()

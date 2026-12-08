@@ -45,7 +45,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from tests import test_consumer_chain_e2e as chain
 from tests import test_delivery_flow_e2e as base
 from tests.test_agy_models import LIVE_LISTING
 from tests.test_agy_native_records import (
@@ -1088,9 +1087,8 @@ def git_branch(worktree: Path) -> str:
     return base.git(worktree, "rev-parse", "--abbrev-ref", "HEAD")
 
 
-class LegacyAgyChainTests(AgyDeliveryFixture):
-    def test_agy(self) -> None:
-        self.agy_chain("legacy_agy")
+class AgyRefusalFixture(AgyDeliveryFixture):
+    """The test-free helpers the two verifier-refusal tests share, across both modules."""
 
     def launched_verifier(self, path: str) -> tuple[str, str, str]:
         """Writers, close-round, report and `launch-verify`, as the chain runs them.
@@ -1190,6 +1188,11 @@ class LegacyAgyChainTests(AgyDeliveryFixture):
             efforts=[envelope["resolved_effort"]],
         )
 
+
+class LegacyAgyChainTests(AgyRefusalFixture):
+    def test_agy(self) -> None:
+        self.agy_chain("legacy_agy")
+
     def test_an_altered_verifier_return_refuses_at_admission(self) -> None:
         path = "agy_refusal"
         implementation, head, verification = self.launched_verifier(path)
@@ -1212,37 +1215,6 @@ class LegacyAgyChainTests(AgyDeliveryFixture):
                 (self.root / verification).exists(),
             ),
         )
-
-    def test_the_admission_first_payload_blocks_the_verifier(self) -> None:
-        """Negative control: the payload before IV-01's repair reproduces the live block."""
-        path = "agy_admission_first"
-        implementation, head, verification = self.launched_verifier(path)
-        out = self.judgment_out["verifier"]
-        self.admission_first(out)
-        self.refused_verification(implementation, path, (2, "posted [blocked]"))
-        self.assertEqual(
-            (
-                "wave driver: WAVE_DRIVER_AGY_ADMISSION: member 'verifier' posted "
-                f"[blocked]: {json.dumps(PRE_ADMISSION_DEADLOCK)}; publication refused",
-                head,
-                False,
-                False,
-            ),
-            (
-                self.refused,
-                base.git(self.root, "rev-parse", "HEAD"),
-                (self.root / verification).exists(),
-                (out / "agy-admission.json").exists(),
-            ),
-        )
-
-
-class NewAgyChainTests(AgyDeliveryFixture):
-    artifact_root = base.LAYOUT_NEW_ROOT
-    package_cards = chain.THREE_CARD_PACKAGE
-
-    def test_agy(self) -> None:
-        self.agy_chain("new_agy")
 
 
 if __name__ == "__main__":
