@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261208-2208-b4-cycle-speedup-and-review-quality-impl-guide-20261208-2225.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | b4-w1 | launch:c76f7ce48c7752610f0865a49c99ba9379a383f7b0df82095905182e69ea979c |
+| docs/impl-guides/operator-findings-20261208-2208-b4-cycle-speedup-and-review-quality-impl-guide-20261208-2225.md | docs/impl-guides/operator-findings-20261208-2208-b4-cycle-speedup-and-review-quality-impl-guide-20261208-2225-verify-report-20261209-0043.md | 1 | 1 | repair | 1 | Agent 2 | b4-r2-w1 | launch:6bfc032da6b4134a544b23d463ebdd6acf3dff5860b48ae862cd752f2bdfff79 |
