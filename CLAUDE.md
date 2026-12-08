@@ -458,6 +458,8 @@ python3 -m mypy
 git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
 ```
 
+Run any command of this block as `tools/plumbrule-env <command>` to get its environment: no `PYTHONPATH` or `VIRTUAL_ENV`, and the skills runtime and Homebrew first on `PATH`. The block's `shellcheck` line reads only `*.sh`, so `shellcheck --severity=error tools/plumbrule-env` reads the wrapper by name.
+
 The full `python3 tools/concurrent_test_run.py` run includes the layout-differential lane.
 
 Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration

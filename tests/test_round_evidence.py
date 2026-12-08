@@ -10237,6 +10237,236 @@ class FullGateBlockSweepTests(GateRunFixture, unittest.TestCase):
         self.assertEqual(0, self.runs(self.sweep_counter))
 
 
+class RoundGapCallerPrefixTests(unittest.TestCase):
+    """The one gap owner speaks with the prefix of the launch that called it."""
+
+    PREFIXES = ("WAVE_DRIVER_VERIFY", "WAVE_DRIVER_OUTCOME")
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        self.root = self.directory / "repository"
+        self.root.mkdir()
+        for arguments in (
+            ("init", "--quiet", "--initial-branch", "main"),
+            ("config", "user.email", "gap@example.com"),
+            ("config", "user.name", "Gap"),
+        ):
+            self.git(*arguments)
+        self.base = self.commit("src/base.py")
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.root), *arguments],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def commit(self, path: str) -> str:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(path + "\n", encoding="utf-8")
+        self.git("add", "--", path)
+        self.git("commit", "--quiet", "--message", path)
+        return self.git("rev-parse", "HEAD")
+
+    def fork(self) -> tuple[str, str]:
+        """Two commits on the base, neither an ancestor of the other."""
+
+        left = self.commit("src/left.py")
+        self.git("checkout", "--quiet", "--detach", self.base)
+        right = self.commit("src/right.py")
+        return left, right
+
+    def collection(self, name: str, base: str, head: str, **extra: Any) -> Path:
+        path = self.directory / f"{name}.json"
+        document: dict[str, Any] = {
+            "terminal_records": [{"expected_base": base}],
+            "manifest": {"workers": [{"owner": "integration", "role": "integration"}]},
+            "receipts": [
+                {"owner": "integration", "expected_base": base, "final_head": head}
+            ],
+        }
+        document.update(extra)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return path
+
+    def refusal(self, call: Callable[..., object], *args: Any, **kwargs: Any) -> str:
+        with self.assertRaises(evidence.RoundEvidenceError) as raised:
+            call(*args, **kwargs)
+        return str(raised.exception)
+
+    def assert_each_prefix(self, call: Callable[[str], object], *, text: str) -> None:
+        for prefix in self.PREFIXES:
+            with self.subTest(prefix=prefix, text=text):
+                message = self.refusal(call, prefix)
+                self.assertTrue(message.startswith(f"{prefix}: "), message)
+                self.assertIn(text, message)
+
+    def test_each_raising_helper_starts_with_its_callers_prefix(self) -> None:
+        left, right = self.fork()
+        missing = self.directory / "missing.json"
+        invalid = self.directory / "invalid-base.json"
+        invalid.write_text(
+            json.dumps({"terminal_records": [{"expected_base": "not-a-commit"}]}),
+            encoding="utf-8",
+        )
+        no_receipt = self.collection("no-receipt", self.base, left, receipts=[])
+        left_head = self.collection("left-head", self.base, left)
+        right_head = self.collection("right-head", self.base, right)
+        writers = {"manifest": {"workers": [{"owner": "w", "role": "writer"}]}}
+        no_writer_receipt = self.collection("no-writer-receipt", left, left, **writers)
+        bad_writer_head = self.collection(
+            "bad-writer-head",
+            left,
+            left,
+            receipts=[{"owner": "w", "final_head": "bad"}],
+            **writers,
+        )
+        diverged_writer = self.collection(
+            "diverged-writer",
+            left,
+            left,
+            receipts=[{"owner": "w", "final_head": right}],
+            **writers,
+        )
+        reached = evidence._gap_collection_reached_head
+        for text, call in (
+            (
+                "--collection",
+                lambda p: evidence._gap_collection_bases(missing, error_prefix=p),
+            ),
+            (
+                "invalid writer base",
+                lambda p: evidence._gap_collection_bases(invalid, error_prefix=p),
+            ),
+            (
+                "multiple writer bases",
+                lambda p: evidence._gap_ordered_collection_bases(
+                    self.root, missing, [left, right], error_prefix=p
+                ),
+            ),
+            (
+                "invalid writer base",
+                lambda p: evidence._gap_collection_expected_base(
+                    self.root, invalid, error_prefix=p
+                ),
+            ),
+            (
+                "--collection",
+                lambda p: evidence._gap_integration_receipt_heads(
+                    self.root, [missing], error_prefix=p
+                ),
+            ),
+            (
+                "no integration receipt",
+                lambda p: evidence._gap_integration_receipt_heads(
+                    self.root, [no_receipt], error_prefix=p
+                ),
+            ),
+            (
+                "one ancestry chain",
+                lambda p: evidence._gap_integration_receipt_heads(
+                    self.root, [left_head, right_head], error_prefix=p
+                ),
+            ),
+            (
+                "missing writer receipts",
+                lambda p: reached(
+                    self.root, [left_head, no_writer_receipt], error_prefix=p
+                ),
+            ),
+            (
+                "invalid writer head",
+                lambda p: reached(
+                    self.root, [left_head, bad_writer_head], error_prefix=p
+                ),
+            ),
+            (
+                "does not descend from",
+                lambda p: reached(
+                    self.root, [left_head, diverged_writer], error_prefix=p
+                ),
+            ),
+        ):
+            self.assert_each_prefix(call, text=text)
+
+    def test_round_gaps_refusals_follow_the_caller_prefix(self) -> None:
+        left, right = self.fork()
+        # A second collection forked from the first's reach, then one that starts
+        # before it while reaching past it.
+        forked = (
+            self.collection("first", self.base, left),
+            self.collection("forked", right, right),
+        )
+        self.git("checkout", "--quiet", "--detach", left)
+        after = self.commit("src/after.py")
+        early = (
+            self.collection("early-first", self.base, left),
+            self.collection("early-second", self.base, after),
+        )
+        for collections, head, trailing, text in (
+            (forked, right, False, "collections have no sequential base"),
+            (early, after, True, "starts before the previous"),
+        ):
+            for prefix in self.PREFIXES:
+                with self.subTest(prefix=prefix, text=text):
+                    message = self.refusal(
+                        evidence.round_gaps,
+                        self.root,
+                        collections,
+                        head,
+                        collections,
+                        guide="g.md",
+                        wave=1,
+                        output=self.directory / f"out-{trailing}-{prefix}",
+                        error_prefix=prefix,
+                        include_trailing_gap=trailing,
+                    )
+                    self.assertTrue(message.startswith(f"{prefix}: "), message)
+                    self.assertIn(text, message)
+
+    def test_the_verify_gap_names_launch_verify_and_the_outcome_gap_keeps_close_round(
+        self,
+    ) -> None:
+        product = self.commit("src/unowned.py")
+        first = self.collection("first", self.base, self.base)
+        second = self.collection("second", product, product)
+        verify = self.refusal(
+            lambda: evidence.round_gaps(
+                self.root,
+                (first, second),
+                product,
+                (first, second),
+                guide="g.md",
+                wave=1,
+                output=self.directory / "verify-gaps",
+                error_prefix="WAVE_DRIVER_VERIFY",
+                include_trailing_gap=False,
+            )
+        )
+        for word in ("launch-verify", "--integration-path", "--integration-repair"):
+            self.assertIn(word, verify)
+        self.assertNotIn("close-round", verify)
+        outcome = self.refusal(
+            lambda: evidence.round_gaps(
+                self.root,
+                (first,),
+                product,
+                (first,),
+                guide="g.md",
+                wave=1,
+                output=self.directory / "outcome-gaps",
+                error_prefix="WAVE_DRIVER_OUTCOME",
+                include_trailing_gap=True,
+            )
+        )
+        self.assertTrue(outcome.startswith("WAVE_DRIVER_OUTCOME: "), outcome)
+        self.assertIn("close-round", outcome)
+
+
 class RefusalRouteTests(unittest.TestCase):
     """OP-03 (IMPL-15): every refusal of this file names its lawful next step."""
 

@@ -539,14 +539,21 @@ def _executor_report(
     return _executor_report_lines(final, cards, require_complete=require_complete)
 
 
+#: The heading and list-marker decoration of a report line: the one pattern text
+#: `_report_line` applies and the generated pipeline's JavaScript reader embeds,
+#: so the two readers cannot drift (`### IMPL-13: FAILED` skipped the fix stage).
+_REPORT_HEADING_PATTERN = r"^#{1,6}[ \t]+"
+_REPORT_LIST_MARKER_PATTERN = r"^[-*+][ \t]+"
+
+
 def _report_line(raw: str) -> str:
     """One report line without the decoration executors add to the brief's lines.
 
     In practice: a heading or list marker, bold markers and trailing padding; a
     card line may carry a one-line summary.
     """
-    line = re.sub(r"^#{1,6}[ \t]+", "", raw.strip(" \t"))
-    return re.sub(r"^[-*+][ \t]+", "", line).replace("**", "")
+    line = re.sub(_REPORT_HEADING_PATTERN, "", raw.strip(" \t"))
+    return re.sub(_REPORT_LIST_MARKER_PATTERN, "", line).replace("**", "")
 
 
 def _executor_report_lines(
@@ -1203,7 +1210,9 @@ def render_workflow(
         "        const beginMarkers = relayLines.map((line, index) => line.replace(/[ \\t]+$/, '') === 'CODEX-FINAL-BEGIN' ? index : -1).filter((index) => index >= 0);\n"
         "        const endMarkers = relayLines.map((line, index) => line.replace(/[ \\t]+$/, '') === 'CODEX-FINAL-END' ? index : -1).filter((index) => index >= 0);\n"
         "        const finalBlock = beginMarkers.length === 1 && endMarkers.length === 1 && endMarkers[0] > beginMarkers[0] ? relayLines.slice(beginMarkers[0] + 1, endMarkers[0]).join('\\n') : null;\n"
-        "        const lines = finalBlock === null ? [] : finalBlock.split(/[\\n\\r\\u2028\\u2029]/).map((raw) => raw.replace(/^[ \\t]+|[ \\t]+$/g, '').replace(/^[-*+][ \\t]+/, '').replace(/\\*\\*/g, ''));\n"
+        "        const lines = finalBlock === null ? [] : finalBlock.split(/[\\n\\r\\u2028\\u2029]/).map((raw) => raw.replace(/^[ \\t]+|[ \\t]+$/g, '')"
+        f".replace(/{_REPORT_HEADING_PATTERN}/, '').replace(/{_REPORT_LIST_MARKER_PATTERN}/, '')"
+        ".replace(/\\*\\*/g, ''));\n"
         "        const explicitStates = lines.map((line) => line.match(/^Terminal state: (complete|blocked)\\b/)).filter(Boolean);\n"
         "        const headerStates = lines.map((line) => line.match(/^#*\\s*Agent \\d+ \\u2014 Workstream\\b.*?(?:\\u2014|\\u2013|:)\\s*(complete|blocked)$/)).filter(Boolean);\n"
         "        const terminalState = explicitStates.length ? explicitStates[0][1] : headerStates.length === 1 ? headerStates[0][1] : null;\n"

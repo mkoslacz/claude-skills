@@ -225,6 +225,7 @@ retains transcripts, commits writers, runs `close` (with `--final` gates/reading
 failure, and writes `<run>/close-round/handover.md`; start next round fresh from it. `launch-verify`
 writes verifier inputs. Zero commits end `wave N: blocked — no writer commit` (no gate/report/verify). A `FAILED`
 card gets one same-wave `prepare --cards` repair redispatch (widen via `--decisions`) within the internal limit.
+When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands.
 
 For cycle guides, supply `--execution-budget` per `references/runtime-execution.md` → `Internal redispatch bound`.
 Use generated `writer_dispatch` unchanged. Missing fast/wave lanes never authorize whole-suite

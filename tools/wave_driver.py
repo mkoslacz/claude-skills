@@ -154,6 +154,10 @@ PINNED_TEXT_LINE = re.compile(r"(?m)^- Pinned text:\s*(.*)$")
 LAUNCH_INPUT_NAME = "launch-input.json"
 CALLS_NAME = "calls.json"
 LAUNCH_SCRIPT_NAME = "launch.workflow.js"
+#: The one-agent scripts a Claude Code `launch-verify` / `launch-outcome` writes beside
+#: `dispatch-calls.json`, so the coordinator wraps no arguments by hand.
+VERIFY_SCRIPT_NAME = "verify.workflow.js"
+OUTCOME_SCRIPT_NAME = "outcome.workflow.js"
 RECORDS_DIRNAME = "records"
 #: Under Antigravity the swarm launch plan stands where the Workflow script does,
 #: and the coordinator's `retain` writes each member's collection beneath it.
@@ -1927,6 +1931,38 @@ def render_launch_script(
         + "  }),\n"
         + ");\n"
         + "return reports;\n"
+    )
+
+
+def render_judgment_script(
+    arguments: Mapping[str, Any], *, name: str, description: str
+) -> str:
+    """The one-agent Workflow script for a judgment launch's exact `agent()` arguments.
+
+    The prompt and options are the very values `dispatch-calls.json` holds; a
+    model that takes no effort is handed none, and no clock or random source is read.
+    """
+
+    options = {
+        key: arguments[key]
+        for key in ("label", "phase", "model", "effort")
+        if arguments.get(key) is not None
+    }
+    meta = {
+        "name": name,
+        "description": description,
+        "phases": [{"title": arguments["phase"], "detail": "one judgment agent"}],
+    }
+    return (
+        "// Routing: references/runtime-execution.md#delegated-routing-authority\n"
+        + "export const meta = "
+        + json.dumps(meta, indent=2)
+        + ";\n\n"
+        + f"phase({json.dumps(arguments['phase'])});\n"
+        + f"const result = await agent({json.dumps(arguments['prompt'])}, "
+        + json.dumps(options, indent=2)
+        + ");\n"
+        + "return result;\n"
     )
 
 
@@ -5436,48 +5472,64 @@ def guide_source_paths(guide: str, *, exclude: Sequence[str] = ()) -> list[str]:
     return result
 
 
-def _integration_receipt_heads(root: Path, collections: Sequence[Path]) -> list[str]:
+def _integration_receipt_heads(
+    root: Path, collections: Sequence[Path], *, error_prefix: str
+) -> list[str]:
     from tools import round_evidence
 
     try:
-        return round_evidence._gap_integration_receipt_heads(root, collections)
+        return round_evidence._gap_integration_receipt_heads(
+            root, collections, error_prefix=error_prefix
+        )
     except round_evidence.RoundEvidenceError as error:
         detail, route = untail(error)
         raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
-def _collection_reached_head(root: Path, collections: Sequence[Path]) -> str | None:
+def _collection_reached_head(
+    root: Path,
+    collections: Sequence[Path],
+    *,
+    error_prefix: str = "WAVE_DRIVER_OUTCOME",
+) -> str | None:
+    # The default is `tools/terminal_owner.py`'s, which reads the closing outcome's gap.
     from tools import round_evidence
 
     try:
-        return round_evidence._gap_collection_reached_head(root, collections)
+        return round_evidence._gap_collection_reached_head(
+            root, collections, error_prefix=error_prefix
+        )
     except round_evidence.RoundEvidenceError as error:
         detail, route = untail(error)
         raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
-def _collection_integration_heads(root: Path, collections: Sequence[Path]) -> list[str]:
-    reached = _collection_reached_head(root, collections)
+def _collection_integration_heads(
+    root: Path, collections: Sequence[Path], *, error_prefix: str
+) -> list[str]:
+    reached = _collection_reached_head(root, collections, error_prefix=error_prefix)
     return [reached] if reached is not None else []
 
 
-def _collection_bases(path: Path) -> tuple[str, ...]:
+def _collection_bases(path: Path, *, error_prefix: str) -> tuple[str, ...]:
     from tools import round_evidence
 
     try:
-        return round_evidence._gap_collection_bases(path)
+        return round_evidence._gap_collection_bases(path, error_prefix=error_prefix)
     except round_evidence.RoundEvidenceError as error:
         detail, route = untail(error)
         raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
 def _ordered_collection_bases(
-    root: Path, path: Path, bases: Sequence[str]
+    root: Path, path: Path, bases: Sequence[str], *, error_prefix: str
 ) -> tuple[str, ...]:
     from tools import round_evidence
 
     try:
-        return round_evidence._gap_ordered_collection_bases(root, path, bases)
+        return round_evidence._gap_ordered_collection_bases(
+            root, path, bases, error_prefix=error_prefix
+        )
     except round_evidence.RoundEvidenceError as error:
         detail, route = untail(error)
         raise WaveDriverError(detail + "; " + next_step(route)) from error
@@ -5487,7 +5539,9 @@ def _collection_expected_base(root: Path, path: Path) -> str | None:
     from tools import round_evidence
 
     try:
-        return round_evidence._gap_collection_expected_base(root, path)
+        return round_evidence._gap_collection_expected_base(
+            root, path, error_prefix="WAVE_DRIVER_VERIFY"
+        )
     except round_evidence.RoundEvidenceError as error:
         detail, route = untail(error)
         raise WaveDriverError(detail + "; " + next_step(route)) from error
@@ -7334,7 +7388,9 @@ def close_round(
                     ),
                 )
         elif name == "operator-acts":
-            reached_head = _collection_reached_head(root, inputs.collections)
+            reached_head = _collection_reached_head(
+                root, inputs.collections, error_prefix="WAVE_DRIVER_OPERATOR_ACT"
+            )
             if reached_head is None:
                 raise WaveDriverError(
                     "WAVE_DRIVER_OPERATOR_ACT: earlier collections need an integration receipt"
@@ -9298,7 +9354,9 @@ def launch_verify(
                     f"{LAUNCH_VERIFY_ROUTE} --gate-environment <the file of a run the report records>"
                 )
             )
-    collection_head = _collection_reached_head(root, inputs.collections)
+    collection_head = _collection_reached_head(
+        root, inputs.collections, error_prefix="WAVE_DRIVER_VERIFY"
+    )
     integration_base = inputs.integration_base
     if integration_base is None:
         integration_base = collection_head
@@ -9973,7 +10031,16 @@ def launch_verify(
                     resolved["model"],
                     resolved["efforts"],
                 )
-                launch.update(arguments=arguments)
+                workflow = paths["dispatch-calls"].with_name(VERIFY_SCRIPT_NAME)
+                workflow.write_text(
+                    render_judgment_script(
+                        arguments,
+                        name="verify-launch",
+                        description=f"Launch the verifier of {inputs.guide}: one agent",
+                    ),
+                    encoding="utf-8",
+                )
+                launch.update(arguments=arguments, workflow=str(workflow))
             launch.update(
                 dispatch_calls=str(paths["dispatch-calls"]),
                 report_draft=str(out / "verifier" / REPORT_DRAFT_NAME),
@@ -10317,7 +10384,9 @@ def launch_outcome(
         root, inputs.collections, inputs.head, physical_guide, wave, inputs.out
     )
     collection_head = (
-        _collection_reached_head(root, admission_collections)
+        _collection_reached_head(
+            root, admission_collections, error_prefix="WAVE_DRIVER_OUTCOME"
+        )
         if admission_collections
         else None
     )
@@ -11122,6 +11191,17 @@ def launch_outcome(
             )
             if inputs.runtime == "codex":
                 launch.update(runtime="codex", argv=call["argv"])
+            if inputs.runtime == "claude-code":
+                workflow = paths["dispatch-calls"].with_name(OUTCOME_SCRIPT_NAME)
+                workflow.write_text(
+                    render_judgment_script(
+                        arguments,
+                        name="outcome-launch",
+                        description=f"Launch the outcome owner of {inputs.source}: one agent",
+                    ),
+                    encoding="utf-8",
+                )
+                launch.update(workflow=str(workflow))
             log.keep(StepResult(name, "ok", 0, f"{paths['dispatch-calls']}"))
 
     for name in OUTCOME_LAUNCH_STEPS[1:]:

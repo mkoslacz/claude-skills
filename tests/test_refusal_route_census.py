@@ -885,12 +885,12 @@ CONSUMER_HITS: dict[str, tuple[ConsumerHit, ...]] = {
         # v166 IMPL-13 moved both gap refusals into the one gap deriver.
         ConsumerHit(
             "round_gaps",
-            "WAVE_DRIVER_VERIFY: collections have no sequential base",
+            "{error_prefix}: collections have no sequential base",
             _review(138),
         ),
         ConsumerHit(
             "round_gaps",
-            "WAVE_DRIVER_OUTCOME: collection {current[1]} starts before",
+            "{error_prefix}: collection {current[1]} starts before",
             _review(138),
         ),
     ),

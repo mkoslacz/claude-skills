@@ -541,19 +541,14 @@ class WithRunChainCell(base.DeliveryFlowFixture):
                 toolkit=base.ROOT,
                 attempt_base=native_base,
             )
-        gap_route = round_evidence._gap_driver(
-            "close-round",
-            "<wave>",
-            "<run-id>",
-            "--integration-path P --integration-repair 'P=REASON naming the commit'",
+        gap_route = (
+            f"{round_evidence.ROUND_GAP_VERIFY_ROUTE} --integration-path P "
+            "--integration-repair 'P=REASON naming the commit'"
         )
         gap_message = (
             "WAVE_DRIVER_VERIFY: commits between collection writer bases "
             f"{native_base} and {recovered_commit} change non-lifecycle paths "
-            "no admission covers: src/recovered.py, src/recovered_card.py; adopt each at "
-            "the close with "
-            "--integration-path P --integration-repair "
-            "'P=REASON naming the commit'"
+            "no admission covers: src/recovered.py, src/recovered_card.py"
         )
         gap_refusal = str(refused_gap.exception)
         self.assertEqual(f"{gap_message}; {next_step(gap_route)}", gap_refusal)
@@ -643,7 +638,11 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         collection = self.records / native_id / "collect.json"
         self.assertEqual(
             sorted((delegated_base, native_base)),
-            sorted(wave_driver._collection_bases(collection)),
+            sorted(
+                wave_driver._collection_bases(
+                    collection, error_prefix="WAVE_DRIVER_VERIFY"
+                )
+            ),
         )
         collected = json.loads(collection.read_text(encoding="utf-8"))
         recovery_receipt = next(

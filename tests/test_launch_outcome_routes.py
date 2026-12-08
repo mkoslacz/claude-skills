@@ -16,7 +16,8 @@ from tools.refusal_route import next_step
 
 class LaunchOutcomeRouteTests(unittest.TestCase):
     def launch_fixture(self):
-        from tests.test_wave_driver import GUIDE_PATH, LaunchOutcomeTests
+        from tests.test_wave_driver import GUIDE_PATH
+        from tests.test_wave_driver_2 import LaunchOutcomeTests
 
         fixture = LaunchOutcomeTests("test_a_committed_empty_observation_is_admitted")
         fixture.setUp()
@@ -393,10 +394,10 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         # v166 IMPL-13: the one gap deriver reads reached heads through its owner.
         original_reached = round_evidence._gap_collection_reached_head
 
-        def reached_head(root, collections):
+        def reached_head(root, collections, **kwargs):
             if tuple(collections) == (supplied,):
                 return collection_head
-            return original_reached(root, collections)
+            return original_reached(root, collections, **kwargs)
 
         with patch.object(
             round_evidence, "_gap_collection_reached_head", side_effect=reached_head
@@ -410,7 +411,9 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
             )
 
         self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
-        reached.assert_any_call(fixture.root.resolve(), (supplied,))
+        reached.assert_any_call(
+            fixture.root.resolve(), (supplied,), error_prefix="WAVE_DRIVER_OUTCOME"
+        )
         gaps = list(fixture.out.glob("collection-outcome-gap-*.json"))
         self.assertEqual(1, len(gaps), gaps)
         capture = next(call for call in fixture.calls() if call["argv"][0] == "capture")
@@ -530,10 +533,10 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         )
         original_reached = wave_driver._collection_reached_head
 
-        def reached_head(root, collections):
+        def reached_head(root, collections, **kwargs):
             if tuple(collections) == (supplied,):
                 return collection_head
-            return original_reached(root, collections)
+            return original_reached(root, collections, **kwargs)
 
         with patch.object(
             wave_driver, "_collection_reached_head", side_effect=reached_head
@@ -774,6 +777,38 @@ class LaunchOutcomeRouteTests(unittest.TestCase):
         )
 
         self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+
+    def test_a_claude_code_outcome_launch_writes_a_runnable_one_agent_workflow(self):
+        from tests.test_wave_driver import run_judgment_script
+
+        fixture = self.launch_fixture()
+        fixture.write_ledger()
+
+        code, result, err = fixture.launch_outcome("--ledger", str(fixture.ledger))
+
+        self.assertEqual((0, "ok"), (code, result.get("status")), (result, err))
+        workflow = Path(result["launch"]["workflow"])
+        self.assertEqual(
+            (fixture.out / wave_driver.OUTCOME_SCRIPT_NAME).resolve(),
+            workflow.resolve(),
+        )
+        self.assertTrue(workflow.is_file())
+        calls = json.loads((fixture.out / "dispatch-calls.json").read_text())
+        self.assertEqual(
+            ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
+            sorted(calls[0]),
+        )
+        arguments = calls[0]["arguments"]
+        self.assertEqual(
+            {"effort", "label", "model", "phase", "prompt"}, set(arguments)
+        )
+        if shutil.which("node"):
+            ran = run_judgment_script(workflow, ["report"])
+            options = {k: v for k, v in arguments.items() if k != "prompt"}
+            self.assertEqual(
+                ([arguments["phase"]], [[arguments["prompt"], options]], ["report"]),
+                (ran["phases"], ran["calls"], ran["result"]),
+            )
 
     def test_an_uncommitted_decision_does_not_close_a_target_ref(self):
         fixture = self.launch_fixture()

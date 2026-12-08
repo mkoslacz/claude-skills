@@ -266,6 +266,58 @@ class ExecutorReportTests(unittest.TestCase):
         self.assertEqual(result, ({"IMPL-1": "OK", "IMPL-2": "OK"}, "complete"))
 
 
+class HeadingMarkedFinalBlockTests(unittest.TestCase):
+    """The generated pipeline's line reader and `_report_line` read a decorated status alike."""
+
+    @classmethod
+    def pipeline_lines(cls) -> tuple[str, str]:
+        script = workflow_codex.render_workflow(
+            guide=Path("g.md"), wave=1, agents=[]
+        ).splitlines()
+        normaliser = next(
+            line
+            for line in script
+            if "lines" in line.split() and "finalBlock" in line.split()
+        )
+        requirement = next(
+            line
+            for line in script
+            if "executorRequiresFix" in line.split() and "terminalState" in line.split()
+        )
+        return normaliser, requirement
+
+    def owes_fix(self, final_block: str) -> bool:
+        normaliser, requirement = self.pipeline_lines()
+        probe = (
+            f"const finalBlock = {json.dumps(final_block)}; "
+            "const terminalState = 'complete'; let executorRequiresFix = false;\n"
+            f"{normaliser}\n{requirement}\nconsole.log(executorRequiresFix);\n"
+        )
+        result = subprocess.run(
+            ["node", "-e", probe], capture_output=True, text=True, check=True
+        )
+        return result.stdout.strip() == "true"
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated pipeline")
+    def test_the_fix_stage_is_owed_exactly_when_the_python_reader_reads_failed(self):
+        for line, failed in (
+            ("### IMPL-13: FAILED", True),
+            ("## IMPL-2 \u2014 FAILED", True),
+            ("- **IMPL-3**: FAILED", True),
+            ("IMPL-4: OK", False),
+            ("### IMPL-1: OK", False),
+            ("#IMPL-13: FAILED", False),
+        ):
+            with self.subTest(line=line):
+                statuses, _state = workflow_codex._executor_report_lines(
+                    line + "\nTerminal state: complete", [], require_complete=False
+                )
+                self.assertEqual(
+                    failed, "FAILED" in statuses.values(), "the Python reader"
+                )
+                self.assertEqual(failed, self.owes_fix(line), "the generated reader")
+
+
 class DelegatedCardAdmissionTests(unittest.TestCase):
     def test_a_measure_only_last_card_takes_the_corpus_row_at_the_last_committed_card(
         self,

@@ -257,3 +257,54 @@ any directory. Unrecognized paths and extensions keep their normal gate class. T
 integrity and lifecycle readers without selecting the toolkit's Python/shell/Node integration
 block. A real executable or configuration change in the same staged set still selects that
 block. Retained bytes neither become lifecycle state nor authorize any command inside them.
+
+## Pre-close sequence
+
+A round's coordinator runs these in order, once per wave from step 3 on. Each command carries the
+flags its own argument parser requires; placeholders in angle brackets are the round's own values.
+
+1. `package-preflight` admits the editable package before the ledger exists.
+
+   ```text
+   python3 <resolved-toolkit>/tools/round_close.py package-preflight --root <target-repository> --facts <facts.json>
+   ```
+
+2. `ledger-init` creates and stages the cycle's live ledger once, and never commits.
+
+   ```text
+   python3 <resolved-toolkit>/tools/round_close.py ledger-init --root <target-repository> --facts <facts.json>
+   ```
+
+3. `plan-admission` dry-runs one wave's ownership before anything is launched.
+
+   ```text
+   python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --root <target-repository> --wave <N>
+   ```
+
+4. `inner_redispatch.py` reserves the wave's dispatch in the committed ledger, once per agent.
+
+   ```text
+   python3 <resolved-toolkit>/tools/inner_redispatch.py --root <target-repository> --guide <guide> --wave <N> --agent <agent> --request <request.json> --reserve
+   ```
+
+5. `wave_driver.py prepare` renders the briefs, the calls and `launch.workflow.js` in the run directory.
+
+   ```text
+   python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --root <target-repository> --execution-budget <request.json> --run-id <run-id>
+   ```
+
+6. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
+   tool and the args below, in epoch milliseconds read at that moment; the script reads no clock.
+
+   ```text
+   {"launchedAt": <epoch milliseconds at launch>}
+   ```
+
+7. `close-round --final` retains, commits and closes the last wave and runs the official gates.
+
+   ```text
+   python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final
+   ```
+
+The final close's `handover.md` `## Post-close sequence` and the `verify.workflow.js` that `launch-verify`
+writes beside its `dispatch-calls.json` are what follow.

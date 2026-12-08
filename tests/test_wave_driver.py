@@ -347,6 +347,29 @@ def git(root: Path, *arguments: str) -> str:
     return result.stdout.strip()
 
 
+def run_judgment_script(script: Path, returned: Any) -> dict[str, Any]:
+    """Run a one-agent Workflow script on Node with stub `phase` and `agent` globals.
+
+    Returns the phase titles, each `[prompt, options]` the stub `agent` was handed and
+    what the script returned; the stub `agent` answers *returned*.
+    """
+
+    harness = (
+        f"const returned = {json.dumps(returned)}; const phases = []; const calls = [];\n"
+        "const phase = (title) => { phases.push(title); };\n"
+        "const agent = async (prompt, options) => { calls.push([prompt, options]); return returned; };\n"
+        "(async () => {\n"
+        + script.read_text(encoding="utf-8").replace(
+            "export const meta =", "const meta ="
+        )
+        + "\n})().then((result) => console.log(JSON.stringify({phases, calls, result})));"
+    )
+    run = subprocess.run(
+        ["node", "-e", harness], capture_output=True, text=True, check=True
+    )
+    return json.loads(run.stdout)
+
+
 def move_fixture_roots_to_legacy(root: Path, *refs: str) -> None:
     roots: dict[Path, Path] = {}
     for ref in refs:

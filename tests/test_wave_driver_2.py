@@ -3719,6 +3719,65 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         )
         self.assertEqual({**calls[0]["arguments"]}, result["launch"]["arguments"])
 
+    def test_launch_verify_writes_a_runnable_one_agent_workflow(self) -> None:
+        code, result, err = self.launch_verify()
+        self.assertEqual(0, code, (result, err))
+        workflow = Path(result["launch"]["workflow"])
+        self.assertEqual(
+            (self.out / subject.VERIFY_SCRIPT_NAME).resolve(), workflow.resolve()
+        )
+        self.assertTrue(workflow.is_file())
+        calls = json.loads((self.out / "dispatch-calls.json").read_text())
+        self.assertEqual(
+            ["arguments", "dispatch_payload_binding", "provenance", "runtime"],
+            sorted(calls[0]),
+        )
+        arguments = calls[0]["arguments"]
+        self.assertEqual(
+            {"effort", "label", "model", "phase", "prompt"}, set(arguments)
+        )
+        if shutil.which("node"):
+            ran = base.run_judgment_script(workflow, {"verdict": "ok"})
+            options = {k: v for k, v in arguments.items() if k != "prompt"}
+            self.assertEqual(
+                (
+                    [arguments["phase"]],
+                    [[arguments["prompt"], options]],
+                    {"verdict": "ok"},
+                ),
+                (ran["phases"], ran["calls"], ran["result"]),
+            )
+
+    def test_a_judgment_script_hands_a_hostile_prompt_over_byte_identical(
+        self,
+    ) -> None:
+        prompt = 'say "hi" \\ back\nline two \u2028 zażółć 日本 `x` ${y}'
+        arguments = {
+            "label": "impl-verify x",
+            "model": "opus",
+            "phase": "Verify",
+            "prompt": prompt,
+        }
+        script = self.directory / "hostile.workflow.js"
+        script.write_text(
+            subject.render_judgment_script(
+                arguments, name="verify-launch", description="d"
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(0, script.read_text(encoding="utf-8").count('"effort"'))
+        if shutil.which("node"):
+            ran = base.run_judgment_script(script, "done")
+            self.assertEqual(
+                [
+                    [
+                        prompt,
+                        {"label": "impl-verify x", "phase": "Verify", "model": "opus"},
+                    ]
+                ],
+                ran["calls"],
+            )
+
     def test_launch_verify_tier_fields_follow_attempted_cards_and_keep_the_floor(
         self,
     ) -> None:
@@ -3879,6 +3938,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         self.assertEqual("launch-preconditions", result["failed_step"])
         self.assertEqual("launch-preconditions", result["steps"][-1]["step"])
         self.assertFalse((self.out / "dispatch-calls.json").exists())
+        self.assertFalse((self.out / subject.VERIFY_SCRIPT_NAME).exists())
         self.assertNotIn(
             "round_evidence.py admitted-state",
             [f"{c['tool']} {c['argv'][0]}" for c in self.calls()],
@@ -4563,17 +4623,23 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         self.assertEqual(
             writer_heads[-1],
             subject._collection_reached_head(
-                self.root, [self.earlier, writer_collection]
+                self.root,
+                [self.earlier, writer_collection],
+                error_prefix="WAVE_DRIVER_VERIFY",
             ),
         )
         self.assertEqual(
             integration_head,
-            subject._collection_reached_head(self.root, [self.earlier]),
+            subject._collection_reached_head(
+                self.root, [self.earlier], error_prefix="WAVE_DRIVER_VERIFY"
+            ),
         )
         self.assertEqual(
             [writer_heads[-1]],
             subject._collection_integration_heads(
-                self.root, [self.earlier, writer_collection]
+                self.root,
+                [self.earlier, writer_collection],
+                error_prefix="WAVE_DRIVER_VERIFY",
             ),
         )
 
@@ -4629,7 +4695,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         )
         with self.assertRaisesRegex(subject.WaveDriverError, "one sequential reach"):
             subject._collection_reached_head(
-                self.root, [self.earlier, writer_collection]
+                self.root,
+                [self.earlier, writer_collection],
+                error_prefix="WAVE_DRIVER_VERIFY",
             )
 
     def test_collection_bases_reads_terminal_records_then_receipt_fallback(
@@ -4649,7 +4717,10 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ),
             encoding="utf-8",
         )
-        self.assertEqual(terminal_bases, subject._collection_bases(terminal_path))
+        self.assertEqual(
+            terminal_bases,
+            subject._collection_bases(terminal_path, error_prefix="WAVE_DRIVER_VERIFY"),
+        )
 
         receipt_path = self.directory / "receipt-bases.json"
         receipt_bases = ("d" * 40, "e" * 40)
@@ -4665,13 +4736,18 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ),
             encoding="utf-8",
         )
-        self.assertEqual(receipt_bases, subject._collection_bases(receipt_path))
+        self.assertEqual(
+            receipt_bases,
+            subject._collection_bases(receipt_path, error_prefix="WAVE_DRIVER_VERIFY"),
+        )
 
         empty_path = self.directory / "no-bases.json"
         empty_path.write_text(
             json.dumps({"terminal_records": [], "receipts": []}), encoding="utf-8"
         )
-        self.assertEqual((), subject._collection_bases(empty_path))
+        self.assertEqual(
+            (), subject._collection_bases(empty_path, error_prefix="WAVE_DRIVER_VERIFY")
+        )
         self.assertIsNone(subject._collection_expected_base(self.root, empty_path))
 
         invalid_path = self.directory / "invalid-base.json"
@@ -4684,7 +4760,7 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             f"{subject.next_step()}"
         )
         with self.assertRaises(subject.WaveDriverError) as raised:
-            subject._collection_bases(invalid_path)
+            subject._collection_bases(invalid_path, error_prefix="WAVE_DRIVER_VERIFY")
         self.assertEqual(expected, str(raised.exception))
 
     def test_nonancestor_collection_bases_are_refused(self) -> None:
@@ -4711,7 +4787,9 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             f"{subject.next_step()}"
         )
         with self.assertRaises(subject.WaveDriverError) as raised:
-            subject._ordered_collection_bases(self.root, collection, heads)
+            subject._ordered_collection_bases(
+                self.root, collection, heads, error_prefix="WAVE_DRIVER_VERIFY"
+            )
 
         self.assertEqual(expected, str(raised.exception))
 
@@ -4894,18 +4972,10 @@ class LaunchVerifyTests(base.StubToolkitFixture):
             ),
             encoding="utf-8",
         )
-        route = subject._driver(
-            "close-round",
-            "<wave>",
-            "<run-id>",
-            "--integration-path P --integration-repair 'P=REASON naming the commit'",
-        )
         expected = tailed(
             f"WAVE_DRIVER_VERIFY: commits between collection writer bases {start} "
-            f"and {end} change non-lifecycle paths no admission covers: src/unowned.py; "
-            "adopt each at the close with --integration-path P "
-            "--integration-repair 'P=REASON naming the commit'",
-            route,
+            f"and {end} change non-lifecycle paths no admission covers: src/unowned.py",
+            ADOPT_ROUTE,
         )
 
         with self.assertRaises(subject.WaveDriverError) as raised:
@@ -6498,6 +6568,8 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             ("codex", "app-server", str(catalogue)),
             (call["runtime"], call["transport"], call["catalogue"]),
         )
+        self.assertFalse((self.out / subject.OUTCOME_SCRIPT_NAME).exists())
+        self.assertEqual(set(result["launch"]), set(result["launch"]) - {"workflow"})
         argv = call["argv"]
         self.assertTrue(any(path.endswith("tools/codex_thread.py") for path in argv))
         self.assertEqual("7200", argv[argv.index("--timeout") + 1])

@@ -383,6 +383,8 @@ No byte ceiling: floor and round bound constrain scope; caps can reject legitima
 Each step needs a row: its tool, documented operator act, or gap owner `unowned — {finding ref}`.
 Every shipped tool needs a step.
 
+When a round prepares, launches and closes its waves, `references/execution-cost-controls.md` → `## Pre-close sequence` orders the commands.
+
 | Step of a round | Performed by |
 |---|---|
 | read open set and parked branches | `references/finding_guard.py open`; `tools/lifecycle_paths.py`; `tools/first_found_by.py` |
