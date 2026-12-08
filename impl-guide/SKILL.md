@@ -102,11 +102,8 @@ restated here because it is the one most often got wrong: project `**Starting pr
 onto standard cards only. Never infer it from severity, importance, complexity, architecture, or a
 previous failure.
 
-If no path argument, consider only reports carrying the lightweight `## Handoff` block with all
-five fields: Source, Scope, State, Evidence, and Next. Choose one only when the user's request and
-document metadata make it unambiguous; otherwise list candidates and ask for an exact path.
-Pre-5.0 reports remain readable only when named explicitly. Before planning one, import its selected
-actionable rows into a new operator findings report so the new guide never points at an untracked ID.
+If no path argument is given, or a pre-5.0 report is named, follow
+`references/impl-guide-templates.md` → `## No path argument and pre-5.0 reports`.
 
 ## PROCEDURE
 
@@ -322,15 +319,9 @@ that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMD
 An agent line's `files:` field is the union of its final cards' `- Files:`, `- New files:`, and
 required removal paths; a trailing-slash directory admits its prefix. A narrower line is a plan defect.
 
-In either derivation below, a path a step merely cites as its source or forbids touching joins
-neither `#### Scope` nor the agent line.
-
-A card's `- New files:` list and any path its own `#### What to do` requires deleted or removed are
-derived from the card's own instruction, not from what is on disk, and unioned into both the card's
-`#### Scope` and its agent line **before any existence filter** — filtering a card's paths against
-the tree drops the path the card exists to create, as one round's wave-3 collection was refused for
-a file its `#### Scope` and agent line both omitted. A required path absent from either is a plan
-defect naming the card and the path.
+When deriving a card's `#### Scope` and agent line, apply `references/impl-guide-templates.md` →
+`## Scope and agent-line paths`: cited or forbidden paths join neither; new and removed paths join
+both before any existence filter.
 
 A tracked path required by a card's `#### What to do` joins its `#### Scope` and agent line. The derived Scope floor covers every tracked path in its source finding's `Area` cell; justify omissions. It also includes each tracked `tests/*.py` module that asserts a scoped file's bytes. A card changing a refusal's text names each old refusal message exactly in a separate backtick span on a `- Pinned text:` Scope line and lists in `- Files:` each test file that pins it, as found by `git grep -l -F` at the guide's base commit.
 
@@ -373,12 +364,8 @@ uplift. It may **not** cite file ownership as the reason; cards can move to orde
 
 ### Step 5: Identify new patterns this guide will introduce
 
-Scan all cards for changes creating NEW shared mechanisms, patterns, or architectural precedents:
-- Cards creating new files in shared locations (middleware, utils, schemas)
-- Cards establishing a convention multiple others will follow
-- Cards changing the module template or architecture layers
-
-Summarize these in the output (format below) so implementing agents know what architecture changes to expect and can implement foundations first.
+Scan all cards for new shared mechanisms, conventions or architectural precedents; when one exists,
+summarize it per `references/impl-guide-templates.md` → `## New patterns`.
 
 ### Step 6: Save and display
 
@@ -509,17 +496,8 @@ did not are reported against this guide in `start-impl`'s `## Deviations from pl
 - Blocks: [IMPL-Y] OR nothing
 ```
 
-A `Value at emission` cell is the executed reading's own stdout, so the renderer **refuses** a cell
-whose command exited non-zero or printed nothing, names the card and quotes the exit status, and the
-reading is repaired before the guide ships: a cell reading `(exit 1, no stdout)`, or standing empty,
-leaves a verifier nothing to compare against and is a defect of the finding rather than of the
-implementation.
-
-Mint every finding reference through one helper instead of formatting one by hand wherever a
-renderer needs one. The form is `{report}#OP-{n:02d}` — two digits, always — and
-`mint_finding_reference` in `tests/test_falsifiable_card_contract.py` is that helper; its reader
-refuses a three-digit `#OP-` reference in the staged or newest guide or audit, so a report's tenth
-finding can never reach a committed artifact as a three-digit ref.
+When rendering a `Value at emission` cell or minting a finding reference, follow
+`references/impl-guide-templates.md` → `## Rendered cells and finding references`.
 
 A card's `#### Context` may not assert a measurement unless `#### Reading at guide time` carries
 the self-contained reading that produced it. A `Definition of Done` bullet may not assert one
@@ -551,13 +529,8 @@ to look.
 
 ## New Patterns This Guide Introduces
 
-| Pattern | Created by | Location | Used by |
-|---------|-----------|----------|---------|
-| {e.g., Shared validation middleware} | IMPL-3 | src/middleware/validate.ts | IMPL-3, IMPL-7 |
-
-**Note:** Cards that CREATE patterns must be implemented BEFORE cards that USE them. The execution plan below reflects this.
-
-[Omit this section if no new patterns are introduced.]
+Only when Step 5 found a pattern: its table and ordering rule are in
+`references/impl-guide-templates.md` → `## New patterns`; otherwise omit this section.
 
 ---
 
@@ -669,10 +642,8 @@ condition below.
 `partial`) attempt on this same subject, or a named architectural reason; neither is a difficulty
 guess.
 
-**`Requires:`** names a capability the card cannot run without — most often `isolated workspace`,
-when two parallel agents would otherwise write the same file. Add the line only when it is true; an
-unmet requirement forces the card into its own guide execution wave rather than silently overlapping
-another agent.
+When a card needs a capability, its `Requires:` line follows `references/impl-guide-templates.md`
+→ `## Requires line`.
 
 ## GUIDELINES
 

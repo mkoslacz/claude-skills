@@ -328,15 +328,10 @@ in-run fallback. Use
 - A sampled mutation that reddens nothing is a finding **about that test**, not a failed verification step: keep the card outcome, emit `IV-nn`; grouped neutral fail-stops.
 
 #### 2d. Layer and architecture
-- Did the changes land in the correct directories/modules (per "Scope of changes" in the card)
-- Does the new code respect project patterns documented in CLAUDE.md or AGENTS.md and the files they import (architecture, conventions, module template)
-- Are there no abstraction leaks (business logic in controllers, I/O in domain, etc.)
+- When a card changed code, walk `references/impl-verify-templates.md` → `## Layer checklist`.
 
 #### 2e. Endpoints and contracts (if applicable)
-- Do the new/changed endpoints exist
-- Is the request/response format consistent with the contract
-- Is input validation in place
-- Are error responses consistent with the rest of the API
+- When a card adds or changes an endpoint, walk `references/impl-verify-templates.md` → `## Endpoint checklist`.
 
 #### 2f. Convention fit
 - When an attempted card adds code: every check of `references/convention-fit.md`; each miss an `IV-nn` naming the card.
@@ -489,27 +484,7 @@ claim that tests failed. Historical annotated summaries are read with their reco
 
 ## Dashboard
 
-| Metric | Value |
-|--------|-------|
-| Total cards | N |
-| ✅ Implemented | N (X%) |
-| ⚠️ Partial | N (X%) |
-| ❌ Not implemented | N (X%) |
-| 🔀 Differently than plan | N |
-| 🗑️ No longer needed | N |
-| Total DoD points | N |
-| DoD points met | N (X%) |
-| Tests required | N |
-| Tests existing | N (X%) |
-| Tests passing | N / N |
-| Falsifiability samples recorded | N of N walked cards |
-| Branch coverage (changed files) | X% (or N/A) |
-| Mutation score (changed files) | X% (or N/A) |
-| New findings (holistic audit) | N |
-
-## Completion score: {X}%
-
-Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 100
+{when writing it: table and `## Completion score` per `references/impl-verify-templates.md` → `## Dashboard`}
 
 ---
 
@@ -578,53 +553,15 @@ one you did not run. `outcome-review` carries a row only when its value is the e
 
 ## Per-card verification
 
-### IMPL-1 — {title} ✅/⚠️/❌/🔀/🗑️
-
-**Status:** {one-sentence description}
-
-**DoD checklist:**
-- [x] Criterion 1 — `src/foo.ts:42`
-- [ ] Criterion 2 — **MISSING**: description of what's absent
-- [x] Criterion 3 — `tests/foo.test.ts`
-
-**Tests:**
-- Unit: ✅ 3/3 exist, passing
-- Integration: ⚠️ 1/2 — missing test for error path
-- E2E: N/A (not required by card)
-
-**Edge cases:**
-- ✅ Empty input — handled in `src/foo.ts:55`
-- ❌ Concurrent access — not handled
-
-**Architecture:** ✅ Changes in the correct layer
+{only for re-measured/regressed/new-IV cards: `### IMPL-N — {title}` per `references/impl-verify-templates.md` → `## Per-card verification`, each ending with}
 
 **Notes:** [optional; an inherited-requirement limitation is `partial`, not a note]
 
 ---
 
-[...detailed prose only for re-measured/regressed/new-IV cards...]
-
----
-
 ## Holistic audit
 
-### Consistency across cards — ✅/⚠️/❌
-[findings...]
-
-### Regressions — ✅/⚠️/❌
-[test results, build status]
-
-### Missed aspects — ✅/⚠️/❌
-[findings from source reports that were not addressed]
-
-### Implementation cleanliness — ✅/⚠️/❌
-[debug code, TODOs, documentation]
-
-### Quality metrics — ✅/⚠️/❌
-[coverage and mutation results, comparison with impl-report baseline if available]
-
-### Security & performance of new code — ✅/⚠️/❌
-[findings...]
+{when writing it: one subsection per Step 3 area per `references/impl-verify-templates.md` → `## Holistic audit`}
 
 ---
 
