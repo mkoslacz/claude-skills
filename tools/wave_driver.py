@@ -172,6 +172,8 @@ CLOSE_STEPS = (
     "honouring",
 )
 CONTEXT_BUDGET_FIXTURE = Path("tests/fixtures/skill-behaviour/context-budget.json")
+#: The repair reason a final close's own committed context outputs carry (OP-02).
+CONTEXT_INTEGRATION_REASON = "context_budget_rerecord.py apply --advance-provenance"
 
 #: The harness refuses a launch script larger than this.  Measured on round-15
 #: wave 1: the hand-written script that inlined its four briefs — 233,217,
@@ -4661,6 +4663,27 @@ def close(
     reclamation: dict[str, Any] | None = None
     context_staged_paths: set[str] = set()
     context_message_file: Path | None = None
+    # The context outputs this run's final close committed, kept across a resumed
+    # close so its collect still admits them (OP-02).
+    context_record = run_dir / "context-committed-paths.json"
+    context_committed: set[str] = set()
+    if inputs.final and context_record.is_file():
+        context_committed = set(json.loads(context_record.read_text(encoding="utf-8")))
+
+    def effective_integration() -> tuple[list[str], list[str]]:
+        added = [
+            path
+            for path in sorted(context_committed)
+            if path not in inputs.integration_paths
+        ]
+        return (
+            [*inputs.integration_paths, *added],
+            [
+                *inputs.integration_repairs,
+                *(f"{path}={CONTEXT_INTEGRATION_REASON}" for path in added),
+            ],
+        )
+
     all_agents = [
         agent
         for _sibling_id, sibling_declared in runs
@@ -4806,8 +4829,7 @@ def close(
             collect_flags(
                 collect_cards,
                 inputs.closed_by,
-                inputs.integration_paths,
-                inputs.integration_repairs,
+                *effective_integration(),
                 verification=verification,
                 measurement_repairs=measurement_repairs,
                 attempt_context=attempt_context,
@@ -4884,6 +4906,49 @@ def close(
             )
         return step
 
+    def integrate_and_capture(name: str) -> StepResult:
+        """Run `integrate`; a rerun supersedes the earlier capture with HEAD's."""
+
+        capture_output = integration_capture
+        capture_base = newest_base
+        replacing_capture = integration_capture.is_file()
+        next_capture = run_dir / "capture-integration.next.json"
+        if replacing_capture:
+            next_capture.unlink(missing_ok=True)
+            capture_output = next_capture
+        arguments = [
+            "integrate",
+            "--root",
+            str(root),
+            "--base",
+            newest_base,
+            "--wave",
+            str(wave),
+            "--capture-output",
+            str(capture_output),
+        ]
+        for writer in writers:
+            arguments += ["--writer", writer]
+        for path in inputs.integration_paths:
+            arguments += ["--integration-path", path]
+        arguments += ["--capture-base", capture_base]
+        if inputs.message_file is not None:
+            arguments += ["--message-file", str(inputs.message_file)]
+        step = python_tool(name, "round_close.py", *arguments)
+        if step.status == "ok" and replacing_capture:
+            if not next_capture.is_file():
+                step.status = "failed"
+                step.detail = "WAVE_DRIVER_CAPTURE: integration did not write its replacement capture"
+            else:
+                superseded = run_dir / (
+                    "capture-integration.superseded-"
+                    f"{_git(root, 'rev-parse', 'HEAD')[:12]}-"
+                    f"{_stamp()}-{datetime.now(UTC):%f}.json"
+                )
+                integration_capture.replace(superseded)
+                next_capture.replace(integration_capture)
+        return step
+
     for name in () if blocked else CLOSE_STEPS:
         if name in skips:
             omitted_input = {
@@ -4924,44 +4989,7 @@ def close(
                     else "no delegated commit admitted",
                 )
             else:
-                capture_output = integration_capture
-                capture_base = newest_base
-                replacing_capture = integration_capture.is_file()
-                next_capture = run_dir / "capture-integration.next.json"
-                if replacing_capture:
-                    next_capture.unlink(missing_ok=True)
-                    capture_output = next_capture
-                arguments = [
-                    "integrate",
-                    "--root",
-                    str(root),
-                    "--base",
-                    newest_base,
-                    "--wave",
-                    str(wave),
-                    "--capture-output",
-                    str(capture_output),
-                ]
-                for writer in writers:
-                    arguments += ["--writer", writer]
-                for path in inputs.integration_paths:
-                    arguments += ["--integration-path", path]
-                arguments += ["--capture-base", capture_base]
-                if inputs.message_file is not None:
-                    arguments += ["--message-file", str(inputs.message_file)]
-                step = python_tool(name, "round_close.py", *arguments)
-                if step.status == "ok" and replacing_capture:
-                    if not next_capture.is_file():
-                        step.status = "failed"
-                        step.detail = "WAVE_DRIVER_CAPTURE: integration did not write its replacement capture"
-                    else:
-                        superseded = run_dir / (
-                            "capture-integration.superseded-"
-                            f"{_git(root, 'rev-parse', 'HEAD')[:12]}-"
-                            f"{_stamp()}-{datetime.now(UTC):%f}.json"
-                        )
-                        integration_capture.replace(superseded)
-                        next_capture.replace(integration_capture)
+                step = integrate_and_capture(name)
         elif name == "reclaim":
             if integration_head is None:
                 step = deferred(name, "integration did not run, so nothing is proven")
@@ -5112,7 +5140,9 @@ def close(
                     "--message-file",
                     str(inputs.message_file),
                 )
+            committed_now: set[str] = set()
             if step.status == "ok" and context_staged_paths:
+                committed_now |= context_staged_paths
                 # OP-04: finish the two-pass provenance transition before full-gate.
                 pass2 = python_tool(
                     name,
@@ -5149,6 +5179,19 @@ def close(
                             "--message-file",
                             str(pass2_message),
                         )
+                        if step.status == "ok":
+                            committed_now |= pass2_paths
+            if committed_now:
+                context_committed |= committed_now
+                context_record.write_text(
+                    json.dumps(sorted(context_committed)) + "\n", encoding="utf-8"
+                )
+            if step.status == "ok" and committed_now and integration_head is not None:
+                # The context commits moved HEAD: collect admits them only from a
+                # capture taken there (OP-02).
+                step = integrate_and_capture(name)
+                if step.status == "ok":
+                    integration_head = _git(root, "rev-parse", "HEAD")
         elif name == "collect":
             if integration_head is None or not integration_capture.is_file():
                 step = deferred(name, "integration capture is absent")
@@ -5275,6 +5318,7 @@ def close(
         if admission_status == "partial"
         else "ok"
     )
+    effective_paths, effective_repairs = effective_integration()
     return {
         "command": "close",
         "wave": wave,
@@ -5282,6 +5326,8 @@ def close(
         "base": base,
         "guide": guide,
         "integration_head": integration_head,
+        "integration_paths": effective_paths,
+        "integration_repairs": effective_repairs,
         "delegated_execution": delegated_receipts,
         "delegated_admission": dict(delegated_admission),
         "reclamation": reclamation,
@@ -8018,6 +8064,102 @@ def close_round(
         if status == "ok"
         else []
     )
+    launch_verify = ""
+    post_close_section = ""
+    if inputs.final:
+        # Earlier waves, operator acts, and this wave's collection are cumulative
+        # admission inputs. The verifier adds only its final integration capture.
+        # A wave closed without `--collection` carries no earlier wave's receipts: hand
+        # the ones its attempt's runs recorded, or name every earlier wave. Its `--cards`
+        # would narrow them further, and launch-verify reads the report's.
+        if final_collections:
+            collection_paths = list(final_collections)
+            found, earlier = dict(final_found), list(final_earlier)
+        else:
+            collection_paths, found, earlier = resolve_final_collections()
+        collection_parts = [
+            part for path in collection_paths for part in ("--collection", str(path))
+        ]
+        handed_parts = [
+            *collection_parts,
+            *collect_flags(
+                () if earlier or found else attempt_cards,
+                inputs.closed_by,
+                closed.get("integration_paths", inputs.integration_paths),
+                closed.get("integration_repairs", inputs.integration_repairs),
+                verification=declared.get("verification"),
+                measurement_repairs=declared.get("measurement_repairs"),
+                attempt_context=attempt_identity.record_value(
+                    declared, "attempt_context"
+                ),
+            ),
+        ]
+        # The full gate's own environment values: without them a verifier whose `PATH`
+        # differs cannot reuse this close's run (`gate-reuse --environment`).
+        environment = log.directory / (
+            "target-gate.log.environment.json"
+            if inputs.target_gate
+            else "full-gate.log.environment.json"
+        )
+        if environment.is_file():
+            handed_parts.extend(("--gate-environment", str(environment)))
+        handed = shlex.join(handed_parts)
+        head = integrated or "<integrated head>"
+        launch_verify = (
+            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
+            f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
+            f"--wave {wave} --integration-base {head} {handed} "
+            f"--required-readings {shlex.quote(str(readings_file))} "
+            "--model <family alias> --effort <effort> --run-nonce <nonce> "
+            f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
+        )
+        # OP-03: the whole post-close route, so no coordinator re-derives it.
+        round_close_tool = f"python3 {shlex.quote(str(tools / 'round_close.py'))}"
+        from tools.round_close import REPORT_CAPTURE_OWNER
+
+        sequence = (
+            (
+                "Generate the signer's brief and launch script.",
+                f"{round_close_tool} report-kit --root {shlex.quote(str(root))} "
+                f"--guide {shlex.quote(guide)} --run-dir {shlex.quote(str(run_dir))} "
+                f"{shlex.join(collection_parts)} --runtime {shlex.quote(str(declared_runtime))} "
+                "--output-dir <report-kit directory>",
+            ),
+            (
+                "Launch `<report-kit directory>/signer-run/signer.workflow.js` with the "
+                'Workflow tool and args `{"launchedAt": <epoch milliseconds at launch>}`; '
+                "step 3 reads `--native` from that launch's transcript directory, "
+                "`<signer Workflow transcript directory>`.",
+                "",
+            ),
+            (
+                "Record the signer's authorship.",
+                f"{round_close_tool} report-author --role signer "
+                "--resolution <report-kit directory>/signer-run/signer-route.json "
+                "--native <signer transcript in that directory> "
+                f"--root {shlex.quote(str(root))} --draft <report draft> "
+                "--artifact-path <implementation report path> --decisions <decisions.json> "
+                f"--required-readings {shlex.quote(str(readings_file))}",
+            ),
+            (
+                "Publish and commit the implementation report.",
+                f"{round_close_tool} report --root {shlex.quote(str(root))} "
+                f"--guide {shlex.quote(guide)} --facts <facts-signed.json> "
+                "--output <implementation report path> --message-file <report commit message> "
+                f"--capture-base {head} --capture-output <report capture.json> "
+                f"--capture-owner {shlex.quote(REPORT_CAPTURE_OWNER)}",
+            ),
+            ("Launch the verifier.", launch_verify),
+        )
+        post_close_section = (
+            "\n## Post-close sequence\n\n"
+            "Run these in order once the close is `ok`.\n\n"
+            + "\n".join(
+                f"{number}. {text}\n"
+                + (f"\n   ```\n   {command}\n   ```\n" if command else "")
+                for number, (text, command) in enumerate(sequence, 1)
+            )
+        )
     if status in {"partial", "refused"}:
         next_command = (
             shlex.join(invocation)
@@ -8062,52 +8204,7 @@ def close_round(
             "round's decision record first and pass it via `prepare --decisions <file>`."
         )
     elif inputs.final:
-        # Earlier waves, operator acts, and this wave's collection are cumulative
-        # admission inputs. The verifier adds only its final integration capture.
-        # A wave closed without `--collection` carries no earlier wave's receipts: hand
-        # the ones its attempt's runs recorded, or name every earlier wave. Its `--cards`
-        # would narrow them further, and launch-verify reads the report's.
-        if final_collections:
-            collection_paths = list(final_collections)
-            found, earlier = dict(final_found), list(final_earlier)
-        else:
-            collection_paths, found, earlier = resolve_final_collections()
-        handed_parts = [
-            *(
-                part
-                for path in collection_paths
-                for part in ("--collection", str(path))
-            ),
-            *collect_flags(
-                () if earlier or found else attempt_cards,
-                inputs.closed_by,
-                inputs.integration_paths,
-                inputs.integration_repairs,
-                verification=declared.get("verification"),
-                measurement_repairs=declared.get("measurement_repairs"),
-                attempt_context=attempt_identity.record_value(
-                    declared, "attempt_context"
-                ),
-            ),
-        ]
-        # The full gate's own environment values: without them a verifier whose `PATH`
-        # differs cannot reuse this close's run (`gate-reuse --environment`).
-        environment = log.directory / (
-            "target-gate.log.environment.json"
-            if inputs.target_gate
-            else "full-gate.log.environment.json"
-        )
-        if environment.is_file():
-            handed_parts.extend(("--gate-environment", str(environment)))
-        handed = shlex.join(handed_parts)
-        next_command = (
-            f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
-            f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
-            f"--wave {wave} --integration-base {integrated} {handed} "
-            f"--required-readings {shlex.quote(str(readings_file))} "
-            "--model <family alias> --effort <effort> --run-nonce <nonce> "
-            f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
-        )
+        next_command = launch_verify
         next_note = (
             "Write the implementation report from this record, commit it, then launch the verifier. "
             + (
@@ -8204,6 +8301,7 @@ def close_round(
         f"- Step records: {log.directory}\n\n"
         f"## Steps\n\n| # | Step | Status | Exit | Detail |\n|---|---|---|---|---|\n{rows}\n\n"
         f"## Next command\n\n{next_note} Start it in a fresh orchestrator session from this file.\n\n```\n{next_command}\n```\n"
+        f"{post_close_section}"
         f"{admission_section}"
         f"{remaining_section}"
         f"{target_gate_section}",

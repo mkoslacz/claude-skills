@@ -8168,6 +8168,148 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
                 self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
 
 
+class PostCloseSequenceTests(unittest.TestCase):
+    """`OP-03`: a final close hands over every command between it and the verifier."""
+
+    def fixture(self) -> CloseRoundTests:
+        # Borrow the close-round fixture without collecting its tests a second time.
+        case = CloseRoundTests(
+            "test_close_round_isolated_mode_carries_neither_shared_flag"
+        )
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        return case
+
+    def sections(self, case: CloseRoundTests) -> tuple[str, list[list[str]]]:
+        """The handover text and the post-close section's fenced commands, as words."""
+
+        text = (case.run_dir / "close-round" / "handover.md").read_text()
+        headings = [line for line in text.splitlines() if line.startswith("## ")]
+        self.assertEqual(
+            ["## Next command", "## Post-close sequence"],
+            [h for h in headings if h in {"## Next command", "## Post-close sequence"}],
+        )
+        section = text.split("## Post-close sequence\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(
+            ["1", "2", "3", "4", "5"], re.findall(r"(?m)^(\d+)\. ", section)
+        )
+        # Step 2 names the generated launch script and its launch instant.
+        launch = re.findall(r"(?m)^2\. (.*)$", section)[0]
+        self.assertEqual(
+            ["signer-run/signer.workflow.js", '"launchedAt"'],
+            re.findall(r"signer-run/signer\.workflow\.js|\"launchedAt\"", launch),
+        )
+        commands = re.findall(r"(?m)^   ```\n   (.*)\n   ```$", section)
+        return text, [shlex.split(command) for command in commands]
+
+    @staticmethod
+    def values(words: list[str], flag: str) -> list[str]:
+        return [value for name, value in pairwise(words) if name == flag]
+
+    def assert_flags(self, words: list[str], *flags: str) -> None:
+        self.assertEqual([], [flag for flag in flags if flag not in words], words)
+
+    def assert_sequence(self, case: CloseRoundTests, head: str) -> None:
+        _text, commands = self.sections(case)
+        kit, author, report, verify = commands
+        _fields, _note, next_words = case.handover()
+        tools = str(case.toolkit / "tools")
+        self.assertEqual([f"{tools}/round_close.py", "report-kit"], kit[1:3], kit)
+        self.assert_flags(
+            kit,
+            "--root",
+            "--guide",
+            "--run-dir",
+            "--collection",
+            "--runtime",
+            "--output-dir",
+        )
+        self.assertEqual([f"{tools}/round_close.py", "report-author"], author[1:3])
+        self.assert_flags(
+            author,
+            "--role",
+            "--resolution",
+            "--native",
+            "--root",
+            "--draft",
+            "--artifact-path",
+            "--decisions",
+            "--required-readings",
+        )
+        self.assertEqual(["signer"], self.values(author, "--role"))
+        self.assertEqual([f"{tools}/round_close.py", "report"], report[1:3])
+        self.assert_flags(
+            report,
+            "--root",
+            "--guide",
+            "--facts",
+            "--output",
+            "--message-file",
+            "--capture-base",
+            "--capture-output",
+            "--capture-owner",
+        )
+        # The fifth command is `## Next command`'s launch-verify, word for word.
+        self.assertEqual(next_words, verify)
+        self.assert_flags(
+            verify, "--integration-base", "--collection", "--required-readings"
+        )
+        root = self.values(verify, "--root")
+        guide = self.values(verify, "--guide")
+        collections = self.values(verify, "--collection")
+        readings = self.values(verify, "--required-readings")
+        self.assertEqual(
+            [str(case.run_dir / "close-round" / "required-readings.json")], readings
+        )
+        for words in (kit, author, report):
+            self.assertEqual(root, self.values(words, "--root"))
+        for words in (kit, report):
+            self.assertEqual(guide, self.values(words, "--guide"))
+        self.assertEqual(collections, self.values(kit, "--collection"))
+        self.assertEqual([str(case.run_dir)], self.values(kit, "--run-dir"))
+        self.assertEqual(readings, self.values(author, "--required-readings"))
+        self.assertEqual([head], self.values(verify, "--integration-base"))
+        self.assertEqual([head], self.values(report, "--capture-base"))
+        self.assertEqual(
+            [round_close.REPORT_CAPTURE_OWNER], self.values(report, "--capture-owner")
+        )
+
+    def test_a_final_close_hands_over_the_five_commands_in_order(self) -> None:
+        case = self.fixture()
+        code, result, err = case.close_round("--final")
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assert_sequence(case, result["integration_head"])
+
+    def test_a_final_close_that_failed_before_collect_still_hands_it_over(
+        self,
+    ) -> None:
+        case = self.fixture()
+        with patch.dict(os.environ, {"WAVE_DRIVER_STUB_EXIT_ROUND_CLOSE": "3"}):
+            code, result, err = case.close_round("--final")
+        self.assertEqual(
+            ("failed", "close:integrate"),
+            (result["status"], result["failed_step"]),
+            err,
+        )
+        self.assertNotEqual(0, code)
+        _text, commands = self.sections(case)
+        self.assertEqual(
+            ["report-kit", "report-author", "report", "launch-verify"],
+            [words[2] for words in commands],
+        )
+        self.assertEqual(
+            ["<integrated", "head>"],
+            commands[3][commands[3].index("--integration-base") + 1 :][:2],
+        )
+
+    def test_a_non_final_close_hands_over_no_post_close_sequence(self) -> None:
+        case = self.fixture()
+        code, result, err = case.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        text = (case.run_dir / "close-round" / "handover.md").read_text()
+        self.assertEqual(0, text.splitlines().count("## Post-close sequence"))
+
+
 class AttemptContextIdentityTests(unittest.TestCase):
     """`pragmatic-review-report-v163.md#CR-01`: an attempt context is its content."""
 

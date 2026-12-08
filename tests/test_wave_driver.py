@@ -269,6 +269,10 @@ if code == 0 and tool == "context_budget_rerecord.py" and rerecorded:
     (root / rerecorded).write_text("{}\\n")
     if os.environ.get("WAVE_DRIVER_STUB_RERECORD_UNSTAGED") != "1":
         git("add", "--", rerecorded)
+    second = os.environ.get("WAVE_DRIVER_STUB_RERECORD_PASS2_PATH")
+    if second and [record["tool"] for record in records].count(tool) == 2:
+        (root / second).parent.mkdir(parents=True, exist_ok=True)
+        (root / second).write_text("{}\\n")
 if code == 0 and tool == "lifecycle_gate_dispatch.py" and os.environ.get("WAVE_DRIVER_STUB_COMMIT_INDEX") == "1":
     git("commit", "--quiet", "-m", "final wave commit")
 if code == 0 and tool == "round_evidence.py" and sys.argv[1:2] == ["collect"]:
@@ -5663,6 +5667,132 @@ class CloseSinglePassTests(StubToolkitFixture):
         self.assertEqual(
             1,
             [call["tool"] for call in self.calls()].count("worker_terminal_record.py"),
+        )
+
+
+class CloseContextIntegrationTests(StubToolkitFixture):
+    """`OP-02`: a final close's own context commits enter its integration evidence."""
+
+    PASS2_PATH = "tests/fixtures/skill-behaviour/context-budget.json"
+    REASON = "context_budget_rerecord.py apply --advance-provenance"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for path in ("CLAUDE.md", self.PASS2_PATH):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text("original\n", encoding="utf-8")
+            git(self.root, "add", "--", path)
+        git(self.root, "commit", "--quiet", "--message", "fixture context outputs")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        launch_input = self.records_root / "run-1" / "launch-input.json"
+        launch = json.loads(launch_input.read_text(encoding="utf-8"))
+        launch["base"] = self.base
+        launch_input.write_text(json.dumps(launch), encoding="utf-8")
+
+    def final_close(
+        self, *extra: str, pass2: bool = False
+    ) -> tuple[int, dict[str, Any]]:
+        environment = {
+            "WAVE_DRIVER_STUB_RERECORD_PATH": "CLAUDE.md",
+            "WAVE_DRIVER_STUB_RERECORD_UNSTAGED": "1",
+            "WAVE_DRIVER_STUB_COMMIT_INDEX": "1",
+        }
+        if pass2:
+            environment["WAVE_DRIVER_STUB_RERECORD_PASS2_PATH"] = self.PASS2_PATH
+        with patch.dict(os.environ, environment):
+            return self.close(
+                "--final", *extra, omit_default_skips=("context", "commit")
+            )
+
+    def last_collect(self) -> list[str]:
+        return [
+            call["argv"]
+            for call in self.calls()
+            if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["collect"]
+        ][-1]
+
+    def flag_values(self, argv: list[str], flag: str) -> list[str]:
+        return [
+            value for name, value in zip(argv, argv[1:], strict=False) if name == flag
+        ]
+
+    def assert_integrated(
+        self, result: dict[str, Any], paths: list[str], repairs: list[str]
+    ) -> None:
+        self.assertEqual("ok", result["status"], result)
+        self.assertEqual(
+            git(self.root, "rev-parse", "HEAD"), result["integration_head"]
+        )
+        collect = self.last_collect()
+        self.assertEqual(paths, self.flag_values(collect, "--integration-path"))
+        self.assertEqual(repairs, self.flag_values(collect, "--integration-repair"))
+        self.assertEqual(paths, result["integration_paths"])
+        self.assertEqual(repairs, result["integration_repairs"])
+        run_dir = self.records_root / "run-1"
+        self.assertEqual(
+            1, len(list(run_dir.glob("capture-integration.superseded-*.json")))
+        )
+        capture = json.loads((run_dir / "capture-integration.json").read_text())
+        self.assertEqual(result["integration_head"], capture["observed_head"])
+
+    def test_a_pass_one_context_commit_is_integrated(self) -> None:
+        code, result = self.final_close()
+        self.assertEqual(0, code)
+        self.assert_integrated(result, ["CLAUDE.md"], [f"CLAUDE.md={self.REASON}"])
+
+    def test_pass_one_and_pass_two_context_commits_are_integrated(self) -> None:
+        code, result = self.final_close(pass2=True)
+        self.assertEqual(0, code)
+        self.assert_integrated(
+            result,
+            ["CLAUDE.md", self.PASS2_PATH],
+            [f"CLAUDE.md={self.REASON}", f"{self.PASS2_PATH}={self.REASON}"],
+        )
+
+    def test_a_caller_declared_path_keeps_its_reason_and_is_not_duplicated(
+        self,
+    ) -> None:
+        code, result = self.final_close(
+            "--integration-path",
+            "CLAUDE.md",
+            "--integration-repair",
+            "CLAUDE.md=caller reason",
+            pass2=True,
+        )
+        self.assertEqual(0, code)
+        self.assert_integrated(
+            result,
+            ["CLAUDE.md", self.PASS2_PATH],
+            ["CLAUDE.md=caller reason", f"{self.PASS2_PATH}={self.REASON}"],
+        )
+
+    def test_a_resumed_close_reports_the_paths_its_earlier_pass_committed(
+        self,
+    ) -> None:
+        self.assertEqual(0, self.final_close()[0])
+        code, result = self.final_close()
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        self.assertEqual(
+            git(self.root, "rev-parse", "HEAD"), result["integration_head"]
+        )
+        self.assertEqual(
+            ["CLAUDE.md"], self.flag_values(self.last_collect(), "--integration-path")
+        )
+
+    def test_a_close_whose_context_changes_nothing_adds_no_path(self) -> None:
+        (self.root / "CLAUDE.md").write_text("{}\n", encoding="utf-8")
+        git(self.root, "commit", "--quiet", "--all", "--message", "settled context")
+        code, result = self.final_close()
+        self.assertEqual((0, "ok"), (code, result["status"]), result)
+        self.assertEqual([], result["integration_paths"])
+        self.assertEqual(
+            [], self.flag_values(self.last_collect(), "--integration-path")
+        )
+        self.assertEqual(
+            [],
+            list(
+                (self.records_root / "run-1").glob("capture-integration.superseded-*")
+            ),
         )
 
 
