@@ -182,7 +182,10 @@ detail; dispatch, execution mode, safety, scope, and pause boundaries remain bin
 
 In `run`, invoke `/impl-guide` → `/start-impl` → fresh gate-appropriate `/impl-verify` against a
 newer exact implementation report → fresh `/outcome-review`; references create no second executor.
-`plan-only` invokes the first `/impl-guide` to finish the package, then stops. An in-scope `IV-nn`
+`plan-only` invokes the first `/impl-guide` to finish the package, then stops. Every `/impl-guide`
+planning pass (initial and every IV/EFF replan) and `operator-brief` source authoring runs in a
+fresh no-history subagent at the resolved `planning` rung (`references/judgment-routing.md`),
+never inline in the coordinator when the runtime supports subagents. An in-scope `IV-nn`
 must name a card whose exact `Source:` traces to a target `OP-nn`; any other entered ref gates
 before carding. Only `full` may admit its exact fresh `CR-nn` set through `accept_full_reaudit`;
 simultaneous outside refs still gate. Success covers target lineage, never unrelated backlog.

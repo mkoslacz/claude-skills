@@ -4793,6 +4793,10 @@ JUDGMENT_ROUTING_OBLIGATIONS = (
         "coordination row",
         ("operator-selected", "main-session coordinator", "exempt", "coordination"),
     ),
+    (
+        "review-cycle planning always delegates to a fresh no-history subagent",
+        ("review-cycle", "impl-guide", "no-history", "subagent", "planning"),
+    ),
 )
 JUDGMENT_ROUTING_CITING_SKILLS = ("impl-guide", "start-impl", "review-cycle")
 JUDGMENT_ROUTING_CITATIONS = (

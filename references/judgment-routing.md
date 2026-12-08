@@ -21,8 +21,12 @@ until it is deliberately updated.
 Coordination dispatches skills, checks paths and phase-machine results, waits, transports exact
 evidence, and commits approved bytes. Planning, scope/DoD interpretation, semantic review,
 mutation design, synthesis, gate interpretation and final verdicts belong to a judgment owner in
-the same runtime family. The main session may own such an action only when its observed model
-and effort meet that action's resolved floor; otherwise launch a role-specific owner. Delegate
+the same runtime family. The main session may own a non-planning judgment action only when its observed model
+and effort meet that action's resolved floor; otherwise launch a role-specific owner. In
+`/review-cycle`, always delegate `/impl-guide` planning (initial and every IV/EFF replan) and
+`operator-brief` source authoring to a fresh no-history subagent at the resolved `planning` rung
+so planning reads never bloat the coordinator's context, even when the main session already meets
+that floor (inline planning is permitted only when the runtime cannot spawn subagents). Delegate
 the expert stage, not the whole cycle. Missing capability blocks that stage without a cheaper
 substitute. Transporting a strong result does not promote subsequent coordination or mechanics.
 
