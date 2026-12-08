@@ -841,9 +841,8 @@ def falsifiability_zero_errors(text: str) -> list[str]:
         if _ZERO_SAMPLE.match(sampled) is None or _ZERO_REASON.search(sampled):
             continue
         not_testable = _NOT_TESTABLE_REASON.search(sampled)
-        if not_testable is not None and not _PLACEHOLDER_REASON.fullmatch(
-            not_testable["reason"].strip()
-        ):
+        reason = not_testable["reason"].strip() if not_testable is not None else ""
+        if reason and not _PLACEHOLDER_REASON.fullmatch(reason):
             continue
         card = row.get("card", "").strip("` ") or "unnamed card"
         errors.append(

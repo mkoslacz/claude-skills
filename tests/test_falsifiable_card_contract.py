@@ -9248,6 +9248,8 @@ class FalsifiabilityZeroRowTests(unittest.TestCase):
             "0 — not testable: {reason}",
             "0 — not testable: …",
             "0 — not testable: TBD",
+            "0 — not testable:",
+            "0 — not testable: ",
         ):
             for with_a in (False, True):
                 with self.subTest(sampled=sampled, with_a=with_a):
