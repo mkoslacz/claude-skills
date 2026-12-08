@@ -7710,6 +7710,39 @@ RECEIPT_ROLE_EXEMPTIONS = {
     "test_this_repository_s_boundary_declares_exactly_the_report_roles": (
         "reads the committed boundary file at HEAD and nothing else"
     ),
+    # B-2 OP-02 moved these synthetic reader self-tests to the whole-tree gate. Each
+    # feeds report text it builds itself, with no record or a fixture record no
+    # tracked report carries, so the live `git log` walk only looks that record up.
+    "tests/test_report_content_contract.py::CardResultReadingTests": (
+        "reads a synthetic report whose card names the untracked guide `g.md`, so no "
+        "committed report reaches its assertions"
+    ),
+    "tests/test_report_content_contract.py::RegisterClaimTests": (
+        "reads a synthetic report with no record, so no committed report reaches its "
+        "assertions"
+    ),
+    "tests/test_report_content_contract.py::ToolkitVersionDisplayTests": (
+        "reads a synthetic report with no record against `version.txt`, so no "
+        "committed report reaches its assertions"
+    ),
+    "tests/test_report_content_contract_2.py::CanonicalProbePayloadEvidenceTests": (
+        "reads synthetic reports through an injected or fixture blob reader, so no "
+        "committed report reaches its assertions"
+    ),
+    "tests/test_report_content_contract_2.py::ReportCellReaderIntegrationTests": (
+        "reads synthetic reports with no record, so no committed report reaches its "
+        "assertions"
+    ),
+    "tests/test_report_content_contract_2.py::LandedDecisionContractTests": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_report_content_contract_2.py::SubjectRecurrenceContractTests": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_report_content_contract_3.py::CardResultPlaceholderTests": (
+        "reads a synthetic report with no record, so no committed report reaches its "
+        "assertions"
+    ),
 }
 
 
