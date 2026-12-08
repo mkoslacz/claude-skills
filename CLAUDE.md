@@ -520,11 +520,27 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   oracle (`VerificationEvidence.resolved_target_ivs`), `finding_guard.py` (`open`/`closed`) and
   `round_close.py resume` read the one table; a silent drop, a holistic IV and an unverified bound
   card still refuse, so no record-only replan round is spent (16.12.78).
-- A staged-gate reader test belongs to `staged-artifact` only if its run reads
-  `LIFECYCLE_GATE_TARGET_ROOT` or `LIFECYCLE_GATE_STAGED_PATHS`; otherwise it is `whole-tree`
-  (16.12.78 moved 651, staged gate 835 → 184 tests). A whole-tree test whose code statically
-  reaches `git log`/`git ls-files` over reports must still be classified in `RECEIPT_ROLE_EXEMPTIONS`
-  (`tests/test_round_evidence.py`) with a true reason, or `ReceiptRoleCensusTests` reddens.
+- A staged-gate reader test belongs to `staged-artifact` (or `corpus-sweep`) only if its outcome
+  depends on the bound staged subject; synthetic fixtures and sweeps over this repository's own
+  files are `whole-tree` (16.12.78: 835 → 184; 16.12.79: 184 → 67 staged-selected tests). Measure
+  it, never infer it from the body — and stage a **defective** subject of the test's role too: a
+  validator that passes vacuously on a foreign subject never skips, so a skip-based probe misreads
+  it as synthetic (the 16.12.79 round-1 IMPL-1 `partial`). Some stay staged by census, not rule:
+  `misdeclared_corpus_sweeps`, `ReceiptRoleCensusTests`' known-reader pins, the live-subject guard of
+  `GateScopeDeclarationTests`, and one test per reader gate (an empty selection exits 5 and fails
+  the dispatch). A whole-tree test that statically reaches `git log`/`git ls-files` over reports
+  needs a true-reason `RECEIPT_ROLE_EXEMPTIONS` entry (`tests/test_round_evidence.py`).
+- A final `close-round` admits its own `context` step's commits: the committed re-record paths join
+  the effective `--integration-path`/`--integration-repair` set (reason `context_budget_rerecord.py
+  apply --advance-provenance`), the capture is refreshed and `integration_head` moves before
+  `collect`/`readiness`; a resumed close re-reads them from `<run_dir>/context-committed-paths.json`.
+  Its `handover.md` keeps `## Next command` and appends `## Post-close sequence` — the resolved
+  `report-kit` → signer Workflow (`args.launchedAt`) → `report-author` → `round_close.py report` →
+  `launch-verify` commands; follow it rather than re-deriving them (16.12.79).
+- `impl-guide`, `impl-verify` and `start-impl` keep static templates and checklists in on-demand
+  `references/{skill}-templates.md`, cited where the text left. Keep the largest skill at or above
+  45,455 B: below that, `tests.test_skill_payload_budget`'s live-tree re-derivation test fails
+  (the re-derived target stops exceeding the 50,000 B hard cap).
 
 - Workflow transcripts may end with harness `attachment` rows (`prompt_snapshot`) after the final
   reply; retain and the delegated launcher readers take the final reply through
@@ -888,12 +904,21 @@ provenance resolves.
   that changes those bytes cannot also pass `tests.test_skill_behaviour`. Otherwise plan the
   two-pass re-record as separate commits.
 - **The full gate is throughput-bound, not long-pole-bound.** At 18 jobs its elapsed time is about
-  total module-seconds / 18 (11,808 / 18 ≈ 656 s at 16.12.78); halving the longest module (608 →
-  302 s) moved the run only 670 → 656 s. A speedup must cut E2E work, not shard further. The
+  total module-seconds / 18; halving the longest module (608 → 302 s) moved 16.12.78 only 670 →
+  656 s, while cutting staged-gate work inside E2E `dispatcher_commit()` calls took 16.12.79 from
+  629.8 s to ~380 s (11,333 → 7,041 module-seconds). A speedup must cut work, not shard further. The
   `timestamp` of `~/.local/state/plumbrule/gate-timings.jsonl` is when the log is written, not when a
   module ended — read elapsed time from the runner's own `Ran … in X s` line.
 - **Plan ownership assigns a `_2` shard with its base module** (`round_evidence.py plan-admission`):
-  `tests/test_finding_guard.py` and `tests/test_finding_guard_2.py` must share one agent.
+  `tests/test_finding_guard.py` and `tests/test_finding_guard_2.py` must share one agent. An agent
+  line names its cards as `IMPL-a, IMPL-b` only — prose such as `IMPL-2, then IMPL-3` parses as no
+  cards; put the order in the wave relations.
+- **A round that changes `tools/wave_driver.py` still closes with the old code.** `close-round`
+  loads the module before it integrates the writers, so a fix to its own steps takes effect from
+  the next invocation; a first-run failure the fix addresses is expected and a re-run passes.
+- **`writer_checks.py` puts `TMPDIR` inside the writer's worktree**, so tests that need a directory
+  outside Git (`tests.test_finding_guard`, `tests.test_round_evidence`'s `decisions.md` case) fail
+  there and pass on a plain run; treat those as harness refusals, never card failures.
 - **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
   subtractive repair (delete the check, demote non-invariant procedural checks from `REFUSE` to
   `WARN` per `tools/refusal_route.py`, or delete the duplicate reader) rather than adding bypasses.

@@ -102,7 +102,10 @@
       "Bash(python3 tools/claude_models.py refresh*)",
       "Bash(python3 tools/durable_projection.py*)",
       "Bash(rg *)",
-      "Bash(shasum -a 256*)"
+      "Bash(shasum -a 256*)",
+      "Bash(python3 tools/wave_driver.py prepare*)",
+      "Bash(python3 tools/wave_driver.py close-round*)",
+      "Bash(python3 tools/round_close.py report --root*)"
     ]
   }
 }
