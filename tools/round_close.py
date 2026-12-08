@@ -4321,7 +4321,9 @@ def chain_closing_evidence(
     reconstructs for ``guide`` and ``verification``, collects their committed
     `Mode: closing` outcomes in the original-root order the replay consumes, and,
     when one emits an `EFF-nn`, the one retained `outcome-entering-ref-accounting-v1`
-    file under the evidence root that names an emitted ref. Equal parsed contents
+    file under the evidence root whose rows cover every emitted ref (an earlier
+    per-round subset file beside a later cumulative one is not a candidate; a
+    superset reaches resume's `unused` refusal). Equal parsed contents
     are one candidate; none or several distinct ones refuse by name, and the
     candidate's own shape and provenance are refused by `resume_machine` with the
     accounting reader's reason. Only HEAD bytes are read. A chain with no effect
@@ -4380,12 +4382,12 @@ def chain_closing_evidence(
             isinstance(data, dict)
             and data.get("schema") == ACCOUNTING_SCHEMA
             and isinstance(data.get("rows"), list)
-            and any(
-                isinstance(row, dict)
-                and isinstance(row.get("ref"), str)
-                and canonical_ref(row["ref"]) in emitted
+            and emitted
+            <= {
+                canonical_ref(row["ref"])
                 for row in data["rows"]
-            )
+                if isinstance(row, dict) and isinstance(row.get("ref"), str)
+            }
         ):
             candidates.setdefault(canonical_json(data), (path, data))
     if not candidates:

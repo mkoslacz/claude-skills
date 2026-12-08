@@ -1662,6 +1662,58 @@ class ProspectiveReplanAfterEffectTests(unittest.TestCase):
             self.reason(self.replan()),
         )
 
+    def two_emitted_effects(self) -> tuple[dict, dict]:
+        """A second closing outcome that emits its own `EFF-01`, then both accountings.
+
+        Returns the cumulative accounting (a row per emitted ref) and the earlier
+        per-round subset that names only the first.
+        """
+        fixture = self.fixture
+        source, path = fixture.sources[6], fixture.root_outcomes[6]
+        fixture.write(
+            path,
+            fixture.outcome_text(
+                source,
+                path,
+                fixture.verification,
+                [fixture.ref(6, 1)],
+                unavailable=fixture.ref(6, 1),
+            ),
+        )
+        fixture.commit("the last root outcome emits its own effect")
+        first = fixture.accounting["rows"][0]
+        second = dict(first, ref=f"{path}#EFF-01")
+        return (
+            dict(fixture.accounting, rows=[first, second]),
+            dict(fixture.accounting, rows=[first]),
+        )
+
+    def evidence(self) -> tuple[tuple[str, ...], dict | None]:
+        fixture = self.fixture
+        return subject.chain_closing_evidence(
+            fixture.root,
+            guide=fixture.effect_guide,
+            verification=fixture.effect_verification,
+        )
+
+    def test_a_later_cumulative_file_beside_an_earlier_subset_is_admitted(
+        self,
+    ) -> None:
+        cumulative, subset = self.two_emitted_effects()
+        self.retain(subset)
+        self.retain(cumulative, RETAINED_ACCOUNTING.replace("round-1", "round-2"))
+        self.replan(commit=True)
+        self.assertEqual(cumulative, self.evidence()[1])
+
+    def test_a_file_naming_only_some_emitted_refs_is_not_a_candidate(self) -> None:
+        _, subset = self.two_emitted_effects()
+        self.retain(subset)
+        self.replan(commit=True)
+        self.assertIn(
+            "no committed entering-ref accounting is retained for",
+            self.reason(TARGET_IV_GUIDE),
+        )
+
     def test_two_retained_files_with_equal_contents_are_one_candidate(self) -> None:
         self.retain()
         self.retain(path=RETAINED_ACCOUNTING.replace("round-1", "round-2"))
