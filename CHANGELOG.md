@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.77] - 2026-12-08
+
+Rare-mechanism debloat and gate-routing/wave-packing speedup, each delivered through its own bounded Review Cycle to `cycle_complete` (debloat: 3 of 5 rounds, closing outcome `352793bc`, OP-01..OP-05 achieved; speedup: 2 of 5 rounds, closing outcome `f24074c1`, OP-01..OP-04 achieved). Verified on the full published local quality gate (`4d4a0d79`: 6861/6861 tests across 183 modules, 5/5 coverage floors, `LANE differential=0`, quality gates 11/11).
+
+### Removed
+- **Not-read outcome recovery** (`tools/outcome_measurement_recovery.py`, `references/outcome-measurement-recovery.md`, guard and phase-contract hooks; `docs/audits/operator-findings-20261207-1741-debloat-rare-mechanisms.md#OP-01`).
+- **Append-only observation correction** (`tools/observation_correction.py`, `round_close.py correct-observation`); resume refuses a legacy correction block by name (`#OP-02`).
+- **Active scoped outcome** admission, dispatch and replay across the phase contract, `round_close`, `inner_redispatch` and `round_evidence`; resume refuses a committed `Mode: scoped` outcome by name (`#OP-03`).
+
+### Changed
+- **Orchestration-code cap** lowered to 4,324,000 B (post-removal bytes x 1.02, operator decision G-451; `#OP-05`).
+- **Staged reader batching** in `tools/lifecycle_gate_dispatch.py`: consecutive staged-artifact `unittest` reader gates run in one internal batch child in fail-stop order (8 gates, 1 reader process instead of 7; `docs/audits/operator-findings-20261208-0317-gate-routing-wave-speedup.md#OP-01`).
+- **Fast-tier Codex effort**: `launch_preconditions.fast_tier_effort` resolves Luna `economy` and the coordination/research cardless classes to `high`; `standard` stays `max`, the protected pair stays `gpt-6.2-sol`/`ultra`, explicit `gpt-6.2-astra` is still admitted (`#OP-03`).
+- **Wave packing**: `guide_card_plan_assignments` admits a stated upward mixed-tier single-agent bundle and still rejects demotions; `impl-guide/SKILL.md` Step 4 tightened to 47,952 B (`#OP-04`).
+
+### Fixed
+- **Context-free replan checks after an effect replan**: `round_close.chain_closing_evidence` supplies committed closing outcomes and the retained `outcome-entering-ref-accounting-v1` file whose rows cover every emitted ref to `prospective_replan_errors`, the target-IV first dispatch and `_oracle_dispatch_reading`; absent, tampered or ambiguous accounting still refuses by name (`#OP-02`).
+
+### Known
+- Resuming an in-flight cycle that holds committed `Mode: scoped` outcome reports (Cheatboard v5) now refuses by name and needs its own repair route.
+- `impl-guide/SKILL.md` is 48 B under the 48,000 B target; the target cannot be re-derived under the 50,000 B hard cap, so the next growth must trim.
+
 ## [16.12.76] - 2026-12-07
 
 Signer speedup, embedded mechanical-report template, and macOS `/var` canonical-path fix verified on the full published local quality gate (`4e3a94ad`: 6954/6954 tests across 193 modules, 5/5 coverage floors, `LANE differential=0`).
