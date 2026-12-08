@@ -8719,7 +8719,7 @@ class GateScopeDeclarationTests(unittest.TestCase):
             "a test declared in both classes is a defect, not a licence to run twice",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_selection_is_its_declared_class_and_no_selection_is_everything(
         self,
     ) -> None:

@@ -61,7 +61,6 @@ from tests.test_report_content_contract_2 import (
     PRODUCED_SECTION_CONTRACTS,
     RENDER_BLANK_CELL_FIXTURES,
     REPORTED_ARTIFACT_RULE_COMMIT,
-    STAGED_ARTIFACT_SCOPE,
     TABLE_BARRIER_FIXTURES,
     WHOLE_TREE_SCOPE,
     _has_direct_protected_admission_json,
@@ -112,7 +111,7 @@ class ImplementationAuthorshipBindingTests(unittest.TestCase):
                     [],
                 )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_binary_document_under_docs_does_not_break_the_authorship_sweep(
         self,
     ) -> None:
@@ -180,7 +179,7 @@ class BoundDispatchReportTests(unittest.TestCase):
                     bound_dispatch_report_errors(record, text, root=target), []
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_canonical_source_tuple_binds_under_docs_plumbrule(self) -> None:
         # asystent-2 on 16.8.1: the binding names `docs/impl-guides/…` while the
         # repository commits it under `docs/plumbrule/`, so the bound report read
@@ -223,7 +222,7 @@ class BoundDispatchReportTests(unittest.TestCase):
                 [],
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_stage_bytes_and_committed_sources_bind_both_artifact_roots(self) -> None:
         for directory in ("docs/audits", "docs/impl-guides"):
             with (
@@ -265,7 +264,7 @@ class BoundDispatchReportTests(unittest.TestCase):
                     bound_dispatch_report_errors(record, text, root=root), []
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_binary_document_under_docs_does_not_break_the_corpus_sweep(
         self,
     ) -> None:
@@ -292,7 +291,7 @@ class BoundDispatchReportTests(unittest.TestCase):
                     prefix="docs/", role=None, subtree="docs", root=root
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_legacy_reports_stay_readable_but_new_reports_cannot_drop_binding(
         self,
     ) -> None:
@@ -434,7 +433,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 self.assertIsNone(report_section_table(report, contract.heading))
                 self.assertTrue(produced_section_violates(report, contract))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_detached_fragments_fail_after_accepted_tables_for_both_roles_and_stage(
         self,
     ) -> None:
@@ -567,7 +566,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 }
                 self.assertEqual(violations, set())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_verification_boundary_is_the_commit_introducing_its_template_section(
         self,
     ) -> None:
@@ -584,7 +583,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
         self.assertIn(header, current)
         self.assertNotIn(contract.heading, parent)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_reader_barriers_cannot_join_produced_report_rows(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             with tempfile.TemporaryDirectory() as directory:

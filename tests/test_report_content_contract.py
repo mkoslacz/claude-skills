@@ -1943,7 +1943,7 @@ class StagedSubjectNarrowingTests(unittest.TestCase):
             narrow_to_staged_subject([], frozenset({"docs/impl-guides/a.md"})), []
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_bound_subject_is_read_from_the_environment_the_dispatcher_writes(
         self,
     ) -> None:
@@ -1961,7 +1961,7 @@ class StagedSubjectNarrowingTests(unittest.TestCase):
             # has a whole corpus to floor.
             self.assertFalse(sweeping_the_whole_corpus())
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_environment_the_dispatcher_did_not_write_is_refused_not_obeyed(
         self,
     ) -> None:
@@ -1983,7 +1983,7 @@ class StagedSubjectNarrowingTests(unittest.TestCase):
             ):
                 staged_subject_paths()
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_fixture_repository_is_never_narrowed_by_the_outer_gates_subject(
         self,
     ) -> None:
@@ -2016,7 +2016,7 @@ class StagedSubjectNarrowingTests(unittest.TestCase):
             # fixture's, so the fixture keeps every subject it had.
             self.assertEqual(corpus[0], [(record, "# Fixture\n")])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_artifact_roots_corpus_reads_one_document_per_check(self) -> None:
         # Operator decisions D2-A and D3-A: on the gate's own artifact root a check reads
         # the staged subject, else the newest report of its role by its own minute
@@ -4987,7 +4987,7 @@ class CorpusDerivationIsMemoisedTests(unittest.TestCase):
         )
         return calls
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_repeated_calls_walk_history_once(self) -> None:
         calls = self._count_derivations()
         first = paths_added_before(self.BOUNDARY, subtree="version.txt")
@@ -5003,7 +5003,7 @@ class CorpusDerivationIsMemoisedTests(unittest.TestCase):
         )
         self.assertEqual(first, second)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_moved_head_is_a_different_key(self) -> None:
         calls = self._count_derivations()
         _paths_added_at_head(self.BOUNDARY, "install.sh", str(ROOT), "a" * 40)
@@ -5015,7 +5015,7 @@ class CorpusDerivationIsMemoisedTests(unittest.TestCase):
             "about what the answer depends on and a new commit could go unseen",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_different_subtree_is_a_different_key(self) -> None:
         calls = self._count_derivations()
         paths_added_before(self.BOUNDARY, subtree="README.md")
@@ -5026,7 +5026,7 @@ class CorpusDerivationIsMemoisedTests(unittest.TestCase):
             f"two subtrees shared one cached walk, so the memo narrows a rule: {calls}",
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_caller_cannot_mutate_the_cached_answer(self) -> None:
         intruder = "tools/not-a-real-module.py"
         first = paths_added_before(self.BOUNDARY, subtree="tools")
@@ -5245,7 +5245,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
         lines.append("\n## Card results\n\nnone\n")
         return "".join(lines)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_dated_reading_produces_no_error(self) -> None:
         self.assertEqual(whole_tree_reading_errors(self.report()), [])
 
@@ -5256,7 +5256,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
         self.assertIn(FINAL_TESTS_FIELD, errors[0])
         self.assertIn("whole-tree reading", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_same_report_is_admitted_once_the_reading_is_added(self) -> None:
         self.assertTrue(whole_tree_reading_errors(self.report(final="unavailable")))
         self.assertEqual(
@@ -5278,7 +5278,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("no measurement commit", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_red_reading_stays_admissible(self) -> None:
         self.assertEqual(
             whole_tree_reading_errors(
@@ -5287,7 +5287,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_baseline_figure_with_no_commit_is_refused(self) -> None:
         errors = whole_tree_reading_errors(
             self.report(baseline="2378, `python3 tools/concurrent_test_run.py`")
@@ -5295,7 +5295,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(BASELINE_TESTS_FIELD, errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unadmitted_baseline_owes_no_commit(self) -> None:
         self.assertEqual(
             whole_tree_reading_errors(
@@ -5304,7 +5304,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_absent_baseline_owes_no_commit_but_a_figure_still_does(self) -> None:
         self.assertEqual(
             whole_tree_reading_errors(
@@ -5320,7 +5320,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(BASELINE_TESTS_FIELD, errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_measurement_commit_outside_the_result_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5340,7 +5340,7 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
             self.assertEqual(len(errors), 1, errors)
             self.assertIn("nor an ancestor", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unresolvable_commit_pair_fails_open(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5766,7 +5766,7 @@ class GateScopeDeclarationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown gate scope"):
             gate_scope("per-artifact")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_selection_is_its_declared_class_and_no_selection_is_the_whole_module(
         self,
     ) -> None:
@@ -6463,7 +6463,7 @@ class ClosingReadingReuseTests(unittest.TestCase):
         self.write(relative, f"{relative} changed\n")
         self.commit(f"edit {relative}")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_reused_verification_reading_with_unchanged_scope_is_admitted(
         self,
     ) -> None:
@@ -6473,7 +6473,7 @@ class ClosingReadingReuseTests(unittest.TestCase):
             closing_reading_reuse_errors(self.outcome(measured), root=self.root), []
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_reused_verification_reading_after_a_scope_change_is_refused(
         self,
     ) -> None:
@@ -6484,7 +6484,7 @@ class ClosingReadingReuseTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("src/a.py of card IMPL-1 changed since", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_finding_covered_by_two_cards_is_reusable_while_neither_scope_changed(
         self,
     ) -> None:
@@ -6497,14 +6497,14 @@ class ClosingReadingReuseTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("src/b.py of card IMPL-2 changed since", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_reused_row_with_no_matching_verification_row_is_refused(self) -> None:
         measured = self.build(reading_finding=self.OTHER_FINDING)
         errors = closing_reading_reuse_errors(self.outcome(measured), root=self.root)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("has no `## Effect readings` row", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_verification_row_measured_at_another_commit_is_not_the_cited_one(
         self,
     ) -> None:
@@ -6516,14 +6516,14 @@ class ClosingReadingReuseTests(unittest.TestCase):
             any("has no `## Effect readings` row" in error for error in errors), errors
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_verification_row_with_another_read_how_is_refused(self) -> None:
         measured = self.build(reading_read_how="python3 tools/example.py --other")
         errors = closing_reading_reuse_errors(self.outcome(measured), root=self.root)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("differs from the verification row's", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_read_how_that_is_not_the_source_rows_is_refused(self) -> None:
         measured = self.build()
         errors = closing_reading_reuse_errors(
@@ -6534,7 +6534,7 @@ class ClosingReadingReuseTests(unittest.TestCase):
             any("differs from its source row's" in error for error in errors), errors
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_value_the_verification_row_did_not_record_is_refused(self) -> None:
         measured = self.build()
         errors = closing_reading_reuse_errors(
@@ -6543,7 +6543,7 @@ class ClosingReadingReuseTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("Value now differs from the verification row's", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_reading_that_is_not_the_effects_target_is_never_carried_as_achieved(
         self,
     ) -> None:
@@ -6554,14 +6554,14 @@ class ClosingReadingReuseTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("carried only as `achieved`", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_covering_card_declaring_no_scope_file_proves_nothing(self) -> None:
         measured = self.build(first_card_scope="none")
         errors = closing_reading_reuse_errors(self.outcome(measured), root=self.root)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("declares a scope file", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_reused_cell_without_a_report_and_commit_is_refused(self) -> None:
         measured = self.build()
         errors = closing_reading_reuse_errors(
@@ -6571,12 +6571,12 @@ class ClosingReadingReuseTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("without `reused: <verification report> at <commit>`", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_freshly_measured_row_is_not_this_readers_subject(self) -> None:
         draft = self.outcome("0" * 40, citation="`python3 tools/example.py` printed 5")
         self.assertEqual(closing_reading_reuse_errors(draft, root=self.root), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_declared_scope_entry_matches_a_file_a_directory_and_a_glob(self) -> None:
         for scope, changed, expected in (
             ("src/a.py", "src/a.py", True),
@@ -6589,7 +6589,7 @@ class ClosingReadingReuseTests(unittest.TestCase):
             with self.subTest(scope=scope, changed=changed):
                 self.assertIs(_scope_hit(scope, changed), expected)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_reuse_predicate_matches_only_the_cited_finding_and_commit(
         self,
     ) -> None:
@@ -6626,7 +6626,7 @@ class ClosingReadingReuseBindingTests(unittest.TestCase):
             )
         return corpus
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_outcome_corpus_includes_docs_plumbrule_audits(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6816,7 +6816,7 @@ class ToolkitVersionDisplayTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("banner", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_committed_report_keeps_its_adding_commits_version_after_a_bump(
         self,
     ) -> None:
@@ -6844,7 +6844,7 @@ class ToolkitVersionDisplayTests(unittest.TestCase):
                 "the control without report identity must still read the live bump",
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_staged_new_report_falls_back_to_the_live_tree_version(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7795,7 +7795,7 @@ def _claim_fixture(*, follow_up: str = "", deviation: str = "", guide: str = "")
 class RegisterClaimTests(unittest.TestCase):
     """F-73: a registered-row claim resolves against the run's own failure register."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_claimed_row_the_register_does_not_carry_is_refused_by_name(self) -> None:
         errors = register_claim_errors(
             _claim_fixture(
@@ -7806,7 +7806,7 @@ class RegisterClaimTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("`F-641` is claimed as registered", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_claimed_row_the_register_carries_produces_no_error(self) -> None:
         root = _claim_repository(self)
         report = _claim_fixture(follow_up="Registered as `F-01` while this round ran.")
@@ -7823,7 +7823,7 @@ class RegisterClaimTests(unittest.TestCase):
         self.assertIn("`F-2` is claimed as registered", errors[0])
         self.assertIn("the report's adding commit", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unreadable_register_is_refused_rather_than_trusted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7938,7 +7938,7 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
         self.assertEqual([row.row_id for row in changed], ["F-131"])
         self.assertEqual(failure_register_claim_errors(changed[0]), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_index_bytes_win_when_the_worktree_differs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7983,7 +7983,7 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
             with patch.dict(os.environ, environment):
                 self.assertEqual(staged_failure_register_errors(root=root), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_bound_staged_failure_register_rows_carry_falsifying_evidence(self) -> None:
         # This is the gate-connected entry point. The dispatcher binds staged paths;
         # an ordinary whole-tree run has no staged subject and therefore audits no
@@ -7992,7 +7992,7 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
             staged_failure_register_errors(root=artifact_target_root()), []
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_gate_entry_point_reads_the_bound_target_root(self) -> None:
         # OP-29: run the gate-connected test itself under the binding the dispatcher
         # writes for a foreign target. Only that target's index holds the register,
@@ -8056,7 +8056,7 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
             outside[2],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_register_absent_from_the_target_index_is_refused_by_name(
         self,
     ) -> None:
@@ -8078,7 +8078,7 @@ class FailureRegisterImpossibilityEvidenceTests(unittest.TestCase):
 class DeviationGuideClaimTests(unittest.TestCase):
     """F-74: a literal a deviation attributes to the guide occurs in that guide."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_literal_the_guide_does_not_carry_is_refused_by_name(self) -> None:
         errors = deviation_guide_claim_errors(
             _claim_fixture(
@@ -8094,7 +8094,7 @@ class DeviationGuideClaimTests(unittest.TestCase):
         self.assertIn("`docs/cycle-state/evidence/round-97/`", errors[0])
         self.assertIn(CLAIM_FIXTURE_GUIDE, errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_guides_own_literal_produces_no_error(self) -> None:
         root = _claim_repository(self)
         own = _claim_fixture(
@@ -8247,7 +8247,7 @@ class CardResultReadingTests(unittest.TestCase):
         self.assertIn("docs/impl-guides/g.md#IMPL-1", errors[0])
         self.assertIn("names no commit", errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_mapping_cell_stamped_with_a_different_commit_is_refused(self) -> None:
         # The exact shape of round 16's own defect: the cited commit is a real,
         # resolvable ancestor of the declared Result commit, never the commit
@@ -8263,7 +8263,7 @@ class CardResultReadingTests(unittest.TestCase):
         self.assertIn(ROUND16_REPORT_ADD_COMMIT, errors[0])
         self.assertIn(ROUND17_BASE_COMMIT, errors[0])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cell_naming_its_own_commit_after_a_foreign_one_is_unflagged(
         self,
     ) -> None:

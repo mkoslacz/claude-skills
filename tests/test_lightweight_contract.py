@@ -45,7 +45,6 @@ from tests.gate_scope import (
     BEHAVIOURAL_SUBJECT,
     CORPUS_SWEEP_SCOPE,
     PROSE_CONTRACT_SUBJECT,
-    STAGED_ARTIFACT_SCOPE,
     WHOLE_TREE_SCOPE,
     assertion_subject,
     declared_assertion_subject,
@@ -1180,7 +1179,7 @@ def coverage_inventory_unmatched(inventory: set[str], patterns: set[str]) -> set
 class InstallScriptContractTests(unittest.TestCase):
     """The installer removes retired links without claiming foreign ones."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_retired_skill_links_are_pruned_and_reported(self) -> None:
         with TemporaryDirectory() as directory:
             base = Path(directory)
@@ -1248,7 +1247,7 @@ class LightweightContractTests(unittest.TestCase):
         )
         return [by_path[path] for path in narrowed]
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_skill_has_frontmatter_and_shared_reference_link(self) -> None:
         for skill_file in self.narrowed_skill_files():
             with self.subTest(skill=skill_file.parent.name):
@@ -1260,7 +1259,7 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertTrue(link.is_symlink(), f"missing symlink: {link}")
                 self.assertEqual(link.readlink(), Path("../references"))
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_skill_commits_through_a_plain_git_commit(self) -> None:
         """Every commit a skill instructs takes one of the dispatcher's routes.
 
@@ -1293,7 +1292,7 @@ class LightweightContractTests(unittest.TestCase):
         ]
         self.assertEqual([], offenders)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_skills_do_not_reference_removed_runtime(self) -> None:
         for skill_file in self.narrowed_skill_files():
             text = skill_file.read_text(encoding="utf-8")
@@ -1441,7 +1440,7 @@ class LightweightContractTests(unittest.TestCase):
             "step 3 must say a parked ref is reported, not silently re-planned",
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_all_literal_markdown_references_exist(self) -> None:
         for skill_file in self.narrowed_skill_files():
             text = skill_file.read_text(encoding="utf-8")
@@ -1494,7 +1493,7 @@ class LightweightContractTests(unittest.TestCase):
             "a package must keep its own rooted argument rather than masquerading as a report",
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_reference_is_cited_by_an_active_instruction(self) -> None:
         """CR-19: the reverse of `test_all_literal_markdown_references_exist` above.
         A guard that only checks "every citation resolves" cannot see a reference
@@ -1618,7 +1617,7 @@ class LightweightContractTests(unittest.TestCase):
                 "assertions above hold for a fixture that is simply unreadable",
             )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_reference_citation_inside_a_reference_resolves(self) -> None:
         """IMPL-03 repair: the forward direction, one hop further than
         `test_all_literal_markdown_references_exist` above walks.
@@ -2744,7 +2743,7 @@ class LearningWorkflowContractTests(unittest.TestCase):
             )
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_learning_corpus_has_no_unshaped_sample_artifact(self) -> None:
         """The one learning entry this gate reads carries the real minute-stamped name.
 
@@ -2996,7 +2995,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                 write(root, self.report_fixture_path(skill), mutate(content))
             return list(GUARD.analyze(root).errors)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_template_skills_unions_the_emitters_with_the_delivery_chain(self) -> None:
         """The trap CR-05's remedy carries: `findings_emitters()` excludes `impl-guide`
         and `start-impl`, so a replacement rather than a union would drop two delivery
@@ -3022,7 +3021,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
             "is a parser that stopped matching, not a corpus that got smaller",
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_documented_report_template_carries_its_own_handoff(self) -> None:
         """v12 CR-15 — the same rule as `test_each_family_carries_the_five_field_handoff`,
         read off the text that actually becomes the report.
@@ -3165,7 +3164,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     "instead of calling it",
                 )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_materialized_report_template_is_an_active_artifact(self) -> None:
         """The property `SYNTHESIZED_HANDOFF` used to manufacture, now measured.
 
@@ -3202,7 +3201,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     "below then passes on an artifact the graph does not contain",
                 )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_documented_report_template_passes_the_lossless_check(self) -> None:
         skills = self.report_skills()
         if sweeping_the_whole_corpus():
@@ -3215,7 +3214,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
             with self.subTest(skill=skill):
                 self.assertEqual(self.report_errors(skill), [])
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_template_pairs_each_finding_row_with_an_expected_effect(
         self,
     ) -> None:
@@ -3242,7 +3241,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     sorted(f"{fixture}#{finding}" for finding in artifact.findings),
                 )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_findings_and_effects_table_has_a_separator_row(self) -> None:
         """IV-22: three templates gained a worked `## Findings` row with no GFM
         separator, so a report written verbatim from them renders as two lines of
@@ -3277,7 +3276,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                             "table",
                         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_dropping_one_expected_effect_row_reddens_every_template(self) -> None:
         """Non-vacuity, once per template: each row is load-bearing on its own.
 
@@ -3299,7 +3298,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     f"check quiet: {errors}",
                 )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_only_the_guide_template_defines_cards_in_a_report(self) -> None:
         """The `### IMPL-nn:` colon rule, swept over the newly covered templates too: a
         report that discusses a card writes `### IMPL-nn — …`, because the colon form
@@ -3404,7 +3403,7 @@ class TriageVerdictDecayContractTests(unittest.TestCase):
 class ObservableProhibitionContractTests(unittest.TestCase):
     """`OP-01` — the four rules reach every skill that authors the table."""
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_expected_effects_author_reaches_all_four_prohibitions(self) -> None:
         authors = sorted(
             skill
@@ -3443,7 +3442,7 @@ class HandoffTemplateContractTests(unittest.TestCase):
     without minting a finding of its own, and two of them do.
     """
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_documented_handoff_template_carries_all_five_fields(self) -> None:
         skills = handoff_template_skills()
         if sweeping_the_whole_corpus():
@@ -3651,7 +3650,7 @@ class RepeatableArtifactTests(unittest.TestCase):
         narrowed = narrow_or_skip(self, narrow_paths(list(by_path)), kind=kind)
         return [by_path[record] for record in narrowed]
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_active_instruction_names_a_fixed_output_path(self) -> None:
         fixed_names = ("-impl-guide.md", "-impl-report.md", "-verify-report.md")
         paths = self.tracked_instruction_markdown()
@@ -3686,7 +3685,7 @@ class RepeatableArtifactTests(unittest.TestCase):
             if CHAINED_STEM.search(line)
         ]
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_active_instruction_mints_a_name_from_its_predecessor(self) -> None:
         if sweeping_the_whole_corpus():
             self.assertGreater(
@@ -3944,7 +3943,7 @@ class LifecycleFixtureRoleTests(unittest.TestCase):
     boundary's bare directory-prefix test happens to admit.
     """
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_tracked_test_module_commits_an_unclassifiable_lifecycle_record(
         self,
     ) -> None:

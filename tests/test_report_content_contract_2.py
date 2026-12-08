@@ -2071,7 +2071,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                     "nor the narrow pre-admission blocked form",
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_committed_report_reads_its_pruned_writers_as_recorded_history(
         self,
     ) -> None:
@@ -2635,7 +2635,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 "verification report",
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_lifecycle_roots_remain_checked_beside_foreign_diagnostic_copies(
         self,
     ) -> None:
@@ -2670,7 +2670,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
             for record in copies:
                 self.assertEqual((root / record).read_bytes(), text.encode("utf-8"))
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_content_subject_and_real_commit_gate_cover_staged_noncanonical_paths(
         self,
     ) -> None:
@@ -2723,7 +2723,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
     # The pre-admission memo (`docs/audits/tests-review-report-v2.md#CR-01`): every
     # reading below compares exact values against an uncached derivation.
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_staged_subject_switch_returns_the_second_subjects_answer(self) -> None:
         blocked = canonical_pre_admission_report()
         subjects = (
@@ -2751,7 +2751,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 self.assertEqual(cached, ([], [(subject, blocked)]))
                 self.assertEqual(cached, uncached)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_legacy_memo_follows_root_head_and_index(self) -> None:
         blocked = canonical_pre_admission_report()
 
@@ -2786,7 +2786,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
             _test_git(one, "add", "extra.txt")
             check("index", one, answer)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_legacy_memo_derives_once_and_hands_each_caller_its_own_value(
         self,
     ) -> None:
@@ -2822,7 +2822,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                     pre_admission_coordinate_report_corpus(root=root), ([], [injected])
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_skip_raised_inside_the_derivation_is_never_memoised(self) -> None:
         derived: list[str] = []
 
@@ -2844,7 +2844,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                     )
         self.assertEqual(derived, [PRE_ADMISSION_COORDINATE_RULE_COMMIT] * 2)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_admission_memo_follows_the_index_and_the_head(self) -> None:
         blocked = canonical_pre_admission_report()
         record = "docs/impl-guides/legacy-verify-report-20260101-0000.md"
@@ -2884,7 +2884,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 self.assertNotEqual(after, before)
                 self.assertEqual(after, uncached)
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_admission_memo_validates_once_and_isolates_its_callers(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2932,7 +2932,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 ),
             )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_admission_memo_is_bypassed_when_head_does_not_resolve(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3037,7 +3037,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
         finally:
             globals()["tracked_report_corpus"] = original_corpus
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_corpus_assertion_rejects_a_missing_direct_record(self) -> None:
         self.assertFalse(
             self.staged_corpus_gate_is_green(self.staged_invalid_report()),
@@ -4286,7 +4286,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(seen, ["src/a|b.py"])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_escaped_pipe_is_rejected_while_entity_target_resolves(
         self,
     ) -> None:
@@ -4404,7 +4404,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             [],
         )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_empty_probe_table_rejects_prose_claims_for_both_roles_and_stage(
         self,
     ) -> None:
@@ -4702,7 +4702,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                     report_payload_violations(text, role, record=record), []
                 )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_index_visible_uncommitted_probe_report_is_post_rule_and_fails_closed(
         self,
     ) -> None:
@@ -4770,7 +4770,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                         [],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_reader_barriers_cannot_join_probe_table_lines(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4847,7 +4847,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                         expected[position],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_probe_table_rejects_duplicate_or_extra_authority_columns(
         self,
     ) -> None:
@@ -4926,7 +4926,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                         violations[0],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_second_probe_table_is_rejected_for_both_roles_and_stage(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4993,7 +4993,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                         ["required Probe results table is missing or malformed"],
                     )
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_detached_probe_fragments_fail_after_empty_or_valid_table_and_stage(
         self,
     ) -> None:
@@ -5130,7 +5130,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
 class IndexBackedReportCorpusTests(unittest.TestCase):
     """The stage-0 blob is content authority; worktree surrogates cannot bypass it."""
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_malformed_staged_bytes_survive_copy_deletion_and_symlink_surrogates(
         self,
     ) -> None:
@@ -5198,7 +5198,7 @@ class IndexBackedReportCorpusTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "not UTF-8"):
             indexed_report_texts([record], regular, lambda _oid: b"\xff")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_tree_and_unreachable_commit_objects_are_rejected(self) -> None:
         tree = git_output("rev-parse", "HEAD^{tree}")
         self.assertIsNotNone(tree)
@@ -5228,7 +5228,7 @@ class IndexBackedReportCorpusTests(unittest.TestCase):
             error = report_commit_error(staged_record, unrelated, root=root)
             self.assertIn("must name its clean HEAD", error or "")
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_git_readers_ignore_replacement_objects(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

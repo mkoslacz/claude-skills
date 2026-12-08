@@ -583,7 +583,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             cls.goal_loop_text, "Condition-string template"
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_filled_condition_template_stays_under_the_bound(self) -> None:
         # D2-A / D3-A: the substitutions come from the one goal doc this gate reads
         # (the staged one, else the newest), never a MAX over the historical corpus.
@@ -660,7 +660,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "condition string",
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_char_bound_has_exactly_one_home(self) -> None:
         # OP-01: `grep -rn "4000" tests/` returned zero matches, and
         # `review-cycle/SKILL.md` states the number nowhere despite citing the
@@ -1161,7 +1161,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             with self.subTest(obligation=obligation):
                 self.assertIn(obligation, collapsed)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_filled_delivery_condition_delegates_every_transition_to_phase_machine(
         self,
     ) -> None:

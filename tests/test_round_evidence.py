@@ -7743,6 +7743,52 @@ RECEIPT_ROLE_EXEMPTIONS = {
         "reads a synthetic report with no record, so no committed report reaches its "
         "assertions"
     ),
+    # B-3 OP-01 moved these readers to the whole-tree gate. Each reads this
+    # repository's own files, a fixture repository or a synthetic corpus; a reason
+    # states why no committed report's claims reach its assertions.
+    "tests/test_falsifiable_card_contract.py::CoverageFloorLimitTests": (
+        "`gate_documents` reads `active_instruction_markdown`, which drops every "
+        "`docs/` path before the count"
+    ),
+    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests.test_filled_delivery_condition_delegates_every_transition_to_phase_machine": (
+        "reads the newest goal document and `references/` templates, a goal document "
+        "and never an implementation or verification report"
+    ),
+    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests.test_the_filled_condition_template_stays_under_the_bound": (
+        "reads the newest goal document and `references/` templates, a goal document "
+        "and never an implementation or verification report"
+    ),
+    "tests/test_goal_loop_contract.py::GoalConditionLengthContractTests.test_the_char_bound_has_exactly_one_home": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_lightweight_contract.py::LightweightContractTests.test_every_reference_is_cited_by_an_active_instruction": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_lightweight_contract.py::RepeatableArtifactTests.test_no_active_instruction_mints_a_name_from_its_predecessor": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_lightweight_contract.py::RepeatableArtifactTests.test_no_active_instruction_names_a_fixed_output_path": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_report_content_contract_2.py::DirectProtectedAdmissionInVerificationReportsTests.test_a_staged_subject_switch_returns_the_second_subjects_answer": (
+        "replaces `tracked_report_corpus` with a synthetic corpus built from two "
+        "planted subject paths, so no committed report reaches its assertions"
+    ),
+    "tests/test_report_content_contract_2.py::IndexBackedReportCorpusTests.test_tree_and_unreachable_commit_objects_are_rejected": (
+        "refuses a tree object and an unreachable commit by name, over this "
+        "repository's `README.md` and a fixture repository's synthetic report, so no "
+        "committed report reaches its assertions"
+    ),
+    "tests/test_runtime_execution_contract.py::ExecutionPlanTierTests": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_runtime_execution_contract.py::ManagedProbeWorkspaceContractTests": (
+        "`active_instruction_markdown` drops every `docs/` path before the count"
+    ),
+    "tests/test_runtime_execution_contract.py::ProbeResultsReportTests": (
+        "reads only the `docs/*.md` artifacts added since HEAD, staged-new or "
+        "untracked, never a committed report"
+    ),
 }
 
 

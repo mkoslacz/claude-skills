@@ -1960,7 +1960,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
                 self.assertRegex(surface, r"(?i)planned.*total actions")
 
 
-@gate_scope(CORPUS_SWEEP_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class CoverageFloorLimitTests(unittest.TestCase):
     """IMPL-04 / OP-04 — every gate document states what its floors cannot see.
 
@@ -2073,7 +2073,7 @@ class CoverageFloorLimitTests(unittest.TestCase):
             self.assertTrue(includes, "no documented coverage floor scopes an include")
 
 
-@gate_scope(CORPUS_SWEEP_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class TestCommandOutputReadingTests(unittest.TestCase):
     """IMPL-05 / OP-05 — a suggested test command carries the rule for reading it.
 
@@ -6979,7 +6979,7 @@ class IvReachDeclaresItselfTests(unittest.TestCase):
         self.assertIn(__name__, modules)
 
 
-@gate_scope(STAGED_ARTIFACT_SCOPE)
+@gate_scope(WHOLE_TREE_SCOPE)
 class StagedIvReachTests(unittest.TestCase):
     def test_staged_verification_reports_declare_iv_reach(self) -> None:
         staged = staged_subject_paths()

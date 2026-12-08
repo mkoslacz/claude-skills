@@ -4506,7 +4506,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
     def test_the_policy_names_each_task_class_exactly_once(self) -> None:
         self.assertEqual(task_class_policy_defects(self.reference()), [])
 
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_research_and_drafting_resolves_advisory_on_both_runtimes(self) -> None:
         from tests.claude_model_fixture import write_cache
         from tests.test_launch_preconditions import model_catalogue_fixture
@@ -6681,7 +6681,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def runtime_reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_newest_guide_satisfies_the_header_contract(self) -> None:
         """The newest guide (or the staged one) carries no execution-plan defect.
 
@@ -6806,7 +6806,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     ),
                 )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_newest_guide_declares_no_inverted_wave_dependency(self) -> None:
         """`guide_wave_dependency_reading` over the one guide the running gate reads.
 
@@ -6822,7 +6822,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 )
                 self.assertEqual(defects, [], "\n".join(defects))
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_newest_guides_readings_name_an_owned_path(self) -> None:
         """`reading_at_guide_time_scope_defects` over the one guide the gate reads.
 
@@ -7035,7 +7035,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             body,
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_admission_mandating_skill_requires_a_launched_sub_agent(
         self,
     ) -> None:
@@ -10066,7 +10066,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertIn("records `full` plus the reason", planner)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_newest_tracked_guides_are_inside_the_composed_scope_and_match_template(
         self,
     ) -> None:
@@ -10813,7 +10813,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, reference)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_uplift_rule_has_exactly_one_home(self) -> None:
         # Planner, adapter and executor must agree with one statement and two
         # citations. Derived from the invariant, so a fourth home anywhere in the
@@ -10839,7 +10839,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         if sweeping_the_whole_corpus():
             self.assertEqual(homes, [UPLIFT_RULE_HOME])
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_effort_rule_has_exactly_one_home(self) -> None:
         # IV-01. The adapter *states* how the effort coordinate resolves; `start-impl`
         # *acts* on it. Two touchpoints are legitimate, two statements are not — and the
@@ -11967,7 +11967,7 @@ class RequiredRemovalPathTests(unittest.TestCase):
             ],
         )
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_newest_guide_satisfies_both_removal_readers(self) -> None:
         defects = []
         for record in newest_guide_subjects(GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT):
@@ -12054,7 +12054,7 @@ class RequiredModificationPathTests(unittest.TestCase):
         )
         self.assertEqual(card_required_modification_path_defects(guide), [])
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_newest_guide_satisfies_the_modification_reader(self) -> None:
         defects = []
         for record in newest_guide_subjects(
@@ -12866,7 +12866,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             with self.subTest(verifier_clause=clause):
                 self.assertIn(clause, verifier)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_instructions_expose_no_lower_level_probe_route(self) -> None:
         records = tracked_markdown_records()
         if records is None:
@@ -12913,7 +12913,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         self.assertIn("clone-route", self.active_probe_route_defects(same_section))
         self.assertNotIn("clone-route", self.active_probe_route_defects(split_sections))
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_documented_managed_route_uses_the_fixed_grammar(self) -> None:
         records = tracked_markdown_records()
         if records is None:
@@ -12997,7 +12997,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                 self.assertIn("observed pre/post bytes", " ".join(text.split()))
                 self.assertIn("live-owner concurrency", " ".join(text.split()))
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_no_active_instruction_contains_an_executable_clone_route(self) -> None:
         records = tracked_markdown_records()
         if records is None:
@@ -13829,7 +13829,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     with self.subTest(reading=reading):
                         self.assertIn(reading, collapsed)
 
-    @gate_scope(CORPUS_SWEEP_SCOPE)
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_probe_table_written_since_head_carries_the_documented_columns(
         self,
     ) -> None:
