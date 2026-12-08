@@ -856,8 +856,8 @@ provenance resolves.
 - **A non-login SSH shell on the bot host has `PATH=/usr/bin:/bin:/usr/sbin:/sbin`.** Its
   global `filter.lfs.required` then finds no `git-lfs`, and every `git add` of an LFS-attributed
   path exits 128 — the managed-probe LFS estimator test errors for a reason that reads like a
-  toolkit regression. Prepend `/usr/local/bin` (git-lfs, shellcheck), `~/.local/bin` (codex) and
-  `/usr/local/opt/node@22/bin` before measuring anything there.
+  toolkit regression. Prepend `/usr/local/bin` (git-lfs, shellcheck) and `~/.local/bin` (codex)
+  before measuring anything there; the host's default `node` on `PATH` is used.
 - **The native CLI smoke's 10 s timeout was a macOS first-launch scan, not a hang.**
   `tests/test_terminal_bootstrap_sandbox.py` starts the real `claude` CLI. The first exec of a
   newly written binary waits for the OS security scan, and npm reinstalled the same version every

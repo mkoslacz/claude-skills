@@ -167,8 +167,7 @@ message of the new session. It carries what the receiving session cannot derive 
    next concrete step. No volatile counts, which are stale before the prompt is pasted.
 6. **The local gate block and its preconditions** — copied from where this project documents it
    (`CLAUDE.md` `## Quality gates` here), together with every runtime precondition that block names:
-   in this repository, Node 22 first on PATH for the full Python and native-coverage gates, and the
-   configured Python venv for `ruff`, `mypy` and `coverage`. Add the CI verdict as a stated fact,
+   in this repository, the configured Python venv for `ruff`, `mypy` and `coverage`. Add the CI verdict as a stated fact,
    never an open question: **CI is not a truth source for this repository — every `tests.yml` run
    has concluded `failure` since 2026-08-07, so a green check proves nothing and the block is run
    locally.** A project whose CI is trustworthy gets the opposite sentence, named as such.
@@ -193,7 +192,7 @@ Open work ({N}):
 
 Run the local gates yourself before trusting anything:
 {the project's own gate block, verbatim}
-Preconditions: {e.g. Node 22 first on PATH; the project venv for ruff/mypy/coverage}
+Preconditions: {e.g. the project venv for ruff/mypy/coverage}
 CI: {not a truth source here — {measured reason} / green CI is trustworthy here}
 
 Do not rebase, squash or force-push {wip branch}. Do not commit a path this prompt did not name.
