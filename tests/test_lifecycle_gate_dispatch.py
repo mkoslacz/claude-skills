@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -4219,6 +4219,251 @@ class TargetedGateModuleSelectionTests(unittest.TestCase):
         self.assertEqual(
             dispatch.consumer_core_plan(full, dispatch.ROOT).gates, full.gates
         )
+
+
+@test_level(E2E_LEVEL)
+class ReaderBatchTests(unittest.TestCase):
+    """One child runs a dispatch's consecutive staged-artifact readers.
+
+    `_run_fixed` batches only for this module's own process runners; the table,
+    the transcript and the observer line are untouched, so one status per gate
+    still comes back in gate order.
+    """
+
+    SCOPE = ((dispatch.GATE_SCOPE_ENVIRONMENT, dispatch.STAGED_ARTIFACT_SCOPE),)
+
+    def stage_note(self) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for args in (
+            ("init", "-q"),
+            ("config", "user.email", "t@e"),
+            ("config", "user.name", "t"),
+        ):
+            subprocess.run(["git", "-C", str(root), *args], check=True)
+        (root / "README.md").write_text("hi\n", encoding="utf-8")
+        (root / "docs").mkdir()
+        (root / "docs/note.md").write_text("# Note\n", encoding="utf-8")
+        for args in (
+            ("add", "README.md"),
+            ("commit", "-q", "-m", "init"),
+            ("add", "docs/note.md"),
+        ):
+            subprocess.run(["git", "-C", str(root), *args], check=True)
+        return root
+
+    def reader_commands(self, workdir: str, modules: tuple[str, ...]) -> tuple:
+        return tuple(
+            dispatch.GateCommand(
+                (sys.executable, "-m", "unittest", module),
+                "toolkit",
+                workdir,
+                env=self.SCOPE,
+            )
+            for module in modules
+        )
+
+    def test_one_process_runs_every_staged_reader_in_gate_order(self) -> None:
+        root = self.stage_note()
+        original = subprocess.Popen
+        spawned: list[tuple[str, ...]] = []
+
+        def spy(args: object, *rest: object, **options: object) -> object:
+            spawned.append(tuple(map(str, args)))  # type: ignore[call-overload]
+            options.setdefault("stdout", subprocess.DEVNULL)
+            options.setdefault("stderr", subprocess.DEVNULL)
+            return original(args, *rest, **options)  # type: ignore[call-overload]
+
+        with patch.object(subprocess, "Popen", spy):
+            plan, results = dispatch.dispatch_staged(root)
+
+        self.assertEqual(plan.gates[0], dispatch.GateId.LOSSLESS)
+        self.assertEqual(len(plan.gates), 8)
+        self.assertEqual([result.returncode for result in results], [0] * 8)
+        transcript = dispatch.parse_executed_gate_observer_line(
+            dispatch._executed_gate_observer_line(
+                dispatch.executed_gate_transcript(plan, results)
+            )
+        )
+        self.assertEqual(transcript.gate_ids, plan.gates)
+        children = [
+            argv
+            for argv in spawned
+            if Path(argv[0]).name != "git" and Path(argv[1]).name != "finding_guard.py"
+        ]
+        self.assertEqual(len(children), 1)
+        self.assertEqual(
+            children[0][4:],
+            tuple(
+                ",".join(dispatch.GATE_COMMANDS[gate].argv[3:])
+                for gate in plan.gates[1:]
+            ),
+        )
+
+    def test_a_failing_reader_stops_the_batch_and_keeps_its_own_exit_status(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "rb_ok.py").write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        pass\n",
+                encoding="utf-8",
+            )
+            (work / "rb_bad.py").write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_bad(self):\n"
+                "        self.fail('second reader')\n",
+                encoding="utf-8",
+            )
+            (work / "rb_never.py").write_text(
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_never(self):\n"
+                f"        pathlib.Path({str(work / 'ran')!r}).write_text('x')\n",
+                encoding="utf-8",
+            )
+            commands = self.reader_commands(directory, ("rb_ok", "rb_bad", "rb_never"))
+
+            def quiet(argv: object, **options: object) -> object:
+                return subprocess.run(
+                    argv,
+                    capture_output=True,
+                    **options,  # type: ignore[call-overload]
+                )
+
+            with patch.object(dispatch, "_BATCHING_RUNNERS", (quiet,)):
+                results = dispatch._run_fixed(commands, Path(directory), quiet)
+
+            self.assertEqual([result.returncode for result in results], [0, 1])
+            self.assertFalse((work / "ran").exists())
+
+    def test_an_injected_runner_still_receives_one_call_per_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commands = dispatch.commands_for_gate_ids(
+                tuple(
+                    dispatch.GateId(gate.value) for gate in finding_guard._MARKDOWN_FULL
+                ),
+                root,
+            )
+            calls: list[tuple[tuple[str, ...], dict[str, object]]] = []
+
+            def runner(argv: tuple[str, ...], **options: object) -> object:
+                calls.append((argv, options))
+                return SimpleNamespace(returncode=0)
+
+            results = dispatch._run_fixed(commands, root.resolve(), runner)
+
+        self.assertEqual(len(results), len(commands))
+        self.assertEqual([argv for argv, _ in calls], [c.argv for c in commands])
+        for command, (_argv, options) in zip(commands, calls, strict=True):
+            self.assertIs(options["shell"], False)
+            self.assertIs(options["check"], False)
+            self.assertEqual(
+                options["cwd"],
+                (dispatch.ROOT / command.workdir).resolve()
+                if command.cwd == "toolkit"
+                else root.resolve(),
+            )
+            self.assertEqual("env" in options, bool(command.env))
+
+    @staticmethod
+    def child_reporting(written: str | None, exit_status: int) -> Callable[..., object]:
+        """A stand-in child that writes ``written`` as its status file and exits."""
+
+        def child(argv: tuple[str, ...], **_options: object) -> object:
+            if written is not None:
+                Path(argv[argv.index("--internal-reader-batch") + 1]).write_text(
+                    written, encoding="utf-8"
+                )
+            return SimpleNamespace(returncode=exit_status)
+
+        return child
+
+    def test_a_child_without_a_complete_status_list_fails_closed(self) -> None:
+        reported_by_case: dict[str, tuple[str | None, int, list[int]]] = {
+            "no status file, clean exit": (None, 0, [1]),
+            "no status file, killed by a signal": (None, -9, [-9]),
+            "status file that is not JSON": ("not json", 0, [1]),
+            "first gate only, clean exit": ("[0]", 0, [0, 1]),
+            "first gate only, killed by a signal": ("[0]", -15, [0, -15]),
+            "more statuses than gates": ("[0, 0, 0, 0]", 0, [1]),
+            "a boolean is no status": ("[true, 0, 0]", 0, [1]),
+            "complete list, child exits non-zero": ("[0, 0, 0]", 3, [0, 0, 3]),
+            "nothing counts after a failure": ("[0, 2, 0]", 2, [0, 2]),
+        }
+        for case, (written, exit_status, expected) in reported_by_case.items():
+            with self.subTest(case):
+                child = self.child_reporting(written, exit_status)
+                commands = dispatch.commands_for_gate_ids(
+                    (
+                        dispatch.GateId.FINDING_READER,
+                        dispatch.GateId.FALSIFIABILITY_READER,
+                        dispatch.GateId.GOAL_READER,
+                    ),
+                    dispatch.ROOT,
+                )
+                with patch.object(dispatch, "_BATCHING_RUNNERS", (child,)):
+                    results = dispatch._run_fixed(commands, dispatch.ROOT, child)
+                self.assertEqual([r.returncode for r in results], expected)
+
+    def test_lossless_and_integration_gates_keep_their_own_process_and_place(
+        self,
+    ) -> None:
+        gates = (
+            dispatch.GateId.LOSSLESS,
+            dispatch.GateId.FINDING_READER,
+            dispatch.GateId.GOAL_READER,
+            dispatch.GateId.PYTHON_INTEGRATION,
+            dispatch.GateId.LIGHTWEIGHT_READER,
+            dispatch.GateId.REPORT_READER,
+        )
+        commands = dispatch.commands_for_gate_ids(gates, dispatch.ROOT)
+        calls: list[tuple[str, ...]] = []
+
+        def child(argv: tuple[str, ...], **_options: object) -> object:
+            calls.append(argv)
+            if "--internal-reader-batch" in argv:
+                position = argv.index("--internal-reader-batch")
+                Path(argv[position + 1]).write_text(
+                    json.dumps([0] * len(argv[position + 2 :])), encoding="utf-8"
+                )
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(dispatch, "_BATCHING_RUNNERS", (child,)):
+            results = dispatch._run_fixed(commands, dispatch.ROOT, child)
+
+        self.assertEqual([result.returncode for result in results], [0] * 6)
+        self.assertEqual(
+            [
+                "batch" if "--internal-reader-batch" in argv else argv[1:3]
+                for argv in calls
+            ],
+            [
+                commands[0].argv[1:3],
+                "batch",
+                commands[3].argv[1:3],
+                "batch",
+            ],
+        )
+        self.assertEqual(
+            [len(argv) - 4 for argv in calls if "--internal-reader-batch" in argv],
+            [2, 2],
+        )
+
+    def test_main_routes_the_internal_batch_flag_to_its_child(self) -> None:
+        argv = ["dispatch", "--internal-reader-batch", "/status.json", "a.b,a.c", "a.d"]
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(dispatch, "_internal_reader_batch", return_value=4) as routed,
+        ):
+            self.assertEqual(dispatch.main(), 4)
+        routed.assert_called_once_with(Path("/status.json"), ["a.b,a.c", "a.d"])
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unittest
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -716,31 +717,131 @@ def _plan_run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProces
     )
 
 
+def _gate_cwd(command: GateCommand, root: Path) -> Path:
+    if command.executable_root != str(ROOT):
+        raise DispatchRefused(
+            "gate command executable is not owned by the installed toolkit"
+        )
+    if command.cwd not in {"toolkit", "target"}:
+        raise DispatchRefused(f"gate command has unknown cwd owner: {command.cwd}")
+    base = ROOT if command.cwd == "toolkit" else root
+    return (base / command.workdir).resolve()
+
+
+def _reader_batch_key(command: GateCommand) -> tuple[Any, ...] | None:
+    """What a staged-artifact reader shares with its neighbours, else ``None``.
+
+    Only an `argv[0] -m unittest MODULE...` command that asks for the
+    staged-artifact class and runs from the toolkit can share a child: the
+    bound environment and working directory are the whole of what one child
+    can hold in common.
+    """
+
+    if (
+        command.cwd == "toolkit"
+        and dict(command.env).get(GATE_SCOPE_ENVIRONMENT) == STAGED_ARTIFACT_SCOPE
+        and command.argv[1:3] == ("-m", "unittest")
+        and len(command.argv) > 3
+    ):
+        return (command.argv[0], command.workdir, command.env)
+    return None
+
+
+def _batch_statuses(status_file: Path, gates: int) -> list[int]:
+    """The statuses the child reported, or ``[]`` for anything but a clean list."""
+
+    try:
+        reported = json.loads(status_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if (
+        not isinstance(reported, list)
+        or len(reported) > gates
+        or not all(type(value) is int for value in reported)
+    ):
+        return []
+    # The child stops at its first failure, so nothing reported after one counts.
+    for index, value in enumerate(reported):
+        if value:
+            return reported[: index + 1]
+    return reported
+
+
+def _run_reader_batch(
+    group: Sequence[GateCommand], root: Path, runner: Run
+) -> list[subprocess.CompletedProcess[Any]]:
+    """Run consecutive staged-artifact readers in one child interpreter.
+
+    The child reports one status per gate it ran in a file this parent names,
+    never on a stream a reader writes to. A gate the child was running when it
+    ended without a status never reads as 0.
+    """
+
+    first = group[0]
+    with tempfile.TemporaryDirectory(prefix="plumbrule-reader-batch-") as scratch:
+        status_file = Path(scratch) / "statuses.json"
+        argv = (
+            first.argv[0],
+            _SELF,
+            "--internal-reader-batch",
+            str(status_file),
+            *(",".join(command.argv[3:]) for command in group),
+        )
+        child = runner(
+            argv,
+            cwd=_gate_cwd(first, root),
+            shell=False,
+            check=False,
+            env={**os.environ, **dict(first.env)},
+        )
+        statuses = _batch_statuses(status_file, len(group))
+    child_status = int(child.returncode)
+    if len(statuses) < len(group) and not (statuses and statuses[-1]):
+        statuses.append(child_status or 1)
+    elif len(statuses) == len(group) and not statuses[-1] and child_status:
+        statuses[-1] = child_status
+    return [
+        subprocess.CompletedProcess(command.argv, status)
+        for command, status in zip(group, statuses, strict=False)
+    ]
+
+
 def _run_fixed(
     commands: Sequence[GateCommand], root: Path, runner: Run = subprocess.run
 ) -> tuple[Any, ...]:
+    # Only this module's own process runners batch: an injected runner receives
+    # one call per command, exactly as it was written to.
+    batching = any(runner is default for default in _BATCHING_RUNNERS)
+    if batching:
+        for command in commands:
+            _gate_cwd(command, root)
     results: list[Any] = []
-    for command in commands:
-        if command.executable_root != str(ROOT):
-            raise DispatchRefused(
-                "gate command executable is not owned by the installed toolkit"
-            )
-        if command.cwd not in {"toolkit", "target"}:
-            raise DispatchRefused(f"gate command has unknown cwd owner: {command.cwd}")
-        base = ROOT if command.cwd == "toolkit" else root
-        cwd = (base / command.workdir).resolve()
-        if command.env:
-            result = runner(
-                command.argv,
-                cwd=cwd,
-                shell=False,
-                check=False,
-                env={**os.environ, **dict(command.env)},
-            )
+    index = 0
+    while index < len(commands):
+        end = index + 1
+        key = _reader_batch_key(commands[index]) if batching else None
+        while key is not None and end < len(commands):
+            if _reader_batch_key(commands[end]) != key:
+                break
+            end += 1
+        if end - index > 1:
+            results.extend(_run_reader_batch(commands[index:end], root, runner))
         else:
-            result = runner(command.argv, cwd=cwd, shell=False, check=False)
-        results.append(result)
-        if int(result.returncode) != 0:
+            command = commands[index]
+            cwd = _gate_cwd(command, root)
+            if command.env:
+                result = runner(
+                    command.argv,
+                    cwd=cwd,
+                    shell=False,
+                    check=False,
+                    env={**os.environ, **dict(command.env)},
+                )
+            else:
+                result = runner(command.argv, cwd=cwd, shell=False, check=False)
+            results.append(result)
+        index = end
+        if int(results[-1].returncode) != 0:
             break
     return tuple(results)
 
@@ -1757,6 +1858,10 @@ def _to_stderr(argv: Sequence[str], **options: Any) -> subprocess.CompletedProce
     return _held_run(argv, stdout=2, **options)
 
 
+#: The process runners this module binds; `_run_fixed` batches only for these.
+_BATCHING_RUNNERS: tuple[Run, ...] = (_plan_run, _to_stderr, subprocess.run)
+
+
 def targeted_gate(root: Path, plan: GatePlan, *, inline: bool = False) -> int:
     """Run the targeted gate of a staged plan under the host gate lock.
 
@@ -1912,6 +2017,38 @@ def gated_commit(
     )
 
 
+def _internal_reader_batch(status_file: Path, gates: Sequence[str]) -> int:
+    """Child of `_run_reader_batch`: each gate's unittest modules, one interpreter.
+
+    ``gates`` holds one comma-joined module list per gate. Each gate's own exit
+    status, exactly what `python -m unittest` would exit with, is written to
+    ``status_file`` as soon as the gate ends; the run stops after the first gate
+    that is not successful.
+    """
+
+    sys.path.insert(0, os.getcwd())
+    statuses: list[int] = []
+    for modules in gates:
+        # A fresh process imports a gate's modules in that gate's own order, and
+        # some modules bind differently when a sibling reached them first: the
+        # report reader's shard re-exports stay `None` once a lightweight
+        # reader pulled the shard in before it. Forget what an earlier gate
+        # imported from `tests`, so each gate sees what its own process would.
+        for name in [name for name in sys.modules if name.startswith("tests.")]:
+            del sys.modules[name]
+        try:
+            unittest.main(module=None, argv=["unittest", *modules.split(",")])
+        except SystemExit as stop:
+            code = stop.code
+            statuses.append(int(code) if isinstance(code, int) else int(bool(code)))
+        else:  # pragma: no cover - `unittest.main` always exits
+            statuses.append(1)
+        status_file.write_text(json.dumps(statuses), encoding="utf-8")
+        if statuses[-1]:
+            break
+    return statuses[-1] if statuses else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -2015,7 +2152,13 @@ def main() -> int:
     internal.add_argument("--internal-python-integration", action="store_true")
     internal.add_argument("--internal-shell-integration", action="store_true")
     internal.add_argument("--internal-node-integration", action="store_true")
+    internal.add_argument(
+        "--internal-reader-batch", nargs="+", metavar=("STATUS_FILE", "GATE_MODULES")
+    )
     args = parser.parse_args()
+    if args.internal_reader_batch:
+        status_file, *gates = args.internal_reader_batch
+        return _internal_reader_batch(Path(status_file), gates)
     root = args.root.resolve()
     if not root.is_dir():
         print(f"dispatcher refused: --root {root} is not a directory", file=sys.stderr)
