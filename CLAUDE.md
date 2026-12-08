@@ -514,6 +514,17 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - Version: `16.12.78`.
 - The release notes and delivery history this section carried until 16.12.26 are in
   `docs/current-state-history.md`; `CHANGELOG.md` records every release.
+- A repair verification closes a prior **card-bound** `IV-nn` directly when every card it names is
+  freshly `verified` in that same report: list it under `## Resolved prior IVs`
+  (`| Finding | Cards | Evidence |`) instead of `## Carried target IVs`, never in both. The phase
+  oracle (`VerificationEvidence.resolved_target_ivs`), `finding_guard.py` (`open`/`closed`) and
+  `round_close.py resume` read the one table; a silent drop, a holistic IV and an unverified bound
+  card still refuse, so no record-only replan round is spent (16.12.78).
+- A staged-gate reader test belongs to `staged-artifact` only if its run reads
+  `LIFECYCLE_GATE_TARGET_ROOT` or `LIFECYCLE_GATE_STAGED_PATHS`; otherwise it is `whole-tree`
+  (16.12.78 moved 651, staged gate 835 → 184 tests). A whole-tree test whose code statically
+  reaches `git log`/`git ls-files` over reports must still be classified in `RECEIPT_ROLE_EXEMPTIONS`
+  (`tests/test_round_evidence.py`) with a true reason, or `ReceiptRoleCensusTests` reddens.
 
 - Workflow transcripts may end with harness `attachment` rows (`prompt_snapshot`) after the final
   reply; retain and the delegated launcher readers take the final reply through
@@ -876,6 +887,13 @@ provenance resolves.
   --advance-provenance` can only re-record them from inputs already committed, so a gated commit
   that changes those bytes cannot also pass `tests.test_skill_behaviour`. Otherwise plan the
   two-pass re-record as separate commits.
+- **The full gate is throughput-bound, not long-pole-bound.** At 18 jobs its elapsed time is about
+  total module-seconds / 18 (11,808 / 18 ≈ 656 s at 16.12.78); halving the longest module (608 →
+  302 s) moved the run only 670 → 656 s. A speedup must cut E2E work, not shard further. The
+  `timestamp` of `~/.local/state/plumbrule/gate-timings.jsonl` is when the log is written, not when a
+  module ended — read elapsed time from the runner's own `Ran … in X s` line.
+- **Plan ownership assigns a `_2` shard with its base module** (`round_evidence.py plan-admission`):
+  `tests/test_finding_guard.py` and `tests/test_finding_guard_2.py` must share one agent.
 - **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
   subtractive repair (delete the check, demote non-invariant procedural checks from `REFUSE` to
   `WARN` per `tools/refusal_route.py`, or delete the duplicate reader) rather than adding bypasses.
