@@ -1281,9 +1281,13 @@ def collect(spec_path: Path) -> dict[str, Any]:
     relay = Path(completion_prefix(path) + ".launcher-return.txt")
     if relay.is_file():
         return completed(read_spec(path), relay.read_text())
-    spec = json.loads(path.read_text())
+    try:
+        spec = json.loads(path.read_text())
+    except ValueError:
+        spec = None
     if (
-        spec.get("schema") != SCHEMA
+        not isinstance(spec, Mapping)
+        or spec.get("schema") != SCHEMA
         or Path(str(spec.get("prefix"))).resolve()
         != Path(completion_prefix(path)).resolve()
     ):
@@ -2174,9 +2178,11 @@ def run_wave(
         if pending:
             time.sleep(poll_seconds)
     evidence = claude_models.capture(catalogue, probes)
-    pipelines = [
-        agent for agent in launch["agents"] if not agent.get("workflow_executor")
-    ]
+    pipelines = []
+    for agent in launch["agents"]:
+        if not agent.get("workflow_executor"):
+            claude_models.require_pair(agent["model"], agent["effort"], evidence)
+            pipelines.append({**agent, "model_evidence": evidence})
     fixes = [False] * len(pipelines)
     rows = []
     for (agent, path), spec in zip(runs, specs, strict=True):

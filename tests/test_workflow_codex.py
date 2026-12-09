@@ -3677,5 +3677,74 @@ class DirectRunnerTests(DelegatedRunFixture):
         )
 
 
+class MixedWaveEvidenceTests(DelegatedRunFixture):
+    """A native writer beside direct executors is rendered with the evidence run-wave captured."""
+
+    direct = DirectRunnerTests.direct
+    run_wave = DirectRunnerTests.run_wave
+    rendered = staticmethod(DirectRunnerTests.rendered)
+
+    def mixed(self, **native):
+        """A direct run plus a native writer carrying prepare-time evidence, then a fresher catalogue."""
+        prepared = self.direct()
+        launch = Path(prepared["launch_input"])
+        data = json.loads(launch.read_text())
+        catalogue = json.loads(self.claude_catalogue.read_text())
+        fresh = catalogue["staleAt"] + 3600000
+        self.claude_catalogue.write_text(
+            json.dumps(
+                {
+                    **catalogue,
+                    "fetchedAt": catalogue["fetchedAt"] + 1000,
+                    "staleAt": fresh,
+                }
+            )
+        )
+        stage = data["agents"][0]["stages"][0]
+        writer = {
+            "label": "native",
+            "model": stage["model"],
+            "effort": stage["effort"],
+            "prompt": "native",
+            "model_evidence": stage["model_evidence"],
+            "cards": [],
+            **native,
+        }
+        data["agents"].insert(0, writer)
+        launch.write_text(json.dumps(data))
+        return prepared, launch, fresh
+
+    def test_a_native_writer_is_rendered_with_the_fresher_expiry(self):
+        prepared, launch, fresh = self.mixed()
+        before = launch.read_bytes()
+        code, result = self.run_wave(prepared)
+        pipelines, _, _ = self.rendered(Path(result["launch_script"]).read_text())
+        self.assertEqual(
+            (
+                code,
+                pipelines[0][0]["label"],
+                pipelines[0][0]["expires"],
+                launch.read_bytes(),
+            ),
+            (0, "native", fresh, before),
+        )
+
+    def test_a_native_writer_the_fresh_catalogue_does_not_admit_refuses(self):
+        prepared, _, _ = self.mixed(model="claude-sonnet-5")
+        script = Path(prepared["launch_script"])
+        before = script.read_bytes()
+        with self.assertRaisesRegex(Exception, "CLAUDE_MODEL_NOT_NEWEST"):
+            self.run_wave(prepared)
+        self.assertEqual(script.read_bytes(), before)
+
+    def test_collect_refuses_a_spec_that_is_not_a_mapping(self):
+        path = Path(self.direct()["run_dir"]) / ("agents" + subject.SPEC_SUFFIX)
+        for text in ("[]", '"agents"', "\xff\xfe"):
+            with self.subTest(text=text):
+                path.write_bytes(text.encode("latin-1"))
+                with self.assertRaisesRegex(ValueError, "DELEGATED_EXECUTOR_INPUT"):
+                    subject.collect(path)
+
+
 if __name__ == "__main__":
     unittest.main()
