@@ -67,7 +67,7 @@ and the adapter's scope/report boundaries to relevant reviewers; synthesis owns 
 
 **Convention fit:** when the project holds code, apply `references/convention-fit.md` with the
 whole project as its subject: C1's brief carries it, and a sequential review of fewer than ten
-source files applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once beside `tools/review_route_plan.py`.
+source files applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once beside `<resolved-toolkit>/tools/review_route_plan.py`.
 Area 2 records its `layout` section; each cluster brief carries its `layout`, `file_sizes`, `naming_smells`,
 `readability_outliers`, `layer_imports`, `conditional_and_scripts` and `module_test_map` sections as mechanical
 evidence that never replaces the checklist.
