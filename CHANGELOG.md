@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.82] - 2026-12-09
+
+Package B-7 — code-review blind spots and Review Cycle fixes — delivered through one bounded Review Cycle to `cycle_complete` in 2 of 5 rounds (round 1 verification `e03bcfb0`, IMPL-1..IMPL-10 verified, emitting the low `IV-01`/`IV-02` in `tools/review_facts.py`; the target-IV replan's verification `9a156821` closed both; closing outcome `8e56835c`, OP-01..OP-10 achieved, no EFF; terminal ledger `32ae4629`). Verified on the full published local quality gate (7053/7053 tests across 192 modules, coverage floors, guard, payload budget, ruff, mypy, shellcheck).
+
+### Added
+- **`tools/review_facts.py --root <repo>`**: a stateless, read-only, standard-library-only facts packet (10,612 B) for full code reviews — `layout`, `file_sizes`, `naming_smells`, `readability_outliers`, `layer_imports`, `conditional_and_scripts` and `module_test_map` — over the current tree only, with its review limits named as module constants and suffixes read lowercased (`docs/audits/operator-findings-20261209-1602-b7-review-blind-spots-and-cycle-fixes.md#OP-03`).
+- **Layout census**: lifecycle-document prefixes stay out, and a ten-file leaf directory named like `core`, `common`, `utils` or `misc` is flagged `catch-all`; `SIZE_TRIGGER_FILES = 15` and the `{"flat": [...]}` shape are unchanged (`#OP-02`).
+- **`references/execution-cost-controls.md` `## Planner pre-flight checks`**, and a complete `## Pre-close sequence` (facts JSON, identity-only `package-preflight` before `ledger-init`, `--collection`, `--outcome-accounting`, `--target-subset`) (`#OP-10`).
+
+### Changed
+- **`tools/review_evidence.py`** measures `.swift`, `.kt`, `.kts`, `.dart`, `.m`, `.mm`, `.cs`, `.scala`, `.ex`, `.exs`, `.bash` and `.zsh`, and reads a leading `#` as a comment in the shell and Elixir files (`#OP-01`).
+- **Review checklists**: `references/review-areas.md`, `references/canonical-layout.md` and `references/finding-class.md` carry the nesting, zero-test, whole-repo coverage, catch-all and open-class-sweep rules; `extended-code-review` and `redo-code-review` run the facts packet once in preparation, `redo-code-review` keeping its zero-prior-audit isolation (`#OP-04`, `#OP-05`).
+- **Proxy readings are enforced prospectively**: `proxy_reading_reasons`, `proxy_declaration_defect` and `proxy_reading_defects` live once in `tools/report_preflight.py`; `draft_errors` and `finding_guard.py check` refuse an undeclared proxy in a new report, and every report active at `HEAD` stays admitted (`#OP-06`).
+- **Dispatch holders are cycle-scoped**: `attempt_identity.dispatch_holders(runs, dispatch, record=)` ignores another cycle's runs (record-free callers unchanged), and a sibling's retain refusal in `close-round --with-run` names `close-round` with repeated `--workflow-dir` (`#OP-07`).
+- **`gate_depth.test_reach`**: `new` is `default` intersected with `tests/artifact_layout.py`'s `LANE` when declared, so a non-final `close-round` `reach-new` no longer selects modules outside the lane; a layout declaring only `NOT_IN_LANE` keeps the subtraction (`#OP-08`).
+- **`workflow_codex.py`**: `run_wave` renders native writers with the model evidence captured at render, and `collect` refuses a non-object spec with `ValueError` (`#OP-09`).
+
+### Known
+- The review context family is at 194,527 B against its 214,000 B ceiling, and the re-record test's 18 B reaches the 194,545 B headroom bound, so the next byte on a review mandatory path needs a matching cut.
+- `review_facts.py --root .` prints about 346 KB on this repository, almost all `readability_outliers`; whether to bound that section or route sections per review cluster is an open operator decision.
+- The full gate ran 7,053 tests in 435.7 s; orchestration code is 4,314,328 B against the 4,324,000 B cap.
+
 ## [16.12.81] - 2026-12-09
 
 Package B-6 — a deterministic Python runner for Claude→Codex delegated waves (Path A), replacing the `claude-haiku-5-5` `launcher` waiter stage that failed to deliver `CODEX-EXIT=0` in 53 of 189 measured launcher turns — delivered through one bounded Review Cycle to `cycle_complete` in 1 of 5 rounds (verification `0d66ad7b`, IMPL-1..IMPL-4 verified; closing outcome `db2e1b19`, OP-01, OP-02, OP-04 achieved; `EFF-01` on OP-03's defective source reading closed by the operator decision `2716c97e`; terminal ledger `a1808ea5`). Verified on the full published local quality gate (6976/6976 tests across 191 modules, coverage floors, quality gates OK).
