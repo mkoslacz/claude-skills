@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261209-1602-b7-review-blind-spots-and-cycle-fixes-impl-guide-20261209-1620.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3,Agent 4,Agent 5,Agent 6 | b7-w1 | launch:ead586a751447cc2c4d9f622c6dad6123738b321f89d5c1ab623732d5de34c9e |
+| docs/impl-guides/operator-findings-20261209-1602-b7-review-blind-spots-and-cycle-fixes-impl-guide-20261209-1620.md | initial | 1 | 0 | planned | 2 | Agent 7,Agent 8 | b7-w2 | launch:675742474481a5e2f5e45c48428fdae1f9c420278bab79ddc046e5aa312c660f |
