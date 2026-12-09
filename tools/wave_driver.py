@@ -714,7 +714,7 @@ def _unspent_reservation(
         runs.append((calls_path, calls))
     renewed = False
     for calls_path in attempt_identity.dispatch_holders(
-        runs, attempt_identity.record_value(request, "dispatch")
+        runs, attempt_identity.record_value(request, "dispatch"), record=record
     ):
         if (
             calls_path.parent.resolve() != run_dir.resolve()
@@ -7497,12 +7497,28 @@ def close_round(
                 )
             else:
                 kept = retain_workflow_records(run_dir, workflow_dir)
-                sibling_kept = {
-                    sibling_id: retain_workflow_records(
-                        records_root / sibling_id, workflow_dir
-                    )
-                    for sibling_id in inputs.sibling_runs
-                }
+                sibling_kept: dict[str, dict[str, Any]] = {}
+                for sibling_id in inputs.sibling_runs:
+                    try:
+                        sibling_kept[sibling_id] = retain_workflow_records(
+                            records_root / sibling_id, workflow_dir
+                        )
+                    except WaveDriverError as error:
+                        detail, _route = untail(error)
+                        raise WaveDriverError(
+                            detail
+                            + "; "
+                            + next_step(
+                                _driver(
+                                    "close-round",
+                                    wave,
+                                    run_id,
+                                    "--workflow-dir <main Workflow directory>",
+                                    "--workflow-dir <sibling Workflow directory>",
+                                    f"--with-run {sibling_id}",
+                                )
+                            )
+                        ) from error
                 log.keep(
                     StepResult(
                         name,

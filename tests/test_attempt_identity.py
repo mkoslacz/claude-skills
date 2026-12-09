@@ -623,6 +623,75 @@ class DispatchHolderTests(unittest.TestCase):
             list(attempt_identity.dispatch_holders(self.RUNS[2:3], {}))
 
 
+class CycleScopedDispatchHolderTests(unittest.TestCase):
+    """`OP-07`: a run reserved under another cycle's record holds no dispatch of this one."""
+
+    DISPATCH = "attempt1-wave1"
+    OLD = "docs/cycle-state/old-ledger.md"
+    CURRENT = "docs/cycle-state/cur-ledger.md"
+
+    def budget(self, **changes: object) -> dict[str, object]:
+        return {"execution_budget": {"dispatch": self.DISPATCH, **changes}}
+
+    def holders(self, calls: object, **scope: object) -> list[str]:
+        runs = [(Path("run/calls.json"), calls)]
+        return [
+            path.parent.name
+            for path in attempt_identity.dispatch_holders(runs, self.DISPATCH, **scope)
+        ]
+
+    def test_another_cycles_record_does_not_hold_the_dispatch(self) -> None:
+        calls = [self.budget(record=self.OLD)]
+        self.assertEqual([], self.holders(calls, record=self.CURRENT))
+
+    def test_the_same_record_holds_the_dispatch(self) -> None:
+        calls = [self.budget(record=self.CURRENT)]
+        self.assertEqual(["run"], self.holders(calls, record=self.CURRENT))
+
+    def test_a_missing_or_malformed_record_holds_the_dispatch(self) -> None:
+        for label, record in (
+            ("missing", {}),
+            ("none", {"record": None}),
+            ("empty", {"record": ""}),
+            ("number", {"record": 7}),
+            ("list", {"record": [self.OLD]}),
+        ):
+            with self.subTest(record=label):
+                self.assertEqual(
+                    ["run"], self.holders([self.budget(**record)], record=self.CURRENT)
+                )
+
+    def test_one_call_without_a_record_holds_beside_another_cycles_call(self) -> None:
+        calls = [self.budget(record=self.OLD), self.budget()]
+        self.assertEqual(["run"], self.holders(calls, record=self.CURRENT))
+
+    def test_without_a_carrying_call_the_run_holds_nothing(self) -> None:
+        calls = [{"execution_budget": {"dispatch": "other", "record": self.CURRENT}}]
+        self.assertEqual([], self.holders(calls, record=self.CURRENT))
+
+    def test_unreadable_or_malformed_calls_hold_with_or_without_a_record(self) -> None:
+        for label, calls in (
+            ("unreadable", None),
+            ("text budget", [{"execution_budget": "attempt1-wave1"}]),
+        ):
+            for scope in ({}, {"record": self.CURRENT}):
+                with self.subTest(calls=label, scope=scope):
+                    self.assertEqual(["run"], self.holders(calls, **scope))
+
+    def test_without_a_record_every_run_holds_in_order(self) -> None:
+        runs = [
+            (Path(f"{name}/calls.json"), [self.budget(record=record)])
+            for name, record in (("old", self.OLD), ("cur", self.CURRENT))
+        ]
+        self.assertEqual(
+            ["old", "cur"],
+            [
+                path.parent.name
+                for path in attempt_identity.dispatch_holders(runs, self.DISPATCH)
+            ],
+        )
+
+
 class OwnerBoundaryTests(unittest.TestCase):
     def test_the_owner_imports_none_of_its_callers(self) -> None:
         tree = ast.parse((ROOT / "tools" / "attempt_identity.py").read_text("utf-8"))

@@ -8451,6 +8451,112 @@ class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
                 self.assertFalse((self.run_dir / "close-round" / "steps.json").exists())
 
 
+class SiblingRetainRouteTests(base.StubToolkitFixture):
+    """`OP-07`: a sibling's retain refusal routes back to `close-round`, never to `retain`."""
+
+    load_launch = DelegatedAndSiblingCloseTests.load_launch
+    save_launch = DelegatedAndSiblingCloseTests.save_launch
+    commit_in_worktree = DelegatedAndSiblingCloseTests.commit_in_worktree
+    add_sibling_run = DelegatedAndSiblingCloseTests.add_sibling_run
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.main_workflow = self.directory / "workflow-main"
+        self.sibling_workflow = self.directory / "workflow-sibling"
+        self.main_workflow.mkdir()
+        self.sibling_workflow.mkdir()
+
+    def record_transcripts(self, *, main: bool) -> None:
+        """Retainable transcripts for the sibling and, with *main*, for the main run."""
+
+        launch = self.load_launch()
+        agent = next(row for row in launch["agents"] if row["name"] == "Agent 1")
+        launch["agents"], launch["cards"] = [agent], ["IMPL-1"]
+        self.save_launch("run-1", launch)
+        calls = [
+            row
+            for row in json.loads(Path(launch["calls"]).read_text(encoding="utf-8"))
+            if row["agent"] == "Agent 1"
+        ]
+        Path(launch["calls"]).write_text(json.dumps(calls), encoding="utf-8")
+        sibling, _heads = self.add_sibling_run(
+            "run-2", agent_name="Agent 2", card="IMPL-2", worktree_name="B"
+        )
+        row = sibling["agents"][0]
+        row.pop("workflow_executor")
+        row["runtime"] = "codex"
+        prompt = subject.brief_instruction("sibling-brief.md", "a" * 64)
+        row["arguments"] = {"prompt": prompt}
+        Path(sibling["calls"]).write_text(json.dumps([row]), encoding="utf-8")
+        self.save_launch("run-2", sibling)
+        shutil.rmtree(Path(row["record"]).parent)
+        recorder = object.__new__(base.NativeRecordRetentionTests)
+        for name, rows, directory, text, written in (
+            ("main", calls, self.main_workflow, calls[0]["arguments"]["prompt"], main),
+            ("sibling", [row], self.sibling_workflow, prompt, True),
+        ):
+            recorder.calls, recorder.workflow = rows, directory
+            if written:
+                recorder.transcript(name, text, workflow_dir=directory)
+                (directory / "journal.jsonl").write_text(
+                    recorder.result_event(name) + "\n", encoding="utf-8"
+                )
+
+    def close_with(self, *sibling_runs: str) -> dict[str, Any]:
+        return subject.close_round(
+            root=self.root,
+            records_root=self.records_root,
+            run_id="run-1",
+            wave=1,
+            inputs=subject.CloseInputs(sibling_runs=sibling_runs),
+            workflow_dir=(self.main_workflow,),
+            toolkit=self.toolkit,
+        )
+
+    def retain_failure(self, result: dict[str, Any]) -> str:
+        self.assertEqual("failed", result["status"], result)
+        step = next(row for row in result["steps"] if row["step"] == "retain")
+        self.assertEqual("failed", step["status"])
+        return str(step["detail"]).removeprefix("WaveDriverError: ")
+
+    def test_a_sibling_whose_transcripts_live_elsewhere_names_close_round(self) -> None:
+        self.record_transcripts(main=True)
+        detail, route = subject.untail(self.retain_failure(self.close_with("run-2")))
+        self.assertTrue(detail.startswith("WAVE_DRIVER_RETAIN: Agent 2/"), detail)
+        self.assertEqual(
+            subject._driver(
+                "close-round",
+                1,
+                "run-1",
+                "--workflow-dir <main Workflow directory>",
+                "--workflow-dir <sibling Workflow directory>",
+                "--with-run run-2",
+            ),
+            route,
+        )
+        self.assertNotIn("python3 tools/", route)
+
+    def test_the_main_runs_own_refusal_keeps_its_route(self) -> None:
+        self.record_transcripts(main=False)
+        with self.assertRaises(subject.WaveDriverError) as direct:
+            subject.retain_workflow_records(
+                self.records_root / "run-1", (self.main_workflow,)
+            )
+        self.assertEqual(
+            str(direct.exception), self.retain_failure(self.close_with("run-2"))
+        )
+        self.assertEqual(
+            subject._driver(
+                "retain", "<run-id>", "--workflow-dir <the run's Workflow directory>"
+            ),
+            subject.untail(direct.exception)[1],
+        )
+
+    def test_a_close_without_a_sibling_keeps_the_retain_refusal_text(self) -> None:
+        self.record_transcripts(main=False)
+        self.assertNotIn("--with-run", self.retain_failure(self.close_with()))
+
+
 class PostCloseSequenceTests(unittest.TestCase):
     """`OP-03`: a final close hands over every command between it and the verifier."""
 
@@ -8908,6 +9014,75 @@ class AttemptOwnerRoutingTests(unittest.TestCase):
 
         holders = subject.attempt_identity.dispatch_holders(runs(), "d1")
         self.assertEqual(next(holders), Path("r1/calls.json"))
+
+
+class CycleScopedReservationTests(base.GitFixture):
+    """`OP-07`: another cycle's run under the records root never holds this cycle's dispatch."""
+
+    def start_cycle(self, record: str) -> None:
+        """Commit *record* and make it the ledger the next prepare reserves in."""
+
+        (self.root / record).write_text(
+            f"# Execution\n\nSource guide: `{GUIDE_PATH}`\n", encoding="utf-8"
+        )
+        git(self.root, "add", "--", record)
+        git(self.root, "commit", "--quiet", "--message", f"{record} ledger")
+        self.base = git(self.root, "rev-parse", "HEAD")
+        (self.directory / "execution-budget.json").write_text(
+            json.dumps({**self.budget, "record": record}), encoding="utf-8"
+        )
+
+    def prepare_again(self, run_id: str) -> tuple[int, str]:
+        code, _out, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            git(self.root, "rev-parse", "HEAD"),
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            run_id,
+        )
+        return code, err
+
+    def reserve_then_retry(self) -> None:
+        """An older cycle's run, then a new cycle's prepare refused after its reservation."""
+
+        self.prepare(run_id="run-old")
+        self.start_cycle("execution-new.md")
+        with patch.object(subject, "_run", return_value=(1, "fixture refusal")):
+            self.assertEqual(2, self.prepare_again("run-new")[0])
+        self.assertEqual(self.base, git(self.root, "rev-parse", "HEAD~1"))
+
+    def test_an_older_cycles_run_does_not_refuse_a_new_cycles_retry(self) -> None:
+        self.reserve_then_retry()
+        self.assertEqual((0, ""), self.prepare_again("run-new"))
+        calls = json.loads(
+            (self.records_root / "run-new" / "calls.json").read_text("utf-8")
+        )
+        self.assertEqual(
+            {"execution-new.md"}, {call["execution_budget"]["record"] for call in calls}
+        )
+
+    def test_a_second_prepare_of_the_same_cycles_dispatch_still_refuses(self) -> None:
+        self.reserve_then_retry()
+        self.assertEqual((0, ""), self.prepare_again("run-new"))
+        code, err = self.prepare_again("run-again")
+        self.assertEqual(
+            (
+                2,
+                "wave driver: "
+                + tailed(
+                    "INNER_REDISPATCH: dispatch already reserved; use its existing "
+                    "execution, do not relaunch",
+                    base.RESERVED_DISPATCH_ROUTE,
+                )
+                + "\n",
+            ),
+            (code, err),
+        )
 
 
 class PublicationArtifactPathTests(unittest.TestCase):

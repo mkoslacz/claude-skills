@@ -126,18 +126,28 @@ def attempt_runs(
 
 
 def dispatch_holders(
-    runs: Iterable[tuple[Path, Any]], dispatch: object
+    runs: Iterable[tuple[Path, Any]], dispatch: object, *, record: object = None
 ) -> Iterator[Path]:
     """The runs whose parsed Workflow calls already carry *dispatch*, lazily, in order.
 
     A run's calls hold a dispatch through their `execution_budget`. Calls that
     could not be read (``None``) or are malformed hold every dispatch, so such a
-    run is never taken to be free.
+    run is never taken to be free. With a *record*, a call whose own record is a
+    different non-empty string belongs to another cycle and holds nothing; a
+    missing or malformed record still holds.
     """
     for run, calls in runs:
         try:
+            budgets = [call.get("execution_budget") or {} for call in calls]
             labels = {
-                (call.get("execution_budget") or {}).get("dispatch") for call in calls
+                budget.get("dispatch")
+                for budget in budgets
+                if record is None
+                or not (
+                    isinstance(other := budget.get("record"), str)
+                    and other
+                    and other != record
+                )
             }
         except (AttributeError, TypeError):
             labels = {dispatch}
