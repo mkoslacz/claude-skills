@@ -70,7 +70,8 @@ as `REPORT_CONTRACT_IDENTITY`.
 
 For a Claude Workflow delegated workstream, retain these four report fields:
 
-1. The mechanical launcher's ID and observed model/effort.
+1. The mechanical launcher's ID and observed model/effort; a direct run, which has none, names
+   `direct-runner`.
 2. The executor model and effort from its `.out` record.
 3. Both `CODEX-EXIT` and `WRAPPER-EXIT`, with the executor's token usage.
 4. The integrator table with its fresh per-card tests and resulting commit.
@@ -90,6 +91,37 @@ Test scope runner leaves that check pending, and refusals are reported verbatim.
 `### Delegated workstream report fields`. Other orchestrators keep their native/CLI paths.
 On the host, `python3 <resolved-toolkit>/tools/workflow_codex.py toolchain-rules --program <name|path> …` writes
 `${CODEX_HOME:-~/.codex}/rules/plumbrule-toolchain.rules` with one whole-program allow rule per declared program (G-173).
+
+### Direct runner
+
+A new delegated wave has no launcher: its stages are `integrator` and `fix`, and each executor spec
+carries `"runner": "direct"`. `wave_driver.py prepare` writes `launch.workflow.js` as a guard that
+throws `DELEGATED_EXECUTOR_NOT_RUN` and returns `executor_runner`, the exact command to run first.
+A coordinator who launches the guard meets that refusal, and no stage starts.
+
+`workflow_codex.py run-wave --run-dir <run_dir>` is that command, run as a background shell command
+so no Claude turn waits. It captures Claude model evidence before it starts anything, then starts
+every executor concurrently, except one whose `.started` or `.done` marker exists: a re-run
+reattaches and launches nothing. Python waits, not a Claude stage; a wrapper that ended without
+`.done` is published as a `CODEX-EXIT=NOT-COMPLETED` receipt with its digest. Each receipt is then
+classified `ready`, `no_delivery` (an empty delivery whose report marks every card measure-only is
+`ready`) or `failed`. A rollout binding failure names `workflow_codex.py rebind`, after which a
+re-run renders again. The render is `launch.workflow.js` over every ready workstream, beside any
+native writer in the launch input, with the model evidence read at render time: each `integrator`
+starts on its own prompt, with no `.out` relayed, and `fix` follows an executor `FAILED` card, a
+`blocked` state or an integrator `REMEASUREMENT=FAIL`. Exit 0 renders, 1 reports a failed
+workstream and 75 reports `--max-wait-seconds` expired with executors still running.
+
+`workflow_codex.py collect` and wave close read `.out` and `.done` from disk and need no
+`.launcher-return.txt`; a digest that no longer matches is `DELEGATED_RETURN_INCOMPLETE`, and close
+records `launcher_model` as `direct-runner`. `wave_driver.py retain` keeps `integrator` and `fix`
+transcripts only, and `stage_due` reads the published receipt where a launcher run reads its
+launcher: no-delivery stages go to `not_run`, and a due stage without its transcript refuses
+retention by name. A direct run's session proof is anchored on its `integrator` record, because
+nothing else ran in the dispatching session: another session is `EXECUTOR_INVOCATION_MISMATCH`.
+`workflow_codex.py resume` starts a direct run at `integrator`, and refuses `--from-role launcher`.
+The launcher, `wait` and three-stage text in the sections around this one describes a run
+prepared with a launcher, which retention, close and honouring still accept unchanged.
 
 ### Prepare and retain
 
