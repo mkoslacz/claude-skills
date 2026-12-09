@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import html
 import json
 import os
 import re
@@ -824,9 +825,184 @@ _ZERO_REASON = re.compile(
     re.IGNORECASE,
 )
 _NOT_TESTABLE_REASON = re.compile(r"not testable:\s*(?P<reason>.*)", re.IGNORECASE)
-_PLACEHOLDER_REASON = re.compile(
-    r"(?:<reason>|\{reason\}|…|\.\.\.|tbd)[\s.]*", re.IGNORECASE
+_HTML_SPAN = re.compile(r"<[^>]*>")
+_ASCII_WORD = re.compile(r"[a-z]+")
+# Words that restate an absent value, a placeholder, a bare verdict or the zero itself.
+_STAND_IN_WORDS = frozenset(
+    [
+        "none",
+        "null",
+        "nothing",
+        "nope",
+        "nada",
+        "unknown",
+        "unclear",
+        "undefined",
+        "unspecified",
+        "unset",
+        "empty",
+        "blank",
+        "missing",
+        "absent",
+        "void",
+        "applicable",
+        "inapplicable",
+        "available",
+        "unavailable",
+        "relevant",
+        "irrelevant",
+        "brak",
+        "dotyczy",
+        "reason",
+        "reasons",
+        "placeholder",
+        "insert",
+        "fill",
+        "filled",
+        "explain",
+        "explanation",
+        "detail",
+        "details",
+        "describe",
+        "description",
+        "todo",
+        "fixme",
+        "pending",
+        "later",
+        "determined",
+        "confirmed",
+        "decided",
+        "provided",
+        "given",
+        "specified",
+        "stated",
+        "omitted",
+        "skipped",
+        "left",
+        "withheld",
+        "redacted",
+        "elsewhere",
+        "here",
+        "there",
+        "deliberately",
+        "intentionally",
+        "above",
+        "below",
+        "same",
+        "ditto",
+        "idem",
+        "misc",
+        "various",
+        "whatever",
+        "something",
+        "anything",
+        "stuff",
+        "thing",
+        "things",
+        "because",
+        "trivial",
+        "trivially",
+        "obvious",
+        "obviously",
+        "simple",
+        "self",
+        "explanatory",
+        "correct",
+        "fine",
+        "okay",
+        "works",
+        "just",
+        "really",
+        "also",
+        "blah",
+        "asdf",
+        "qwerty",
+        "uiop",
+        "lorem",
+        "ipsum",
+        "dolor",
+        "amet",
+        "dummy",
+        "example",
+        "foobar",
+        "xyzzy",
+        "test",
+        "tests",
+        "tested",
+        "testing",
+        "testable",
+        "untestable",
+        "untested",
+        "assert",
+        "assertion",
+        "assertions",
+        "mutate",
+        "mutation",
+        "mutations",
+        "mutant",
+        "sample",
+        "samples",
+        "sampled",
+        "zero",
+        "card",
+        "cards",
+        "change",
+        "changes",
+        "changed",
+        "added",
+        "code",
+        "this",
+        "that",
+        "these",
+        "those",
+        "with",
+        "without",
+        "from",
+        "into",
+        "have",
+        "been",
+        "were",
+        "will",
+        "would",
+        "could",
+        "should",
+        "does",
+        "done",
+        "they",
+        "them",
+        "then",
+        "than",
+        "when",
+        "what",
+        "which",
+        "where",
+        "while",
+        "about",
+        "after",
+        "before",
+        "some",
+        "such",
+        "each",
+        "very",
+        "more",
+        "most",
+        "much",
+        "still",
+        "even",
+        "being",
+    ]
 )
+
+
+def _reason_has_content(reason: str) -> bool:
+    """A reason holds at least two distinct content words, ASCII letters only."""
+    text = _HTML_SPAN.sub(" ", html.unescape(reason)).casefold()
+    content = {
+        word
+        for word in _ASCII_WORD.findall(text)
+        if len(word) >= 4 and len(set(word)) > 1 and word not in _STAND_IN_WORDS
+    }
+    return len(content) >= 2
 
 
 def falsifiability_zero_errors(text: str) -> list[str]:
@@ -841,14 +1017,14 @@ def falsifiability_zero_errors(text: str) -> list[str]:
         if _ZERO_SAMPLE.match(sampled) is None or _ZERO_REASON.search(sampled):
             continue
         not_testable = _NOT_TESTABLE_REASON.search(sampled)
-        reason = not_testable["reason"].strip() if not_testable is not None else ""
-        if reason and not _PLACEHOLDER_REASON.fullmatch(reason):
+        if not_testable is not None and _reason_has_content(not_testable["reason"]):
             continue
         card = row.get("card", "").strip("` ") or "unnamed card"
         errors.append(
             f"{card}: Falsifiability samples row records a zero without an admissible"
             " reason (docs-only, record-only, config-only, prose-only, pre-admission"
-            " blocked or not testable: {reason})"
+            " blocked or not testable: {reason} holding at least two distinct"
+            " content words)"
         )
     return errors
 
