@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -21,6 +22,66 @@ from tools import claude_models, report_kit, round_close, round_evidence
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "3093d90651c9dd4c38d94e6e8028669c01b0b46f",
+        "paths": ("tools/report_kit.py",),
+        "sites": (
+            "tools/report_kit.py:122",
+            "tools/report_kit.py:129",
+            "tools/report_kit.py:157",
+        ),
+    },
+)
+
+
+def _keeps_text(value: object) -> bool:
+    """A literal that still answers something once `<...>`, pipes and backticks go."""
+    if not isinstance(value, str):
+        return False
+    return bool(re.sub(r"<[^>]*>", "", value).replace("|", "").replace("`", "").strip())
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """CR-01 sweep: signer-owned literals `_facts_template` pre-fills."""
+    path = "tools/report_kit.py"
+    tree = ast.parse((root / path).read_text(encoding="utf-8"))
+    function = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_facts_template"
+    )
+    lines: set[int] = set()
+    for node in ast.walk(function):
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Subscript)
+            and ast.unparse(node.targets[0].value) == "summary_fields"
+            and isinstance(node.value, ast.Constant)
+            and _keeps_text(node.value.value)
+        ):
+            lines.add(node.lineno)
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if (
+                    isinstance(key, ast.Constant)
+                    and key.value == "sources"
+                    and isinstance(value, ast.List)
+                ):
+                    lines.update(
+                        item.lineno
+                        for item in value.elts
+                        if isinstance(item, ast.Constant) and _keeps_text(item.value)
+                    )
+        elif isinstance(node, ast.JoinedStr) and "|" in ast.unparse(node):
+            literal = "".join(
+                part.value for part in node.values if isinstance(part, ast.Constant)
+            )
+            if _keeps_text(literal):
+                lines.add(node.lineno)
+    return [f"{path}:{line}" for line in sorted(lines)]
+
+
 #: A drafted implementation report recording one card with *outcome*.
 DRAFT = """# Implementation report
 **Source:** `docs/impl-guides/fixture.md`, `none`
@@ -919,11 +980,17 @@ class ReportKitTests(unittest.TestCase):
         assert match is not None
         facts = json.loads(match.group(1))
         facts.pop("cost")
-        rendered = report_preflight.render_draft(
-            facts,
-            artifact_path="docs/impl-guides/fixture-impl-report-20261207-1400.md",
-            root=None,
+        path = "docs/impl-guides/fixture-impl-report-20261207-1400.md"
+        with self.assertRaises(report_preflight.DraftError):
+            report_preflight.render_draft(facts, artifact_path=path, root=None)
+        facts["sources"][1] = "none"
+        facts["sections"]["Summary"]["fields"]["Previous verification-chain head"] = (
+            "`none`"
         )
+        facts["sections"]["Card results"] = facts["sections"]["Card results"].replace(
+            "<outcome>", "implemented"
+        )
+        rendered = report_preflight.render_draft(facts, artifact_path=path, root=None)
         artifact, _shape = report_preflight._guard()._artifact_from_text(
             "docs/impl-guides/fixture-impl-report-20261207-1400.md",
             rendered,
@@ -932,10 +999,13 @@ class ReportKitTests(unittest.TestCase):
         self.assertEqual(
             sorted(artifact.results),
             [
-                "docs/impl-guides/fixture.md#IMPL-1",
-                "docs/impl-guides/fixture.md#IMPL-2",
+                identity("docs/impl-guides/fixture.md#IMPL-1"),
+                identity("docs/impl-guides/fixture.md#IMPL-2"),
             ],
         )
+
+    def test_signer_owned_values_are_not_prefilled_in_the_skeleton(self) -> None:
+        self.assertEqual(class_history_sites(ROOT), [])
 
 
 if __name__ == "__main__":

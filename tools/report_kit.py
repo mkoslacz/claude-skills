@@ -118,15 +118,13 @@ def _facts_template(
     for label in summary_labels:
         if label == "Source guide":
             summary_fields[label] = f"`{guide}`"
-        elif label == "Previous verification-chain head":
-            summary_fields[label] = "`none`"
         elif label == "Attempted card subset":
             summary_fields[label] = ", ".join(f"`{card}`" for card in effective_cards)
         elif label == "Total cards":
             summary_fields[label] = str(len(effective_cards))
         else:
             summary_fields[label] = "<value>"
-    rows = [f"| `{card}` | implemented | <evidence> |" for card in effective_cards]
+    rows = [f"| `{card}` | <outcome> | <evidence> |" for card in effective_cards]
     section_map: dict[str, Any] = {
         "Summary": {"fields": summary_fields},
         "Card results": "\n".join(
@@ -154,7 +152,7 @@ def _facts_template(
         "role": "implementation",
         "title": f"Implementation Report — {Path(guide).name}",
         "delivery_round": "<n> of <bound>",
-        "sources": [guide, "none"],
+        "sources": [guide, "<value>"],
         "sections": section_map,
         "cost": {
             "artifact_commit": "<40-hex commit>",
