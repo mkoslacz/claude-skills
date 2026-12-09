@@ -30,6 +30,11 @@ PROVENANCE_V166 = PROVENANCE + (
     identity("docs/audits/pragmatic-review-report-v166.md#CR-04"),
     identity("docs/audits/pragmatic-review-report-v166.md#CR-07"),
 )
+PROVENANCE_OP04 = PROVENANCE_V166 + (
+    identity(
+        "docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-04"
+    ),
+)
 PACKAGE = (
     base.FixtureCard("IMPL-1", "OP-01", 1, "tests/test_lightweight_contract.py"),
     base.FixtureCard("IMPL-2", "OP-02", 1, "tests/test_with_run_chain_e2e.py"),
@@ -469,7 +474,7 @@ class WithRunChainCell(base.DeliveryFlowFixture):
             if (candidate.layout, candidate.shape) == (layout, "with-run")
         )
         self.assertEqual(
-            (PROVENANCE_V166, "terminal"), (cell.provenance, cell.steps[-1])
+            (PROVENANCE_OP04, "terminal"), (cell.provenance, cell.steps[-1])
         )
         delegated_id, native_id = f"{path}-delegated", f"{path}-native"
         self._prepare_delegated(delegated_id)
@@ -609,6 +614,43 @@ class WithRunChainCell(base.DeliveryFlowFixture):
         message.write_text(
             "chore: integrate with-run fixture [IMPL-1, IMPL-2, IMPL-3]\n",
             encoding="utf-8",
+        )
+        # OP-04: run 1's input — the path declared with neither its repair nor a
+        # message file — is refused before any step; the close below is the route.
+        head_before = base.git(self.root, "rev-parse", "HEAD")
+        run_one = subprocess.run(
+            [
+                sys.executable,
+                str(base.ROOT / "tools/wave_driver.py"),
+                "close-round",
+                "1",
+                native_id,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records),
+                "--toolkit",
+                str(base.ROOT),
+                *close_extra,
+                "--final",
+                "--integration-path",
+                integration_path,
+            ],
+            cwd=self.root,
+            env=base.child_environment(None),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            (2, "", head_before, ""),
+            (
+                run_one.returncode,
+                run_one.stdout,
+                base.git(self.root, "rev-parse", "HEAD"),
+                base.git(self.root, "diff", "--cached", "--name-only"),
+            ),
+            run_one.stderr,
         )
         closed = self.close_round(
             path,

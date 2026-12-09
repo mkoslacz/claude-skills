@@ -391,6 +391,9 @@ CHAIN_MATRIX = (
         + (
             identity("docs/audits/pragmatic-review-report-v166.md#CR-04"),
             identity("docs/audits/pragmatic-review-report-v166.md#CR-07"),
+            identity(
+                "docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-04"
+            ),
         ),
     ),
     ChainCell(
@@ -410,6 +413,9 @@ CHAIN_MATRIX = (
         + (
             identity("docs/audits/pragmatic-review-report-v166.md#CR-04"),
             identity("docs/audits/pragmatic-review-report-v166.md#CR-07"),
+            identity(
+                "docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-04"
+            ),
         ),
     ),
     ChainCell(

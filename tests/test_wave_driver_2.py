@@ -10,6 +10,7 @@ it a second time here; `tests.test_wave_driver` re-exports them by attribute.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -54,6 +55,53 @@ ADOPT_ROUTE = (
     f"{subject.LAUNCH_VERIFY_ROUTE} --integration-path P "
     "--integration-repair 'P=REASON naming the commit'"
 )
+
+#: `docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-04`: `close` and `close-round` took the
+#: integration declarations `launch-verify` checks before any step and checked none.
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "3093d90651c9dd4c38d94e6e8028669c01b0b46f",
+        "paths": ("tools/wave_driver.py",),
+        "sites": ("tools/wave_driver.py:4614", "tools/wave_driver.py:7137"),
+    },
+)
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """`OP-04`'s sweep: module functions reading `inputs.integration_paths` unchecked."""
+
+    path = "tools/wave_driver.py"
+    functions = [
+        node
+        for node in ast.parse((root / path).read_text(encoding="utf-8")).body
+        if isinstance(node, ast.FunctionDef)
+    ]
+
+    def reads(function: ast.FunctionDef) -> bool:
+        return any(
+            isinstance(node, ast.Attribute)
+            and node.attr == "integration_paths"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "inputs"
+            for node in ast.walk(function)
+        )
+
+    def calls(function: ast.FunctionDef, names: set[str]) -> bool:
+        return any(
+            isinstance(node, ast.Call) and getattr(node.func, "id", "") in names
+            for node in ast.walk(function)
+        )
+
+    checkers = {"parse_integration_repairs"}.union(
+        function.name
+        for function in functions
+        if calls(function, {"parse_integration_repairs"}) and not reads(function)
+    )
+    return [
+        f"{path}:{function.lineno}"
+        for function in functions
+        if reads(function) and not calls(function, checkers)
+    ]
 
 
 #: A target mirroring this toolkit's test-depth owner, for the non-final close's
@@ -5195,6 +5243,168 @@ class LaunchVerifyTests(base.StubToolkitFixture):
         return [
             f"{call['tool']} {call['argv'][0]}" for call in self.calls() if call["argv"]
         ]
+
+
+class IntegrationInputCheckTests(unittest.TestCase):
+    """`docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-04`: `close` and `close-round` check their integration inputs first."""
+
+    PATH = "CLAUDE.md"
+    REPAIR = f"{PATH}=fixture integration edit"
+    PREFIXES = {"close-round": "WAVE_DRIVER_CLOSE_ROUND", "close": "WAVE_DRIVER_CLOSE"}
+
+    def fixture(self) -> CloseRoundTests:
+        # Borrow the close-round fixture without collecting its tests a second time.
+        case = CloseRoundTests(
+            "test_close_round_isolated_mode_carries_neither_shared_flag"
+        )
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        (case.root / self.PATH).write_text("integration edit", encoding="utf-8")
+        return case
+
+    def attempt(
+        self, case: CloseRoundTests, command: str, *extra: str
+    ) -> tuple[int, dict[str, Any], str]:
+        if command == "close-round":
+            return case.close_round("--final", *extra)
+        code, out, err = drive(
+            "close",
+            "1",
+            "run-1",
+            "--root",
+            str(case.root),
+            "--records-root",
+            str(case.records_root),
+            "--toolkit",
+            str(case.toolkit),
+            "--writer",
+            case.base,
+            "--capture",
+            str(case.directory / "capture.json"),
+            "--records",
+            str(case.records),
+            *(
+                part
+                for step in case.DEFAULT_SKIP_STEPS
+                for part in ("--skip", f"{step}=fixture intentionally omits {step}")
+            ),
+            "--final",
+            *extra,
+        )
+        return code, dict(json.loads(out)) if out else {}, err
+
+    def state(self, case: CloseRoundTests) -> tuple[str, str, bool]:
+        """HEAD, the index's paths and whether the declared path is still uncommitted."""
+
+        return (
+            git(case.root, "rev-parse", "HEAD"),
+            git(case.root, "diff", "--cached", "--name-only"),
+            self.PATH in git(case.root, "status", "--porcelain"),
+        )
+
+    def message_file(self, case: CloseRoundTests) -> str:
+        message = case.directory / "integration-message.txt"
+        message.write_text("chore: integrate", encoding="utf-8")
+        return str(message)
+
+    def route_words(self, err: str) -> list[str]:
+        return shlex.split(err.split("Next: ", 1)[1])
+
+    def test_run_one_s_input_is_refused_before_any_step_and_the_route_runs(
+        self,
+    ) -> None:
+        for command in self.PREFIXES:
+            with self.subTest(command=command):
+                case = self.fixture()
+                head = git(case.root, "rev-parse", "HEAD")
+                code, result, err = self.attempt(
+                    case, command, "--integration-path", self.PATH
+                )
+                self.assertEqual(
+                    (2, {}, [], (head, "", True)),
+                    (code, result, case.calls(), self.state(case)),
+                    err,
+                )
+                # The route names its own command and the two inputs run 1 lacked.
+                route = self.route_words(err)
+                driver = next(
+                    i for i, word in enumerate(route) if word.endswith("wave_driver.py")
+                )
+                self.assertEqual(command, route[driver + 1])
+                self.assertEqual(
+                    {"--integration-repair", "--message-file"},
+                    {"--integration-repair", "--message-file"} & set(route),
+                )
+                code, result, err = self.attempt(
+                    case,
+                    command,
+                    "--integration-path",
+                    self.PATH,
+                    "--integration-repair",
+                    self.REPAIR,
+                    "--message-file",
+                    self.message_file(case),
+                )
+                self.assertEqual(0, code, (result, err))
+                self.assertTrue(result["steps"], result)
+                self.assertNotEqual(head, git(case.root, "rev-parse", "HEAD"))
+
+    def test_an_unpaired_declaration_is_refused_under_the_caller_s_prefix(self) -> None:
+        for command, prefix in self.PREFIXES.items():
+            for label, extra in (
+                ("repair without its path", ("--integration-repair", self.REPAIR)),
+                (
+                    "path without its repair",
+                    ("--integration-path", self.PATH, "--message-file", "m.txt"),
+                ),
+            ):
+                with self.subTest(command=command, shape=label):
+                    case = self.fixture()
+                    head = git(case.root, "rev-parse", "HEAD")
+                    code, result, err = self.attempt(case, command, *extra)
+                    self.assertEqual((2, {}, []), (code, result, case.calls()), err)
+                    self.assertRegex(err, rf"^wave driver: {prefix}: ")
+                    self.assertEqual(head, git(case.root, "rev-parse", "HEAD"))
+
+    def test_a_declared_path_whose_bytes_are_committed_needs_no_message_file(
+        self,
+    ) -> None:
+        for command in self.PREFIXES:
+            with self.subTest(command=command):
+                case = self.fixture()
+                git(case.root, "add", self.PATH)
+                git(case.root, "commit", "--quiet", "--message", "integration edit")
+                code, result, err = self.attempt(
+                    case,
+                    command,
+                    "--integration-path",
+                    self.PATH,
+                    "--integration-repair",
+                    self.REPAIR,
+                )
+                self.assertEqual(0, code, (result, err))
+                self.assertTrue(result["steps"], result)
+
+    def test_the_helper_asks_for_a_message_file_only_of_a_caller_that_takes_one(
+        self,
+    ) -> None:
+        case = self.fixture()
+        arguments = {
+            "root": case.root,
+            "prefix": "WAVE_DRIVER_TEST",
+            "route": "route",
+            "paths": (self.PATH,),
+            "repairs": (self.REPAIR,),
+        }
+        subject.check_integration_inputs(**arguments)
+        subject.check_integration_inputs(
+            **arguments, takes_message_file=True, message_file=Path("m.txt")
+        )
+        with self.assertRaises(subject.WaveDriverError):
+            subject.check_integration_inputs(**arguments, takes_message_file=True)
+
+    def test_the_sweep_finds_no_function_reading_the_paths_unchecked(self) -> None:
+        self.assertEqual([], class_history_sites(ROOT))
 
 
 class LaunchOutcomeTests(base.StubToolkitFixture):

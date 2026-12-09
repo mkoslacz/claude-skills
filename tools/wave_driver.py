@@ -4611,6 +4611,67 @@ def _attempt_writers(
     return agents, delivered
 
 
+def check_integration_inputs(
+    *,
+    root: Path,
+    prefix: str,
+    route: str,
+    paths: Sequence[str],
+    repairs: Sequence[str],
+    takes_message_file: bool = False,
+    message_file: Path | None = None,
+) -> None:
+    """Refuse a declared integration input `collect` or `capture` would refuse after a step.
+
+    Every path needs its repair and every repair its path; a caller that takes
+    `--message-file` also refuses a declared path with uncommitted bytes while it has
+    none, since `integrate` would stage the path and `capture` would refuse it later.
+    """
+
+    from tools.round_evidence import RoundEvidenceError, parse_integration_repairs
+    from tools.worker_terminal_record import git_changed_paths
+
+    try:
+        repaired = set(parse_integration_repairs(repairs))
+    except RoundEvidenceError as error:
+        detail, hint = untail(error, route)
+        raise WaveDriverError(f"{prefix}: {detail}" + "; " + next_step(hint)) from error
+    if repaired != set(paths):
+        raise WaveDriverError(
+            f"{prefix}: every --integration-repair needs its matching "
+            "--integration-path and every path its repair" + "; " + next_step(route)
+        )
+    if takes_message_file and message_file is None and paths:
+        changed = git_changed_paths(root, "HEAD")
+        uncommitted = [path for path in paths if path in changed]
+        if uncommitted:
+            raise WaveDriverError(
+                f"{prefix}: --integration-path {', '.join(uncommitted)} has uncommitted "
+                "bytes and needs --message-file to commit them"
+                + "; "
+                + next_step(route)
+            )
+
+
+def _integration_route(
+    command: str, wave: int, run_id: str, paths: Sequence[str], final: bool
+) -> str:
+    """The full `close` or `close-round` form that declares each path with its repair and message file."""
+
+    return _driver(
+        command,
+        wave,
+        run_id,
+        *(("--final",) if final else ()),
+        *(
+            f"--integration-path {shlex.quote(path)} "
+            f"--integration-repair {shlex.quote(path + '=<reason>')}"
+            for path in paths or ("P",)
+        ),
+        "--message-file <msg>",
+    )
+
+
 def close(
     *,
     root: Path,
@@ -4649,6 +4710,17 @@ def close(
             _driver("close", wave, run_id, f"--skip <{'|'.join(CLOSE_STEPS)}>=REASON"),
         )
         raise WaveDriverError(detail + "; " + next_step(route)) from error
+    check_integration_inputs(
+        root=root,
+        prefix="WAVE_DRIVER_CLOSE",
+        route=_integration_route(
+            "close", wave, run_id, inputs.integration_paths, inputs.final
+        ),
+        paths=inputs.integration_paths,
+        repairs=inputs.integration_repairs,
+        takes_message_file=True,
+        message_file=inputs.message_file,
+    )
 
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
@@ -7174,6 +7246,17 @@ def close_round(
             ),
         )
         raise WaveDriverError(detail + "; " + next_step(route)) from error
+    check_integration_inputs(
+        root=root,
+        prefix="WAVE_DRIVER_CLOSE_ROUND",
+        route=_integration_route(
+            "close-round", wave, run_id, inputs.integration_paths, inputs.final
+        ),
+        paths=inputs.integration_paths,
+        repairs=inputs.integration_repairs,
+        takes_message_file=True,
+        message_file=inputs.message_file,
+    )
     run_dir = records_root / run_id
     declared = _launch_declaration(run_dir, wave)
     got = {json.loads(p.read_text("utf-8")).get("agent") for p in inputs.captures}
@@ -9248,29 +9331,16 @@ def launch_verify(
         RoundEvidenceError,
         full_gate_records,
         merge_collections,
-        parse_integration_repairs,
     )
 
     # Refused here, before any step, as `collect` would refuse them after one.
-    try:
-        repaired = set(parse_integration_repairs(inputs.integration_repairs))
-    except RoundEvidenceError as error:
-        detail, route = untail(
-            error,
-            f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'",
-        )
-        raise WaveDriverError(
-            f"WAVE_DRIVER_VERIFY: {detail}" + "; " + next_step(route)
-        ) from error
-    if repaired != set(inputs.integration_paths):
-        raise WaveDriverError(
-            "WAVE_DRIVER_VERIFY: every --integration-repair needs its matching "
-            "--integration-path and every path its repair"
-            + "; "
-            + next_step(
-                f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'"
-            )
-        )
+    check_integration_inputs(
+        root=root,
+        prefix="WAVE_DRIVER_VERIFY",
+        route=f"{LAUNCH_VERIFY_ROUTE} --integration-path P --integration-repair 'P=REASON naming the commit'",
+        paths=inputs.integration_paths,
+        repairs=inputs.integration_repairs,
+    )
     host_facts = None
     if inputs.host_facts is not None:
         try:
