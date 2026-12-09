@@ -6898,7 +6898,6 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             "docs/cycle-state/evidence/round-00/capture.json",
             "docs/cycle-state/evidence/round-1/nested/capture.json",
             "docs/cycle-state/evidence/round-1/.hidden.json",
-            "docs/cycle-state/evidence/capture.json",
             "docs/evidence/round-1/capture.json",
             "docs/cycle-state/evidence/round-1/capture.jsonl",
             "docs/notes.txt",
@@ -6909,6 +6908,12 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 self.assertNotEqual(
                     plan.evidence[0].role, GUARD.StagedRole.RETAINED_EVIDENCE
                 )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_root_evidence_json_is_retained_and_nested_is_not(self) -> None:
+        plan = self.staged_plan({"docs/cycle-state/evidence/capture.json": "{}\n"})
+        self.assertEqual(plan.evidence[0].role, GUARD.StagedRole.RETAINED_EVIDENCE)
+        self.assertNotIn(GUARD.GateId.PYTHON_INTEGRATION, plan.gates)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_retained_evidence_never_hides_executables_or_configuration(self) -> None:
