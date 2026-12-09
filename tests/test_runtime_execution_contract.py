@@ -80,6 +80,7 @@ from references import scratch_workspace
 from tests import artifact_layout
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
+    GATE_SELECTORS,
     PROSE_CONTRACT_SUBJECT,
     STAGED_ARTIFACT_SCOPE,
     STAGED_SUBJECT_ENVIRONMENT,
@@ -89,6 +90,7 @@ from tests.gate_scope import (
     gate_document_subjects,
     gate_scope,
     gate_scope_load_tests,
+    gate_scopes_running,
     module_test_cases,
     narrow_to_staged_subject,
     newest_document,
@@ -2475,19 +2477,28 @@ CITATION_CONNECTIVE = re.compile(
 # itself a repository path — `` `D-42` of `docs/audits/…md` ``, the shape a decision
 # register is cited by.
 CITED_SPAN_OF = re.compile(r"`([^`\n]*)`[,\s]*\bof\s*$", re.IGNORECASE)
+# A path span carrying a locator (`path:N`, `path:N-M`, `path::name`) points at a line or
+# symbol; inside a parenthesis the lead opened after the verb and did not close, it is a
+# citation: "makes (`git_changed_paths(root)`, `tools/round_close.py:653`)".
+PATH_LOCATOR = re.compile(r":\d+(?:-\d+)?$|::[\w.]+$")
+BACKTICKED_SPAN = re.compile(r"`[^`\n]*`")
 
 CHANGE_RELATION = "change"
 
 
-def modification_relation(lead: str, tracked: Collection[str]) -> str:
+def modification_relation(lead: str, tracked: Collection[str], span: str = "") -> str:
     """`change`, `do-not-touch` or `cite`, read from the clause the verb governs.
 
     `lead` is the matched span from the change verb up to (not including) the
     backticked path it reaches — `MODIFICATION_TARGET.finditer`'s own `group(0)` with
-    that path trimmed off, never a second regex walking the instruction again.
+    that path trimmed off, never a second regex walking the instruction again. `span` is
+    that path's own backticked text, so a locator it carries can be read.
     """
     if POST_VERB_NEGATION.search(lead):
         return "do-not-touch"
+    prose = BACKTICKED_SPAN.sub("", lead)
+    if PATH_LOCATOR.search(span) and prose.count("(") > prose.count(")"):
+        return "cite"
     if CITATION_CONNECTIVE.search(lead):
         return "cite"
     quoted = CITED_SPAN_OF.search(lead)
@@ -2503,7 +2514,7 @@ def required_modification_paths(block: str, tracked: Collection[str]) -> list[st
     for match in MODIFICATION_TARGET.finditer(instruction):
         path = _instruction_path(match.group(1))
         lead = match.group(0)[: -(len(match.group(1)) + 2)]
-        if modification_relation(lead, tracked) != CHANGE_RELATION:
+        if modification_relation(lead, tracked, match.group(1)) != CHANGE_RELATION:
             continue
         if (
             REPOSITORY_PATH.fullmatch(path) is not None
@@ -6686,6 +6697,44 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_newest_guide_readers_run_in_the_staged_gate(self) -> None:
+        """Each newest-guide reader selects its subject through `staged_subject_paths`,
+        so it declares `corpus-sweep` and a staged guide is read by the staged gate; a
+        move to `whole-tree` lets a defective guide commit unread (`OP-01`)."""
+        readers = (
+            (
+                RuntimeExecutionContractTests,
+                "test_the_newest_guide_satisfies_the_header_contract",
+            ),
+            (
+                RuntimeExecutionContractTests,
+                "test_the_newest_guide_declares_no_inverted_wave_dependency",
+            ),
+            (
+                RuntimeExecutionContractTests,
+                "test_the_newest_guides_readings_name_an_owned_path",
+            ),
+            (
+                ExecutionPlanTierTests,
+                "test_newest_tracked_guides_are_inside_the_composed_scope_and_"
+                "match_template",
+            ),
+            (
+                RequiredRemovalPathTests,
+                "test_the_newest_guide_satisfies_both_removal_readers",
+            ),
+            (
+                RequiredModificationPathTests,
+                "test_the_newest_guide_satisfies_the_modification_reader",
+            ),
+        )
+        for case_class, name in readers:
+            with self.subTest(reader=name):
+                case = case_class(name)
+                self.assertEqual(declared_gate_scopes(case), (CORPUS_SWEEP_SCOPE,))
+                self.assertEqual(gate_scopes_running(case), GATE_SELECTORS)
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guide_satisfies_the_header_contract(self) -> None:
         """The newest guide (or the staged one) carries no execution-plan defect.
 
@@ -6810,7 +6859,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     ),
                 )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guide_declares_no_inverted_wave_dependency(self) -> None:
         """`guide_wave_dependency_reading` over the one guide the running gate reads.
 
@@ -6826,7 +6875,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 )
                 self.assertEqual(defects, [], "\n".join(defects))
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guides_readings_name_an_owned_path(self) -> None:
         """`reading_at_guide_time_scope_defects` over the one guide the gate reads.
 
@@ -10070,7 +10119,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertIn("records `full` plus the reason", planner)
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_newest_tracked_guides_are_inside_the_composed_scope_and_match_template(
         self,
     ) -> None:
@@ -11971,7 +12020,7 @@ class RequiredRemovalPathTests(unittest.TestCase):
             ],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guide_satisfies_both_removal_readers(self) -> None:
         defects = []
         for record in newest_guide_subjects(GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT):
@@ -12058,7 +12107,7 @@ class RequiredModificationPathTests(unittest.TestCase):
         )
         self.assertEqual(card_required_modification_path_defects(guide), [])
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guide_satisfies_the_modification_reader(self) -> None:
         defects = []
         for record in newest_guide_subjects(
@@ -12214,6 +12263,53 @@ class ModificationRelationTests(unittest.TestCase):
         self.assertEqual(
             required_modification_paths(self.card(step), tracked),
             ["tools/lifecycle_gate_dispatch.py"],
+        )
+
+    # `OP-01` (round B-5 package): a locator inside a parenthesis the verb's own lead
+    # opened is a citation, and nothing else about the relation moves. The frame owns
+    # `tools/round_close.py`, so each step names `TARGET`, which it does not own, where
+    # the finding's measured step names the cited path.
+    CITING_LEAD = (
+        "1. Use the read `round_close.integrate` already makes "
+        "(`git_changed_paths(root)`, "
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_parenthetical_line_citation_requires_no_change(self) -> None:
+        step = f"{self.CITING_LEAD}`{self.TARGET}:653`)."
+        self.assertEqual(required_modification_paths(self.card(step), self.TRACKED), [])
+        self.assertEqual(
+            card_required_modification_path_defects(
+                self.framed(step), tracked=self.TRACKED
+            ),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_unscoped_direct_update_still_derives_its_two_defects(self) -> None:
+        step = f"1. Update `{self.TARGET}` directly."
+        self.assertEqual(
+            card_required_modification_path_defects(
+                self.framed(step), tracked=self.TRACKED
+            ),
+            [
+                f"card IMPL-1 must change `{self.TARGET}`, but its `#### Scope` omits it",
+                f"card IMPL-1 must change `{self.TARGET}`, but its agent line omits it",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_line_locator_outside_a_parenthesis_is_still_a_change(self) -> None:
+        step = f"1. Update `{self.TARGET}:653` directly."
+        self.assertEqual(
+            required_modification_paths(self.card(step), self.TRACKED), [self.TARGET]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_bare_path_inside_a_parenthesis_is_still_a_change(self) -> None:
+        step = f"1. Make the read (update `{self.TARGET}` directly)."
+        self.assertEqual(
+            required_modification_paths(self.card(step), self.TRACKED), [self.TARGET]
         )
 
 

@@ -34,7 +34,10 @@ refused by name as a lost worker.
   declarable class and not a selector a gate may ask for.
 - **`whole-tree`** — the test's subject is the reader itself: synthetic fixtures,
   mutation controls, parser unit tests. Nothing it asserts changes because a file was
-  staged, so it cannot speak about one.
+  staged, so it cannot speak about one. A test moves here only after a run over a
+  *defective* subject of its role shows its outcome does not depend on the bound
+  subject: skipping over clean subjects proves nothing, because a validator that
+  passes vacuously on a foreign subject never skips.
 
 **An undeclared test runs in BOTH gates, never neither.** That is what makes an
 incomplete migration safe and a wrong one visible: a module's census, not a promise,
@@ -71,6 +74,10 @@ from pathlib import PurePosixPath
 from types import MappingProxyType
 
 STAGED_ARTIFACT_SCOPE = "staged-artifact"
+# A test leaves the staged gate for `whole-tree` only after a run over a defective
+# subject of its role shows its outcome does not depend on the bound subject; skip
+# behaviour over clean subjects proves nothing, because a validator that passes
+# vacuously on a foreign subject never skips.
 WHOLE_TREE_SCOPE = "whole-tree"
 CORPUS_SWEEP_SCOPE = "corpus-sweep"
 GATE_SCOPES = frozenset({STAGED_ARTIFACT_SCOPE, WHOLE_TREE_SCOPE, CORPUS_SWEEP_SCOPE})
