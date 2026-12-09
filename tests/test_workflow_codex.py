@@ -3128,9 +3128,8 @@ class DiskDirectCollectTests(DelegatedRunFixture):
         launcher_file = prefix.parent / f"{prefix.name}.launcher.md"
         historical = {stage["role"]: stage for stage in call["workflow_stages"]}
         self.assertEqual(list(historical), list(subject.STAGE_ROLES))
-        self.assertIn(
-            "launcher-return", Path(historical["integrator"]["brief"]).read_text()
-        )
+        relay = Path(historical["integrator"]["brief"]).read_text()
+        self.assertGreaterEqual(relay.count("launcher-return"), 1)
         launcher_file.unlink()
         direct = self.direct_stages(call, spec_path, agent)
         self.assertEqual(
@@ -3138,7 +3137,7 @@ class DiskDirectCollectTests(DelegatedRunFixture):
         )
         self.assertFalse(launcher_file.exists())
         integrator = Path(direct[0]["brief"]).read_text()
-        self.assertNotIn("launcher-return", integrator)
+        self.assertEqual(integrator.count("launcher-return"), 0)
         self.assertEqual(integrator.count(" collect --spec "), 1)
         for stage in direct:
             self.assertEqual(
