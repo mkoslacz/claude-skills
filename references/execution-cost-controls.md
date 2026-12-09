@@ -263,48 +263,136 @@ block. Retained bytes neither become lifecycle state nor authorize any command i
 A round's coordinator runs these in order, once per wave from step 3 on. Each command carries the
 flags its own argument parser requires; placeholders in angle brackets are the round's own values.
 
-1. `package-preflight` admits the editable package before the ledger exists.
+Before step 1, write `<facts.json>`, the one file `package-preflight` and `ledger-init` read. This is its
+minimal shape; every key below is read, and each path may be written in its `docs/` or its
+`docs/plumbrule/` spelling because the reader folds both to one identity:
 
-   ```text
-   python3 <resolved-toolkit>/tools/round_close.py package-preflight --root <target-repository> --facts <facts.json>
-   ```
+```json
+{
+  "pointers": {
+    "root_sources": ["docs/audits/<source>.md"],
+    "work_source": "docs/audits/<source>.md",
+    "closure_guide": "docs/impl-guides/<first-guide>.md",
+    "current_guide": "docs/impl-guides/<first-guide>.md",
+    "severity_floor": "medium",
+    "round_bound": 50,
+    "target_open_refs": ["docs/audits/<source>.md#OP-01"],
+    "global_open_set": ["docs/audits/<source>.md#OP-01"]
+  },
+  "terminal_context": {
+    "goal_doc": "docs/impl-guides/<first-guide>-goal.md",
+    "goal_sha256": "<64 lowercase hex characters: the SHA-256 of the goal doc's bytes>",
+    "first_guide": "docs/impl-guides/<first-guide>.md",
+    "parent_cycle": "docs/cycle-state/<cycle-plan>.md",
+    "entry_guide": "docs/impl-guides/<first-guide>.md",
+    "severity_floor": "medium",
+    "start_profile": "default",
+    "business_criterion_ids": ["BC-1"]
+  },
+  "target_cards": ["docs/impl-guides/<first-guide>.md#IMPL-1"],
+  "target_findings": ["docs/audits/<source>.md#OP-01"],
+  "attempted_cards": ["docs/impl-guides/<first-guide>.md#IMPL-1"]
+}
+```
+
+`goal_doc` is the first guide's own name with `-goal` before the extension, `target_open_refs` is a
+subset of `target_findings`, and `parent_cycle` names a real cycle plan, because `ledger-init`
+refuses a standalone Goal. The pointers may also carry an optional `entry_projection`.
+
+1. `package-preflight` admits the editable package before the ledger exists. It is the identity-only
+   check: pass `--facts` alone and no `--root`. This is the source's "`--before-ledger`" check, and no such
+   flag exists. Copied verbatim before any ledger exists it prints `package-identity-preflight-v1`,
+   which admits identity only and no execution.
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py package-preflight --facts <facts.json>
+```
 
 2. `ledger-init` creates and stages the cycle's live ledger once, and never commits.
 
-   ```text
-   python3 <resolved-toolkit>/tools/round_close.py ledger-init --root <target-repository> --facts <facts.json>
-   ```
+```text
+python3 <resolved-toolkit>/tools/round_close.py ledger-init --root <target-repository> --facts <facts.json>
+```
+
+It prints the `ledger` and `stages` paths it created, relative to the target repository. Only then
+run the full check with `package-preflight` over them: placed before `ledger-init` it fails on the
+missing ledger.
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py package-preflight --root <target-repository> --facts <facts.json> --ledger <ledger> --stages <stages>
+```
 
 3. `plan-admission` dry-runs one wave's ownership before anything is launched.
 
-   ```text
-   python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --root <target-repository> --wave <N>
-   ```
+```text
+python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --root <target-repository> --wave <N>
+```
 
 4. `inner_redispatch.py` reserves the wave's dispatch in the committed ledger, once per agent.
 
-   ```text
-   python3 <resolved-toolkit>/tools/inner_redispatch.py --root <target-repository> --guide <guide> --wave <N> --agent <agent> --request <request.json> --reserve
-   ```
+```text
+python3 <resolved-toolkit>/tools/inner_redispatch.py --root <target-repository> --guide <guide> --wave <N> --agent <agent> --request <request.json> --reserve
+```
 
 5. `wave_driver.py prepare` renders the briefs, the calls and `launch.workflow.js` in the run directory.
 
-   ```text
-   python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --root <target-repository> --execution-budget <request.json> --run-id <run-id>
-   ```
+```text
+python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <base> --root <target-repository> --execution-budget <request.json> --run-id <run-id>
+```
 
 6. `args.launchedAt` is the launch instant: start `<run-dir>/launch.workflow.js` with the Workflow
    tool and the args below, in epoch milliseconds read at that moment; the script reads no clock.
 
-   ```text
-   {"launchedAt": <epoch milliseconds at launch>}
-   ```
+```text
+{"launchedAt": <epoch milliseconds at launch>}
+```
 
 7. `close-round --final` retains, commits and closes the last wave and runs the official gates.
 
-   ```text
-   python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final
-   ```
+```text
+python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final
+```
+
+A single-wave final close carries no `--collection`. A multi-wave final close carries each earlier
+wave's own `collect.json`, one repeated `--collection` per wave, ahead of this wave's; without
+them `launch-verify` refuses the missing card receipts.
+
+```text
+python3 <resolved-toolkit>/tools/wave_driver.py close-round <N> <run-id> --root <target-repository> --workflow-dir <Workflow directory> --final --collection <earlier wave's collect.json> --collection <another earlier wave's collect.json>
+```
 
 The final close's `handover.md` `## Post-close sequence` and the `verify.workflow.js` that `launch-verify`
 writes beside its `dispatch-calls.json` are what follow.
+
+After an outcome review emits an `EFF` finding, the next observation and every later resume carry the
+accounting of the entering refs: `observe` takes `--outcome-accounting` with the closing report(s) and
+one `--target-subset` per ref the replay admits, and `resume` takes `--outcome-accounting` beside
+`--outcome`.
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py observe --root <target-repository> --ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> --guide <guide> --target-subset <ref> --round-cost <cost> --progress-render --gate <gate> --terminator <terminator> --previous <snapshot> --outcome <closing report> --outcome-accounting <accounting.json>
+```
+
+```text
+python3 <resolved-toolkit>/tools/round_close.py resume --root <target-repository> --guide <guide> --verification <verification report> --ledger <ledger> --outcome <closing report> --outcome-accounting <accounting.json>
+```
+
+## Planner pre-flight checks
+
+The guide readers of `tests/test_runtime_execution_contract.py` run in the gate over the newest guide, so
+a planner that meets them first spends no round on their refusals. `newest_guide_subjects` chooses the
+guide the gate reads: the staged one, else the newest of the committed additions plus the guide-shaped
+paths staged as new, never an untracked or unstaged draft. `reading_at_guide_time_scope_defects` names a
+card whose reading names none of its owned paths, `required_removal_paths` lists the paths a card's
+instruction makes absent, `card_required_modification_path_defects` names a path a card must change that
+its Scope or agent line omits, and `guide_card_plan_assignments` reconciles every card with its agent and
+wave. Before staging a draft guide, run them over its path from the toolkit root; each empty list is a
+reader that finds nothing:
+
+```text
+python3 -c "import sys,pathlib as P;sys.path.insert(0,'.');from tests import test_runtime_execution_contract as T;g=P.Path(sys.argv[1]).read_text(encoding='utf-8');print(T.reading_at_guide_time_scope_defects(g),T.card_required_modification_path_defects(g),T.guide_card_plan_assignments(g)[2],[(i,T.required_removal_paths(b)) for i,b in T.implementation_card_blocks(g)])" <draft-guide.md>
+```
+
+A source `Read how` command never swallows `TypeError` or `ValueError` with a bare `except Exception:`.
+A swallowed error prints the value at emission whatever the tree holds, so the reading cannot move; that is a
+defect of the finding, not of the implementation, and `outcome-review` records it as one.
