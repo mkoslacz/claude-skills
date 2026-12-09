@@ -8557,9 +8557,7 @@ class SiblingRetainRouteTests(base.StubToolkitFixture):
             subject.retain_workflow_records(
                 self.records_root / "run-1", (self.main_workflow,)
             )
-        self.assertEqual(
-            str(direct.exception), self.retain_failure(self.close_with())
-        )
+        self.assertEqual(str(direct.exception), self.retain_failure(self.close_with()))
 
 
 class PostCloseSequenceTests(unittest.TestCase):

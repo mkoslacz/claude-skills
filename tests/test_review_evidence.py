@@ -1123,13 +1123,7 @@ class CrossStackSourceSuffixTests(unittest.TestCase):
     """OP-01: the cross-stack suffixes are measured, and `#` is a comment only where it is one."""
 
     def test_c_family_grammar_applies_to_swift_dart_and_kotlin(self) -> None:
-        payload = (
-            b"// one\n"
-            b"/* block\n"
-            b" more */\n"
-            b'let s = "/*"\n'
-            b"let a = 1\n"
-        )
+        payload = b'// one\n/* block\n more */\nlet s = "/*"\nlet a = 1\n'
         for path in ("App.swift", "app.dart", "Main.kt"):
             with self.subTest(path=path):
                 metrics = rev.source_metrics(payload, path)
@@ -1166,9 +1160,7 @@ class CrossStackSourceSuffixTests(unittest.TestCase):
             self.assertEqual(1, sources["App.swift"]["code_lines"])
             self.assertEqual(1, sources["run.zsh"]["comment_lines"])
             self.assertEqual(1, sources["run.zsh"]["code_lines"])
-            self.assertEqual(
-                "line-prefix-approximation", sources["run.zsh"]["parser"]
-            )
+            self.assertEqual("line-prefix-approximation", sources["run.zsh"]["parser"])
 
 
 if __name__ == "__main__":
