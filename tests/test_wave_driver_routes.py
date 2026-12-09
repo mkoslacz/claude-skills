@@ -450,7 +450,8 @@ class WaveDriverRouteTests(unittest.TestCase):
             if call["tool"] == "round_evidence.py" and call["argv"][:1] == ["capture"]
         )
         self.assertEqual(fixture.head, capture[capture.index("--expected-base") + 1])
-        target = out / "target"
+        target = subject.default_verify_target(fixture.root, out)
+        self.assertFalse(target.resolve().is_relative_to(fixture.root.resolve()))
         self.assertEqual(fixture.head, git(target, "rev-parse", "HEAD"))
         with self.assertRaisesRegex(subject.WaveDriverError, "--target is at"):
             subject._ensure_verify_target(fixture.root, target, fixture.base)

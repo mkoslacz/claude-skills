@@ -5714,6 +5714,16 @@ def _collect_between_collections(
         raise WaveDriverError(detail + "; " + next_step(route)) from error
 
 
+def default_verify_target(root: Path, out: Path) -> Path:
+    root, out = root.resolve(), out.resolve()
+    digest = hashlib.sha256(f"{root}\0{out}".encode()).hexdigest()[:16]
+    return (
+        Path(tempfile.gettempdir()).resolve()
+        / "plumbrule-verify"
+        / f"{root.name}-{digest}"
+    )
+
+
 def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
     root, target = root.resolve(), target.resolve()
     if target == root or target.is_relative_to(root):
@@ -9634,7 +9644,7 @@ def launch_verify(
         if verification is not None
         else None
     )
-    target = inputs.target or (out / "target")
+    target = inputs.target or default_verify_target(root, out)
 
     # Under Antigravity the verifier is one swarm plan member at the judgment
     # floor, read against the saved listing; --model and --effort name no agy pair.

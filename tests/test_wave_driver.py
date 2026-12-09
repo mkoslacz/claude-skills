@@ -462,6 +462,55 @@ def drive(*argv: str, environ: dict[str, str] | None = None) -> tuple[int, str, 
     return code, out.getvalue(), err.getvalue()
 
 
+class DefaultVerifyTargetTests(unittest.TestCase):
+    def test_default_target_is_outside_root_and_under_system_temp(self) -> None:
+        root = Path(tempfile.gettempdir()) / "verify-source"
+        out = root / ".plumbrule" / "verify" / "v1"
+
+        target = subject.default_verify_target(root, out)
+
+        self.assertFalse(target.is_relative_to(root.resolve()))
+        self.assertTrue(
+            target.is_relative_to(
+                Path(tempfile.gettempdir()).resolve() / "plumbrule-verify"
+            )
+        )
+
+    def test_default_target_is_stable_for_the_same_pair(self) -> None:
+        root = Path(tempfile.gettempdir()) / "verify-source"
+        out = root / "run-a"
+
+        self.assertEqual(
+            subject.default_verify_target(root, out),
+            subject.default_verify_target(root, out),
+        )
+
+    def test_default_target_differs_for_output_directories(self) -> None:
+        root = Path(tempfile.gettempdir()) / "verify-source"
+
+        self.assertNotEqual(
+            subject.default_verify_target(root, root / "run-a"),
+            subject.default_verify_target(root, root / "run-b"),
+        )
+
+    def test_default_target_differs_for_roots(self) -> None:
+        out = Path(tempfile.gettempdir()) / "verify-output"
+
+        self.assertNotEqual(
+            subject.default_verify_target(Path("/source-a"), out),
+            subject.default_verify_target(Path("/source-b"), out),
+        )
+
+    def test_explicit_target_inside_root_is_still_refused(self) -> None:
+        root = Path(tempfile.gettempdir()) / "verify-source"
+
+        with self.assertRaisesRegex(
+            subject.WaveDriverError,
+            "--target must be outside the source repository",
+        ):
+            subject._ensure_verify_target(root, root / "target", "0" * 40)
+
+
 class PlanSectionAnchoringTests(unittest.TestCase):
     """`OP-12`: the plan slice anchors at a line start and takes the last one."""
 
