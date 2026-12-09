@@ -105,7 +105,14 @@
       "Bash(shasum -a 256*)",
       "Bash(python3 tools/wave_driver.py prepare*)",
       "Bash(python3 tools/wave_driver.py close-round*)",
-      "Bash(python3 tools/round_close.py report --root*)"
+      "Bash(python3 tools/round_close.py report --root*)",
+      "Bash(tools/plumbrule-env python3 tools/lifecycle_gate_dispatch.py*)",
+      "Bash(tools/plumbrule-env python3 tools/round_close.py*)",
+      "Bash(tools/plumbrule-env python3 tools/wave_driver.py*)",
+      "Bash(tools/plumbrule-env python3 references/finding_guard.py*)",
+      "Bash(tools/plumbrule-env python3 tools/skill_payload_budget.py*)",
+      "Bash(tools/plumbrule-env python3 tools/context_budget_rerecord.py check*)",
+      "Bash(tools/plumbrule-env python3 tools/launch_preconditions.py rung*)"
     ]
   }
 }
