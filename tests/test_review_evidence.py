@@ -1119,5 +1119,57 @@ class CommandLineTests(FixtureCase):
         self.assertEqual(rev.canonical_json(record), out)
 
 
+class CrossStackSourceSuffixTests(unittest.TestCase):
+    """OP-01: the cross-stack suffixes are measured, and `#` is a comment only where it is one."""
+
+    def test_c_family_grammar_applies_to_swift_dart_and_kotlin(self) -> None:
+        payload = (
+            b"// one\n"
+            b"/* block\n"
+            b" more */\n"
+            b'let s = "/*"\n'
+            b"let a = 1\n"
+        )
+        for path in ("App.swift", "app.dart", "Main.kt"):
+            with self.subTest(path=path):
+                metrics = rev.source_metrics(payload, path)
+                self.assertEqual("line-prefix-approximation", metrics["parser"])
+                self.assertEqual(3, metrics["comment_lines"])
+                self.assertEqual(2, metrics["code_lines"])
+
+    def test_a_leading_hash_is_a_comment_in_zsh_and_elixir_only(self) -> None:
+        payload = b'# note\necho "#x"\n'
+        for path in ("scripts/run.zsh", "lib/app.ex"):
+            with self.subTest(path=path):
+                metrics = rev.source_metrics(payload, path)
+                self.assertEqual("line-prefix-approximation", metrics["parser"])
+                self.assertEqual(1, metrics["comment_lines"])
+                self.assertEqual(1, metrics["code_lines"])
+
+    def test_measure_reports_changed_swift_and_zsh_files(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cross-stack-suffix-") as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            _git(root, "init", "-q")
+            (root / "seed.txt").write_text("seed\n", encoding="utf-8")
+            base = _commit(root, "base")
+            (root / "App.swift").write_text("// note\nlet a = 1\n", encoding="utf-8")
+            (root / "run.zsh").write_text('# note\necho "#x"\n', encoding="utf-8")
+            head = _commit(root, "head")
+            measurement = rev.measure(root, base, head)
+            sources = {
+                str(row["path"]): row["metrics"]
+                for row in measurement["changed_source"]
+            }
+            self.assertEqual({"App.swift", "run.zsh"}, set(sources))
+            self.assertEqual(1, sources["App.swift"]["comment_lines"])
+            self.assertEqual(1, sources["App.swift"]["code_lines"])
+            self.assertEqual(1, sources["run.zsh"]["comment_lines"])
+            self.assertEqual(1, sources["run.zsh"]["code_lines"])
+            self.assertEqual(
+                "line-prefix-approximation", sources["run.zsh"]["parser"]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

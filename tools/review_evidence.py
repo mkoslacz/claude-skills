@@ -27,28 +27,40 @@ RULES = (
 )
 SOURCE_SUFFIXES = frozenset(
     {
+        ".bash",
         ".c",
         ".cc",
         ".cjs",
         ".cpp",
+        ".cs",
+        ".dart",
+        ".ex",
+        ".exs",
         ".go",
         ".h",
         ".hpp",
         ".java",
         ".js",
         ".jsx",
+        ".kt",
+        ".kts",
+        ".m",
         ".mjs",
+        ".mm",
         ".php",
         ".py",
         ".rb",
         ".rs",
+        ".scala",
         ".sh",
+        ".swift",
         ".ts",
         ".tsx",
+        ".zsh",
     }
 )
 PYTHON_SUFFIXES = frozenset({".py"})
-HASH_COMMENT_SUFFIXES = frozenset({".rb", ".sh"})
+HASH_COMMENT_SUFFIXES = frozenset({".bash", ".ex", ".exs", ".rb", ".sh", ".zsh"})
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 SECTION = re.compile(
