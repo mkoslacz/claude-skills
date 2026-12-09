@@ -13,6 +13,28 @@ from typing import TypedDict
 # references/worker-execution-protocol.md, ### Step 3 ("3+ occurrences"); two
 # feature keys is "several", and the half share is the G-372 (5) coordinator default.
 SIZE_TRIGGER_FILES = 15
+# OP-02 (B-7): a leaf directory named as a dumping ground that holds ten direct files is a
+# catch-all; a lifecycle document prefix is never a flat role directory.
+CATCH_ALL_TRIGGER_FILES = 10
+CATCH_ALL_DIRS = (
+    "common",
+    "core",
+    "helper",
+    "helpers",
+    "lib",
+    "misc",
+    "shared",
+    "util",
+    "utils",
+)
+LIFECYCLE_PREFIXES = (
+    "docs/plumbrule/",
+    "docs/cycle-state/",
+    "docs/audits/",
+    "docs/impl-guides/",
+    "docs/specs/",
+    "docs/learnings/",
+)
 KEY_TRIGGER_MINIMUM_FILES_PER_FEATURE = 3
 KEY_TRIGGER_MINIMUM_FEATURES = 2
 KEY_TRIGGER_MINIMUM_SHARE = 0.5
@@ -102,7 +124,7 @@ def census(paths: Iterable[str]) -> dict[str, list[FlatDirectory]]:
     """Return the qualifying directories and their direct-file name counts."""
     direct: dict[str, list[str]] = defaultdict(list)
     for path in paths:
-        if path:
+        if path and not path.startswith(LIFECYCLE_PREFIXES):
             direct[PurePosixPath(path).parent.as_posix()].append(
                 PurePosixPath(path).name
             )
@@ -143,6 +165,12 @@ def census(paths: Iterable[str]) -> dict[str, list[FlatDirectory]]:
             and directory not in directories_with_subdirectories
         ):
             triggers.append("size")
+        if (
+            len(filenames) >= CATCH_ALL_TRIGGER_FILES
+            and directory not in directories_with_subdirectories
+            and PurePosixPath(directory).name.lower() in CATCH_ALL_DIRS
+        ):
+            triggers.append("catch-all")
         if triggers:
             flat.append(
                 {

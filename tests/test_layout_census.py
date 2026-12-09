@@ -368,5 +368,111 @@ class LayoutCensusTests(unittest.TestCase):
         )
 
 
+class LifecycleDocAndCatchAllTests(unittest.TestCase):
+    LIFECYCLE_PREFIXES = (
+        "docs/plumbrule",
+        "docs/cycle-state",
+        "docs/audits",
+        "docs/impl-guides",
+        "docs/specs",
+        "docs/learnings",
+    )
+
+    def test_lifecycle_documents_are_not_counted(self) -> None:
+        for prefix in self.LIFECYCLE_PREFIXES:
+            with self.subTest(prefix=prefix):
+                paths = [f"{prefix}/g{index}.md" for index in range(16)]
+                self.assertEqual(layout_census.census(paths), {"flat": []})
+
+    def test_nested_lifecycle_documents_are_not_counted(self) -> None:
+        paths = [f"docs/specs/nested/s{index}.md" for index in range(16)]
+        self.assertEqual(layout_census.census(paths), {"flat": []})
+
+    def test_non_lifecycle_docs_still_flag_size(self) -> None:
+        paths = [f"docs/guides/{chr(97 + index)}x.md" for index in range(16)]
+        self.assertEqual(
+            layout_census.census(paths),
+            {"flat": [entry("docs/guides", 16, ["size"], {}, 16)]},
+        )
+
+    def test_ten_files_in_catch_all_leaf_flag_catch_all(self) -> None:
+        ten = [f"Sources/App/Core/{chr(97 + index)}x.swift" for index in range(10)]
+        self.assertEqual(
+            layout_census.census(ten),
+            {"flat": [entry("Sources/App/Core", 10, ["catch-all"], {}, 10)]},
+        )
+
+    def test_nine_files_in_catch_all_leaf_do_not_flag(self) -> None:
+        nine = [f"Sources/App/Core/{chr(97 + index)}x.swift" for index in range(9)]
+        self.assertEqual(layout_census.census(nine), {"flat": []})
+
+    def test_catch_all_name_is_case_insensitive(self) -> None:
+        ten = [f"Sources/COMMON/{chr(97 + index)}x.swift" for index in range(10)]
+        self.assertEqual(
+            layout_census.census(ten),
+            {"flat": [entry("Sources/COMMON", 10, ["catch-all"], {}, 10)]},
+        )
+
+    def test_catch_all_directory_with_subdirectory_is_not_flagged(self) -> None:
+        paths = [f"Utils/File{index}.ts" for index in range(10)]
+        paths.append("Utils/sub/helper.ts")
+        self.assertEqual(layout_census.census(paths), {"flat": []})
+
+    def test_fourteen_files_in_views_stay_clean(self) -> None:
+        paths = [f"lib/views/v{index}_view.dart" for index in range(14)]
+        self.assertEqual(layout_census.census(paths), {"flat": []})
+
+    def test_size_and_catch_all_triggers_both_listed(self) -> None:
+        paths = [f"lib/shared/{chr(97 + index)}x.dart" for index in range(15)]
+        self.assertEqual(
+            layout_census.census(paths),
+            {"flat": [entry("lib/shared", 15, ["size", "catch-all"], {}, 15)]},
+        )
+
+    def test_constants(self) -> None:
+        self.assertEqual(layout_census.SIZE_TRIGGER_FILES, 15)
+        self.assertEqual(layout_census.CATCH_ALL_TRIGGER_FILES, 10)
+        self.assertEqual(
+            sorted(layout_census.CATCH_ALL_DIRS),
+            [
+                "common",
+                "core",
+                "helper",
+                "helpers",
+                "lib",
+                "misc",
+                "shared",
+                "util",
+                "utils",
+            ],
+        )
+
+    def test_script_mode_lifecycle_paths_print_empty_flat(self) -> None:
+        paths = [f"docs/plumbrule/impl-guides/g{index}.md" for index in range(16)]
+        environment = os.environ.copy()
+        root = ROOT.resolve()
+        pythonpath = [
+            value
+            for value in environment.get("PYTHONPATH", "").split(os.pathsep)
+            if value and Path(value).resolve() != root
+        ]
+        if pythonpath:
+            environment["PYTHONPATH"] = os.pathsep.join(pythonpath)
+        else:
+            environment.pop("PYTHONPATH", None)
+        with tempfile.TemporaryDirectory() as working_directory:
+            result = subprocess.run(
+                [sys.executable, str(TOOL)],
+                input="\n".join(paths) + "\n",
+                cwd=working_directory,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"flat": []})
+
+
 if __name__ == "__main__":
     unittest.main()
