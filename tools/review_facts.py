@@ -27,7 +27,8 @@ NESTING_LIMIT = 3
 PARAMETER_LIMIT = 5
 DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "e2e"}
-LAYERS = {"core", "domain", "service", "model"}
+LAYERS = {"core", "domain", "service", "model", "services", "models", "domains"}
+READABILITY_OUTLIERS_LIMIT = 50
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "else", "guard"}
 FLOW = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)
 TEST_NAME = re.compile(
@@ -255,12 +256,24 @@ def facts(root: Path, tracked: list[str]) -> dict[str, Any]:
             mentions[path] = {"by_stem": by_stem, "by_type": by_type}
             if not by_stem + by_type:
                 zero.append(path)
-    outliers.sort(key=lambda row: (row["path"], row["line"], row["name"]))
+    outliers.sort(
+        key=lambda row: (
+            -row["lines"],
+            -(row["max_nesting"] or 0),
+            -row["param_count"],
+            -row["bool_flags"],
+            row["path"],
+            row["line"],
+            row["name"],
+        )
+    )
+    outliers_total = len(outliers)
     return {
         "layout": layout_census.census(tracked),
         "file_sizes": sizes,
         "naming_smells": smells,
-        "readability_outliers": outliers,
+        "readability_outliers": outliers[:READABILITY_OUTLIERS_LIMIT],
+        "readability_outliers_total": outliers_total,
         "layer_imports": imports,
         "conditional_and_scripts": {
             "directives": directives,

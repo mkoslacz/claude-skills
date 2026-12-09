@@ -22,6 +22,7 @@ SECTIONS = {
     "file_sizes",
     "naming_smells",
     "readability_outliers",
+    "readability_outliers_total",
     "layer_imports",
     "conditional_and_scripts",
     "module_test_map",
@@ -31,6 +32,7 @@ EMPTY = {
     "file_sizes": {"production": [], "tests": []},
     "naming_smells": [],
     "readability_outliers": [],
+    "readability_outliers_total": 0,
     "layer_imports": [],
     "conditional_and_scripts": {"directives": [], "scripts": []},
     "module_test_map": {"mentions": {}, "zero_test_mentions": []},
@@ -213,7 +215,7 @@ class ReviewFactsTests(unittest.TestCase):
         )["readability_outliers"]
         self.assertEqual(
             [(r["path"], r["name"], r["bool_flags"]) for r in rows],
-            [("a.swift", "f", 1), ("b.dart", "g", 1), ("c.py", "h", 2)],
+            [("c.py", "h", 2), ("b.dart", "g", 1), ("a.swift", "f", 1)],
         )
 
     def test_length_over_fifty_lines_in_both_parsers(self) -> None:
@@ -312,6 +314,7 @@ class ReviewFactsTests(unittest.TestCase):
                     "line": 1,
                     "import": "package:flutter/material",
                 },
+                {"path": "lib/services/s.ts", "line": 1, "import": "vue"},
             ],
         )
 
@@ -492,6 +495,55 @@ class ReviewFactsTests(unittest.TestCase):
         self.assertEqual(
             json.loads(result.stdout)["naming_smells"],
             [{"path": "src/Fix7.py", "token": "Fix7"}],
+        )
+
+
+class OutlierCapAndPluralLayerTests(unittest.TestCase):
+    def test_outliers_are_capped_worst_first_with_full_total(self) -> None:
+        files = {
+            f"src/{index:02}.py": "def f(a, b, c, d, e, f):\n"
+            + "    pass\n" * (index + 1)
+            for index in range(51)
+        }
+
+        result = packet(files)
+        rows = result["readability_outliers"]
+
+        self.assertEqual(len(rows), 50)
+        self.assertEqual(result["readability_outliers_total"], 51)
+        self.assertEqual(
+            [(row["path"], row["lines"]) for row in rows[:2]],
+            [("src/50.py", 52), ("src/49.py", 51)],
+        )
+        self.assertEqual(rows[-1]["path"], "src/01.py")
+
+    def test_tied_outliers_sort_by_path_then_line(self) -> None:
+        files = {
+            "zeta.py": "def z(a, b, c, d, e, f):\n    pass\n",
+            "alpha.py": (
+                "def first(a, b, c, d, e, f):\n    pass\n\n"
+                "def second(a, b, c, d, e, f):\n    pass\n"
+            ),
+        }
+
+        rows = packet(files)["readability_outliers"]
+
+        self.assertEqual(
+            [(row["path"], row["line"]) for row in rows],
+            [("alpha.py", 1), ("alpha.py", 4), ("zeta.py", 1)],
+        )
+
+    def test_models_and_domains_are_layer_import_directories(self) -> None:
+        imports = packet(
+            {
+                "models/item.py": "from tkinter import ttk\n",
+                "domains/item.ts": "import React from 'react'\n",
+            }
+        )["layer_imports"]
+
+        self.assertEqual(
+            [(row["path"], row["import"]) for row in imports],
+            [("domains/item.ts", "react"), ("models/item.py", "tkinter")],
         )
 
 

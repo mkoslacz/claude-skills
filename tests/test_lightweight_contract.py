@@ -6618,7 +6618,7 @@ class ReviewFactsWiringContractTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-        cls.sections = set(json.loads(printed.stdout))
+        cls.sections = set(json.loads(printed.stdout)) - {"readability_outliers_total"}
 
     def shipped(self) -> tuple[str, ...]:
         return tuple(
