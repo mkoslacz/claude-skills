@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.80] - 2026-12-09
+
+Packages B-4 and B-5 — Review Cycle coordinator speedup and code-review quality (B-4), then the Guardian `v168`/`v169` repairs, the staged-gate guide-reader restoration and the Guardian triage policy (B-5) — each delivered through one bounded Review Cycle to `cycle_complete`: B-4 in 3 of 5 rounds (closing outcome `05770fe9`, OP-01..OP-05 achieved, no EFF; terminal ledger `1f28aa78`), B-5 in 1 of 5 rounds (closing outcome `7cd51765`, OP-01..OP-05 achieved, no EFF; terminal ledger `835aa852`). Verified on the full published local quality gate (6924/6924 tests across 190 modules, coverage floors, `LANE differential=0`, quality gates OK).
+
+### Added
+- **Runnable judgment launch scripts (B-4)**: a Claude Code `wave_driver.py launch-verify` / `launch-outcome` writes `verify.workflow.js` / `outcome.workflow.js` beside an unchanged `dispatch-calls.json`, and `references/execution-cost-controls.md` carries the ordered `## Pre-close sequence` (`docs/audits/operator-findings-20261208-2208-b4-cycle-speedup-and-review-quality.md#OP-01`).
+- **`tools/plumbrule-env` (B-4)**: runs one command in the published gate environment (no `PYTHONPATH`/`VIRTUAL_ENV`, skills runtime and Homebrew first on `PATH`) (`#OP-02`).
+- **Prospective zero-falsifiability reader (B-4)**: a staged verification report's zero falsifiability sample needs a `not testable:` reason of two distinct content words (`report_preflight.falsifiability_zero_errors`) (`#OP-04`).
+- **`backlog-intake` triage (B-5)**: non-blocking `low` consumer friction with a lawful workaround is recorded as `backlog-intake` with an intake reply and no autonomous delivery cycle; `toolkit-repair` steps 2–10 run only for a blocking defect, a hard-invariant violation or explicit operator direction (`references/guardian-mode.md` §8, `toolkit-repair/SKILL.md` step 1) (`docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-05`).
+
+### Changed
+- **Code-review quality (B-4)**: both code-review skills bind `references/finding-class.md` and a root-cause consolidation pass; `redo-code-review` regains the Ponytail pass, escalates recurring families and admits `New (in old code)` only on a named invariant failure; Area 4 inventories untested modules; Tier 2 severity reads `medium` (`docs/audits/operator-findings-20261208-2208-b4-cycle-speedup-and-review-quality.md#OP-03`, `#OP-04`).
+- **Layout census (B-4)**: `tools/layout_census.py` flags fifteen-file and role-prefixed directories, with an offline fallback and a `medium` sprawl rule, run by both review skills (`#OP-05`).
+- **Coordinator frictions (B-4)**: the generated final-block normalizer strips heading markers, and shared gap refusals speak with the caller's prefix and route (`v167 CR-05`, `CR-06`; `#OP-02`).
+- **Guide readers back in the staged gate (B-5)**: the six newest-guide content readers in `tests/test_runtime_execution_contract.py` are `corpus-sweep` again, so a defective guide is refused before its commit; `tests/gate_scope.py` records that leaving the staged gate needs a run over a defective subject of the role; a `path:line` locator inside a parenthesis after a change verb is a citation, not a required edit (`docs/audits/operator-findings-20261209-0825-b5-guardian-fixes-staged-scope-and-policy.md#OP-01`).
+
+### Fixed
+- **Hidden protected admission (B-5, `v169 CR-01`)**: `round_close.py preflight` refuses a `verification` or `outcome` draft whose `## Protected independent admission` section is hidden or missing (`draft_errors(require_admission=True)`); `round_close.py draft` and Antigravity assembly are unchanged (`#OP-02`).
+- **Report-kit pre-answers (B-5, `v168 CR-01`)**: `report_kit._facts_template` emits placeholders for `Previous verification-chain head`, the second `Source` member and every card outcome instead of `none` / `implemented` (`#OP-03`).
+- **Late integration-input refusal (B-5, `v168 CR-02`)**: `wave_driver.py close` and `close-round` share `launch-verify`'s integration-input validator and refuse an unpaired `--integration-path`/`--integration-repair`, or an uncommitted declared path without `--message-file`, before any step, naming the complete `close-round` route (`#OP-04`).
+
+### Known
+- The full gate ran 6,924 tests in 427.7 s (B-5 closing run); orchestration code is 4,273,193 B against the 4,324,000 B cap.
+- Guardian's branches `guardian/reportkit-prevhead-20261209` and `guardian/preflight-admission-20261209` remain parked; their subjects are carried by B-5's ports.
+
 ## [16.12.79] - 2026-12-08
 
 Package B-3 — staged-gate reclassification, close-round context auto-admission, the post-close handover sequence and SKILL.md headroom — delivered through one bounded Review Cycle to `cycle_complete` in 2 of 5 rounds (closing outcome `ed0130cb`, OP-01..OP-04 achieved, no EFF; terminal ledger `87d176c2`), plus one routing fix (`7c4314c2`). Verified on the full published local quality gate (6877/6877 tests across 189 modules, coverage floors, `LANE differential=0`, quality gates OK).
