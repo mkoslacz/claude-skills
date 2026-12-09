@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261209-2105-b8-luna-sandbox-and-cycle-fixes-impl-guide-20261209-2225.md | initial | 1 | 0 | planned | 1 | Agent 1 | b8-w1 | launch:fb10cfdcf9ad9eb789369247f1bde4fe88748472aced07b550a8d18f33195593 |
+| docs/impl-guides/operator-findings-20261209-2105-b8-luna-sandbox-and-cycle-fixes-impl-guide-20261209-2225.md | initial | 1 | 0 | planned | 2 | Agent 2,Agent 3,Agent 4,Agent 5 | b8-w2 | launch:6a08c6d30985551b4a08bf5619a691f2e99c332035e05b0ab8c35738b0f3b660 |
