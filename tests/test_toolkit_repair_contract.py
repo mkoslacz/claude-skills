@@ -436,6 +436,62 @@ def guardian_pointer_defects(text: str) -> list[str]:
     ]
 
 
+BACKLOG_SPAN = "backlog-intake"
+SKILL_TRIAGE_CLAUSE = (
+    "steps 2 to 10 run only for a blocking defect, a hard-invariant violation, or "
+    "explicit operator direction"
+)
+GUARDIAN_TRIAGE_CLAUSES = (
+    "no autonomous `toolkit-repair` delivery cycle unless the operator directs one",
+    "a blocking defect, a hard-invariant violation or explicit operator direction",
+)
+
+
+def backlog_intake_defects(skill_text: str, guardian_text: str) -> list[str]:
+    """OP-05: each file names `backlog-intake` and limits autonomous delivery, in its own place."""
+    skill_step = next(
+        (item for _, label, item in steps(skill_text) if label == "intake"), ""
+    )
+    guardian_body = (
+        section(guardian_text, "8. Reports and the fix route", level=3) or ""
+    )
+    guardian_item = next(
+        (
+            item
+            for item in re.split(r"(?m)^(?=\d+\. )", guardian_body)
+            if item.startswith("2. ")
+        ),
+        "",
+    )
+    places = (
+        (
+            "toolkit-repair/SKILL.md",
+            "step 1 of `## Toolkit side`",
+            skill_step,
+            (SKILL_TRIAGE_CLAUSE,),
+        ),
+        (
+            "references/guardian-mode.md",
+            "item 2 of guardian §8",
+            guardian_item,
+            GUARDIAN_TRIAGE_CLAUSES,
+        ),
+    )
+    defects = []
+    for name, place, text, clauses in places:
+        if BACKLOG_SPAN not in BACKTICKED.findall(text):
+            defects.append(
+                f"{name} has no `{BACKLOG_SPAN}` inline code span in {place}"
+            )
+        flat = collapsed(text)
+        defects += [
+            f"{name} omits {clause!r} in {place}"
+            for clause in clauses
+            if clause not in flat
+        ]
+    return defects
+
+
 def start_impl_pointer_defects(text: str) -> list[str]:
     deviations = text.split("## Deviations from plan", 1)[-1].split(
         "## Failed / skipped", 1
@@ -705,6 +761,38 @@ class MutationTests(unittest.TestCase):
             start_impl_pointer_defects(stand_in),
             [
                 "the `## Deviations from plan` rule does not name the `toolkit-repair` ref"
+            ],
+        )
+
+
+class BacklogIntakeTriageTests(unittest.TestCase):
+    """OP-05: non-blocking `low` friction stops at intake in both files."""
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_both_shipped_files_carry_the_triage(self) -> None:
+        self.assertEqual(
+            backlog_intake_defects(read(SKILL_PATH), read(GUARDIAN_PATH)), []
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_skill_without_the_span_is_named_alone(self) -> None:
+        stand_in = read(SKILL_PATH).replace(f"`{BACKLOG_SPAN}`", BACKLOG_SPAN)
+        self.assertEqual(
+            backlog_intake_defects(stand_in, read(GUARDIAN_PATH)),
+            [
+                "toolkit-repair/SKILL.md has no `backlog-intake` inline code span "
+                "in step 1 of `## Toolkit side`"
+            ],
+        )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_the_guardian_without_the_span_is_named_alone(self) -> None:
+        stand_in = read(GUARDIAN_PATH).replace(f"`{BACKLOG_SPAN}`", BACKLOG_SPAN)
+        self.assertEqual(
+            backlog_intake_defects(read(SKILL_PATH), stand_in),
+            [
+                "references/guardian-mode.md has no `backlog-intake` inline code span "
+                "in item 2 of guardian §8"
             ],
         )
 

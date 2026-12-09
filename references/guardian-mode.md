@@ -182,6 +182,7 @@ With no recorded round trip it prints `0`. `docs/audits/operator-findings-202611
 1. **The cycle reports.** It sends a toolkit defect with exact evidence: a refusal that blocks a legal step, a crash, or a contract contradiction. It then routes around the defect wherever its own rules allow (`references/continuous-mode.md` `## A toolkit refusal in a foreign repository`), and otherwise stops as it does today. `toolkit-repair`'s `## Consumer side` is the procedure.
 2. **The guardian follows the measured precedent** (G-162, G-175); `toolkit-repair`'s `## Toolkit side` is the procedure:
    - it answers or acknowledges first;
+   - non-blocking `low` friction is recorded as `backlog-intake`, answered with the intake reply and given no autonomous `toolkit-repair` delivery cycle unless the operator directs one; `toolkit-repair` step 1 is the rule's home, and the steps below run for a blocking defect, a hard-invariant violation or explicit operator direction;
    - a scoped `/pragmatic-review` by the resolved judgment owner follows, quoting the message with its source and time, for every peer message (P8);
    - `/add-to-cycle` admits, queues or refuses;
    - delivery goes through `references/inline-repair.md` within its bound, or through a toolkit `review-cycle` with guardian mode off for itself (P1);
