@@ -31,6 +31,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -666,9 +667,7 @@ def _pending(
 WRITER_SCRATCH_REL = Path(".plumbrule") / "tmp.noindex" / "scratch" / "writer"
 
 
-def _writer_scratch_dir(cwd: Path | None = None) -> Path | None:
-    """Return an ignored checkout-local scratch dir for writer checks, if excluded."""
-
+def _git_toplevel(cwd: Path | None = None) -> Path | None:
     base = Path.cwd() if cwd is None else cwd
     try:
         top = subprocess.run(
@@ -689,7 +688,12 @@ def _writer_scratch_dir(cwd: Path | None = None) -> Path | None:
         return None
     if top.returncode != 0 or not top.stdout.strip():
         return None
-    toplevel = Path(top.stdout.strip()).resolve()
+    return Path(top.stdout.strip()).resolve()
+
+
+def _writer_scratch_dir(toplevel: Path | None) -> Path | None:
+    if toplevel is None:
+        return None
     try:
         ignored = subprocess.run(
             [
@@ -713,6 +717,21 @@ def _writer_scratch_dir(cwd: Path | None = None) -> Path | None:
     scratch = toplevel / WRITER_SCRATCH_REL
     try:
         scratch.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return scratch
+
+
+def _external_writer_tmpdir(toplevel: Path | None) -> Path | None:
+    if toplevel is None:
+        return None
+    scratch = Path(tempfile.gettempdir()) / "plumbrule-writer"
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        scratch = scratch.resolve()
+        if scratch.is_relative_to(toplevel):
+            return None
+        tempfile.NamedTemporaryFile(dir=scratch).close()
     except OSError:
         return None
     return scratch
@@ -742,7 +761,8 @@ def run_check(
         filter(None, [os.path.dirname(sys.executable), os.environ.get("PATH")])
     )
     check_env = {**os.environ, "PATH": check_path}
-    scratch = _writer_scratch_dir()
+    toplevel = _git_toplevel()
+    scratch = _external_writer_tmpdir(toplevel) or _writer_scratch_dir(toplevel)
     if scratch is not None:
         check_env["TMPDIR"] = str(scratch)
     with _locked(ledger) as descriptor:

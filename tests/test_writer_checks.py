@@ -2424,6 +2424,7 @@ class CorpusLedgerTests(WriterChecksCase):
             cwd=wt,
             capture_output=True,
             text=True,
+            env={**os.environ, "TMPDIR": str(wt)},
             check=True,
         )
         observed = Path(out.stdout.splitlines()[0]).resolve()
@@ -2440,6 +2441,117 @@ class CorpusLedgerTests(WriterChecksCase):
             check=True,
         )
         self.assertEqual(status.stdout, "")
+
+
+class ExternalWriterTmpdirTests(WriterChecksCase):
+    def _repository(self, name: str, *, ignore_scratch: bool = True) -> Path:
+        repo = self.scratch / name
+        repo.mkdir()
+        for command in (
+            ["git", "init", "-q"],
+            ["git", "config", "user.email", "test@example.com"],
+            ["git", "config", "user.name", "Test"],
+        ):
+            subprocess.run(command, cwd=repo, check=True)
+        (repo / "README.md").write_text("hi\n", encoding="utf-8")
+        if ignore_scratch:
+            (repo / ".gitignore").write_text(
+                ".plumbrule/tmp.noindex/\n", encoding="utf-8"
+            )
+        subprocess.run(["git", "add", "."], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+        return repo
+
+    def _check_tmpdir(
+        self,
+        repo: Path,
+        temp_root: Path,
+        *,
+        inherit_tmpdir: bool,
+        unwritable: bool = False,
+    ) -> str:
+        observed = self.scratch / f"{repo.name}-tmpdir"
+        environment = dict(os.environ)
+        environment.pop("TMPDIR", None)
+        if inherit_tmpdir:
+            environment["TMPDIR"] = str(temp_root)
+        previous = Path.cwd()
+        try:
+            os.chdir(repo)
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(
+                    mock.patch.dict(os.environ, environment, clear=True)
+                )
+                stack.enter_context(
+                    mock.patch.object(
+                        subject.tempfile, "gettempdir", return_value=str(temp_root)
+                    )
+                )
+                stack.enter_context(redirect_stdout(io.StringIO()))
+                if unwritable:
+                    stack.enter_context(
+                        mock.patch.object(
+                            subject.tempfile,
+                            "NamedTemporaryFile",
+                            side_effect=PermissionError("read-only temp directory"),
+                        )
+                    )
+                self.assertEqual(
+                    subject.run_check(
+                        self.ledger,
+                        family=repo.name,
+                        command=[
+                            sys.executable,
+                            "-c",
+                            "import os,sys; open(sys.argv[1], 'w').write(os.environ.get('TMPDIR', 'unset'))",
+                            str(observed),
+                        ],
+                    ),
+                    0,
+                )
+        finally:
+            os.chdir(previous)
+        return observed.read_text(encoding="utf-8")
+
+    def test_prefers_a_writable_temp_directory_outside_the_repository(self) -> None:
+        repo = self._repository("external")
+        temp_root = self.scratch / "external-temp"
+        temp_root.mkdir()
+        self.assertEqual(
+            self._check_tmpdir(repo, temp_root, inherit_tmpdir=True),
+            str(temp_root / "plumbrule-writer"),
+        )
+
+    def test_an_unwritable_external_temp_root_falls_back_to_writer_scratch(
+        self,
+    ) -> None:
+        repo = self._repository("unusable")
+        temp_root = self.scratch / "unwritable-temp"
+        temp_root.mkdir()
+        self.assertEqual(
+            self._check_tmpdir(repo, temp_root, inherit_tmpdir=True, unwritable=True),
+            str(repo / subject.WRITER_SCRATCH_REL),
+        )
+
+    def test_a_temp_root_inside_the_repository_falls_back_to_writer_scratch(
+        self,
+    ) -> None:
+        repo = self._repository("internal")
+        temp_root = repo / "tmp"
+        temp_root.mkdir()
+        self.assertEqual(
+            self._check_tmpdir(repo, temp_root, inherit_tmpdir=True),
+            str(repo / subject.WRITER_SCRATCH_REL),
+        )
+
+    def test_no_external_temp_and_unignored_scratch_leave_tmpdir_unset(self) -> None:
+        repo = self._repository("unignored", ignore_scratch=False)
+        temp_root = self.scratch / "not-a-directory"
+        temp_root.write_text("file\n", encoding="utf-8")
+        self.assertEqual(
+            self._check_tmpdir(repo, temp_root, inherit_tmpdir=False),
+            "unset",
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation
