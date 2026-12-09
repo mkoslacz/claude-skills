@@ -550,6 +550,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `package-preflight` runs its full check (`--ledger`/`--stages`) only after `ledger-init`.
   `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
   uncommitted declared path without `--message-file`) before any step (16.12.80).
+- A Claude→Codex delegated wave is two-stage (16.12.81): `prepare` stamps `"runner": "direct"`,
+  emits `[integrator, fix]` and writes a `launch.workflow.js` that throws `DELEGATED_EXECUTOR_NOT_RUN`;
+  run its `executor_runner` (`workflow_codex.py run-wave --run-dir <run_dir>`) as a background shell
+  command first — it starts the executors, waits in Python and renders the real script — then launch
+  that script. `collect`/close read `.out`/`.done` from disk (`launcher_model: direct-runner`),
+  `executor_choice_proof` reads the session from `executor.integrator.jsonl`; a spec without
+  `runner` and a call carrying `launcher` keep the historical three-stage rules. Tests needing the
+  historical shape request it with `include_launcher=True`.
 - `impl-guide`, `impl-verify` and `start-impl` keep static templates and checklists in on-demand
   `references/{skill}-templates.md`, cited where the text left. Keep the largest skill at or above
   45,455 B: below that, `tests.test_skill_payload_budget`'s live-tree re-derivation test fails
@@ -926,6 +934,14 @@ provenance resolves.
   `tests/test_finding_guard.py` and `tests/test_finding_guard_2.py` must share one agent. An agent
   line names its cards as `IMPL-a, IMPL-b` only — prose such as `IMPL-2, then IMPL-3` parses as no
   cards; put the order in the wave relations.
+- **Multi-wave and EFF closing mechanics.** A non-final `close-round` currently fails `reach-new`
+  on 13 modules that are red under `PLUMBRULE_TEST_ARTIFACT_LAYOUT=new` at any base (`--skip
+  reach-new` is refused): diff the red set against the base, run `ruff`/`mypy` yourself and prepare
+  the next wave — the writers are already committed. The final close takes `--collection` for every
+  earlier wave's `collect.json`. A closing outcome that emits an EFF needs `--outcome-accounting`
+  (`outcome-entering-ref-accounting-v1`, rows `ref`/`subject`/`prior_cycle_count`/
+  `current_cycle_cost`/`provenance`) on `observe` and `resume`, `observe --target-subset` must list
+  every still-open target ref, and after a decision row write the next `O(n)` before `resume`.
 - **A round that changes `tools/wave_driver.py` still closes with the old code.** `close-round`
   loads the module before it integrates the writers, so a fix to its own steps takes effect from
   the next invocation; a first-run failure the fix addresses is expected and a re-run passes.

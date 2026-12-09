@@ -112,7 +112,13 @@
       "Bash(tools/plumbrule-env python3 references/finding_guard.py*)",
       "Bash(tools/plumbrule-env python3 tools/skill_payload_budget.py*)",
       "Bash(tools/plumbrule-env python3 tools/context_budget_rerecord.py check*)",
-      "Bash(tools/plumbrule-env python3 tools/launch_preconditions.py rung*)"
+      "Bash(tools/plumbrule-env python3 tools/launch_preconditions.py rung*)",
+      "Bash(tools/plumbrule-env python3 tools/round_evidence.py plan-admission*)",
+      "Bash(tools/plumbrule-env python3 tools/inner_redispatch.py*)",
+      "Bash(tools/plumbrule-env python3 -m unittest*)",
+      "Bash(tools/plumbrule-env python3 -m ruff*)",
+      "Bash(tools/plumbrule-env python3 -m mypy*)",
+      "Bash(tools/plumbrule-env bash brain-memory/setup/doctor.sh*)"
     ]
   }
 }
