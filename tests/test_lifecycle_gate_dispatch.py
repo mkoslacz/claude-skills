@@ -4466,5 +4466,48 @@ class ReaderBatchTests(unittest.TestCase):
         routed.assert_called_once_with(Path("/status.json"), ["a.b,a.c", "a.d"])
 
 
+@test_level(E2E_LEVEL)
+class RootRetainedEvidenceDispatchTests(unittest.TestCase):
+    def test_root_json_dispatches_as_retained_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for args in (
+                ("init", "-q"),
+                ("config", "user.email", "test@example.com"),
+                ("config", "user.name", "Test"),
+            ):
+                subprocess.run(
+                    ["git", "-C", str(root), *args], check=True, capture_output=True
+                )
+            path = "docs/cycle-state/evidence/outcome-accounting.json"
+            target = root / path
+            target.parent.mkdir(parents=True)
+            target.write_text('{"schema":"ok","count":1}\n', encoding="utf-8")
+            subprocess.run(
+                ["git", "-C", str(root), "add", "--", path],
+                check=True,
+                capture_output=True,
+            )
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch.object(
+                    sys, "argv", ["dispatch", "--root", str(root), "--execute"]
+                ),
+                patch.object(
+                    dispatch,
+                    "dispatch_plan",
+                    return_value=[SimpleNamespace(returncode=0)],
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(dispatch.main(), 0)
+
+        plan = json.loads(stdout.getvalue())
+        self.assertEqual(plan["paths"][0]["role"], "retained-evidence")
+        self.assertNotIn("no validator for retained program kind", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

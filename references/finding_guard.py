@@ -4395,13 +4395,15 @@ def _fallback_role(path: str) -> StagedRole:
     return StagedRole.UNKNOWN
 
 
-# `round_close.retain` produces one flat, bounded directory per delivery round,
+# `round_close.retain` produces one flat, bounded directory per delivery round;
+# `round_close.py observe --outcome-accounting` produces one bounded root JSON;
 # and `observe`/`ledger-init` retain the O(0) open set under `round-0/` before
 # any round is spent. Neither a docs-wide nor an extension-wide exemption
 # describes those producers.
 _RETAINED_EVIDENCE_PATH = re.compile(
-    r"docs/(?:plumbrule/)?cycle-state/evidence/round-(?:0|[1-9][0-9]*)/"
-    r"[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:json|txt|md)\Z"
+    r"docs/(?:plumbrule/)?cycle-state/evidence/"
+    r"(?:round-(?:0|[1-9][0-9]*)/[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:json|txt|md)|"
+    r"[A-Za-z0-9][A-Za-z0-9_.-]*\.json)\Z"
 )
 _RETAINED_EVIDENCE_BYTES = 256 * 1024
 # Any path under an evidence tree, at any depth: reproduction programs live in

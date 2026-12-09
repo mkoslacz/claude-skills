@@ -9432,5 +9432,76 @@ class OrdinaryAchievedMeasurementTests(_FindingGuardSupport, unittest.TestCase):
             self.assertEqual({ref for _, ref, _ in GUARD.open_findings(analysis)}, refs)
 
 
+@test_level(E2E_LEVEL)
+class RootRetainedEvidenceTests(unittest.TestCase):
+    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def staged_plan(
+        self, path: str, content: str, *, executable: bool = False
+    ) -> object:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        if executable:
+            target.chmod(0o755)
+        self.git(root, "add", "--", path)
+        return GUARD.derive_staged_gate_plan(root)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_root_json_uses_the_retained_evidence_classifier(self) -> None:
+        for prefix in ("docs/", "docs/plumbrule/"):
+            with self.subTest(prefix=prefix):
+                path = f"{prefix}cycle-state/evidence/outcome-accounting.json"
+                plan = self.staged_plan(path, '{"schema":"ok","count":1}\n')
+                self.assertEqual(
+                    plan.evidence[0].role, GUARD.StagedRole.RETAINED_EVIDENCE
+                )
+
+        malformed = self.staged_plan("docs/cycle-state/evidence/bad.json", "{broken\n")
+        self.assertFalse(malformed.executable)
+        self.assertIn("invalid retained JSON", " ".join(malformed.reasons))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_root_json_preserves_mode_script_size_and_path_boundaries(self) -> None:
+        executable = self.staged_plan(
+            "docs/cycle-state/evidence/executable.json",
+            '{"ok":true}\n',
+            executable=True,
+        )
+        self.assertEqual(executable.evidence[0].role, GUARD.StagedRole.EXECUTABLE)
+
+        script = self.staged_plan(
+            "docs/cycle-state/evidence/script.json", "#!/bin/sh\necho unsafe\n"
+        )
+        self.assertEqual(script.evidence[0].role, GUARD.StagedRole.EXECUTABLE)
+
+        oversized = self.staged_plan(
+            "docs/cycle-state/evidence/large.json",
+            " " * (GUARD._RETAINED_EVIDENCE_BYTES + 1),
+        )
+        self.assertFalse(oversized.executable)
+        self.assertIn("exceeds the", " ".join(oversized.reasons))
+
+        for path in (
+            "docs/cycle-state/evidence/notes.txt",
+            "docs/cycle-state/evidence/topic/x.json",
+        ):
+            with self.subTest(path=path):
+                plan = self.staged_plan(path, "{}\n")
+                self.assertEqual(plan.evidence[0].role, GUARD._fallback_role(path))
+
+
 if __name__ == "__main__":
     unittest.main()
