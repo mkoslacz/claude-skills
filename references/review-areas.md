@@ -79,7 +79,7 @@ C5, never an omission.
   exempt. Apply `references/repo-language-policy.md`; classify the reader and
   behavior, never a language scan alone, and do not turn existing content into
   a mass-translation backlog.
-- Dead code, commented-out code, contextless TODOs
+- Dead code (local `ruff`/`vulture`/`knip`/`periphery`/`deadcode`), commented-out code, contextless TODOs
 - **Comments explain "why", not "what."** Per source file, read the comment-to-code
   ratio and the longest contiguous comment block against the target repository's own
   median and own distribution — never an absolute ratio:
@@ -115,11 +115,11 @@ C5, never an omission.
 ### 4. Tests & Coverage
 - Critical paths covered, test quality (behavior vs implementation testing)
 - Edge cases, error paths, boundary conditions
-- Test naming describes scenarios, test isolation
+- Test naming describes scenarios, test isolation; test monolith >800-1000 lines
 - Test pyramid proportions: many unit, fewer integration, fewest E2E
 - Flag missing layers or inverted pyramid (ice cream cone)
 - Per-test duration distribution: mean, median, p90 deviants, and the tests consuming 80% of wall clock
-- `untested-module inventory`: whenever the repository already has tests (any count above zero), with or without a coverage script, compare its production business-logic modules against its test files and emit the material untested modules as one concrete `Class:` finding whose sweep lists every untested path, with its `## Expected effects` target
+- `untested-module inventory`: `zero_test_mentions` (`module_test_map`) as one `Class:` finding sweeping each untested path
 
 ### 5. Security
 - Input validation, sanitization, injection attacks
@@ -150,9 +150,9 @@ C5, never an omission.
 
 ### 9. Readability, Modularity & Maintainability
 - Can a newcomer understand this in 15 minutes?
-- Nesting max 2-3 levels, positive conditionals
+- `readability_outliers`: `max_nesting` >3, `param_count` >5, boolean flags, catch-all names; positive conditionals
 - Clean interfaces: defined inputs/outputs, no unexpected side effects
-- No boolean flag parameters, consistent return types
+- Consistent return types
 - Separation of I/O from logic (functional core, imperative shell)
 - Public APIs with types/schemas/validation at boundaries
 - **Orienting documents (CLAUDE.md, README, docs/):** a line anchor, count, file size or duplicated passage that disagrees with the tree is a finding whose recommendation removes that content (name the symbol, drop the number); a test that reads repository Markdown is recommended only to bind a contract or safety table to code or configuration.
@@ -180,9 +180,10 @@ C5, never an omission.
 - Freshness (not outdated/deprecated/unmaintained)
 - Lockfile exists and committed
 - No phantom dependencies, license compatibility
-- No heavy library for simple task, security audit (npm/pip audit)
+- No heavy library for simple task, installed dependency-audit tools
 
 ### 14. Concurrency & Thread Safety
+- Observer, subscription, timer, resource cleanup; retain cycles
 - Shared mutable state protected (mutex, lock, atomic)
 - Race conditions, deadlocks (consistent lock ordering)
 - No fire-and-forget promises without error handling
@@ -191,13 +192,13 @@ C5, never an omission.
 ### 15. Data Integrity
 - Validation at system boundaries
 - DB schema consistency with code/types
-- Reversible migrations, idempotent operations
+- Reversible migrations, idempotent operations; persisted data backward-compatible
 - Related changes in one transaction
 
 ### 16. File Size & Bloat
-- `wc -l` each source (no tests/generated): >500 LOC assess split; put all >1000 LOC in one finding
-- God classes (20+ exports)
+- `file_sizes`: >1000 LOC always, one finding; >500 LOC with 2+ responsibilities or a type of 20+ exports/members, else justified indivisible; test monoliths
 - Functions >50 lines: split
+- Uncompiled conditional targets/flags
 - Repo bloat (binaries, node_modules, build artifacts)
 - Bundle size (full library imports vs tree-shakeable)
 - **Skill-driven repositories:** run `python3 <resolved-toolkit>/tools/skill_payload_budget.py`; use
@@ -215,7 +216,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 
 **Tier 2 (projects with meaningful business logic — no measurement at all = medium, thresholds not configured = medium):**
 - Branch coverage measured and reported
-- Diff coverage gate on PR or pre-push
+- Diff coverage gate on PR or pre-push; `whole-repo coverage` (bottom ten)
 
 **Tier 3 (mature/production projects — absence = low/informational):**
 - Mutation testing available (at least an optional script)

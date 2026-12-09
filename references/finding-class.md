@@ -35,6 +35,10 @@ cards against their cited class findings. `class_sweep_errors` checks implementa
 verification controls. They live in `tools/report_preflight.py` and are called by staged-artifact
 tests; none executes a sweep or selects a report by its filename.
 
+## Open-class sweeps
+
+A `Class:` sweep scans dynamically: a pattern, an AST walk or a tool's output over the whole repository. It is never a closed, hand-enumerated list such as `for t in A B C`, which cannot find the sibling nobody named. Closed enumeration is reserved for `Class: singular` and for an explicit per-exception clause.
+
 ## Card, writer and verifier
 
 - **Card:** a card citing a class-form finding lists every emitted instance path, backticked, in

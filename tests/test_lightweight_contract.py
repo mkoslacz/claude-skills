@@ -26,6 +26,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tomllib
 import unittest
 from collections import Counter
@@ -6592,6 +6593,105 @@ class CodeReviewRootCauseContractTests(unittest.TestCase):
             ),
             ["references/ponytail-audit.md", "references/ponytail-integration.md"],
         )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class ReviewFactsWiringContractTests(unittest.TestCase):
+    """OP-05: both full reviews run the facts packet and the checklist carries OP-04's rules."""
+
+    COMMAND = "`python3 <resolved-toolkit>/tools/review_facts.py --root .`"
+    CHECKLIST_SPANS = ("max_nesting", "zero_test_mentions", "whole-repo coverage")
+    sections: set[str]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        with TemporaryDirectory() as name:
+            subprocess.run(["git", "init", "-q"], cwd=name, check=True)
+            printed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "review_facts.py"),
+                    "--root",
+                    name,
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        cls.sections = set(json.loads(printed.stdout))
+
+    def shipped(self) -> tuple[str, ...]:
+        return tuple(
+            (ROOT / path).read_text(encoding="utf-8")
+            for path in (
+                "extended-code-review/SKILL.md",
+                "redo-code-review/SKILL.md",
+                "references/review-areas.md",
+                "references/canonical-layout.md",
+                "references/finding-class.md",
+            )
+        )
+
+    def named_sections(self, skill: str) -> set[str]:
+        """Section names beside the facts command in the one block that runs it."""
+        for token in MarkdownIt().parse(skill):
+            spans = [
+                child.content
+                for child in token.children or []
+                if child.type == "code_inline"
+            ]
+            if "review_facts.py" in token.content:
+                return {
+                    word
+                    for span in spans
+                    if "/" not in span
+                    for word in re.split(r"[,\s]+", span)
+                    if word
+                }
+        return set()
+
+    def reading(self, texts: tuple[str, ...]) -> tuple[bool, ...]:
+        extended, redo, areas, layout, finding_class = texts
+        area_spans = _code_spans_and_headings(areas)[0]
+        return (
+            self.COMMAND.strip("`") in _code_spans_and_headings(extended)[0],
+            self.COMMAND.strip("`") in _code_spans_and_headings(redo)[0],
+            self.named_sections(extended) == self.sections,
+            self.named_sections(redo) == self.sections,
+            *(span in area_spans for span in self.CHECKLIST_SPANS),
+            "catch-all" in _code_spans_and_headings(layout)[0],
+            "Open-class sweeps" in _code_spans_and_headings(finding_class)[1],
+        )
+
+    def test_both_skills_run_the_packet_and_the_checklist_carries_its_rules(
+        self,
+    ) -> None:
+        self.assertEqual(self.reading(self.shipped()), (True,) * 9)
+
+    def test_each_requirement_reddens_its_own_reading_when_removed(self) -> None:
+        texts = self.shipped()
+        bare = self.COMMAND.strip("`")
+        edits = (
+            (0, self.COMMAND, bare),
+            (1, self.COMMAND, bare),
+            (2, "module_test_map", "module_test_maps"),
+            (3, "module_test_map", "module_test_maps"),
+            (4, "`max_nesting`", "max_nesting"),
+            (5, "`zero_test_mentions`", "zero_test_mentions"),
+            (6, "`whole-repo coverage`", "whole-repo coverage"),
+            (7, "`catch-all`", "catch-all"),
+            (8, "## Open-class sweeps", "## Closed-class sweeps"),
+        )
+        owner = (0, 1, 0, 1, 2, 2, 2, 3, 4)
+        for (index, old, new), which in zip(edits, owner, strict=True):
+            with self.subTest(requirement=index):
+                mutated = list(texts)
+                mutated[which] = texts[which].replace(old, new)
+                self.assertNotEqual(mutated[which], texts[which])
+                self.assertEqual(
+                    self.reading(tuple(mutated)),
+                    tuple(position != index for position in range(9)),
+                )
 
 
 class ProseAssertionSubjectTests(unittest.TestCase):

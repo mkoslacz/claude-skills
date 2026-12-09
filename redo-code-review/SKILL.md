@@ -60,7 +60,7 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 
 1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
-3. When code exists, apply `references/convention-fit.md` with the whole tree as its subject: C1's brief carries it, and a sequential review applies it itself. Run `git ls-files | python3 <resolved-toolkit>/tools/layout_census.py`. Area 2 records the listing of `tools/layout_census.py`.
+3. When code exists, apply `references/convention-fit.md` with the whole tree as its subject: C1's brief carries it, and a sequential review applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once, current tree only; area 2 records `layout`, briefs carry `file_sizes, naming_smells, readability_outliers, layer_imports, conditional_and_scripts, module_test_map`.
 4. Audit the head of the branch that receives this report; committed onto another head, the report records `git diff --shortstat <audited commit> <that head>` as **Unreviewed range**.
 
 ### Step 3: Load the review areas checklist
