@@ -3503,15 +3503,21 @@ def retain_workflow_records(
         )
 
     from tools.delegated_routing import (
+        LAUNCHER_ROLE,
         _launcher_all_measure_only,
         _launcher_end,
         _launcher_header,
         _reattached_return,
         _remeasurement_failed,
+        direct_end,
         stage_due,
         stage_record,
         stage_return,
     )
+    from tools.workflow_codex import STAGE_ROLES
+
+    # A direct run starts its executor without a launcher stage.
+    direct_roles = [role for role in STAGE_ROLES if role != LAUNCHER_ROLE]
 
     expected_by_call: list[tuple[str, Path, object, list[tuple[str, Path, str]]]] = []
     for call in calls:
@@ -3549,13 +3555,11 @@ def retain_workflow_records(
                         )
                     )
                 )
-            if (
-                not stages
-                or not isinstance(stages[0], Mapping)
-                or stages[0].get("role") != "launcher"
-            ):
+            roles = [s.get("role") if isinstance(s, Mapping) else None for s in stages]
+            if roles[:1] != [LAUNCHER_ROLE] and roles != direct_roles:
                 raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: delegated call {call.get('agent')} has no launcher stage"
+                    f"WAVE_DRIVER_RETAIN: delegated call {call.get('agent')} starts with "
+                    f"neither a launcher stage nor exactly the direct stages {direct_roles}"
                     + "; "
                     + next_step(
                         _driver(
@@ -3969,65 +3973,78 @@ def retain_workflow_records(
 
     for agent, record, executor, stages in expected_by_call:
         launcher = next((stage for stage in stages if stage[0] == "launcher"), None)
-        if launcher is None:
+        if launcher is None and not isinstance(executor, str):
             role, target, prompt = stages[0]
             if retain_role(agent, role, record, target, prompt) is None:
                 retain_match(agent, role, target, prompt, [])
             continue
-
-        launcher_role, launcher_target, launcher_prompt = launcher
-        launcher_match = retain_role(
-            agent,
-            launcher_role,
-            record,
-            launcher_target,
-            launcher_prompt,
-            launcher=True,
-        )
-        assert launcher_match is not None
-        # The pipeline decides on its launcher's last attempt, a reattach included,
-        # with the launcher checks `stage_due` reads it by.
-        attempts = attempts_at(launcher_prompt)
-        last = max((attempt for attempt, _transcript in attempts), default=0)
-        finals = [transcript for attempt, transcript in attempts if attempt == last]
-        ended: str | None = None
-        if len(finals) == 1:
-            source, _raw, _meta, rows, _launched, _directory, _results = finals[0]
-        elif not finals and launcher_match[0].is_file():
-            source = launcher_match[0]
-            rows = _jsonl_rows(source)
-        else:
-            source = None
-            rows = []
-        returned = _workflow_final_text(rows) if rows else ""
-        try:
-            ended = _launcher_end(
-                _launcher_header(returned), source.name if source else ""
-            )
-        except ValueError:
-            reattached = _reattached_return(executor)
-            if reattached is None:
-                raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: {agent} launcher has no parsable receipt or wrapper return"
-                    + "; "
-                    + next_step()
-                ) from None
-            return_source, returned = reattached
+        if launcher is None:
+            # A direct run's published receipt decides, as `stage_due` reads it.
             try:
-                ended = _launcher_end(_launcher_header(returned), return_source)
+                _receipt, ended = direct_end(executor)
+                launcher_match = None
             except ValueError as error:
-                detail, route = untail(error)
                 raise WaveDriverError(
-                    f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {detail}"
-                    + "; "
-                    + next_step(route)
+                    f"WAVE_DRIVER_RETAIN: {agent} direct run has no readable receipt: "
+                    f"{error}; "
+                    + next_step(
+                        f"{_tool('workflow_codex.py')} run-wave --run-dir {run_dir}"
+                    )
                 ) from error
-        if (
-            ended == "DELEGATED_NO_DELIVERY"
-            and isinstance(executor, str)
-            and _launcher_all_measure_only(returned, executor)
-        ):
+        else:
+            launcher_role, launcher_target, launcher_prompt = launcher
+            launcher_match = retain_role(
+                agent,
+                launcher_role,
+                record,
+                launcher_target,
+                launcher_prompt,
+                launcher=True,
+            )
+            assert launcher_match is not None
+            # The pipeline decides on its launcher's last attempt, a reattach included,
+            # with the launcher checks `stage_due` reads it by.
+            attempts = attempts_at(launcher_prompt)
+            last = max((attempt for attempt, _transcript in attempts), default=0)
+            finals = [transcript for attempt, transcript in attempts if attempt == last]
             ended = None
+            if len(finals) == 1:
+                source, _raw, _meta, rows, _launched, _directory, _results = finals[0]
+            elif not finals and launcher_match[0].is_file():
+                source = launcher_match[0]
+                rows = _jsonl_rows(source)
+            else:
+                source = None
+                rows = []
+            returned = _workflow_final_text(rows) if rows else ""
+            try:
+                ended = _launcher_end(
+                    _launcher_header(returned), source.name if source else ""
+                )
+            except ValueError:
+                reattached = _reattached_return(executor)
+                if reattached is None:
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_RETAIN: {agent} launcher has no parsable receipt or wrapper return"
+                        + "; "
+                        + next_step()
+                    ) from None
+                return_source, returned = reattached
+                try:
+                    ended = _launcher_end(_launcher_header(returned), return_source)
+                except ValueError as error:
+                    detail, route = untail(error)
+                    raise WaveDriverError(
+                        f"WAVE_DRIVER_RETAIN: {agent} wrapper return is unreadable: {detail}"
+                        + "; "
+                        + next_step(route)
+                    ) from error
+            if (
+                ended == "DELEGATED_NO_DELIVERY"
+                and isinstance(executor, str)
+                and _launcher_all_measure_only(returned, executor)
+            ):
+                ended = None
         for role, target, prompt in stages:
             if role == "launcher":
                 continue
@@ -4042,8 +4059,12 @@ def retain_workflow_records(
                     # The fix stage starts only on the integrator's failing
                     # re-measurement, the predicate `stage_due` reads.
                     try:
-                        fix_due = _remeasurement_failed(
-                            stage_return(executor, "integrator")
+                        fix_due = (
+                            stage_due(record, executor, role) is not None
+                            if launcher is None
+                            else _remeasurement_failed(
+                                stage_return(executor, "integrator")
+                            )
                         )
                     except ValueError as error:
                         detail, route = untail(error)
@@ -4079,8 +4100,12 @@ def retain_workflow_records(
             else:
                 # Owed after a rebind or a rendered resume, else never run.
                 try:
-                    due = due_over_kept_launcher(
-                        record, executor, launcher_match[1], role
+                    due = (
+                        stage_due(record, executor, role)
+                        if launcher_match is None
+                        else due_over_kept_launcher(
+                            record, executor, launcher_match[1], role
+                        )
                     )
                 except ValueError as error:
                     detail, route = untail(error)

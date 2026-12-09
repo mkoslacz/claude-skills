@@ -820,7 +820,8 @@ def kept_records(declaration: Declaration | None) -> frozenset[str]:
     """Stage records each declared agent keeps beside its own launch record.
 
     The launcher stage's record and each declared stage's are read with the
-    record they sit beside, never as a launch of their own.
+    record they sit beside, never as a launch of their own. A declaration whose
+    stages name no launcher (a direct run) keeps no launcher record.
     """
 
     from tools.delegated_routing import LAUNCHER_ROLE, stage_record
@@ -828,7 +829,13 @@ def kept_records(declaration: Declaration | None) -> frozenset[str]:
     return frozenset(
         stage_record(Path(declared.record), role).name
         for declared in (declaration.agents if declaration is not None else ())
-        for role in {LAUNCHER_ROLE, *(str(s["role"]) for s in _stages(declared))}
+        for roles in [{str(s["role"]) for s in _stages(declared)}]
+        for role in (
+            roles
+            if isinstance(declared.entry.get("workflow_stages"), list)
+            and LAUNCHER_ROLE not in roles
+            else {LAUNCHER_ROLE, *roles}
+        )
     )
 
 
@@ -857,10 +864,10 @@ def _stage_ran(
     """What shows the delegated pipeline ran or owed its *role* stage, else ``None``.
 
     It is read from the pipeline's own run, never from the absent stage record.
-    Every pipeline starts with its launcher, which started the executor whose
-    record is compared here. A later stage that saved its complete return in the
-    run the declaration names (:func:`tools.delegated_routing.stage_return`) ran;
-    otherwise the launcher's own return decides whether it was due
+    A launcher stage started the executor whose record is compared here. A later
+    stage that saved its complete return in the run the declaration names
+    (:func:`tools.delegated_routing.stage_return`) ran; otherwise the launcher's
+    return, or a direct run's receipt, decides whether it was due
     (:func:`tools.delegated_routing.stage_due`). A run or launcher return that
     cannot be read raises ``ValueError``: it never shows that a stage did not run.
     """

@@ -1534,3 +1534,132 @@ class LauncherMeasureOnlyTests(unittest.TestCase):
                     str(Path(directory) / "absent.json"),
                 )
             )
+
+
+class DirectRunnerProvenanceTests(unittest.TestCase):
+    """IMPL-3: a direct run binds its act through its integrator record, fail-closed."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / ".git").mkdir()
+        register = root / "docs/audits/decisions.md"
+        register.parent.mkdir(parents=True)
+        register.write_text(
+            "| Decision | Cycle invocation | Execution runtime | Delegation scope "
+            "| Reason | Operator | Status |\n|---|---|---|---|---|---|---|\n"
+            f"| D-1 | {INVOCATION} | codex | all | test | op | approved |\n"
+        )
+        self.guide = root / "docs/impl-guides/guide.md"
+        self.guide.parent.mkdir(parents=True)
+        self.guide.write_text("# Guide\n")
+        self.spec = root / "codex-A.launch.json"
+        self.spec.write_text(json.dumps({"cards": ["IMPL-1"], "runner": "direct"}))
+        self.record = root / "executor.jsonl"
+        self.record.write_text("{}\n")
+        self.integrator = root / "executor.integrator.jsonl"
+        self.call = {
+            "executor_choice": "docs/audits/decisions.md#D-1",
+            "cycle_invocation": INVOCATION,
+            "orchestrator_runtime": "claude-code",
+            "runtime": "codex",
+            "workflow_executor": str(self.spec),
+            "workflow_stages": [{"role": "integrator"}, {"role": "fix"}],
+        }
+        self.receipt()
+
+    def receipt(
+        self, delivery: str = '["a.py"]', exit_code: str = "0", card: str = "OK"
+    ) -> None:
+        data = (
+            f"CODEX-EXIT={exit_code}\nCODEX-DELIVERY={delivery}\n"
+            f"WRAPPER-EXIT={exit_code}\nCODEX-FINAL-BEGIN\nIMPL-1: {card}\n"
+            "Terminal state: complete\nCODEX-FINAL-END\n"
+        ).encode()
+        (self.spec.parent / "codex-A.out").write_bytes(data)
+        (self.spec.parent / "codex-A.done").write_text(
+            hashlib.sha256(data).hexdigest() + "\n"
+        )
+
+    def session(self, session: str) -> None:
+        self.integrator.write_text(json.dumps({"sessionId": session}) + "\n")
+
+    def proof(self, call: dict | None = None) -> str:
+        """The proof's cycle invocation, or the refusal it raised."""
+        try:
+            return executor_choice_proof(
+                guide=self.guide,
+                tier="standard",
+                call=call or self.call,
+                record=self.record,
+            )["cycle_invocation"]
+        except RoutingRefusal as refusal:
+            return str(refusal)
+
+    def test_the_integrator_record_names_the_acts_session(self) -> None:
+        self.session(SESSION)
+        self.assertEqual(self.proof(), INVOCATION)
+        self.session("99999999-8888-4777-8666-555555555555")
+        self.assertEqual(self.proof().split(":")[0], "EXECUTOR_INVOCATION_MISMATCH")
+        self.assertEqual(
+            stage_due(self.record, str(self.spec), "integrator"),
+            "the launcher return in codex-A.out did not end the pipeline with "
+            "DELEGATED_NO_DELIVERY, so the stage was due through fix",
+        )
+        with self.assertRaisesRegex(ValueError, "launcher is no stage of a direct"):
+            stage_due(self.record, str(self.spec), "launcher")
+
+    def test_an_absent_integrator_record_is_refused_only_where_it_was_due(
+        self,
+    ) -> None:
+        absent = (
+            "EXECUTOR_SESSION_UNREADABLE: executor.jsonl names no session and its "
+            "integrator record executor.integrator.jsonl is absent"
+        )
+        for receipt, expected in (
+            ({}, absent),
+            (
+                {"delivery": "[]", "card": "OK — measure-only"},
+                absent,
+            ),
+            ({"delivery": "[]"}, INVOCATION),
+            ({"exit_code": "1"}, INVOCATION),
+        ):
+            with self.subTest(receipt=receipt):
+                self.receipt(**receipt)
+                self.assertEqual(self.proof(), expected)
+
+    def test_an_unreadable_integrator_record_or_receipt_is_refused(self) -> None:
+        for content in ("not json\n", "{}\n"):
+            with self.subTest(content=content):
+                self.integrator.write_text(content)
+                self.assertEqual(
+                    self.proof().split(":")[0], "EXECUTOR_SESSION_UNREADABLE"
+                )
+        self.integrator.unlink()
+        (self.spec.parent / "codex-A.done").write_text("0" * 64 + "\n")
+        with self.assertRaisesRegex(ValueError, "direct receipt codex-A.out"):
+            stage_due(self.record, str(self.spec), "integrator")
+        self.assertEqual(self.proof().split(":")[0], "EXECUTOR_SESSION_UNREADABLE")
+        # A spec declaring no runner reads the launcher record this run lacks.
+        self.receipt()
+        self.spec.write_text(json.dumps({"cards": ["IMPL-1"]}))
+        self.assertEqual(
+            self.proof(),
+            "EXECUTOR_SESSION_UNREADABLE: executor.jsonl's run cannot show whether "
+            "its integrator ran: the launcher record executor.launcher.jsonl is absent",
+        )
+
+    def test_a_historical_call_without_its_launcher_record_keeps_its_refusal(
+        self,
+    ) -> None:
+        self.session(SESSION)
+        historical = {**self.call, "workflow_stages": [{"role": "launcher"}]}
+        for call in (historical, {**self.call, "workflow_stages": None}):
+            with self.subTest(stages=call["workflow_stages"]):
+                self.assertEqual(
+                    self.proof(call),
+                    "EXECUTOR_SESSION_UNREADABLE: executor.jsonl names no session and "
+                    "its launcher record executor.launcher.jsonl is absent",
+                )

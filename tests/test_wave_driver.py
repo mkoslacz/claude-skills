@@ -6078,6 +6078,168 @@ class JsonlRowSplittingTests(unittest.TestCase):
             self.assertEqual(_jsonl_rows(path), rows)
 
 
+class DirectRunnerRetentionTests(unittest.TestCase):
+    """IMPL-3: a direct run's stages are retained from its receipt, with no launcher."""
+
+    def direct_run(
+        self,
+        *,
+        card: str = "OK",
+        delivery: str = '["a.py"]',
+        exit_code: str = "0",
+        ran: tuple[str, ...] = ("integrator",),
+        integrator_return: str = "REMEASUREMENT=PASS\n",
+        roles: tuple[str, ...] = ("integrator", "fix"),
+    ) -> tuple[NativeRecordRetentionTests, dict[str, Any]]:
+        """`NativeRecordRetentionTests`' run, its first call a direct run of *roles*."""
+
+        from tools import claude_models, workflow_codex
+        from tools.delegated_routing import stage_return
+
+        fixture = NativeRecordRetentionTests("runTest")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.addCleanup(fixture.tearDown)
+        call = fixture.calls[0]
+        prefix = fixture.run_dir / "codex-A"
+        spec_path = Path(str(prefix) + workflow_codex.SPEC_SUFFIX)
+        spec = {
+            "prefix": str(prefix),
+            "stdin": str(prefix) + ".brief.txt",
+            "brief_source": str(prefix) + ".generated.txt",
+            "interpreter": sys.executable,
+            "model": "gpt-6-luna",
+            "effort": "max",
+            "worktree": str(fixture.run_dir / "worktrees" / "A"),
+            "base": fixture.base,
+            "guide": str(fixture.root / GUIDE_PATH),
+            "cards": ["IMPL-1"],
+            "runner": "direct",
+        }
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        stages = {
+            stage["role"]: stage
+            for stage in workflow_codex.stages(
+                agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+                spec=spec,
+                spec_path=spec_path,
+                model_evidence=claude_models.capture(fixture.claude_catalogue),
+                toolkit=ROOT,
+            )
+        }
+        call["workflow_executor"] = str(spec_path)
+        call["workflow_stages"] = [stages[role] for role in roles]
+        Path(fixture.launch["calls"]).write_text(json.dumps(fixture.calls))
+        receipt = (
+            f"CODEX-EXIT={exit_code}\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=max\n"
+            f"CODEX-DELIVERY={delivery}\nWRAPPER-EXIT={exit_code}\n"
+            f"CODEX-FINAL-BEGIN\nIMPL-1: {card}\nTerminal state: complete\n"
+            "CODEX-FINAL-END\n"
+        ).encode()
+        Path(str(prefix) + ".out").write_bytes(receipt)
+        Path(str(prefix) + ".done").write_text(
+            hashlib.sha256(receipt).hexdigest() + "\n", encoding="utf-8"
+        )
+        events = []
+        previous = ""
+        for role in ran:
+            prompt = stages[role]["prompt"]
+            fixture.transcript(
+                role, stage_task(prompt, previous) if previous else prompt
+            )
+            previous = f"{role} returned"
+            events.append(fixture.result_event(role))
+        fixture.transcript("writer-2", fixture.calls[1]["arguments"]["prompt"])
+        events.append(fixture.result_event("writer-2"))
+        (fixture.workflow / "journal.jsonl").write_text("\n".join(events) + "\n")
+        stage_return(str(spec_path), "integrator").write_text(
+            integrator_return, encoding="utf-8"
+        )
+        return fixture, call
+
+    def retain(self, fixture: NativeRecordRetentionTests) -> dict[str, Any]:
+        return subject.retain_workflow_records(fixture.run_dir, fixture.workflow)
+
+    def test_a_passing_remeasurement_retains_the_integrator_and_runs_no_fix(
+        self,
+    ) -> None:
+        from tools.delegated_routing import stage_record
+
+        fixture, call = self.direct_run()
+        result = self.retain(fixture)
+        self.assertEqual(
+            [
+                {
+                    "owner": "Agent 1/fix",
+                    "reason": "the integrator's re-measurement passed",
+                }
+            ],
+            result["not_run"],
+        )
+        record = Path(call["record"])
+        self.assertEqual(
+            (True, False),
+            (
+                stage_record(record, "integrator").is_file(),
+                stage_record(record, "launcher").exists(),
+            ),
+        )
+
+    def test_fix_is_owed_after_an_executor_failure_or_a_failed_remeasurement(
+        self,
+    ) -> None:
+        for failure in (
+            {"card": "FAILED"},
+            {"integrator_return": "REMEASUREMENT=FAIL\n"},
+        ):
+            with self.subTest(failure=failure):
+                fixture, _call = self.direct_run(**failure)
+                with self.assertRaisesRegex(
+                    subject.WaveDriverError,
+                    "fix needs exactly one completed transcript",
+                ):
+                    self.retain(fixture)
+                fixture, _call = self.direct_run(**failure, ran=("integrator", "fix"))
+                self.assertEqual([], self.retain(fixture)["not_run"])
+
+    def test_an_ending_receipt_runs_neither_stage(self) -> None:
+        for receipt, reason in (
+            ({"delivery": "[]"}, "DELEGATED_NO_DELIVERY"),
+            ({"exit_code": "1"}, "DELEGATED_EXECUTOR_FAILED"),
+        ):
+            with self.subTest(reason=reason):
+                fixture, _call = self.direct_run(**receipt, ran=())
+                self.assertEqual(
+                    [
+                        {"owner": f"Agent 1/{role}", "reason": reason}
+                        for role in ("integrator", "fix")
+                    ],
+                    self.retain(fixture)["not_run"],
+                )
+
+    def test_a_direct_run_without_its_evidence_is_refused(self) -> None:
+        fixture, _call = self.direct_run(ran=())
+        with self.assertRaisesRegex(
+            subject.WaveDriverError, "integrator needs exactly one completed transcript"
+        ):
+            self.retain(fixture)
+        fixture, _call = self.direct_run()
+        (fixture.run_dir / "codex-A.out").unlink()
+        with self.assertRaisesRegex(
+            subject.WaveDriverError,
+            "Agent 1 direct run has no readable receipt: .*; Next: .*workflow_codex.py "
+            "run-wave --run-dir ",
+        ):
+            self.retain(fixture)
+        fixture, _call = self.direct_run(roles=("fix", "integrator"))
+        with self.assertRaisesRegex(
+            subject.WaveDriverError,
+            "delegated call Agent 1 starts with neither a launcher stage nor exactly "
+            "the direct stages",
+        ):
+            self.retain(fixture)
+
+
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()
 

@@ -276,6 +276,40 @@ def _remeasurement_failed(saved: Path) -> bool:
     return REMEASUREMENT_FAILED in _JS_LINE_TERMINATOR.split(text)
 
 
+def direct_run(run: object) -> bool:
+    """Whether the spec at *run* declares `"runner": "direct"`; an unreadable one does not."""
+    try:
+        spec = json.loads(Path(str(run)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(spec, Mapping) and spec.get("runner") == "direct"
+
+
+def direct_end(run: object) -> tuple[str, str | None]:
+    """A direct run's receipt name and the code it ended the pipeline with, else ``None``.
+
+    The `.out` its `.done` binds is read as a launcher return is (:func:`_launcher_end`);
+    an empty delivery whose report marks every card measure-only ends nothing. A missing
+    or unreadable receipt raises ``ValueError``.
+    """
+    from tools.workflow_codex import _published, completion_prefix
+
+    prefix = completion_prefix(Path(str(run)))
+    source = Path(prefix + ".out").name
+    try:
+        returned = _published(prefix)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"the direct receipt {source} is unreadable: {error}"
+        ) from error
+    ended = _launcher_end(_launcher_header(returned), source)
+    if ended == "DELEGATED_NO_DELIVERY" and _launcher_all_measure_only(
+        returned, str(run)
+    ):
+        ended = None
+    return source, ended
+
+
 def stage_due(record: Path, run: object, role: str) -> str | None:
     """Why the delegated pipeline owed its *role* stage, or ``None`` if it never ran it.
 
@@ -290,8 +324,9 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     through, as after `rebind`. The `fix` stage is owed when the retained executor
     result declares a failed card or blocked terminal state, or when the integrator's
     saved return carries the `REMEASUREMENT=FAIL` line; a passing re-measurement ends
-    the pipeline only when the executor declared no failure. A return that cannot be
-    read raises ``ValueError``.
+    the pipeline only when the executor declared no failure. A run whose spec declares
+    `"runner": "direct"` has no launcher: its published receipt decides
+    (:func:`direct_end`). A return that cannot be read raises ``ValueError``.
     """
     from tools.wave_driver import (
         _jsonl_rows,
@@ -308,29 +343,35 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
 
     if role not in STAGE_ROLES:
         raise ValueError(f"{role} is no delegated pipeline stage")
-    launcher = stage_record(record, LAUNCHER_ROLE)
-    if not launcher.is_file():
-        raise ValueError(f"the launcher record {launcher.name} is absent")
-    try:
-        rows = _jsonl_rows(launcher)
-    except ValueError as error:
-        raise ValueError(
-            f"the launcher record {launcher.name} is unreadable"
-        ) from error
-    if not _workflow_transcript_complete(rows):
-        raise ValueError(
-            f"the launcher record {launcher.name} holds no completed return"
-        )
-    source = launcher.name
-    returned = _workflow_final_text(rows)
-    header = _launcher_header(returned)
-    if not any(header.get("CODEX-EXIT", [])):
-        reattached = _reattached_return(run)
-        if reattached is None:
-            return None
-        source, returned = reattached
+    if direct_run(run):
+        if role == LAUNCHER_ROLE:
+            raise ValueError(f"{role} is no stage of a direct run")
+        source, ended = direct_end(run)
+        returned = ""
+    else:
+        launcher = stage_record(record, LAUNCHER_ROLE)
+        if not launcher.is_file():
+            raise ValueError(f"the launcher record {launcher.name} is absent")
+        try:
+            rows = _jsonl_rows(launcher)
+        except ValueError as error:
+            raise ValueError(
+                f"the launcher record {launcher.name} is unreadable"
+            ) from error
+        if not _workflow_transcript_complete(rows):
+            raise ValueError(
+                f"the launcher record {launcher.name} holds no completed return"
+            )
+        source = launcher.name
+        returned = _workflow_final_text(rows)
         header = _launcher_header(returned)
-    ended = _launcher_end(header, source)
+        if not any(header.get("CODEX-EXIT", [])):
+            reattached = _reattached_return(run)
+            if reattached is None:
+                return None
+            source, returned = reattached
+            header = _launcher_header(returned)
+        ended = _launcher_end(header, source)
     if ended == "DELEGATED_NO_DELIVERY":
         return None
     if not isinstance(run, str) or not Path(run).is_file():
@@ -586,8 +627,8 @@ def executor_choice_proof(
     and *record*, the launch's native record once it exists, decides the session
     whatever invocation the dispatch passes. A cross-runtime record naming no
     session (a top-level Codex thread) is read through its launcher stage's own
-    record; one whose session cannot be read is refused, never bound by the
-    invocation string. Legacy calls without a host declaration retain their
+    record, or a direct run's through its integrator's; one whose session cannot be
+    read is refused, never bound by the invocation string. Legacy calls without a host declaration retain their
     native-runtime semantics.
     """
     from tools.round_evidence import registered_runtime
@@ -618,7 +659,40 @@ def executor_choice_proof(
         raise RoutingRefusal(
             "EXECUTOR_INVOCATION_MISMATCH: a new cycle invocation needs a new operator act"
         )
-    if record is not None and cross_runtime:
+    stages = call.get("workflow_stages")
+    if (
+        record is not None
+        and cross_runtime
+        and isinstance(stages, list)
+        and all(
+            not isinstance(stage, Mapping) or stage.get("role") != LAUNCHER_ROLE
+            for stage in stages
+        )
+    ):
+        # A direct run has no launcher: its integrator ran in the dispatching session.
+        integrator = stage_record(record, "integrator")
+        launched = None
+        if integrator.is_file():
+            launched = launch_session(integrator)
+            if launched is None:
+                raise RoutingRefusal(
+                    f"EXECUTOR_SESSION_UNREADABLE: integrator record {integrator.name} "
+                    "names no session"
+                )
+        else:
+            try:
+                due = stage_due(record, call.get("workflow_executor"), "integrator")
+            except ValueError as error:
+                raise RoutingRefusal(
+                    f"EXECUTOR_SESSION_UNREADABLE: {record.name}'s run cannot show "
+                    f"whether its integrator ran: {error}"
+                ) from error
+            if due is not None:
+                raise RoutingRefusal(
+                    f"EXECUTOR_SESSION_UNREADABLE: {record.name} names no session and its "
+                    f"integrator record {integrator.name} is absent"
+                )
+    elif record is not None and cross_runtime:
         launcher = stage_record(record, LAUNCHER_ROLE)
         if not launcher.is_file():
             raise RoutingRefusal(

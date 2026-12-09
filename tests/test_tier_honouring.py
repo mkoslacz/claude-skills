@@ -2606,5 +2606,138 @@ class DelegatedStageEffortTests(TierHonouringFixture):
                 )
 
 
+class DirectRunnerHonouringTests(TierHonouringFixture):
+    """IMPL-3: a direct run's stages are honoured from its receipt, with no launcher."""
+
+    MODEL = "claude-haiku-5-5"
+
+    def direct(self, card: str = "OK") -> Path:
+        """A direct round: integrator and fix stages, a delivering receipt for *card*."""
+
+        guide = delegated_round(
+            self.root,
+            self.records,
+            stages=[
+                {
+                    "role": role,
+                    "model": self.MODEL,
+                    "effort": "low",
+                    "model_evidence": model_evidence(),
+                }
+                for role in ("integrator", "fix")
+            ],
+        )
+        calls = self.records / TIER.LAUNCH_CALLS_FILENAME
+        call = json.loads(calls.read_text())[0]
+        call["workflow_stages"] = [
+            {"role": role, "prompt": f"{role} stage"} for role in ("integrator", "fix")
+        ]
+        calls.write_text(json.dumps([call]))
+        (self.root / "codex-A.launch.json").write_text(
+            json.dumps({"cards": ["IMPL-1"], "runner": "direct"})
+        )
+        data = (
+            'CODEX-EXIT=0\nCODEX-DELIVERY=["a.py"]\nWRAPPER-EXIT=0\n'
+            f"CODEX-FINAL-BEGIN\nIMPL-1: {card}\nTerminal state: complete\n"
+            "CODEX-FINAL-END\n"
+        ).encode()
+        (self.root / "codex-A.out").write_bytes(data)
+        (self.root / "codex-A.done").write_text(hashlib.sha256(data).hexdigest() + "\n")
+        return guide
+
+    def keep(self, role: str, effort: str = "low") -> None:
+        (self.records / f"executor.{role}.jsonl").write_text(
+            "".join(
+                json.dumps(row) + "\n"
+                for row in native_records(model=self.MODEL, effort=effort)
+            )
+        )
+
+    def reading(self, guide: Path) -> tuple[int, list[tuple[str, list[str]]]]:
+        status, out, _ = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        rows = json.loads(out)["rows"]
+        return status, [(row["verdict"], row["notes"]) for row in rows]
+
+    def test_only_a_historical_declaration_keeps_a_launcher_record_name(self) -> None:
+        self.direct()
+        direct = TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertEqual(
+            TIER.kept_records(direct),
+            {"executor.integrator.jsonl", "executor.fix.jsonl"},
+        )
+        historical = TIER.Declaration(
+            guide=direct.guide,
+            declared_at=direct.declared_at,
+            agents=tuple(
+                TIER.DeclaredResolution(
+                    **{**vars(agent), "entry": {**agent.entry, "workflow_stages": None}}
+                )
+                for agent in direct.agents
+            ),
+        )
+        self.assertEqual(TIER.kept_records(historical), {"executor.launcher.jsonl"})
+
+    def test_a_fix_not_due_passes(self) -> None:
+        guide = self.direct()
+        self.keep("integrator")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+
+    def test_a_due_stage_record_that_was_not_kept_is_missing(self) -> None:
+        due = (
+            "STAGE_RECORD_MISSING: {0} stage record executor.{0}.jsonl was not "
+            "kept; the launcher return in codex-A.out did not end the pipeline "
+            "with DELEGATED_NO_DELIVERY, so the stage was due through fix"
+        )
+        guide = self.direct(card="FAILED")
+        self.keep("integrator")
+        self.assertEqual(
+            self.reading(guide),
+            (TIER.EXIT_REFUSED, [(TIER.REFUSED, [due.format("fix")])]),
+        )
+        # The absent integrator record also leaves the act's session unproven.
+        self.records.joinpath("executor.integrator.jsonl").unlink()
+        unproven = (
+            "EXECUTOR_CHOICE_INVALID: EXECUTOR_SESSION_UNREADABLE: executor.jsonl "
+            "names no session and its integrator record executor.integrator.jsonl "
+            "is absent"
+        )
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [unproven, due.format("integrator"), due.format("fix")],
+                    )
+                ],
+            ),
+        )
+
+    def test_a_kept_stage_at_another_pair_is_a_mismatch(self) -> None:
+        guide = self.direct()
+        self.keep("integrator", effort="max")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_MISMATCH,
+                [
+                    (
+                        TIER.MISMATCH,
+                        [
+                            "STAGE_PAIR_MISMATCH: integrator stage record "
+                            f"executor.integrator.jsonl declared model={self.MODEL} "
+                            f"effort=low, recorded model={self.MODEL} effort=max; "
+                            "the launch input's session_effort_override=none does "
+                            "not explain it"
+                        ],
+                    )
+                ],
+            ),
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()
