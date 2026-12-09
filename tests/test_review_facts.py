@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from tools import layout_census, review_facts
 
@@ -65,6 +67,42 @@ def lines(count: int, first: str = "", filler: str = "let x = 1") -> str:
 def nested(levels: int) -> str:
     opens = [f"if x{i} {{" for i in range(levels)]
     return "\n".join(["func f() {", *opens, "}" * levels, "}"]) + "\n"
+
+
+def class_history_sites(root: Path) -> list[str]:
+    """Each raw-suffix membership test over SOURCE_SUFFIXES, as `path:line`."""
+
+    sites = []
+    for directory, names, files in os.walk(root):
+        names[:] = [name for name in names if not name.startswith(".")]
+        for name in files:
+            if not name.endswith(".py"):
+                continue
+            path = Path(directory) / name
+            relative = path.relative_to(root).as_posix()
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            sites.extend(
+                f"{relative}:{node.lineno}"
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Compare)
+                and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops)
+                and any(
+                    getattr(c, "id", getattr(c, "attr", None)) == "SOURCE_SUFFIXES"
+                    for c in node.comparators
+                )
+                and isinstance(node.left, ast.Attribute)
+                and node.left.attr == "suffix"
+            )
+    return sorted(sites)
+
+
+CLASS_HISTORY_SEEDS = (
+    {
+        "commit": "3eafeafe5795a0a41ad4a4518a39c63f07ffccb8",
+        "paths": ("tools/review_facts.py",),
+        "sites": ("tools/review_facts.py:166",),
+    },
+)
 
 
 class ReviewFactsTests(unittest.TestCase):
@@ -455,6 +493,106 @@ class ReviewFactsTests(unittest.TestCase):
             json.loads(result.stdout)["naming_smells"],
             [{"path": "src/Fix7.py", "token": "Fix7"}],
         )
+
+
+class ReviewLimitTests(unittest.TestCase):
+    def test_production_band_edge_is_inclusive_at_one_thousand_lines(self) -> None:
+        sizes = packet({"src/Edge.swift": lines(1000), "src/Over.swift": lines(1001)})[
+            "file_sizes"
+        ]
+        self.assertEqual(
+            sizes["production"],
+            [
+                {
+                    "path": "src/Edge.swift",
+                    "lines": 1000,
+                    "band": "500-1000",
+                    "types": 0,
+                    "members": 0,
+                },
+                {
+                    "path": "src/Over.swift",
+                    "lines": 1001,
+                    "band": ">1000",
+                    "types": 0,
+                    "members": 0,
+                },
+            ],
+        )
+
+    def test_patched_band_limit_moves_the_upper_band_and_its_label(self) -> None:
+        with mock.patch.object(review_facts, "PRODUCTION_BAND_LINE_LIMIT", 700):
+            sizes = packet({"src/Low.swift": lines(600), "src/High.swift": lines(800)})[
+                "file_sizes"
+            ]
+        self.assertEqual(
+            [(row["path"], row["band"]) for row in sizes["production"]],
+            [("src/High.swift", ">700"), ("src/Low.swift", "500-700")],
+        )
+
+
+class SuffixCaseTests(unittest.TestCase):
+    def test_uppercase_source_is_admitted_beside_its_lowercase_twin(self) -> None:
+        section = packet(
+            {
+                "src/lower.swift": "struct Lower {}\n",
+                "src/Upper.SWIFT": "struct Upper {}\n",
+            }
+        )["module_test_map"]
+        self.assertEqual(
+            sorted(section["mentions"]), ["src/Upper.SWIFT", "src/lower.swift"]
+        )
+
+    def test_uppercase_python_file_takes_the_python_parser(self) -> None:
+        rows = packet(
+            {
+                "src/long.py": "def f():\n" + "    x = 1\n" * 50,
+                "src/Tall.PY": "def f():\n" + "    x = 1\n" * 50,
+            }
+        )["readability_outliers"]
+        self.assertEqual(
+            [(r["path"], r["lines"], r["max_nesting"]) for r in rows],
+            [("src/Tall.PY", 51, 0), ("src/long.py", 51, 0)],
+        )
+
+    def test_uppercase_jsx_component_is_a_declarative_builder(self) -> None:
+        jsx = (
+            "function Card() {\n  return (\n    <div>\n"
+            + "      <p/>\n" * 60
+            + "    </div>\n  );\n}\n"
+        )
+        rows = packet({"src/card.jsx": jsx, "src/Panel.JSX": jsx})[
+            "readability_outliers"
+        ]
+        self.assertEqual(
+            [(r["path"], r["declarative_builder"]) for r in rows],
+            [("src/Panel.JSX", True), ("src/card.jsx", True)],
+        )
+
+    def test_documentation_in_upper_case_does_not_reference_a_script(self) -> None:
+        section = packet(
+            {
+                "scripts/run.sh": "echo hi\n",
+                "NOTES.md": "run.sh\n",
+                "GUIDE.MD": "run.sh\n",
+            }
+        )["conditional_and_scripts"]
+        self.assertEqual(section["scripts"], [{"path": "scripts/run.sh", "inbound": 0}])
+
+    def test_no_source_suffix_membership_reads_the_raw_suffix(self) -> None:
+        self.assertEqual(class_history_sites(ROOT), [])
+
+    def test_the_census_reports_a_planted_comparison_and_not_a_hidden_one(
+        self,
+    ) -> None:
+        planted = "keep = PurePosixPath(path).suffix in SOURCE_SUFFIXES\n"
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "tools").mkdir()
+            (root / "tools/planted.py").write_text(planted, encoding="utf-8")
+            (root / ".hidden").mkdir()
+            (root / ".hidden/planted.py").write_text(planted, encoding="utf-8")
+            self.assertEqual(class_history_sites(root), ["tools/planted.py:1"])
 
 
 if __name__ == "__main__":

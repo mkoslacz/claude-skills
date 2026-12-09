@@ -16,8 +16,15 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import layout_census  # noqa: E402
-from tools.review_evidence import SOURCE_SUFFIXES  # noqa: E402
+from tools.review_evidence import PYTHON_SUFFIXES, SOURCE_SUFFIXES  # noqa: E402
 
+# Review limits (OP-03); areas 4, 9 and 16 of the shared review checklist restate them for reviewers.
+TEST_FILE_LINE_LIMIT = 800
+PRODUCTION_FILE_LINE_LIMIT = 500
+PRODUCTION_BAND_LINE_LIMIT = 1000
+FUNCTION_LINE_LIMIT = 50
+NESTING_LIMIT = 3
+PARAMETER_LIMIT = 5
 DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "e2e"}
 LAYERS = {"core", "domain", "service", "model"}
@@ -60,8 +67,12 @@ def _text(root: Path, rel: str) -> str | None:
         return None
 
 
+def _suffix(path: str) -> str:
+    return PurePosixPath(path).suffix.lower()
+
+
 def _doc(path: str) -> bool:
-    return path.startswith("docs/") or path.endswith(DOC_SUFFIXES)
+    return path.startswith("docs/") or _suffix(path) in DOC_SUFFIXES
 
 
 def _is_test(path: str) -> bool:
@@ -146,7 +157,7 @@ def _braced(path: str, text: str) -> Any:
                 break
         count, flags = _measures(params)
         builder = name in ("body", "build") or (
-            path.endswith((".jsx", ".tsx")) and JSX.search(text, at, end) is not None
+            _suffix(path) in (".jsx", ".tsx") and JSX.search(text, at, end) is not None
         )
         line = text.count("\n", 0, found.start()) + 1
         yield (
@@ -163,7 +174,7 @@ def _braced(path: str, text: str) -> Any:
 def facts(root: Path, tracked: list[str]) -> dict[str, Any]:
     texts: dict[str, str] = {}
     for path in tracked:
-        source = PurePosixPath(path).suffix in SOURCE_SUFFIXES and not _doc(path)
+        source = _suffix(path) in SOURCE_SUFFIXES and not _doc(path)
         if source and (text := _text(root, path)) is not None:
             texts[path] = text
     sizes: dict[str, list[Any]] = {"production": [], "tests": []}
@@ -171,10 +182,14 @@ def facts(root: Path, tracked: list[str]) -> dict[str, Any]:
     tests = {path for path in texts if _is_test(path)}
     for path, text in texts.items():
         lines = len(text.splitlines())
-        if path in tests and lines > 800:
+        if path in tests and lines > TEST_FILE_LINE_LIMIT:
             sizes["tests"].append({"path": path, "lines": lines})
-        elif path not in tests and lines > 500:
-            band = "500-1000" if lines <= 1000 else ">1000"
+        elif path not in tests and lines > PRODUCTION_FILE_LINE_LIMIT:
+            band = (
+                f"{PRODUCTION_FILE_LINE_LIMIT}-{PRODUCTION_BAND_LINE_LIMIT}"
+                if lines <= PRODUCTION_BAND_LINE_LIMIT
+                else f">{PRODUCTION_BAND_LINE_LIMIT}"
+            )
             types, members = len(TYPE.findall(text)), len(MEMBER.findall(text))
             sizes["production"].append(
                 {
@@ -187,10 +202,17 @@ def facts(root: Path, tracked: list[str]) -> dict[str, Any]:
             )
         if smell := SMELL.search(_stem(path)):
             smells.append({"path": path, "token": smell.group(1)})
-        scan = _python(text) if path.endswith(".py") else _braced(path, text)
+        scan = (
+            _python(text) if _suffix(path) in PYTHON_SUFFIXES else _braced(path, text)
+        )
         for line, name, length, nest, count, flags, builder in scan:
             nest = None if builder else nest
-            if length > 50 or (nest or 0) > 3 or count > 5 or flags:
+            if (
+                length > FUNCTION_LINE_LIMIT
+                or (nest or 0) > NESTING_LIMIT
+                or count > PARAMETER_LIMIT
+                or flags
+            ):
                 outliers.append(
                     {
                         "path": path,
