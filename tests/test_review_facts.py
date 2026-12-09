@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from tools import layout_census, review_facts
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools/review_facts.py"
+SECTIONS = {
+    "layout",
+    "file_sizes",
+    "naming_smells",
+    "readability_outliers",
+    "layer_imports",
+    "conditional_and_scripts",
+    "module_test_map",
+}
+EMPTY = {
+    "layout": {"flat": []},
+    "file_sizes": {"production": [], "tests": []},
+    "naming_smells": [],
+    "readability_outliers": [],
+    "layer_imports": [],
+    "conditional_and_scripts": {"directives": [], "scripts": []},
+    "module_test_map": {"mentions": {}, "zero_test_mentions": []},
+}
+
+
+def repository(directory: Path, files: dict[str, str]) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
+    for relative, text in files.items():
+        path = directory / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=directory, check=True)
+    return directory
+
+
+def packet(files: dict[str, str]) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory() as name:
+        root = repository(Path(name), files)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = review_facts.main(["--root", str(root)])
+        assert status == 0, status
+        return json.loads(out.getvalue())
+
+
+def lines(count: int, first: str = "", filler: str = "let x = 1") -> str:
+    return (
+        "\n".join([first, *[filler] * (count - 1)] if first else [filler] * count)
+        + "\n"
+    )
+
+
+def nested(levels: int) -> str:
+    opens = [f"if x{i} {{" for i in range(levels)]
+    return "\n".join(["func f() {", *opens, "}" * levels, "}"]) + "\n"
+
+
+class ReviewFactsTests(unittest.TestCase):
+    def test_every_smell_token_and_a_non_smell_stem(self) -> None:
+        tokens = [
+            "CR12",
+            "IV3",
+            "OP4",
+            "EFF5",
+            "V3",
+            "Phase2",
+            "Round9",
+            "Sprint1",
+            "PR77",
+            "Fix8",
+            "Bug9",
+            "Ticket10",
+            "Regression",
+            "Misc",
+        ]
+        files = {f"src/Config{token}Tests.swift": "let x = 1\n" for token in tokens}
+        files.update(
+            {
+                "src/Overview.swift": "",
+                "src/Miscellaneous.swift": "",
+                "src/Dev3.swift": "",
+            }
+        )
+        files["src/snake_PR12_case.py"] = "x = 1\n"
+        smells = packet(files)["naming_smells"]
+        expected = [{"path": f"src/Config{t}Tests.swift", "token": t} for t in tokens]
+        expected.append({"path": "src/snake_PR12_case.py", "token": "PR12"})
+        self.assertEqual(
+            sorted(smells, key=lambda r: r["path"]),
+            sorted(expected, key=lambda r: r["path"]),
+        )
+
+    def test_size_bands_and_the_test_threshold(self) -> None:
+        body = "struct S {}\nfunc f() {}\n" + lines(499)
+        files = {
+            "src/Edge.swift": lines(500),
+            "src/Mid.swift": body,
+            "src/Big.swift": body + lines(500),
+            "Tests/Edge.swift": lines(800),
+            "Tests/Long.swift": lines(801),
+        }
+        sizes = packet(files)["file_sizes"]
+        self.assertEqual(
+            sizes["production"],
+            [
+                {
+                    "path": "src/Big.swift",
+                    "lines": 1001,
+                    "band": ">1000",
+                    "types": 1,
+                    "members": 1,
+                },
+                {
+                    "path": "src/Mid.swift",
+                    "lines": 501,
+                    "band": "500-1000",
+                    "types": 1,
+                    "members": 1,
+                },
+            ],
+        )
+        self.assertEqual(sizes["tests"], [{"path": "Tests/Long.swift", "lines": 801}])
+
+    def test_nesting_four_is_reported_and_three_is_not(self) -> None:
+        rows = packet({"a.swift": nested(3), "b.swift": nested(4)})[
+            "readability_outliers"
+        ]
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "path": "b.swift",
+                    "line": 1,
+                    "name": "f",
+                    "lines": 7,
+                    "max_nesting": 4,
+                    "param_count": 0,
+                    "bool_flags": 0,
+                    "declarative_builder": False,
+                }
+            ],
+        )
+
+    def test_six_parameters_are_reported_and_five_are_not(self) -> None:
+        def func(count: int) -> str:
+            return "func f(" + ", ".join(f"p{i}: Int" for i in range(count)) + ") {}\n"
+
+        rows = packet({"five.swift": func(5), "six.swift": func(6)})[
+            "readability_outliers"
+        ]
+        self.assertEqual(
+            [(r["path"], r["param_count"]) for r in rows], [("six.swift", 6)]
+        )
+
+    def test_boolean_flags_in_each_spelling(self) -> None:
+        rows = packet(
+            {
+                "a.swift": "func f(flag: Bool) {}\n",
+                "b.dart": "void g(bool flag, int n) {}\n",
+                "c.py": "def h(a, flag: bool = False, *, other=True):\n    pass\n",
+                "d.swift": "func plain(n: Int) {}\n",
+            }
+        )["readability_outliers"]
+        self.assertEqual(
+            [(r["path"], r["name"], r["bool_flags"]) for r in rows],
+            [("a.swift", "f", 1), ("b.dart", "g", 1), ("c.py", "h", 2)],
+        )
+
+    def test_length_over_fifty_lines_in_both_parsers(self) -> None:
+        def python(count: int) -> str:
+            return "def f():\n" + "    x = 1\n" * (count - 1)
+
+        def swift(count: int) -> str:
+            return "func f() {\n" + "let x = 1\n" * (count - 2) + "}\n"
+
+        rows = packet(
+            {
+                "a.py": python(50),
+                "b.py": python(51),
+                "c.swift": swift(50),
+                "d.swift": swift(51),
+            }
+        )["readability_outliers"]
+        self.assertEqual(
+            [(r["path"], r["lines"]) for r in rows], [("b.py", 51), ("d.swift", 51)]
+        )
+
+    def test_an_elif_chain_is_not_nesting_and_a_broken_file_is_skipped(self) -> None:
+        chain = "def f(x):\n    if x == 0:\n        pass\n" + "".join(
+            f"    elif x == {i}:\n        pass\n" for i in range(1, 6)
+        )
+        deep = (
+            "def g(x):\n"
+            + "".join(f"{'    ' * (i + 1)}if x:\n" for i in range(4))
+            + f"{'    ' * 5}pass\n"
+        )
+        rows = packet(
+            {
+                "chain.py": chain,
+                "broken.py": "def (:\n",
+                "deep.py": deep,
+            }
+        )
+        self.assertEqual(
+            [(r["path"], r["max_nesting"]) for r in rows["readability_outliers"]],
+            [("deep.py", 4)],
+        )
+
+    def test_a_declarative_builder_is_marked_not_reported_for_nesting(self) -> None:
+        swift = (
+            "struct V: View {\n var body: some View {\n"
+            + " if a {\n" * 4
+            + " }\n" * 4
+            + " }\n}\n"
+        )
+        dart = (
+            "Widget build(BuildContext context) {\n"
+            + "  if (a) {\n" * 4
+            + "  }\n" * 4
+            + "}\n"
+        )
+        long_dart = (
+            "Widget build(BuildContext context) {\n" + "  var x = 1;\n" * 60 + "}\n"
+        )
+        jsx = (
+            "function Card() {\n  return (\n    <div>\n"
+            + "      <p/>\n" * 60
+            + "    </div>\n  );\n}\n"
+        )
+        rows = packet(
+            {"V.swift": swift, "w.dart": dart, "long.dart": long_dart, "Card.jsx": jsx}
+        )["readability_outliers"]
+        self.assertEqual(
+            [
+                (r["path"], r["name"], r["max_nesting"], r["declarative_builder"])
+                for r in rows
+            ],
+            [("Card.jsx", "Card", None, True), ("long.dart", "build", None, True)],
+        )
+
+    def test_ui_imports_inside_and_outside_a_core_directory(self) -> None:
+        imports = packet(
+            {
+                "Sources/Core/A.swift": "import SwiftUI\n",
+                "app/domain/Deep/x.py": "from tkinter import ttk\nimport PyQt5.QtWidgets\n",
+                "core/c.ts": "import React from 'react'\nimport d from 'react-dom'\n",
+                "lib/Model/m.dart": "import 'package:flutter/material.dart';\n",
+                "app/ui/V.swift": "import SwiftUI\n",
+                "lib/services/s.ts": "import x from 'vue'\n",
+                "core/plain.py": "import json\n",
+            }
+        )["layer_imports"]
+        self.assertEqual(
+            imports,
+            [
+                {"path": "Sources/Core/A.swift", "line": 1, "import": "SwiftUI"},
+                {"path": "app/domain/Deep/x.py", "line": 1, "import": "tkinter"},
+                {"path": "app/domain/Deep/x.py", "line": 2, "import": "PyQt5"},
+                {"path": "core/c.ts", "line": 1, "import": "react"},
+                {
+                    "path": "lib/Model/m.dart",
+                    "line": 1,
+                    "import": "package:flutter/material",
+                },
+            ],
+        )
+
+    def test_each_conditional_directive_is_counted(self) -> None:
+        section = packet(
+            {
+                "a.c": "#if X\n#if Y\n",
+                "b.rs": "#[cfg(test)]\n",
+                "c.go": "//go:build linux\n",
+                "d.py": "x = 1\n",
+            }
+        )["conditional_and_scripts"]
+        self.assertEqual(
+            section["directives"],
+            [
+                {"path": "a.c", "if": 2, "cfg": 0, "go_build": 0},
+                {"path": "b.rs", "if": 0, "cfg": 1, "go_build": 0},
+                {"path": "c.go", "if": 0, "cfg": 0, "go_build": 1},
+            ],
+        )
+
+    def test_a_referenced_and_an_orphan_script(self) -> None:
+        section = packet(
+            {
+                "scripts/used.sh": "echo used.sh\n",
+                "scripts/orphan.sh": "echo hi\n",
+                "Makefile": "all:\n\tsh scripts/used.sh\n",
+                "src/a.py": "RUN = 'used.sh'\n",
+                "README.md": "orphan.sh\n",
+                "docs/guide.txt": "orphan.sh\n",
+            }
+        )["conditional_and_scripts"]
+        self.assertEqual(
+            section["scripts"],
+            [
+                {"path": "scripts/orphan.sh", "inbound": 0},
+                {"path": "scripts/used.sh", "inbound": 2},
+            ],
+        )
+
+    def test_a_tested_and_an_untested_module(self) -> None:
+        section = packet(
+            {
+                "src/Widget.swift": "struct Widget {}\n",
+                "src/Orphan.swift": "struct Orphan {}\n",
+                "src/engine.py": "class Motor:\n    pass\n",
+                "Tests/WidgetTests.swift": "let w = Widget()\nlet m = Motor()\n",
+                "tests/test_other.py": "Widget = 1\n",
+            }
+        )["module_test_map"]
+        self.assertEqual(
+            section,
+            {
+                "mentions": {
+                    "src/Orphan.swift": {"by_stem": 0, "by_type": 0},
+                    "src/Widget.swift": {"by_stem": 2, "by_type": 2},
+                    "src/engine.py": {"by_stem": 0, "by_type": 1},
+                },
+                "zero_test_mentions": ["src/Orphan.swift"],
+            },
+        )
+
+    def test_a_prior_audit_is_never_opened_or_counted(self) -> None:
+        files = {
+            "docs/audits/code-review-report-v1.md": "PRIORAUDITMARKER scripts/tool.sh\n",
+            "docs/helper.py": "PRIORAUDITMARKER = 'tool.sh'\n",
+            "scripts/tool.sh": "echo 1\n",
+            "src/app.py": "x = 1\n",
+        }
+        with tempfile.TemporaryDirectory() as name:
+            root = repository(Path(name), files)
+            before = sorted(str(p) for p in root.rglob("*") if ".git" not in p.parts)
+            result = subprocess.run(
+                [sys.executable, str(TOOL), "--root", str(root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            after = sorted(str(p) for p in root.rglob("*") if ".git" not in p.parts)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [
+                m
+                for m in ("PRIORAUDITMARKER", "code-review-report", "helper.py")
+                if m in result.stdout
+            ],
+            [],
+        )
+        self.assertEqual(
+            json.loads(result.stdout)["conditional_and_scripts"]["scripts"],
+            [{"path": "scripts/tool.sh", "inbound": 0}],
+        )
+        self.assertEqual(before, after)
+
+    def test_output_is_byte_identical_on_a_second_run(self) -> None:
+        files = {
+            "src/A.swift": lines(600),
+            "scripts/x.sh": "echo\n",
+            "src/Fix3.py": "x = 1\n",
+        }
+        with tempfile.TemporaryDirectory() as name:
+            root = repository(Path(name), files)
+            runs = [
+                subprocess.run(
+                    [sys.executable, str(TOOL), "--root", str(root)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                for _ in range(2)
+            ]
+        self.assertEqual([r.returncode for r in runs], [0, 0])
+        self.assertEqual(runs[0].stdout, runs[1].stdout)
+        self.assertEqual(set(json.loads(runs[0].stdout)), SECTIONS)
+
+    def test_layout_is_the_census_over_the_tracked_paths(self) -> None:
+        paths = [f"lib/views/{chr(97 + i)}_view.dart" for i in range(16)]
+        result = packet(dict.fromkeys(paths, "x\n"))
+        self.assertEqual(result["layout"], layout_census.census(paths))
+        self.assertEqual(result["layout"]["flat"][0]["triggers"], ["size"])
+
+    def test_a_repository_with_no_tracked_file_prints_every_key_empty(self) -> None:
+        self.assertEqual(packet({}), EMPTY)
+
+    def test_a_listed_but_missing_file_and_a_non_utf8_file_are_not_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = repository(Path(name), {"gone.swift": "func f() {}\n"})
+            (root / "gone.swift").unlink()
+            (root / "odd.swift").write_bytes(b"\xff\xfe\nfunc g(flag: Bool) {}\n")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = review_facts.main(["--root", str(root)])
+        self.assertEqual(status, 0)
+        rows = json.loads(out.getvalue())["readability_outliers"]
+        self.assertEqual([(r["path"], r["name"]) for r in rows], [("odd.swift", "g")])
+
+    def test_a_root_outside_git_exits_nonzero_with_one_stderr_line(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            ceiling = {**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(name).parent)}
+            result = subprocess.run(
+                [sys.executable, str(TOOL), "--root", name],
+                env=ceiling,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+
+    def test_script_mode_runs_without_repository_pythonpath(self) -> None:
+        environment = os.environ.copy()
+        root = ROOT.resolve()
+        pythonpath = [
+            value
+            for value in environment.get("PYTHONPATH", "").split(os.pathsep)
+            if value and Path(value).resolve() != root
+        ]
+        if pythonpath:
+            environment["PYTHONPATH"] = os.pathsep.join(pythonpath)
+        else:
+            environment.pop("PYTHONPATH", None)
+        with (
+            tempfile.TemporaryDirectory() as name,
+            tempfile.TemporaryDirectory() as cwd,
+        ):
+            repo = repository(Path(name), {"src/Fix7.py": "x = 1\n"})
+            result = subprocess.run(
+                [sys.executable, str(TOOL), "--root", str(repo)],
+                cwd=cwd,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout)["naming_smells"],
+            [{"path": "src/Fix7.py", "token": "Fix7"}],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
