@@ -2967,5 +2967,188 @@ class CorpusStagePromptTests(unittest.TestCase):
         self.assertEqual(subject.read_spec(spec_path)["argv"], fast_argv)
 
 
+class DiskDirectCollectTests(DelegatedRunFixture):
+    """A direct-runner receipt is admitted from the wrapper's own `.out` and `.done`."""
+
+    def direct_run(self, final="IMPL-1: OK\nTerminal state: complete"):
+        """A direct spec by hand: only the keys `collect` reads, no relay file."""
+        prefix = self.directory / "codex-A"
+        spec_path = Path(str(prefix) + subject.SPEC_SUFFIX)
+        spec = {
+            "schema": subject.SCHEMA,
+            "prefix": str(prefix),
+            "model": "gpt-6-luna",
+            "effort": "high",
+            "worktree": str(self.directory),
+            "cards": ["IMPL-1"],
+            "record": str(self.directory / "rec.jsonl"),
+        }
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        out = (
+            "CODEX-EXIT=0\nCODEX-MODEL=gpt-6-luna\nCODEX-EFFORT=high\n"
+            "CODEX-SANDBOX=workspace-write\n"
+            f"CODEX-USAGE={json.dumps({'type': 'turn.completed', 'usage': {}})}\n"
+            'CODEX-DELIVERY=["a.py"]\nWRAPPER-EXIT=0\n'
+            f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
+        ).encode()
+        Path(str(prefix) + ".out").write_bytes(out)
+        digest = hashlib.sha256(out).hexdigest()
+        Path(str(prefix) + ".done").write_text(digest + "\n", encoding="utf-8")
+        return spec_path, spec, digest
+
+    def test_a_direct_receipt_is_admitted_without_a_relay(self):
+        spec_path, spec, digest = self.direct_run()
+        receipt = subject.collect(spec_path)
+        self.assertFalse(Path(spec["prefix"] + ".launcher-return.txt").exists())
+        self.assertEqual(
+            {
+                key: receipt[key]
+                for key in (
+                    "exit",
+                    "model",
+                    "effort",
+                    "out_sha256",
+                    "delivery_paths",
+                    "no_delivery",
+                    "terminal_state",
+                )
+            },
+            {
+                "exit": 0,
+                "model": "gpt-6-luna",
+                "effort": "high",
+                "out_sha256": digest,
+                "delivery_paths": ["a.py"],
+                "no_delivery": False,
+                "terminal_state": "complete",
+            },
+        )
+
+    def test_a_tampered_done_or_a_missing_out_is_refused(self):
+        spec_path, spec, _ = self.direct_run()
+        Path(spec["prefix"] + ".done").write_text("0" * 64 + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            ValueError, "DELEGATED_RETURN_INCOMPLETE: completion digest differs"
+        ):
+            subject.collect(spec_path)
+        Path(spec["prefix"] + ".out").unlink()
+        with self.assertRaisesRegex(
+            ValueError, "DELEGATED_RETURN_INCOMPLETE: wrapper completion is absent"
+        ):
+            subject.collect(spec_path)
+
+    def test_a_foreign_schema_or_a_prefix_the_path_does_not_name_is_refused(self):
+        spec_path, spec, _ = self.direct_run()
+        for changed in (
+            {"schema": "workflow-codex-executor-v0"},
+            {"prefix": str(self.directory / "codex-B")},
+        ):
+            spec_path.write_text(json.dumps({**spec, **changed}), encoding="utf-8")
+            with self.assertRaisesRegex(
+                ValueError, "DELEGATED_EXECUTOR_INPUT: unknown executor input"
+            ):
+                subject.collect(spec_path)
+
+    def test_a_relayed_historical_return_still_binds_out_by_its_digest(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
+        ) as directory:
+            agent, _ = integrity._close_fixture(
+                Path(directory), "IMPL-8: OK\nTerminal state: complete"
+            )
+            spec_path = Path(agent["workflow_executor"])
+            relay = Path(
+                subject.read_spec(spec_path)["prefix"] + ".launcher-return.txt"
+            )
+            bound = relay.read_text()
+            self.assertEqual(subject.collect(spec_path)["exit"], 0)
+            binding = r"DELEGATED_RETURN_INCOMPLETE: launcher return does not bind wrapper stdout by CODEX-OUT-SHA256"
+            for unbound in (
+                bound.replace(
+                    "CODEX-OUT-SHA256=", "CODEX-OUT-SHA256=" + "0" * 64 + "x", 1
+                ),
+                bound.split("\n", 1)[1],
+            ):
+                relay.write_text(unbound, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, binding):
+                    subject.collect(spec_path)
+
+    def prepared_call(self):
+        prepared = self.prepare()
+        call = round_evidence.read_calls(Path(prepared["calls"]))[0]
+        guide = (self.root / fixtures.GUIDE_PATH).read_text()
+        spec_path = Path(call["workflow_executor"])
+        agent = next(
+            a
+            for a in wave_driver.read_wave_agents(guide, 1, None)
+            if a.plan.name == call["agent"]
+        )
+        return call, guide, spec_path, agent
+
+    def direct_stages(self, call, spec_path, agent):
+        return subject.stages(
+            agent=agent,
+            spec=subject.read_spec(spec_path),
+            spec_path=spec_path,
+            model_evidence=call["workflow_stages"][0]["model_evidence"],
+            toolkit=wave_driver.TOOLKIT_ROOT,
+            write=True,
+            include_launcher=False,
+        )
+
+    def test_validate_stages_admits_exactly_the_shape_its_spec_declares(self):
+        call, guide, spec_path, agent = self.prepared_call()
+        historical = json.loads(json.dumps(call))
+        subject.validate_stages(historical, guide, 1, None)
+        direct_stages = self.direct_stages(call, spec_path, agent)
+        spec = subject.read_spec(spec_path)
+        spec["runner"] = "direct"
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        direct = {**historical, "workflow_stages": direct_stages}
+        subject.validate_stages(direct, guide, 1, None)
+        wrong_shape = r"DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix pass are required"
+        reordered = {**direct, "workflow_stages": direct_stages[::-1]}
+        digest = json.loads(json.dumps(direct))
+        digest["workflow_stages"][0]["brief_sha256"] = "0" * 64
+        for refused, pattern in (
+            (historical, wrong_shape),
+            (reordered, wrong_shape),
+            (digest, "DELEGATED_WORKFLOW_ROUTE"),
+        ):
+            with self.assertRaisesRegex(ValueError, pattern):
+                subject.validate_stages(refused, guide, 1, None)
+        del spec["runner"]
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, wrong_shape):
+            subject.validate_stages(direct, guide, 1, None)
+
+    def test_stages_renders_each_shape(self):
+        call, _, spec_path, agent = self.prepared_call()
+        prefix = Path(subject.read_spec(spec_path)["prefix"])
+        launcher_file = prefix.parent / f"{prefix.name}.launcher.md"
+        historical = {stage["role"]: stage for stage in call["workflow_stages"]}
+        self.assertEqual(list(historical), list(subject.STAGE_ROLES))
+        self.assertIn(
+            "launcher-return", Path(historical["integrator"]["brief"]).read_text()
+        )
+        launcher_file.unlink()
+        direct = self.direct_stages(call, spec_path, agent)
+        self.assertEqual(
+            [stage["role"] for stage in direct], list(subject.DIRECT_STAGE_ROLES)
+        )
+        self.assertFalse(launcher_file.exists())
+        integrator = Path(direct[0]["brief"]).read_text()
+        self.assertNotIn("launcher-return", integrator)
+        self.assertEqual(integrator.count(" collect --spec "), 1)
+        for stage in direct:
+            self.assertEqual(
+                {key: stage[key] for key in ("label", "model", "effort")},
+                {
+                    key: historical[stage["role"]][key]
+                    for key in ("label", "model", "effort")
+                },
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

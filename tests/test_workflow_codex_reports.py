@@ -1197,5 +1197,109 @@ class ThreadListingTests(unittest.TestCase):
         self.assertIn("codex://threads/fixture-thread", threads_output)
 
 
+class DirectRunnerCloseTests(unittest.TestCase):
+    """A direct-runner agent closes from the wrapper's disk receipt, with no relay."""
+
+    FINAL = "IMPL-8: OK\nIMPL-9: OK\nTerminal state: complete"
+    DIRECT_STAGES = [
+        {"role": "integrator", "model": "gpt-6-luna", "effort": "max"},
+        {"role": "fix", "model": "gpt-6-luna", "effort": "max"},
+    ]
+
+    def direct_fixture(self, root: Path):
+        agent, table = _close_fixture(root, self.FINAL)
+        spec = workflow_codex.read_spec(Path(agent["workflow_executor"]))
+        Path(spec["prefix"] + ".launcher-return.txt").unlink()
+        agent["stages"] = [dict(stage) for stage in self.DIRECT_STAGES]
+        return agent, spec
+
+    def test_a_direct_agent_closes_as_direct_runner_with_no_relay(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            agent, spec = self.direct_fixture(Path(directory))
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+            digest = hashlib.sha256(
+                Path(spec["prefix"] + ".out").read_bytes()
+            ).hexdigest()
+            relay_exists = Path(spec["prefix"] + ".launcher-return.txt").exists()
+        self.assertEqual((len(closed), closed.refusals, relay_exists), (1, [], False))
+        self.assertEqual(
+            {
+                key: closed[0][key]
+                for key in ("launcher_model", "executor_model", "out_sha256")
+            },
+            {
+                "launcher_model": "direct-runner",
+                "executor_model": "gpt-6-luna",
+                "out_sha256": digest,
+            },
+        )
+
+    def test_a_tampered_done_refuses_a_direct_close(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            agent, spec = self.direct_fixture(Path(directory))
+            Path(spec["prefix"] + ".done").write_text("0" * 64 + "\n", encoding="utf-8")
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(len(closed), 0)
+        self.assertEqual(
+            [row["reason"] for row in closed.refusals],
+            ["DELEGATED_RETURN_INCOMPLETE: completion digest differs"],
+        )
+
+    def test_a_direct_no_delivery_run_with_an_unmeasured_card_refuses(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            agent, _ = _no_delivery_fixture(
+                Path(directory), "IMPL-8: OK\nTerminal state: complete"
+            )
+            agent["stages"] = [dict(stage) for stage in self.DIRECT_STAGES]
+            closed = workflow_codex.close_receipts({"agents": [agent]})
+        self.assertEqual(
+            [row["reason"] for row in closed.refusals],
+            ["DELEGATED_NO_DELIVERY: executor delivered no changed or untracked paths"],
+        )
+
+    def test_a_historical_agent_keeps_the_relay_requirement_beside_a_direct_one(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(ROOT, "scratch")
+        ) as directory:
+            root = Path(directory)
+            (root / "direct").mkdir()
+            (root / "historical").mkdir()
+            direct, _ = self.direct_fixture(root / "direct")
+            direct["name"] = "Agent 1 — Workstream A"
+            historical, _ = _close_fixture(root / "historical", self.FINAL)
+            historical_spec = workflow_codex.read_spec(
+                Path(historical["workflow_executor"])
+            )
+            relay = Path(historical_spec["prefix"] + ".launcher-return.txt")
+            kept = relay.read_text()
+            relay.unlink()
+            both = workflow_codex.close_receipts({"agents": [direct, historical]})
+            relay.write_text(kept, encoding="utf-8")
+            restored = workflow_codex.close_receipts({"agents": [historical]})
+        self.assertEqual(
+            [(row["workstream"], row["launcher_model"]) for row in both],
+            [("Agent 1 — Workstream A", "direct-runner")],
+        )
+        self.assertEqual(
+            [(row["workstream"], row["reason"]) for row in both.refusals],
+            [
+                (
+                    "Agent 2 — Workstream B",
+                    "DELEGATED_RETURN_INCOMPLETE: no verbatim launcher return",
+                )
+            ],
+        )
+        self.assertEqual(
+            [(row["launcher_model"], len(restored.refusals)) for row in restored],
+            [("claude-haiku-5-5", 0)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -44,6 +44,8 @@ RESERVE_SECONDS = 10
 ROLLOUT_ATTEMPTS = 3
 LAUNCHER_REATTACH_ATTEMPTS = 60
 STAGE_ROLES = ("launcher", "integrator", "fix")
+#: The stages of a `"runner": "direct"` spec, whose wrapper output is read from disk.
+DIRECT_STAGE_ROLES = ("integrator", "fix")
 #: The line an integrator ends its return with when a re-run misses its card's
 #: expectation. Executor-declared failures and blocked states also start `fix`.
 REMEASUREMENT_FAILED = "REMEASUREMENT=FAIL"
@@ -897,6 +899,7 @@ def stages(
     model_evidence: Mapping[str, Any],
     toolkit: Path,
     write: bool = True,
+    include_launcher: bool = True,
 ) -> list[dict[str, Any]]:
     from tools import claude_models, launch_preconditions as pre, wave_driver
 
@@ -909,6 +912,8 @@ def stages(
         ("integrator", "implementation"),
         ("fix", "implementation"),
     ):
+        if role == "launcher" and not include_launcher:
+            continue
         # Only the launcher keeps a task-class rung; the later stages run at the
         # pair a native writer of the card gets, so no floor lifts a standard card.
         tier, profile = (
@@ -972,9 +977,20 @@ def stages(
             if role == "integrator":
                 text += (
                     "Make each disposable copy with `git clone --shared`. Link or overlay ignored dependency directories such as `lib/vendor` and `node_modules`; never copy them. Remove every disposable copy before this stage returns. "
-                    "Save the preceding launcher return verbatim (without quotes) to "
-                    f"`{prefix}.launcher-return.txt`. First run "
-                    f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`; "
+                    + (
+                        "Save the preceding launcher return verbatim (without quotes) to "
+                        f"`{prefix}.launcher-return.txt`. "
+                        if include_launcher
+                        else ""
+                    )
+                    + "First run "
+                    f"`{shlex.join([spec['interpreter'], str(toolkit / 'tools/workflow_codex.py'), 'collect', '--spec', str(spec_path)])}`"
+                    + (
+                        ""
+                        if include_launcher
+                        else " against the published `.out` and `.done`"
+                    )
+                    + "; "
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
                     "Re-run each test the executor return lists under `Pending integration checks` at its card's commit as a `test` row, preserving the exact command, real exit, observation and full commit IDs. "
                     "Do not run card readings or negative controls; `close-round --final` runs each card's guide-time readings, and the independent verifier re-measures every card. "
@@ -1058,9 +1074,13 @@ def validate_stages(
     if call["argv"] != spec["argv"]:
         raise ValueError("DELEGATED_EXECUTOR_INPUT: call differs from wrapper input")
     stages_ = call.get("workflow_stages", [])
-    if [stage.get("role") for stage in stages_] != list(STAGE_ROLES):
+    direct = spec.get("runner") == "direct"
+    if [stage.get("role") for stage in stages_] != list(
+        DIRECT_STAGE_ROLES if direct else STAGE_ROLES
+    ):
         raise ValueError(
-            "DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix pass are required"
+            "DELEGATED_WORKFLOW_STAGES: launcher, integrator and a conditional fix pass are required "
+            "(a direct-runner spec: integrator and a conditional fix pass)"
         )
     agent = next(
         a
@@ -1074,6 +1094,7 @@ def validate_stages(
         model_evidence=stages_[0]["model_evidence"],
         toolkit=wave_driver.TOOLKIT_ROOT,
         write=False,
+        include_launcher=not direct,
     )
     if stages_ != expected:
         raise ValueError(
@@ -1237,11 +1258,18 @@ def render_workflow(
 
 
 def collect(spec_path: Path) -> dict[str, Any]:
-    spec = read_spec(spec_path)
-    returned = Path(spec["prefix"] + ".launcher-return.txt")
-    if not returned.is_file():
-        raise ValueError("DELEGATED_RETURN_INCOMPLETE: no verbatim launcher return")
-    return completed(spec, returned.read_text())
+    path = Path(spec_path)
+    relay = Path(completion_prefix(path) + ".launcher-return.txt")
+    if relay.is_file():
+        return completed(read_spec(path), relay.read_text())
+    spec = json.loads(path.read_text())
+    if (
+        spec.get("schema") != SCHEMA
+        or Path(str(spec.get("prefix"))).resolve()
+        != Path(completion_prefix(path)).resolve()
+    ):
+        raise ValueError("DELEGATED_EXECUTOR_INPUT: unknown executor input")
+    return completed(spec)
 
 
 class CloseReceipts(list[dict[str, Any]]):
@@ -1330,8 +1358,12 @@ def _close_agent(
     )
     returned = Path(spec["prefix"] + ".launcher-return.txt")
     path = Path(spec["prefix"] + ".integration.md")
-    receipt = collect(spec_path) if returned.is_file() else completed(spec)
-    if not returned.is_file() and not receipt["no_delivery"]:
+    direct = [stage.get("role") for stage in agent.get("stages", [])] == list(
+        DIRECT_STAGE_ROLES
+    )
+    relayed = direct or returned.is_file()
+    receipt = collect(spec_path) if relayed else completed(spec)
+    if not relayed and not receipt["no_delivery"]:
         raise ValueError("DELEGATED_RETURN_INCOMPLETE: no verbatim launcher return")
     if receipt["no_delivery"] and not _all_measure_only(
         receipt["stdout"], spec["cards"]
@@ -1414,7 +1446,9 @@ def _close_agent(
         commit_records.append(record)
     return {
         "workstream": agent.get("name", agent.get("agent", "unknown")),
-        "launcher_model": agent.get("stages", [{}])[0].get("model", "unavailable"),
+        "launcher_model": "direct-runner"
+        if direct
+        else agent.get("stages", [{}])[0].get("model", "unavailable"),
         "executor_model": receipt["model"],
         "executor_effort": receipt["effort"],
         "codex_exit": receipt["exit"],
