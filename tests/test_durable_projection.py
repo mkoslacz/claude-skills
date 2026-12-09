@@ -302,9 +302,9 @@ REVIEW_DRAFT = """# Code Review — Full Audit v7
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/audits/code-review-report-v7.md#CR-01` | count of `x` in `a.py` | `grep -c x a.py` | 1 |
-| `docs/audits/code-review-report-v7.md#CR-02` | count of `y` in `b.py` | `grep -c y b.py` | 1 |
-| `docs/audits/code-review-report-v7.md#CR-03` | count of `z` in `c.py` | `grep -c z c.py` | 1 |
+| `docs/audits/code-review-report-v7.md#CR-01` | line count of `a.py` | `wc -l a.py` | 1 |
+| `docs/audits/code-review-report-v7.md#CR-02` | line count of `b.py` | `wc -l b.py` | 1 |
+| `docs/audits/code-review-report-v7.md#CR-03` | line count of `c.py` | `wc -l c.py` | 1 |
 
 ## Handoff
 - Source: `operator request`

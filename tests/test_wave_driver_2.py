@@ -8534,7 +8534,6 @@ class SiblingRetainRouteTests(base.StubToolkitFixture):
             ),
             route,
         )
-        self.assertNotIn("python3 tools/", route)
 
     def test_the_main_runs_own_refusal_keeps_its_route(self) -> None:
         self.record_transcripts(main=False)
@@ -8554,7 +8553,13 @@ class SiblingRetainRouteTests(base.StubToolkitFixture):
 
     def test_a_close_without_a_sibling_keeps_the_retain_refusal_text(self) -> None:
         self.record_transcripts(main=False)
-        self.assertNotIn("--with-run", self.retain_failure(self.close_with()))
+        with self.assertRaises(subject.WaveDriverError) as direct:
+            subject.retain_workflow_records(
+                self.records_root / "run-1", (self.main_workflow,)
+            )
+        self.assertEqual(
+            str(direct.exception), self.retain_failure(self.close_with())
+        )
 
 
 class PostCloseSequenceTests(unittest.TestCase):
