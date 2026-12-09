@@ -6,15 +6,18 @@ This module never runs a Read how, launches a reviewer, commits, or closes work.
 
 from __future__ import annotations
 
+import ast
 import base64
 import binascii
 import html
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+import warnings
 from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -2771,6 +2774,245 @@ def probe_command_errors(text: str) -> list[str]:
     return errors
 
 
+FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
+
+
+def fenced_line_indices(lines: list[str]) -> set[int]:
+    """Indices of every line inside a fenced code block, fence lines included.
+
+    Both this repository's instruction files put headings inside fenced report
+    templates, so an unmasked `^## ` search finds a heading no reader treats as a
+    section of the document.
+    """
+    fenced: set[int] = set()
+    marker: str | None = None
+    for index, line in enumerate(lines):
+        opener = FENCE_OPENER.match(line.strip())
+        if marker is None:
+            if opener:
+                marker = opener.group(1)[0] * 3
+                fenced.add(index)
+            continue
+        fenced.add(index)
+        if opener and opener.group(1).startswith(marker):
+            marker = None
+    return fenced
+
+
+READ_HOW_COMMAND_HEADS = frozenset(
+    {
+        "awk",
+        "bash",
+        "cat",
+        "cd",
+        "git",
+        "grep",
+        "head",
+        "ls",
+        "node",
+        "npm",
+        "php",
+        "python",
+        "python3",
+        "rg",
+        "sed",
+        "sh",
+        "shasum",
+        "sort",
+        "tail",
+        "timeout",
+        "wc",
+    }
+)
+
+INLINE_CODE_SPAN = re.compile(r"^`{1,2}\s*(?P<span>[^`]+?)\s*`{1,2}")
+
+
+def read_how_command(cell: str) -> str | None:
+    """The shell command a `Read how` cell prescribes, or None for a manual reading.
+
+    `## Expected effects` deliberately admits a cell that names a manual observation
+    ("the bar is reproducibility, not automation"), so classification comes first and
+    fails toward *manual*: an unrecognised leading word is prose, and prose is never
+    parsed as a command. The only direction that error can move a verdict is toward
+    admitting a cell, never toward refusing one an author wrote in good faith.
+    """
+    cell = cell.strip()
+    span = INLINE_CODE_SPAN.match(cell)
+    text = (span.group("span") if span else cell.split(" — ")[0]).strip()
+    if not text:
+        return None
+    head = text.split(maxsplit=1)[0]
+    return text if head in READ_HOW_COMMAND_HEADS else None
+
+
+# `OP-02` — a reading that reaches its observable through a proxy declares it and
+# carries a negative control. These readers are structural by construction: argv is
+# split with `shlex`, a `python3 -c` payload is walked as an AST, and the
+# declaration is parsed as labelled fields of the cell. Nothing here asks whether a
+# substring appears in a report, which is the defect class the rule exists to catch.
+PROXY_COMMAND_HEADS = frozenset({"awk", "grep", "head", "rg", "sed", "tail"})
+PROXY_SUBSTRING_METHODS = frozenset(
+    {"count", "endswith", "find", "index", "rfind", "rindex", "startswith"}
+)
+PROXY_ORDINAL_METHODS = frozenset({"partition", "rpartition", "rsplit", "split"})
+PROXY_DECLARATION = re.compile(
+    r"(?i)\bproxy:\s*(?P<matches>[^;]*?)\s*;\s*negative control:\s*(?P<control>.*)",
+    re.DOTALL,
+)
+
+
+def _dash_c_payload(argv: list[str]) -> str | None:
+    """The `-c` payload of a Python invocation, or None when there is not one."""
+    if not argv or argv[0] not in {"python", "python3"}:
+        return None
+    for index, token in enumerate(argv):
+        if token == "-c" and index + 1 < len(argv):
+            return argv[index + 1]
+    return None
+
+
+def proxy_reading_reasons(command: str) -> list[str]:
+    """Why *command* reaches its observable through a proxy, or [] when it is exact.
+
+    A command that will not parse is reported as exact, the direction
+    `read_how_command` already fails in: the obligation is on the author, and a
+    reader that guessed would refuse rows written in good faith.
+    """
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return []
+    if not argv:
+        return []
+    reasons: list[str] = []
+    head = Path(argv[0]).name
+    if head in PROXY_COMMAND_HEADS:
+        reasons.append(f"`{head}` matches text rather than reading a structured value")
+    if head == "git" and any(token.startswith(("-S", "-G")) for token in argv[1:]):
+        reasons.append("`git log -S/-G` searches content for a string")
+    if (
+        head == "php"
+        and "-r" in argv[1:-1]
+        and re.search(r"(?i)\bpreg_\w+\s*\(", argv[argv.index("-r") + 1])
+    ):
+        reasons.append("`php -r` calls `preg_*`, a regular-expression match")
+    payload = _dash_c_payload(argv)
+    if payload is None:
+        return sorted(dict.fromkeys(reasons))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        try:
+            tree = ast.parse(payload)
+        except SyntaxError:
+            return sorted(dict.fromkeys(reasons))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            attribute = node.func.attr
+            if isinstance(node.func.value, ast.Name) and node.func.value.id == "re":
+                reasons.append(f"`re.{attribute}` is a regular-expression match")
+            elif attribute in PROXY_SUBSTRING_METHODS:
+                reasons.append(f"`.{attribute}(` is a substring reading")
+        elif isinstance(node, ast.Compare) and any(
+            isinstance(operator, (ast.In, ast.NotIn)) for operator in node.ops
+        ):
+            if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+                reasons.append("`in` tests for a substring")
+        elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Call):
+            function = node.value.func
+            if (
+                isinstance(function, ast.Attribute)
+                and function.attr in PROXY_ORDINAL_METHODS
+                and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, int)
+            ):
+                reasons.append(
+                    f"`.{function.attr}(...)[{node.slice.value}]` takes an ordinal "
+                    "occurrence"
+                )
+    return sorted(dict.fromkeys(reasons))
+
+
+def proxy_declaration_defect(cell: str) -> str | None:
+    """Why *cell* does not carry the declaration the rule asks of a proxy reading."""
+    match = PROXY_DECLARATION.search(cell)
+    if match is None:
+        return (
+            "reaches its observable through a proxy without declaring it as "
+            "`proxy: {what it matches}; negative control: {named input} → {result}`"
+        )
+    if not match.group("matches").strip():
+        return "declares a proxy without saying what the reading matches"
+    named, arrow, result = match.group("control").strip().partition("→")
+    if not arrow:
+        return "names a negative control but records no result from running it"
+    if not named.strip():
+        return "records a negative-control result but names no input it must not match"
+    if not result.strip():
+        return "names a negative control but leaves its result empty"
+    return None
+
+
+def expected_effect_rows(text: str) -> list[tuple[str, str, str]]:
+    """(`Finding`, `Read how`, `Value at emission`) for each unfenced effects row."""
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    rows: list[tuple[str, str, str]] = []
+    finding: int | None = None
+    reading: int | None = None
+    value: int | None = None
+    width = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if index in fenced or not (
+            stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
+        ):
+            finding = reading = None
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if "Value now" in cells:  # an outcome re-reads its source's rows: no emission
+            finding = reading = None
+            continue
+        if "Read how" in cells and "Finding" in cells:
+            finding = cells.index("Finding")
+            reading = cells.index("Read how")
+            value = (
+                cells.index("Value at emission")
+                if "Value at emission" in cells
+                else None
+            )
+            width = len(cells)
+            continue
+        if finding is None or reading is None or len(cells) != width:
+            continue
+        cell = cells[reading]
+        if not cell or set(cell) <= set("-: "):
+            continue
+        rows.append((cells[finding], cell, cells[value] if value is not None else ""))
+    return rows
+
+
+def proxy_reading_defects(text: str) -> list[str]:
+    """Every `## Expected effects` row whose proxy reading declares nothing.
+
+    The subject is a row and never the file it sits in: the rule is about one
+    author's reading, and a defect naming the report would send a reader looking
+    for the wrong thing.
+    """
+    defects: list[str] = []
+    for finding, cell, _ in expected_effect_rows(text):
+        command = read_how_command(cell)
+        if command is None:
+            continue
+        reasons = proxy_reading_reasons(command)
+        if not reasons:
+            continue
+        defect = proxy_declaration_defect(cell)
+        if defect is not None:
+            defects.append(f"{finding}: {defect} — {'; '.join(reasons)}")
+    return defects
+
+
 def draft_errors(
     text: str,
     *,
@@ -3006,6 +3248,15 @@ def draft_errors(
             f"{ref}: Expected effects row needs exactly four rendered cells"
             for ref in artifact.effect_row_cells
         )
+    if role == "source" and artifact.findings:
+        # Prospective: 61 committed reports carry an undeclared proxy, so history
+        # is exempt; no root is strict and a git error is never history.
+        proxy = proxy_reading_defects(text)
+        if proxy and not (
+            root is not None
+            and _guard()._committed_history(root, artifact_path) is True
+        ):
+            errors.extend(proxy)
     # Decisions always own their exact scope, even if another table would win
     # the general lifecycle reader's role-precedence chain.
     if artifact.decisions:

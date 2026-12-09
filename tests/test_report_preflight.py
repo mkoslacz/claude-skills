@@ -16,7 +16,12 @@ from typing import Any
 from unittest.mock import patch
 
 from tests.artifact_layout import identity
-from tests.gate_scope import PROSE_CONTRACT_SUBJECT, assertion_subject
+from tests.gate_scope import (
+    PROSE_CONTRACT_SUBJECT,
+    WHOLE_TREE_SCOPE,
+    assertion_subject,
+    gate_scope,
+)
 from tools import report_preflight as subject
 from tools import round_evidence as evidence
 from tools import tier_honouring
@@ -1653,6 +1658,91 @@ class AttemptedCardSubsetDraftTests(unittest.TestCase):
 
         self.assertIn(f"{self.PATH}: git show timed out (60s)", errors)
         self.assertFalse(any(self.EQUALITY in error for error in errors), errors)
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class ProspectiveProxyReadingTests(unittest.TestCase):
+    """A new source report declares its proxy readings; committed history is exempt.
+
+    `consumer_core_plan` narrows a consumer's staged gates to the lossless check, so
+    the declaration is read where every consumer runs it: the draft preflight.
+    """
+
+    PATH = "docs/audits/op.md"
+    UNDECLARED = "`grep -rn foo src`"
+    DECLARED = (
+        "`grep -rn foo src` proxy: matches the text foo; "
+        "negative control: src/bar.py \u2192 0 matches"
+    )
+    EXACT = "`python3 references/finding_guard.py open`"
+
+    def report(self, read_how: str, *, findings: bool = True) -> str:
+        table = "## Findings\n\n| ID | Severity | Area | Finding |\n|---|---|---|---|\n"
+        table += "| OP-01 | high | app | Gap |\n\n" if findings else "\n"
+        return (
+            f"# Operator findings\n\n{table}## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n|---|---|---|---|\n"
+            f"| `{self.PATH}#OP-01` | x | {read_how} | 1; target: 0 |\n\n"
+            "## Handoff\n- Source: operator\n- Scope: `OP-01`\n- State: `reviewed`\n"
+            f"- Evidence: `abc`\n- Next: `/impl-guide {self.PATH}`\n"
+        )
+
+    @staticmethod
+    def proxy(errors: list[str]) -> list[str]:
+        return [error for error in errors if "proxy" in error.split()]
+
+    def errors(
+        self, text: str, role: str = "source", root: Path | None = None
+    ) -> list[str]:
+        return subject.draft_errors(text, artifact_path=self.PATH, role=role, root=root)
+
+    def repository(self, committed: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        evidence.git(root, "init", "-q")
+        evidence.git(root, "config", "user.email", "test@example.invalid")
+        evidence.git(root, "config", "user.name", "fixture")
+        (root / self.PATH).parent.mkdir(parents=True)
+        (root / self.PATH).write_text(committed, encoding="utf-8")
+        evidence.git(root, "add", "-A")
+        evidence.git(root, "commit", "-qm", "fixture")
+        return root
+
+    def test_an_undeclared_grep_row_in_a_new_source_report_is_refused(self) -> None:
+        (error,) = self.proxy(self.errors(self.report(self.UNDECLARED)))
+        self.assertIn(
+            f"`{self.PATH}#OP-01`: reaches its observable through a proxy", error
+        )
+
+    def test_a_declared_proxy_and_an_exact_reading_are_admitted(self) -> None:
+        for name, read_how in (("declared", self.DECLARED), ("exact", self.EXACT)):
+            with self.subTest(name=name):
+                self.assertEqual([], self.proxy(self.errors(self.report(read_how))))
+
+    def test_the_same_text_at_a_committed_path_is_history(self) -> None:
+        text = self.report(self.UNDECLARED)
+        root = self.repository(text)
+
+        self.assertEqual([], self.proxy(self.errors(text, root=root)))
+        self.assertEqual(1, len(self.proxy(self.errors(text))))
+
+    def test_a_completed_handoff_less_stub_is_read_as_new(self) -> None:
+        root = self.repository("# Operator findings\n\nDraft.\n")
+
+        errors = self.errors(self.report(self.UNDECLARED), root=root)
+
+        self.assertEqual(1, len(self.proxy(errors)), errors)
+
+    def test_a_non_source_role_and_a_report_without_findings_are_untouched(
+        self,
+    ) -> None:
+        text = self.report(self.UNDECLARED)
+        for role in ("implementation", "verification", "outcome"):
+            with self.subTest(role=role):
+                self.assertEqual([], self.proxy(self.errors(text, role=role)))
+        bare = self.report(self.UNDECLARED, findings=False)
+        self.assertEqual([], self.proxy(self.errors(bare)))
 
 
 class PreAdmissionPublicationTests(unittest.TestCase):

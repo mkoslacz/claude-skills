@@ -9202,6 +9202,152 @@ if _shard_2 is None:
 FindingGuardTestsShard2 = getattr(_shard_2, "FindingGuardTestsShard2", None)
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
+class ProspectiveProxyReadingGuardTests(_FindingGuardSupport, unittest.TestCase):
+    """`check` refuses an undeclared proxy reading in a report its author can still edit.
+
+    A consumer's staged gates run only the lossless check, so this is the one
+    place the rule reaches them before commit; the 61 committed reports that carry
+    such a row stay admitted because the scope is `_active_at_head`.
+    """
+
+    PATH = "docs/audits/review.md"
+    UNDECLARED = "`grep -rn foo src`"
+    DECLARED = (
+        "`grep -rn foo src` proxy: matches the text foo; "
+        "negative control: src/bar.py \u2192 0 matches"
+    )
+    EXACT = "`python3 references/finding_guard.py open`"
+
+    def row(self, read_how: str) -> str:
+        return f"| `{self.PATH}#CR-01` | x | {read_how} | 1; target: 0 |"
+
+    def report(self, read_how: str) -> str:
+        return EFFECT_SOURCE.format(rows=f"{self.row(read_how)}\n{EFFECT_ROW_TWO}")
+
+    def repository(self, root: Path, committed: str | None = None) -> None:
+        """A base commit, plus `committed` at the report path when given."""
+        self.init_git(root)
+        self.write(root, "README.md", "base\n")
+        if committed is not None:
+            self.write(root, self.PATH, committed)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "base")
+
+    def refusals(self, root: Path, base: str = "HEAD") -> list[str]:
+        analysis = GUARD.analyze(root)
+        self.assertEqual(analysis.errors, [])
+        return GUARD.guard_changes(root, base, analysis)
+
+    @staticmethod
+    def proxy(errors: list[str]) -> list[str]:
+        return [error for error in errors if "proxy" in error.split()]
+
+    def test_an_undeclared_row_is_refused_and_a_declared_or_exact_one_is_not(
+        self,
+    ) -> None:
+        for name, read_how, refused in (
+            ("undeclared", self.UNDECLARED, True),
+            ("declared", self.DECLARED, False),
+            ("exact", self.EXACT, False),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.write(root, self.PATH, self.report(read_how))
+                code, stderr = self.run_guard_in_process(
+                    root, "check", "--base", "HEAD"
+                )
+                self.assertEqual(refused, code != 0, stderr)
+                self.assertEqual(refused, bool(self.proxy(stderr.splitlines())))
+
+    def test_the_same_text_at_a_committed_path_is_history(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.write(root, self.PATH, self.report(self.UNDECLARED))
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "the report")
+            # `HEAD~1` keeps the committed report in `changed`: only the scope by
+            # `_active_at_head` admits it, as for the cell-count rule.
+            self.assertEqual([], self.refusals(root, base="HEAD~1"))
+
+    def test_a_completed_handoff_less_stub_is_read_as_new(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root, committed="# Review\n\nDraft.\n")
+            self.write(root, self.PATH, self.report(self.UNDECLARED))
+            self.assertEqual(1, len(self.proxy(self.refusals(root))))
+
+    def test_a_git_that_never_answers_is_an_error_naming_the_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.write(root, self.PATH, self.report(self.UNDECLARED))
+            current = {a.path: a for a in GUARD.analyze(root).artifacts}
+            with patch.object(
+                GUARD.subprocess, "run", side_effect=self.wedged_git("show")
+            ):
+                errors = GUARD._proxy_reading_errors(root, {self.PATH}, current, "")
+        self.assertEqual([f"{self.PATH}: git show timed out (60s)"], errors)
+
+    def test_the_toolkit_root_is_imported_only_for_a_candidate(self) -> None:
+        toolkit = str(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.write(root, self.PATH, self.report(self.EXACT))
+            current = {a.path: a for a in GUARD.analyze(root).artifacts}
+            for changed, inserted in ((set(), False), ({self.PATH}, True)):
+                with patch.object(
+                    sys, "path", [p for p in sys.path if p != toolkit]
+                ) as path:
+                    self.assertEqual(
+                        [], GUARD._proxy_reading_errors(root, changed, current, "")
+                    )
+                    self.assertEqual(inserted, toolkit in path)
+
+    def test_a_script_run_imports_the_reader_without_the_repository_on_the_path(
+        self,
+    ) -> None:
+        """Script mode puts `references/` alone on `sys.path`, so `tools` needs the insert."""
+        inherited = os.environ.get("PYTHONPATH", "")
+        kept = [
+            entry
+            for entry in inherited.split(os.pathsep)
+            if entry and Path(entry).resolve() != ROOT
+        ]
+        environment = dict(os.environ, PYTHONPATH=os.pathsep.join(kept))
+        for name, read_how, refused in (
+            ("undeclared", self.UNDECLARED, True),
+            ("declared", self.DECLARED, False),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.write(root, self.PATH, self.report(read_how))
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "references" / "finding_guard.py"),
+                        "check",
+                        "--root",
+                        str(root),
+                        "--base",
+                        "HEAD",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    cwd=root,
+                    env=environment,
+                )
+                output = result.stdout + result.stderr
+                self.assertNotIn("ModuleNotFoundError", output)
+                self.assertEqual(refused, result.returncode != 0, output)
+                self.assertEqual(refused, bool(self.proxy(output.split("\n"))))
+
+
 class ShardTwoReExportTests(unittest.TestCase):
     """IMPL-24: names `IMPL-5`'s shard split moved off this module resolve again here."""
 

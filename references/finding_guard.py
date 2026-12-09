@@ -5358,6 +5358,48 @@ def _effect_cell_count_errors(
     return errors
 
 
+def _proxy_reading_errors(
+    root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
+) -> list[str]:
+    """Refuse an expected-effects row whose proxy reading declares nothing.
+
+    Prospective, scoped exactly as `_effect_cell_count_errors` is: a report
+    active at HEAD is immutable, and committed reports carry such rows, so only
+    one its author can still edit is read. A consumer's staged gate runs only
+    the lossless check, so this is the refusal that reaches it before commit.
+
+    The reader lives in `tools/`, which this module may not import at load —
+    `tools/report_preflight.py` loads this guard — and `python3
+    references/finding_guard.py` runs with `references/` alone on `sys.path`.
+    The import therefore waits for a candidate and brings the toolkit root.
+    """
+    candidates = [
+        path
+        for path in sorted(changed)
+        if (artifact := current.get(path)) is not None
+        and artifact.active
+        and artifact.effects
+    ]
+    if not candidates:
+        return []
+    toolkit = str(Path(__file__).resolve().parents[1])
+    if toolkit not in sys.path:
+        sys.path.insert(0, toolkit)
+    from tools.report_preflight import proxy_reading_defects
+
+    errors: list[str] = []
+    for path in candidates:
+        defects = proxy_reading_defects((root / path).read_text(encoding="utf-8"))
+        if not defects:
+            continue
+        history = _active_at_head(root, prefix, path)
+        if isinstance(history, str):
+            errors.append(f"{path}: {history}")
+        elif not history:
+            errors.extend(f"{path}: {defect}" for defect in defects)
+    return errors
+
+
 def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     """Refuse a base comparison that reached fewer artifacts than it discovered.
 
@@ -5695,6 +5737,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(_silent_downgrades(changed, current, analysis))
     errors.extend(_repair_invocation_errors(root, changed, current, prefix))
     errors.extend(_effect_cell_count_errors(root, changed, current, prefix))
+    errors.extend(_proxy_reading_errors(root, changed, current, prefix))
     errors.extend(_attempted_subset_errors(root, current, prefix))
     for path in sorted(changed):
         active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")
