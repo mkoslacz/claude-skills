@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.81] - 2026-12-09
+
+Package B-6 — a deterministic Python runner for Claude→Codex delegated waves (Path A), replacing the `claude-haiku-5-5` `launcher` waiter stage that failed to deliver `CODEX-EXIT=0` in 53 of 189 measured launcher turns — delivered through one bounded Review Cycle to `cycle_complete` in 1 of 5 rounds (verification `0d66ad7b`, IMPL-1..IMPL-4 verified; closing outcome `db2e1b19`, OP-01, OP-02, OP-04 achieved; `EFF-01` on OP-03's defective source reading closed by the operator decision `2716c97e`; terminal ledger `a1808ea5`). Verified on the full published local quality gate (6976/6976 tests across 191 modules, coverage floors, quality gates OK).
+
+### Added
+- **`workflow_codex.py run-wave --run-dir <run_dir>`**: starts every unstarted executor wrapper concurrently through `launch_wrapper`, waits in Python, publishes `CODEX-EXIT=NOT-COMPLETED` for a dead wrapper, validates each receipt through `_published` and `completed`, classifies it `ready`, `no_delivery` or `failed` (with a `rebind` hint), and renders `launch.workflow.js` for the ready `[integrator, fix]` pipelines with `initial_executor_failures`; idempotent, never relaunches a started executor, refreshes the script after `rebind` (`docs/audits/operator-findings-20261209-1147-b6-deterministic-luna-delegation.md#OP-01`).
+- **`DIRECT_STAGE_ROLES = ("integrator", "fix")` and `"runner": "direct"`**: newly prepared executor specs carry the runner marker, `stages(..., include_launcher=False)` is the default, and no `<prefix>.launcher.md` is written (`#OP-01`).
+- **Pre-run guard**: `wave_driver.py prepare` writes a `launch.workflow.js` that throws `DELEGATED_EXECUTOR_NOT_RUN`, naming the exact `run-wave` command, until the runner overwrites it, and returns `executor_runner`; native-only waves are unchanged (`#OP-01`).
+- **`tests/test_direct_runner_e2e.py`**: the direct runner through the real CLI chain (concurrent workstreams, idempotent re-run, `rebind`, `DELEGATED_NO_DELIVERY`, all-measure-only, `fix` on executor failure and on `REMEASUREMENT=FAIL`, a tampered `.done`, a missing or wrong-session `integrator` transcript), in both artifact layouts (`#OP-04`).
+
+### Changed
+- **Disk-direct handoff**: `collect` validates a direct-runner receipt from `<prefix>.out` and `<prefix>.done` without `.launcher-return.txt`, `_close_agent` records `"launcher_model": "direct-runner"`, and `validate_stages` admits exactly the shape the spec's `runner` declares; a historical run still closes only with its verbatim relay (`#OP-02`).
+- **Two-stage admission**: `wave_driver.py retain`, `delegated_routing.stage_due` and `executor_choice_proof` (session read from `executor.integrator.jsonl`), and `tier_honouring` admit a direct-runner wave fail-closed, refusing a missing due `integrator` record or a mismatched session, while every historical three-stage requirement on `executor.launcher.jsonl` stays (`#OP-03`).
+- **`resume_workflow`** reads the stage shape its run retained and defaults to that run's first stage (`#OP-01`).
+- **Runtime contract**: `references/runtime-execution.md` and `references/implementation-report-authorship.md` document `run-wave` (run as a background shell command), the guard, the disk-direct handoff, `integrator`-anchored provenance and the kept historical reads (`#OP-04`).
+
+### Known
+- OP-03's source `Read how` passes keyword-only arguments positionally and names the unregistered runtime `codex-app-server`, so it cannot print its target; the operator accepted IMPL-3's corrected reading (`True EXECUTOR_INVOCATION_MISMATCH True`) in `docs/audits/operator-decisions-20261209-1531-b6-eff01-rejected.md`.
+- A non-final `close-round`'s `reach-new` step selects 13 modules that are red under `PLUMBRULE_TEST_ARTIFACT_LAYOUT=new` at the planning base too, and `--skip reach-new` is refused; candidate for `toolkit-repair`.
+- The full gate ran 6,976 tests in 424.0 s; orchestration code is 4,288,783 B against the 4,324,000 B cap.
+
 ## [16.12.80] - 2026-12-09
 
 Packages B-4 and B-5 — Review Cycle coordinator speedup and code-review quality (B-4), then the Guardian `v168`/`v169` repairs, the staged-gate guide-reader restoration and the Guardian triage policy (B-5) — each delivered through one bounded Review Cycle to `cycle_complete`: B-4 in 3 of 5 rounds (closing outcome `05770fe9`, OP-01..OP-05 achieved, no EFF; terminal ledger `1f28aa78`), B-5 in 1 of 5 rounds (closing outcome `7cd51765`, OP-01..OP-05 achieved, no EFF; terminal ledger `835aa852`). Verified on the full published local quality gate (6924/6924 tests across 190 modules, coverage floors, `LANE differential=0`, quality gates OK).
