@@ -238,6 +238,49 @@ def modules_for_depth(
     ]
 
 
+def _declared_value(tree: ast.Module, name: str) -> ast.expr | None:
+    """Return the value of the first module-level assignment to `name`."""
+
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == name
+            for target in statement.targets
+        ):
+            return statement.value
+        if (
+            isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and statement.target.id == name
+        ):
+            return statement.value
+    return None
+
+
+def _lane_modules(value: ast.expr | None) -> set[str] | None:
+    """Read `LANE` as `tests.`-prefixed stems, or None when it is not a literal."""
+
+    literal: ast.expr | None = value if isinstance(value, ast.Set) else None
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id in {"frozenset", "set"}
+        and not value.keywords
+    ):
+        if not value.args:
+            return set()
+        if len(value.args) == 1 and isinstance(
+            value.args[0], (ast.Set, ast.List, ast.Tuple)
+        ):
+            literal = value.args[0]
+    if not isinstance(literal, (ast.Set, ast.List, ast.Tuple)):
+        return None
+    return {
+        f"tests.{element.value}"
+        for element in literal.elts
+        if isinstance(element, ast.Constant) and isinstance(element.value, str)
+    }
+
+
 def test_reach(
     root: Path,
     changed_paths: Iterable[str],
@@ -247,10 +290,11 @@ def test_reach(
 
     `default` follows imports, file-loader paths and the tests prose sweep. It
     also includes each test module whose source spells a requested message.
-    `new` drops modules listed in `tests/artifact_layout.py`'s `NOT_IN_LANE`
-    AST and `tests.test_artifact_layout`: the former have an explicit reason
-    for staying outside the new-layout lane, and the latter tests this selector.
-    The declaration is read as syntax; this tool never imports a test module.
+    `new` is `default` intersected with `tests/artifact_layout.py`'s `LANE`
+    when that set literal is declared. Otherwise it drops modules listed in
+    `NOT_IN_LANE` and `tests.test_artifact_layout`, the latter testing this
+    selector. The declarations are read as syntax; this tool never imports a
+    test module.
     """
 
     paths = tuple(changed_paths)
@@ -308,6 +352,7 @@ def test_reach(
 
     default = sorted(reached & test_set)
     not_in_lane: set[str] = set()
+    lane: set[str] | None = None
     layout_path = root / "tests" / "artifact_layout.py"
     try:
         layout_tree = ast.parse(
@@ -316,34 +361,19 @@ def test_reach(
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         layout_tree = None
     if layout_tree is not None:
-        for statement in layout_tree.body:
-            value: ast.expr | None = None
-            if isinstance(statement, ast.Assign):
-                if not any(
-                    isinstance(target, ast.Name) and target.id == "NOT_IN_LANE"
-                    for target in statement.targets
-                ):
-                    continue
-                value = statement.value
-            elif isinstance(statement, ast.AnnAssign):
-                if not (
-                    isinstance(statement.target, ast.Name)
-                    and statement.target.id == "NOT_IN_LANE"
-                ):
-                    continue
-                value = statement.value
-            else:
-                continue
-            if isinstance(value, ast.Dict):
-                not_in_lane = {
-                    key.value
-                    for key in value.keys
-                    if isinstance(key, ast.Constant) and isinstance(key.value, str)
-                }
-            break
+        value = _declared_value(layout_tree, "NOT_IN_LANE")
+        if isinstance(value, ast.Dict):
+            not_in_lane = {
+                key.value
+                for key in value.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            }
+        lane = _lane_modules(_declared_value(layout_tree, "LANE"))
 
     excluded = {f"tests.{stem}" for stem in not_in_lane}
     excluded.add("tests.test_artifact_layout")
+    if lane is not None:
+        return {"default": default, "new": sorted((set(default) & lane) - excluded)}
     return {"default": default, "new": sorted(set(default) - excluded)}
 
 

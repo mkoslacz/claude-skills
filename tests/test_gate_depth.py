@@ -133,6 +133,61 @@ class GateDepthReaderTests(unittest.TestCase):
             self.assertEqual(sorted(root.rglob("*")), before)
 
 
+class LaneIntersectionReachTests(unittest.TestCase):
+    def test_the_repository_new_reach_is_bound_to_the_lane(self) -> None:
+        from tests import artifact_layout
+
+        lane = {f"tests.{stem}" for stem in artifact_layout.LANE}
+        reach = gate_depth.test_reach(ROOT, ("tools/wave_driver.py",))
+        self.assertTrue(set(reach["new"]) <= lane)
+        self.assertIn("tests.test_wave_driver", reach["new"])
+        self.assertNotIn("tests.test_review_cycle_phase_contract", reach["new"])
+
+    def _reach_for_layout(self, layout: str) -> dict[str, list[str]]:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "tests"
+            tests.mkdir()
+            for stem in ("test_a", "test_b"):
+                (tests / f"{stem}.py").write_text("", encoding="utf-8")
+            (tests / "artifact_layout.py").write_text(layout, encoding="utf-8")
+            return gate_depth.test_reach(root, ("tests/test_a.py", "tests/test_b.py"))
+
+    def test_a_frozenset_lane_restricts_new(self) -> None:
+        reach = self._reach_for_layout('LANE = frozenset({"test_a"})\n')
+        self.assertEqual(reach["default"], ["tests.test_a", "tests.test_b"])
+        self.assertEqual(reach["new"], ["tests.test_a"])
+
+    def test_a_plain_set_literal_lane_restricts_new(self) -> None:
+        reach = self._reach_for_layout('LANE = {"test_b"}\n')
+        self.assertEqual(reach["new"], ["tests.test_b"])
+
+    def test_an_annotated_lane_restricts_new(self) -> None:
+        reach = self._reach_for_layout('LANE: frozenset[str] = frozenset({"test_a"})\n')
+        self.assertEqual(reach["new"], ["tests.test_a"])
+
+    def test_a_declared_empty_lane_restricts_new_to_nothing(self) -> None:
+        reach = self._reach_for_layout("LANE = frozenset()\n")
+        self.assertEqual(reach["new"], [])
+
+    def test_a_lane_built_from_a_name_falls_back_to_subtraction(self) -> None:
+        reach = self._reach_for_layout(
+            'NAMES = {"test_a"}\nLANE = frozenset(NAMES)\n'
+            'NOT_IN_LANE = {"test_b": "reason"}\n'
+        )
+        self.assertEqual(reach["new"], ["tests.test_a"])
+
+    def test_a_not_in_lane_only_layout_keeps_the_fallback(self) -> None:
+        reach = self._reach_for_layout('NOT_IN_LANE = {"test_b": "reason"}\n')
+        self.assertEqual(reach["new"], ["tests.test_a"])
+
+    def test_a_layout_that_raises_at_import_is_still_read_as_syntax(self) -> None:
+        reach = self._reach_for_layout(
+            'raise RuntimeError("never imported")\nLANE = {"test_b"}\n'
+        )
+        self.assertEqual(reach["new"], ["tests.test_b"])
+
+
 class TestReachTests(unittest.TestCase):
     def test_r1_reach_keeps_delivery_flow_in_default_and_out_of_new(self) -> None:
         reach = gate_depth.test_reach(
