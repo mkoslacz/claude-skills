@@ -9,7 +9,7 @@
   "families": {
     "review": {
       "ceiling_bytes": 214000,
-      "measured_max_bytes": 194326,
+      "measured_max_bytes": 194541,
       "measured_max_skill": "redo-code-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 79000,
@@ -133,21 +133,21 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 124000,
         "previous_measured_max_bytes": 115828,
-        "current_measured_max_bytes": 194326,
-        "delta_bytes": 78498,
+        "current_measured_max_bytes": 194541,
+        "delta_bytes": 78713,
         "trim_action": "none",
         "component_deltas": {
-          "redo-code-review/SKILL.md": 540,
+          "redo-code-review/SKILL.md": 647,
           "references/memory-schema.md": 3404,
-          "references/review-areas.md": 2137,
+          "references/review-areas.md": 2245,
           "references/review-lifecycle.md": 20139,
           "references/runtime-execution.md": 50169,
           "references/artifact-roots.md": 2011,
           "references/untrusted-content.md": 98
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 194,326 B (+78,498 B); components: redo-code-review/SKILL.md +540 B; references/memory-schema.md +3,404 B; references/review-areas.md +2,137 B; references/review-lifecycle.md +20,139 B; references/runtime-execution.md +50,169 B; references/artifact-roots.md +2,011 B; references/untrusted-content.md +98 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
-      "headroom_acknowledgement": "19,674 B (9.19%) remain below the unchanged 214,000 B ceiling, which still clears the 1.10 floor (192,799 x 1.10 = 212,078.9, next 1,000 B: 213,000). The 16.9.0 cycle's IMPL-15 (pragmatic-review-report-v22 CR-15) added one orienting-prose sentence (+347 B) to references/review-areas.md, on redo-code-review's mandatory path. The next mandatory-path addition planned for this family is part 2's IMPL-7 sentence in references/runtime-execution.md (about +80 B), which keeps the headroom above 21,000 B; a later growth past 213,000 B must re-floor the ceiling rather than extend this acknowledgement."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 194,541 B (+78,713 B); components: redo-code-review/SKILL.md +647 B; references/memory-schema.md +3,404 B; references/review-areas.md +2,245 B; references/review-lifecycle.md +20,139 B; references/runtime-execution.md +50,169 B; references/artifact-roots.md +2,011 B; references/untrusted-content.md +98 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "headroom_acknowledgement": "19,459 B (9.09%) remain below the unchanged 214,000 B ceiling, which still clears the 1.10 floor (192,799 x 1.10 = 212,078.9, next 1,000 B: 213,000). The 16.9.0 cycle's IMPL-15 (pragmatic-review-report-v22 CR-15) added one orienting-prose sentence (+347 B) to references/review-areas.md, on redo-code-review's mandatory path. The next mandatory-path addition planned for this family is part 2's IMPL-7 sentence in references/runtime-execution.md (about +80 B), which keeps the headroom above 21,000 B; a later growth past 213,000 B must re-floor the ceiling rather than extend this acknowledgement."
     },
     "delivery": {
       "ceiling_bytes": 266000,
