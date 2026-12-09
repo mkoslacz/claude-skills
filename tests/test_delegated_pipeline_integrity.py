@@ -1171,6 +1171,7 @@ class StageBriefTests(unittest.TestCase):
                 model_evidence=model_evidence(),
                 toolkit=ROOT,
                 write=True,
+                include_launcher=True,
             )
             workflow_codex.validate_stages(
                 {

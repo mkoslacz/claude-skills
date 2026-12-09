@@ -5,7 +5,10 @@ All writer and verifier evidence is generated locally; no runtime agent is launc
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -29,6 +32,7 @@ from tools import (
     implementation_authorship,
     report_preflight,
     round_close,
+    wave_driver,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,6 +238,20 @@ def run_toolkit_step(
         except ValueError:
             payload = {"refusal": completed.stderr.strip()}
 
+    log_step(path, step, script, argv, completed.returncode, outcome, cwd)
+    return payload
+
+
+def log_step(
+    path: str,
+    step: str,
+    script: str,
+    argv: list[str],
+    exit_code: int,
+    outcome: str,
+    cwd: Path,
+) -> None:
+    """Append one chain step to the step log, as the census reads it."""
     log_path = os.environ.get(STEP_LOG)
     if log_path and script in {"wave_driver.py", "round_close.py"}:
         target = Path(log_path)
@@ -245,15 +263,14 @@ def run_toolkit_step(
                         "path": path,
                         "step": step,
                         "argv": argv,
-                        "exit": completed.returncode,
+                        "exit": exit_code,
                         "outcome": outcome,
-                        "role": _published_role(arguments, cwd),
+                        "role": _published_role(argv[2:], cwd),
                     },
                     sort_keys=True,
                 )
                 + "\n"
             )
-    return payload
 
 
 def _restore_environment(name: str, value: str | None) -> None:
@@ -870,9 +887,34 @@ class DeliveryFlowFixture(unittest.TestCase):
             args.extend(["--measurement-repairs", measurement_repairs])
         if attempt_context is not None:
             args.extend(["--attempt-context", str(attempt_context)])
+        if getattr(self, "_workflow_prepare", False):
+            return self.historical_prepare(path, args, environment)
         return self.step(
             path, "prepare", "wave_driver.py", *args, environment=environment
         )
+
+    def historical_prepare(
+        self, path: str, args: list[str], environment: dict[str, str] | None
+    ) -> dict[str, Any]:
+        """The CLI step in-process, preparing the launcher shape the CLI never does."""
+        environ = child_environment(environment)
+        stdout = io.StringIO()
+        with (
+            patch.object(
+                wave_driver,
+                "prepare",
+                functools.partial(wave_driver.prepare, include_launcher=True),
+            ),
+            patch.dict(os.environ, environ, clear=True),
+            contextlib.chdir(self.root),
+            contextlib.redirect_stdout(stdout),
+        ):
+            status = wave_driver.main(args, environ)
+        argv = [sys.executable, str(ROOT / "tools" / "wave_driver.py"), *args]
+        log_step(path, "prepare", "wave_driver.py", argv, status, "ok", self.root)
+        self.assertEqual(status, 0, f"{path}/prepare: {stdout.getvalue()}")
+        payload: dict[str, Any] = json.loads(stdout.getvalue())
+        return payload
 
     def writer_commits(
         self,

@@ -3098,6 +3098,7 @@ class SelfClosingWaveTests(base.StubToolkitFixture):
                 spec_path=spec_path,
                 model_evidence=evidence,
                 toolkit=ROOT,
+                include_launcher=True,
             )
             agent.update(
                 name=name,

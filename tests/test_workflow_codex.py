@@ -143,6 +143,8 @@ class DelegatedRunFixture(fixtures.GitFixture):
         self.base = fixtures.git(self.root, "rev-parse", "HEAD")
 
     def prepare(self, *, run_id="run-1", invocation=CYCLE_A, **kwargs):
+        # The historical launcher shape, unless the caller names the keyword.
+        kwargs.setdefault("include_launcher", True)
         return wave_driver.prepare(
             root=self.root,
             guide=Path(fixtures.GUIDE_PATH),
@@ -3147,6 +3149,532 @@ class DiskDirectCollectTests(DelegatedRunFixture):
                     for key in ("label", "model", "effort")
                 },
             )
+
+
+class DirectRunnerTests(DelegatedRunFixture):
+    """IMPL-1: a new delegated wave is `integrator` then `fix`, behind `run-wave`."""
+
+    def direct(self, run_id="direct-1"):
+        return self.prepare(run_id=run_id, include_launcher=False)
+
+    @staticmethod
+    def specs(prepared):
+        return [
+            (
+                Path(agent["workflow_executor"]),
+                subject.read_spec(Path(agent["workflow_executor"])),
+            )
+            for agent in prepared["agents"]
+        ]
+
+    @staticmethod
+    def runner(prepared):
+        return shlex.join(
+            [
+                sys.executable,
+                str(fixtures.ROOT / "tools/workflow_codex.py"),
+                "run-wave",
+                "--run-dir",
+                str(Path(prepared["run_dir"]).resolve()),
+            ]
+        )
+
+    @staticmethod
+    def publish(spec, status="OK", *, delivery='["a.py"]', state="complete", suffix=""):
+        """A published receipt and a live `.started`, as a finished wrapper leaves them."""
+        prefix = spec["prefix"]
+        Path(prefix + ".started").write_text(f"{os.getpid()}\n")
+        cards = "".join(f"{card}: {status}{suffix}\n" for card in spec["cards"])
+        usage = json.dumps({"type": "turn.completed", "usage": {}})
+        out = (
+            f"CODEX-EXIT=0\nCODEX-MODEL={spec['model']}\nCODEX-EFFORT={spec['effort']}\n"
+            f"CODEX-SANDBOX=workspace-write\nCODEX-USAGE={usage}\n"
+            f"CODEX-DELIVERY={delivery}\nWRAPPER-EXIT=0\n"
+            f"CODEX-FINAL-BEGIN\n{cards}Terminal state: {state}\nCODEX-FINAL-END\n"
+        ).encode()
+        Path(prefix + ".out").write_bytes(out)
+        Path(prefix + ".done").write_text(hashlib.sha256(out).hexdigest() + "\n")
+
+    def run_wave(self, prepared, **options):
+        return subject.run_wave(
+            Path(prepared["run_dir"]),
+            poll_seconds=0.05,
+            catalogue=self.claude_catalogue,
+            **options,
+        )
+
+    @staticmethod
+    def rendered(script):
+        """The script's pipelines, initial returns and executor failures."""
+        pipelines = re.search(
+            r"const PIPELINES = (\[.*?\]);\nconst INITIAL_RETURNS", script, re.DOTALL
+        ).group(1)
+        return tuple(
+            json.loads(text)
+            for text in (
+                pipelines,
+                *(
+                    re.search(rf"^const {name} = (.*);$", script, re.M).group(1)
+                    for name in ("INITIAL_RETURNS", "INITIAL_EXECUTOR_FAILURES")
+                ),
+            )
+        )
+
+    def executor_count(self):
+        counter = self.directory / "exec-count"
+        return counter.read_text() if counter.exists() else None
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_a_direct_wave_prepares_integrator_and_fix_behind_the_guard(self):
+        prepared = self.direct()
+        runner = self.runner(prepared)
+        self.assertEqual(prepared["executor_runner"], runner)
+        guide = (self.root / fixtures.GUIDE_PATH).read_text()
+        plans = {a.plan.name: a for a in wave_driver.read_wave_agents(guide, 1, None)}
+        for agent in prepared["agents"]:
+            spec_path = Path(agent["workflow_executor"])
+            spec = subject.read_spec(spec_path)
+            prefix = Path(spec["prefix"])
+            self.assertEqual(
+                (
+                    [stage["role"] for stage in agent["stages"]],
+                    spec["runner"],
+                    (prefix.parent / f"{prefix.name}.launcher.md").exists(),
+                ),
+                (["integrator", "fix"], "direct", False),
+            )
+            historical = subject.stages(
+                agent=plans[agent["name"]],
+                spec=spec,
+                spec_path=spec_path,
+                model_evidence=agent["stages"][0]["model_evidence"],
+                toolkit=wave_driver.TOOLKIT_ROOT,
+                write=False,
+                include_launcher=True,
+            )
+            # The card's tier sets each stage's label and pair, as before the flip.
+            self.assertEqual(
+                [(s["label"], s["model"], s["effort"]) for s in agent["stages"]],
+                [(s["label"], s["model"], s["effort"]) for s in historical[1:]],
+            )
+        self.assertEqual(
+            [
+                (s["role"], s["model"], s["effort"])
+                for s in prepared["agents"][0]["stages"]
+            ],
+            [
+                ("integrator", "claude-sonnet-5-5", "high"),
+                ("fix", "claude-sonnet-5-5", "high"),
+            ],
+        )
+        declared = json.loads(Path(prepared["tier_resolution"]).read_text())
+        self.assertEqual(
+            declared["agents"][0]["workflow_stages"], prepared["agents"][0]["stages"]
+        )
+        result, seen = self.node_run(
+            Path(prepared["launch_script"]).read_text(),
+            "unused",
+            launched_at=int(time.time() * 1000),
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout.splitlines()[0], seen),
+            (
+                1,
+                f"DELEGATED_EXECUTOR_NOT_RUN: run `{runner}` first; it starts and "
+                "waits for the Codex executors and renders this script",
+                [],
+            ),
+        )
+        self.assertEqual(self.executor_count(), None)
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_run_wave_starts_every_executor_then_renders_each_integrator(self):
+        prepared = self.direct()
+        with patch.dict(
+            os.environ, {"FIXTURE_EXEC_SLEEP": "2", "FIXTURE_CREATE_DELIVERY": "1"}
+        ):
+            code, result = self.run_wave(prepared)
+        self.assertEqual(
+            (code, [row["state"] for row in result["workstreams"]]),
+            (0, ["ready", "ready"]),
+            result,
+        )
+        prefixes = [spec["prefix"] for _, spec in self.specs(prepared)]
+        started = [Path(prefix + ".started").stat().st_mtime for prefix in prefixes]
+        published = [Path(prefix + ".out").stat().st_mtime for prefix in prefixes]
+        self.assertLess(max(started), min(published))
+        script = Path(result["launch_script"]).read_text()
+        pipelines, returns, failures = self.rendered(script)
+        self.assertEqual(
+            ([[stage["role"] for stage in p] for p in pipelines], returns, failures),
+            ([["integrator", "fix"]] * 2, [None, None], [False, False]),
+        )
+        run, seen = self.node_run(
+            script, "REMEASUREMENT=PASS", launched_at=int(time.time() * 1000)
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        integrators = [agent["stages"][0] for agent in prepared["agents"]]
+        # Each integrator starts on its own prompt: no `.out` text is relayed.
+        self.assertEqual(
+            (
+                sorted(json.loads(run.stdout.splitlines()[0])),
+                sorted(o["label"] for o in seen),
+            ),
+            (
+                sorted(s["prompt"] for s in integrators),
+                sorted(s["label"] for s in integrators),
+            ),
+        )
+        # A re-run neither starts an executor nor copies its brief again.
+        executed = self.executor_count()
+        copied = [Path(prefix + ".brief.txt").stat().st_mtime_ns for prefix in prefixes]
+        rerun_code, rerun = self.run_wave(prepared)
+        self.assertEqual(
+            (
+                rerun_code,
+                [row["state"] for row in rerun["workstreams"]],
+                self.executor_count(),
+                [Path(prefix + ".brief.txt").stat().st_mtime_ns for prefix in prefixes],
+            ),
+            (0, ["ready", "ready"], executed, copied),
+        )
+
+    def test_a_dead_wrapper_is_failed_with_one_not_completed_receipt(self):
+        prepared = self.direct()
+        (_, dead), (_, ready) = self.specs(prepared)
+        self.publish(ready)
+        shutil.copyfile(dead["brief_source"], dead["stdin"])
+        ended = subprocess.run(
+            [sys.executable, "-c", "import os; print(os.getpid())"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        Path(dead["prefix"] + ".started").write_text(ended + "\n")
+        publish = subject._publish
+        calls = []
+
+        def counted(path, data):
+            calls.append(Path(path).name)
+            publish(path, data)
+
+        with patch.object(subject, "_publish", counted):
+            outcomes = [self.run_wave(prepared) for _ in range(2)]
+        prefix = dead["prefix"]
+        self.assertEqual(
+            [
+                (code, [row["state"] for row in result["workstreams"]])
+                for code, result in outcomes
+            ],
+            [(1, ["failed", "ready"])] * 2,
+        )
+        self.assertEqual(calls, ["codex-A.out", "codex-A.done"])
+        self.assertEqual(
+            Path(prefix + ".out").read_text(),
+            subject._not_completed(
+                prefix,
+                f"wrapper process {ended} ended without publishing {prefix}.done",
+            ),
+        )
+        self.assertEqual(
+            outcomes[0][1]["workstreams"][0]["reason"],
+            "DELEGATED_RETURN_INCOMPLETE: missing or ambiguous CODEX-MODEL",
+        )
+        self.assertEqual(self.executor_count(), None)
+
+    def test_a_binding_failure_names_rebind_and_renders_after_it(self):
+        prepared = self.direct()
+        (bound, spec), (_, ready) = self.specs(prepared)
+        self.publish(ready)
+        with patch.dict(os.environ, {"FIXTURE_CREATE_DELIVERY": "1"}):
+            WorkflowCodexTests.failed_binding(self, bound, spec)
+        code, result = self.run_wave(prepared)
+        rebind = shlex.join(
+            [
+                sys.executable,
+                str(Path(subject.__file__).resolve()),
+                "rebind",
+                "--spec",
+                str(bound.resolve()),
+            ]
+        )
+        self.assertEqual(
+            (code, result["workstreams"][0]["state"], result["workstreams"][0]["next"]),
+            (1, "failed", f"run `{rebind}`, then re-run `{self.runner(prepared)}`"),
+        )
+        subject.rebind(bound)
+        code, result = self.run_wave(prepared)
+        pipelines, _, _ = self.rendered(Path(result["launch_script"]).read_text())
+        self.assertEqual(
+            (
+                code,
+                [row["state"] for row in result["workstreams"]],
+                len(pipelines),
+                self.executor_count(),
+            ),
+            (0, ["ready", "ready"], 2, "1"),
+        )
+
+    def test_an_empty_delivery_is_no_delivery_and_all_measure_only_ready(self):
+        prepared = self.direct()
+        (_, empty), (_, measured) = self.specs(prepared)
+        self.publish(empty, delivery="[]")
+        self.publish(measured, delivery="[]", suffix=" — measure-only")
+        code, result = self.run_wave(prepared)
+        self.assertEqual(
+            (code, [(row["state"], row["next"]) for row in result["workstreams"]][0]),
+            (0, ("no_delivery", subject.NO_DELIVERY_NEXT)),
+        )
+        self.assertEqual(result["workstreams"][1]["state"], "ready")
+        pipelines, _, _ = self.rendered(Path(result["launch_script"]).read_text())
+        self.assertEqual(
+            [stage["prompt"] for stage in pipelines[0]],
+            [stage["prompt"] for stage in prepared["agents"][1]["stages"]],
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_an_executor_failure_starts_fix_and_a_clean_pass_ends_without_it(self):
+        prepared = self.direct()
+        (_, failed), (_, blocked) = self.specs(prepared)
+        fixes = [agent["stages"][1]["label"] for agent in prepared["agents"]]
+        integrators = [agent["stages"][0]["label"] for agent in prepared["agents"]]
+        for receipts, integrated, requires, labels in (
+            (
+                ("FAILED", "complete", "OK", "blocked"),
+                "REMEASUREMENT=PASS",
+                [True, True],
+                integrators + fixes,
+            ),
+            (
+                ("OK", "complete", "OK", "complete"),
+                "REMEASUREMENT=FAIL",
+                [False, False],
+                integrators + fixes,
+            ),
+            (
+                ("OK", "complete", "OK", "complete"),
+                "REMEASUREMENT=PASS",
+                [False, False],
+                integrators,
+            ),
+        ):
+            with self.subTest(receipts=receipts, integrator=integrated):
+                self.publish(failed, receipts[0], state=receipts[1])
+                self.publish(blocked, receipts[2], state=receipts[3])
+                code, result = self.run_wave(prepared)
+                script = Path(result["launch_script"]).read_text()
+                run, seen = self.node_run(
+                    script, integrated, launched_at=int(time.time() * 1000)
+                )
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual(
+                    (
+                        code,
+                        [row["executor_requires_fix"] for row in result["workstreams"]],
+                        self.rendered(script)[2],
+                        sorted(o["label"] for o in seen),
+                    ),
+                    (0, requires, requires, sorted(labels)),
+                )
+
+    def test_a_native_writer_in_the_launch_input_renders_beside_the_pipeline(self):
+        prepared = self.direct()
+        for _, spec in self.specs(prepared):
+            self.publish(spec)
+        launch_input = Path(prepared["launch_input"])
+        launch = json.loads(launch_input.read_text())
+        native = {
+            "name": "Agent 9",
+            "label": "native writer",
+            "cards": ["IMPL-9"],
+            "prompt": "Read the native brief.",
+            "model": "claude-sonnet-5-5",
+            "effort": "high",
+            "model_evidence": claude_models.capture(self.claude_catalogue),
+        }
+        launch["agents"].append(native)
+        launch_input.write_text(json.dumps(launch))
+        code, result = self.run_wave(prepared)
+        script = Path(result["launch_script"]).read_text()
+        pipelines, _, failures = self.rendered(script)
+        cards = json.loads(
+            re.search(r"^const PIPELINE_CARDS = (.*);$", script, re.M).group(1)
+        )
+        self.assertEqual(
+            (
+                code,
+                [[stage["role"] for stage in p] for p in pipelines],
+                failures,
+                cards,
+            ),
+            (
+                0,
+                [["writer"], ["integrator", "fix"], ["integrator", "fix"]],
+                [False, False, False],
+                [["IMPL-9"], *[agent["cards"] for agent in prepared["agents"]]],
+            ),
+        )
+        self.assertEqual(pipelines[0][0]["prompt"], native["prompt"])
+
+    def test_a_bounded_wait_exits_75_and_keeps_the_guard(self):
+        prepared = self.direct()
+        (_, running), (_, ready) = self.specs(prepared)
+        self.publish(ready)
+        shutil.copyfile(running["brief_source"], running["stdin"])
+        Path(running["prefix"] + ".started").write_text(f"{os.getpid()}\n")
+        guard = Path(prepared["launch_script"]).read_bytes()
+        code, result = self.run_wave(prepared, max_wait_seconds=0.2)
+        self.assertEqual(
+            (
+                code,
+                [row["state"] for row in result["workstreams"]],
+                result["launch_workflow_needed"],
+            ),
+            (75, ["running", "finished"], False),
+        )
+        self.assertEqual(Path(prepared["launch_script"]).read_bytes(), guard)
+        self.assertEqual(self.executor_count(), None)
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_nothing_runnable_writes_a_refusing_stub(self):
+        prepared = self.direct()
+        for _, spec in self.specs(prepared):
+            self.publish(spec, delivery="[]")
+        code, result = self.run_wave(prepared)
+        run, seen = self.node_run(
+            Path(result["launch_script"]).read_text(),
+            "unused",
+            launched_at=int(time.time() * 1000),
+        )
+        self.assertEqual(
+            (code, result["launch_workflow_needed"], run.stdout.splitlines()[0], seen),
+            (
+                0,
+                False,
+                "DELEGATED_NOTHING_TO_LAUNCH: run-wave found no ready workstream; "
+                "Agent 1: no_delivery; Agent 2: no_delivery",
+                [],
+            ),
+        )
+
+    def test_run_wave_refuses_a_launcher_run_and_keeps_its_script(self):
+        historical = self.prepare()
+        script = Path(historical["launch_script"]).read_bytes()
+        with self.assertRaises(ValueError) as refused:
+            self.run_wave(historical)
+        self.assertEqual(
+            (
+                str(refused.exception),
+                "executor_runner" in historical,
+                Path(historical["launch_script"]).read_bytes(),
+            ),
+            (
+                "DELEGATED_EXECUTOR_INPUT: run-wave drives only delegated workstreams "
+                "prepared without a launcher; launch this run's own script",
+                False,
+                script,
+            ),
+        )
+
+    def test_run_wave_refuses_a_native_run_and_absent_evidence(self):
+        prepared = self.direct()
+        script = Path(prepared["launch_script"]).read_bytes()
+        launch_input = Path(prepared["launch_input"])
+        kept = launch_input.read_text()
+        refusals = []
+        for catalogue, agents in (
+            (self.claude_catalogue, []),
+            (self.directory / "absent.json", None),
+        ):
+            if agents is not None:
+                launch_input.write_text(
+                    json.dumps({**json.loads(kept), "agents": agents})
+                )
+            try:
+                subject.run_wave(Path(prepared["run_dir"]), catalogue=catalogue)
+            except ValueError as error:
+                refusals.append(str(error).split(":")[0])
+            launch_input.write_text(kept)
+        self.assertEqual(
+            (refusals, Path(prepared["launch_script"]).read_bytes()),
+            (["DELEGATED_EXECUTOR_INPUT", "CLAUDE_MODEL_EVIDENCE_REQUIRED"], script),
+        )
+        self.assertEqual(self.executor_count(), None)
+
+    def test_run_wave_help_exits_zero_in_script_mode(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(fixtures.ROOT / "tools/workflow_codex.py"),
+                "run-wave",
+                "--help",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=self.directory,
+            env={
+                **os.environ,
+                "PYTHONPATH": os.pathsep.join(
+                    part
+                    for part in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+                    if part and Path(part).resolve() != fixtures.ROOT
+                ),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_resume_starts_a_direct_run_at_integrator(self):
+        prepared = self.direct()
+        (spec_path, spec), _ = self.specs(prepared)
+        refusals = []
+        for status, delivery in (
+            ("OK", '["a.py"]'),
+            ("FAILED", '["a.py"]'),
+            ("OK", "[]"),
+        ):
+            self.publish(spec, status, delivery=delivery)
+            try:
+                path = subject.resume_workflow(
+                    spec_path, catalogue=self.claude_catalogue
+                )
+            except ValueError as error:
+                refusals.append(str(error))
+                continue
+            pipelines, returns, failures = self.rendered(path.read_text())
+            self.assertEqual(
+                (path.name, [s["role"] for s in pipelines[0]], returns, failures),
+                (
+                    "codex-A.resume-integrator-through-fix.workflow.js",
+                    ["integrator", "fix"],
+                    [None],
+                    [status == "FAILED"],
+                ),
+            )
+        with self.assertRaises(ValueError) as unknown:
+            subject.resume_workflow(
+                spec_path, from_role="launcher", catalogue=self.claude_catalogue
+            )
+        self.assertEqual(
+            (refusals, str(unknown.exception)),
+            (
+                ["DELEGATED_NO_DELIVERY: later stages cannot resume"],
+                "DELEGATED_RESUME_INPUT: unknown workflow stage",
+            ),
+        )
+
+    def test_resume_starts_a_historical_run_at_its_launcher(self):
+        historical = self.prepare()
+        kept = Path(historical["agents"][0]["workflow_executor"])
+        path = subject.resume_workflow(kept, catalogue=self.claude_catalogue)
+        pipelines, returns, _ = self.rendered(path.read_text())
+        self.assertEqual(
+            (path.name, [s["role"] for s in pipelines[0]], returns),
+            (
+                "codex-A.resume-launcher-through-fix.workflow.js",
+                ["launcher", "integrator", "fix"],
+                [None],
+            ),
+        )
 
 
 if __name__ == "__main__":

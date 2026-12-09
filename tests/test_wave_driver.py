@@ -2793,6 +2793,7 @@ class NativeRecordRetentionTests(GitFixture):
             spec_path=spec_path,
             model_evidence=claude_models.capture(self.claude_catalogue),
             toolkit=ROOT,
+            include_launcher=True,
         )
         call["workflow_executor"] = str(spec_path)
         call["workflow_stages"] = stages
@@ -2952,6 +2953,7 @@ class NativeRecordRetentionTests(GitFixture):
             spec_path=spec_path,
             model_evidence=claude_models.capture(self.claude_catalogue),
             toolkit=ROOT,
+            include_launcher=True,
         )
         call["workflow_executor"] = str(spec_path)
         call["workflow_stages"] = stages
@@ -3349,6 +3351,7 @@ class NativeRecordRetentionTests(GitFixture):
             spec_path=spec_path,
             model_evidence=claude_models.capture(self.claude_catalogue),
             toolkit=ROOT,
+            include_launcher=True,
         )
         call["workflow_executor"] = str(spec_path)
         call["workflow_stages"] = stages
@@ -3408,6 +3411,7 @@ class NativeRecordRetentionTests(GitFixture):
             spec_path=spec_path,
             model_evidence=claude_models.capture(self.claude_catalogue),
             toolkit=ROOT,
+            include_launcher=True,
         )
         call["workflow_executor"] = str(spec_path)
         call["workflow_stages"] = stages

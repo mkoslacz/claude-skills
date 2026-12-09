@@ -64,7 +64,8 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/worker_terminal_record.py:_commit_tree": "Lists a writer commit tree to compare changed-path inventories.",
     "tools/worker_terminal_record.py:_regular_blob": "Checks tree metadata for a repository file used by a worker receipt.",
     "tools/worker_terminal_record.py:validate_harness_constraint": "Reads the target-owned harness instruction carrier, not a lifecycle report.",
-    "tools/workflow_codex.py:resume_workflow": "Reads launch-call JSON beside the prepared workflow specification.",
+    "tools/workflow_codex.py:_retained_route": "Reads launch-call JSON beside the prepared workflow specification.",
+    "tools/workflow_codex.py:run_wave": "Reads the launch-input JSON beside the prepared run, not a lifecycle artifact.",
 }
 
 

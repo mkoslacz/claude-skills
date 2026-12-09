@@ -2183,6 +2183,7 @@ def prepare(
     routing_retries: Mapping[str, Mapping[str, Any]] | None = None,
     session_effort_override: str | None = None,
     agy_listing: Path | None = None,
+    include_launcher: bool = False,
 ) -> dict[str, Any]:
     """Render every artifact one launch consumes; launch nothing.
 
@@ -3041,6 +3042,7 @@ def prepare(
                         agent, brief_path, base, decided, guide_path.resolve()
                     ),
                     retry=retries.get(agent.plan.name),
+                    include_launcher=include_launcher,
                 )
                 spec_path = Path(call["workflow_executor"])
                 stages = workflow_codex.stages(
@@ -3049,6 +3051,7 @@ def prepare(
                     spec_path=spec_path,
                     model_evidence=model_evidence,
                     toolkit=toolkit,
+                    include_launcher=include_launcher,
                 )
                 call["workflow_stages"] = stages
                 call["install_command"] = install_command or "none"
@@ -3087,6 +3090,20 @@ def prepare(
             json.dumps(calls, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
 
+        # A direct delegated wave launches only after its runner renders the script.
+        runner = (
+            shlex.join(
+                [
+                    sys.executable,
+                    str(toolkit / "tools" / "workflow_codex.py"),
+                    "run-wave",
+                    "--run-dir",
+                    str(run_dir.resolve()),
+                ]
+            )
+            if delegated and not include_launcher
+            else None
+        )
         script = (
             json.dumps(
                 [
@@ -3099,6 +3116,13 @@ def prepare(
             else _agy_writer_plan(run_id, base, listing, plan_members)
             if listing is not None
             else render_launch_script(guide=relative, wave=wave, agents=rendered)
+            if runner is None
+            else workflow_codex.refusing_workflow(
+                relative,
+                wave,
+                f"DELEGATED_EXECUTOR_NOT_RUN: run `{runner}` first; it starts and "
+                "waits for the Codex executors and renders this script",
+            )
         )
         emitted = len(script.encode("utf-8"))
         if native is None and listing is None and emitted > LAUNCH_SCRIPT_LIMIT_BYTES:
@@ -3221,6 +3245,7 @@ def prepare(
             "tier_resolution": str(resolution),
             "tier_resolution_exit": declared,
             "launched": False,
+            **({"executor_runner": runner} if runner is not None else {}),
             **(
                 {"model_evidence_stale_at": claude_models.validity(model_evidence)[0]}
                 if model_evidence is not None

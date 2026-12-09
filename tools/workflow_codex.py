@@ -50,6 +50,15 @@ DIRECT_STAGE_ROLES = ("integrator", "fix")
 #: expectation. Executor-declared failures and blocked states also start `fix`.
 REMEASUREMENT_FAILED = "REMEASUREMENT=FAIL"
 CORPUS_CHECK = "python3 -m unittest tests.test_lightweight_contract"
+#: The relaunch a `DELEGATED_NO_DELIVERY` workstream names, in the pipeline and `run-wave`.
+NO_DELIVERY_NEXT = (
+    "A writer that stopped for an operator answer is relaunched with wave_driver.py "
+    "prepare <guide> <wave> <base> --cards <card> --decisions <decisions.json> under a "
+    "repair execution budget while the internal redispatch limit leaves its wave owner a "
+    "repair cycle. At the cap no relaunch is admitted (only after an operator "
+    "inner_redispatch.py --amend-request): report the card undelivered and repair it in "
+    "the next delivery round with the same --decisions."
+)
 _JS_LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
 # A card status may follow the card with a colon, an em or en dash, or a spaced
 # hyphen: the 16.3.0 extended wave's executor wrote `IMPL-1 \u2014 OK. Root cause/fix: \u2026`.
@@ -325,6 +334,7 @@ def prepare_executor(
     context: Mapping[str, Any],
     dispatch: Mapping[str, Any],
     retry: Mapping[str, Any] | None = None,
+    include_launcher: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     from tools import launch_preconditions as pre
     from tools.delegated_routing import codex_retry
@@ -420,6 +430,7 @@ def prepare_executor(
         "writable_roots": list(roots),
         # The wrapper starts on this interpreter, never on whatever PATH finds.
         "interpreter": sys.executable,
+        **({} if include_launcher else {"runner": "direct"}),
     }
     spec_path = Path(str(prefix) + SPEC_SUFFIX)
     spec_path.write_text(json.dumps(spec, indent=2) + "\n")
@@ -899,7 +910,7 @@ def stages(
     model_evidence: Mapping[str, Any],
     toolkit: Path,
     write: bool = True,
-    include_launcher: bool = True,
+    include_launcher: bool = False,
 ) -> list[dict[str, Any]]:
     from tools import claude_models, launch_preconditions as pre, wave_driver
 
@@ -1114,6 +1125,20 @@ def validate_stages(
             raise ValueError("DELEGATED_WORKFLOW_BRIEF: generated stage brief changed")
 
 
+def _workflow_meta(guide: Path, wave: int) -> str:
+    meta = {
+        "name": f"wave-{wave}-launch",
+        "description": f"Wave {wave} of {guide}; one tracked pipeline per workstream",
+        "phases": [{"title": f"Wave {wave}"}],
+    }
+    return f"export const meta = {json.dumps(meta)};\n"
+
+
+def refusing_workflow(guide: Path, wave: int, refusal: str) -> str:
+    """A Workflow script that throws *refusal* before any agent starts."""
+    return _workflow_meta(guide, wave) + f"throw new Error({json.dumps(refusal)});\n"
+
+
 def render_workflow(
     *,
     guide: Path,
@@ -1170,16 +1195,8 @@ def render_workflow(
         entries.append(rendered)
     return (
         "// Routing: references/runtime-execution.md#delegated-execution\n"
-        "export const meta = "
-        + json.dumps(
-            {
-                "name": f"wave-{wave}-launch",
-                "description": f"Wave {wave} of {guide}; one tracked pipeline per workstream",
-                "phases": [{"title": f"Wave {wave}"}],
-            }
-        )
-        + ";\n"
-        "const PIPELINES = "
+        + _workflow_meta(guide, wave)
+        + "const PIPELINES = "
         + json.dumps(entries, indent=2)
         + ";\n"
         + "const INITIAL_RETURNS = "
@@ -1245,7 +1262,9 @@ def render_workflow(
         "        const declaredMeasureOnly = new Set(cardRows.filter((row) => row[2] === 'OK' && row[3].trim() === '\\u2014 measure-only').map((row) => row[1]));\n"
         "        const expectedCards = PIPELINE_CARDS[pipelineIndex] || [];\n"
         "        const allMeasureOnly = completeTerminal && !executorRequiresFix && expectedCards.length > 0 && cardRows.length === expectedCards.length && new Set(cardRows.map((row) => row[1])).size === expectedCards.length && expectedCards.every((card) => declaredMeasureOnly.has(card));\n"
-        "        if (delivery.length === 0 && finalBlock !== null && !allMeasureOnly) return {status: 'DELEGATED_NO_DELIVERY', results, next: 'A writer that stopped for an operator answer is relaunched with wave_driver.py prepare <guide> <wave> <base> --cards <card> --decisions <decisions.json> under a repair execution budget while the internal redispatch limit leaves its wave owner a repair cycle. At the cap no relaunch is admitted (only after an operator inner_redispatch.py --amend-request): report the card undelivered and repair it in the next delivery round with the same --decisions.'};\n"
+        "        if (delivery.length === 0 && finalBlock !== null && !allMeasureOnly) return {status: 'DELEGATED_NO_DELIVERY', results, next: '"
+        + NO_DELIVERY_NEXT
+        + "'};\n"
         "      } else {\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         "      }\n"
@@ -1921,53 +1940,20 @@ def _published(prefix: str) -> str:
     return f"CODEX-OUT-SHA256={digest}\n{data.decode(errors='replace')}"
 
 
-def resume_workflow(
+def _retained_route(
     spec_path: Path,
-    *,
-    from_role: str = "launcher",
+    spec: Mapping[str, Any],
+    evidence: Mapping[str, Any],
+    from_role: str | None = None,
     through_role: str = "fix",
-    catalogue: Path | None = None,
-    probes: Path | None = None,
-    output: Path | None = None,
-) -> Path:
-    """Render a fresh-evidence launcher or later-stage script from retained artifacts.
+) -> tuple[tuple[str, ...], int, list[dict[str, Any]]]:
+    """The run's retained roles, *from_role*'s index and those stages on *evidence*.
 
-    Only the evidence is fresh: each resumed stage must render the exact brief,
-    prompt and pair its run retained, which the run's calls, retain and close
-    already bind, and no retained brief is rewritten.
+    Only the evidence is fresh: each stage must render the exact brief, prompt
+    and pair its run retained, which its calls, retain and close already bind.
     """
-    from tools import claude_models, wave_driver
+    from tools import wave_driver
 
-    if from_role not in STAGE_ROLES or through_role not in STAGE_ROLES:
-        raise ValueError("DELEGATED_RESUME_INPUT: unknown workflow stage")
-    start, end = STAGE_ROLES.index(from_role), STAGE_ROLES.index(through_role)
-    if start > end:
-        raise ValueError("DELEGATED_RESUME_INPUT: stage range is reversed")
-    spec_path = spec_path.resolve()
-    spec = read_spec(spec_path)
-    guide = Path(spec["guide"])
-    guide_text = guide.read_text(encoding="utf-8")
-    agent = next(
-        (
-            item
-            for item in wave_driver.read_wave_agents(
-                guide_text, int(spec["wave"]), tuple(spec["cards"])
-            )
-            if item.plan.name == spec["agent"]
-        ),
-        None,
-    )
-    if agent is None:
-        raise ValueError("DELEGATED_RESUME_INPUT: workstream is absent from the guide")
-    evidence = claude_models.capture(catalogue, probes)
-    fresh = stages(
-        agent=agent,
-        spec=spec,
-        spec_path=spec_path,
-        model_evidence=evidence,
-        toolkit=wave_driver.TOOLKIT_ROOT,
-        write=False,
-    )
     retained = next(
         (
             call.get("workflow_stages")
@@ -1978,7 +1964,40 @@ def resume_workflow(
         ),
         None,
     )
-    if not isinstance(retained, list) or len(retained) != len(fresh):
+    if not isinstance(retained, list) or not retained:
+        raise ValueError("DELEGATED_RESUME_INPUT: the run retains no stages for it")
+    historical = retained[0].get("role") == "launcher"
+    roles = STAGE_ROLES if historical else DIRECT_STAGE_ROLES
+    from_role = from_role or roles[0]
+    if from_role not in roles or through_role not in roles:
+        raise ValueError("DELEGATED_RESUME_INPUT: unknown workflow stage")
+    start, end = roles.index(from_role), roles.index(through_role)
+    if start > end:
+        raise ValueError("DELEGATED_RESUME_INPUT: stage range is reversed")
+    agent = next(
+        (
+            item
+            for item in wave_driver.read_wave_agents(
+                Path(spec["guide"]).read_text(encoding="utf-8"),
+                int(spec["wave"]),
+                tuple(spec["cards"]),
+            )
+            if item.plan.name == spec["agent"]
+        ),
+        None,
+    )
+    if agent is None:
+        raise ValueError("DELEGATED_RESUME_INPUT: workstream is absent from the guide")
+    fresh = stages(
+        agent=agent,
+        spec=spec,
+        spec_path=spec_path,
+        model_evidence=evidence,
+        toolkit=wave_driver.TOOLKIT_ROOT,
+        write=False,
+        include_launcher=historical,
+    )
+    if len(retained) != len(fresh):
         raise ValueError("DELEGATED_RESUME_INPUT: the run retains no stages for it")
     route = ("role", "label", "model", "effort", "brief", "brief_sha256", "prompt")
     for old, new in zip(retained[start : end + 1], fresh[start : end + 1], strict=True):
@@ -1994,46 +2013,228 @@ def resume_workflow(
                 f"its retained {old.get('model')} {old.get('effort')} brief (now "
                 f"{new['model']} {new['effort']}); prepare a successor run"
             )
+    return roles, start, fresh[start : end + 1]
+
+
+def resume_workflow(
+    spec_path: Path,
+    *,
+    from_role: str | None = None,
+    through_role: str = "fix",
+    catalogue: Path | None = None,
+    probes: Path | None = None,
+    output: Path | None = None,
+) -> Path:
+    """Render a fresh-evidence script from *from_role*, by default the run's first.
+
+    A run retaining a launcher resumes over `STAGE_ROLES`, any other over
+    `DIRECT_STAGE_ROLES`; no retained brief is rewritten.
+    """
+    from tools import claude_models
+
+    spec_path = spec_path.resolve()
+    spec = read_spec(spec_path)
+    evidence = claude_models.capture(catalogue, probes)
+    roles, start, fresh = _retained_route(
+        spec_path, spec, evidence, from_role, through_role
+    )
     initial_return = None
-    initial_executor_failure = False
-    if start > 0:
-        previous_role = STAGE_ROLES[start - 1]
-        if previous_role == "launcher":
-            initial_return = _published(str(spec["prefix"]))
-            receipt = completed(spec, initial_return)
-            if receipt["no_delivery"] and not _all_measure_only(
-                initial_return, spec["cards"]
-            ):
-                raise ValueError("DELEGATED_NO_DELIVERY: later stages cannot resume")
-            initial_executor_failure = bool(receipt["failed_cards"]) or (
-                receipt["terminal_state"] == "blocked"
-            )
-        else:
-            previous_path = Path(f"{spec['prefix']}.{previous_role}-return.txt")
-            try:
-                initial_return = previous_path.read_text()
-            except OSError as error:
-                raise ValueError(
-                    f"DELEGATED_RESUME_INPUT: prior {previous_role} return is absent"
-                ) from error
-            receipt = completed(spec)
-            initial_executor_failure = bool(receipt["failed_cards"]) or (
-                receipt["terminal_state"] == "blocked"
-            )
+    receipt = None
+    if start > 0 and roles[start - 1] != "launcher":
+        previous_path = Path(f"{spec['prefix']}.{roles[start - 1]}-return.txt")
+        try:
+            initial_return = previous_path.read_text()
+        except OSError as error:
+            raise ValueError(
+                f"DELEGATED_RESUME_INPUT: prior {roles[start - 1]} return is absent"
+            ) from error
+        receipt = completed(spec)
+    elif roles[start] != "launcher":
+        # After a launcher its relayed return; a direct run reads `.out` from disk.
+        initial_return = _published(str(spec["prefix"])) if start else None
+        receipt = completed(spec, initial_return)
+        if receipt["no_delivery"] and not _all_measure_only(
+            receipt["stdout"], spec["cards"]
+        ):
+            raise ValueError("DELEGATED_NO_DELIVERY: later stages cannot resume")
     script = render_workflow(
-        guide=guide,
+        guide=Path(spec["guide"]),
         wave=int(spec["wave"]),
-        agents=[{"stages": fresh[start : end + 1], "cards": spec["cards"]}],
+        agents=[{"stages": fresh, "cards": spec["cards"]}],
         initial_returns=[initial_return],
-        initial_executor_failures=[initial_executor_failure],
+        initial_executor_failures=[_requires_fix(receipt)],
     )
     # Named per workstream: two workstreams resumed alike never share a script.
     destination = output or (
         spec_path.parent
-        / f"{Path(spec['prefix']).name}.resume-{from_role}-through-{through_role}.workflow.js"
+        / f"{Path(spec['prefix']).name}.resume-{roles[start]}-through-{through_role}.workflow.js"
     )
     destination.write_text(script, encoding="utf-8")
     return destination
+
+
+def _requires_fix(receipt: Mapping[str, Any] | None) -> bool:
+    """Whether an executor receipt declares a `FAILED` card or a `blocked` state."""
+    return receipt is not None and (
+        bool(receipt["failed_cards"]) or receipt["terminal_state"] == "blocked"
+    )
+
+
+def _not_completed(prefix: str, gone: str) -> str:
+    """The terminal receipt of a wrapper that ended without publishing `.done`."""
+    return (
+        "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\n"
+        f"CODEX-FINAL-BEGIN\n{gone}; read {prefix}.wrapper.log\nCODEX-FINAL-END\n"
+    )
+
+
+def run_wave(
+    run_dir: Path,
+    *,
+    poll_seconds: float = 5.0,
+    max_wait_seconds: float = 0.0,
+    progress_interval: float = 60.0,
+    catalogue: Path | None = None,
+    probes: Path | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Start every direct executor, wait, classify each receipt and render the wave.
+
+    Markers make a re-run reattach: an executor with `.started` or `.done` never
+    starts again. Exit 0, 1 when an executor failed, 75 when the bound expired.
+    """
+    from tools import claude_models, wave_driver
+
+    run_dir = Path(run_dir).resolve()
+    launch = json.loads(
+        (run_dir / wave_driver.LAUNCH_INPUT_NAME).read_text(encoding="utf-8")
+    )
+    runs = [
+        (agent, Path(agent["workflow_executor"]).resolve())
+        for agent in launch["agents"]
+        if agent.get("workflow_executor")
+    ]
+    specs = [read_spec(path) for _, path in runs]
+    if not runs or any(spec.get("runner") != "direct" for spec in specs):
+        raise ValueError(
+            "DELEGATED_EXECUTOR_INPUT: run-wave drives only delegated workstreams "
+            "prepared without a launcher; launch this run's own script"
+        )
+    # Fail before any executor starts; the render captures its own evidence.
+    claude_models.capture(catalogue, probes)
+    for (_, path), spec in zip(runs, specs, strict=True):
+        if not any(
+            Path(spec["prefix"] + end).exists() for end in (".started", ".done")
+        ):
+            shutil.copyfile(spec["brief_source"], spec["stdin"])
+            copied = hashlib.sha256(Path(spec["stdin"]).read_bytes()).hexdigest()
+            if copied != spec["stdin_sha256"]:
+                raise ValueError(
+                    "DELEGATED_EXECUTOR_INPUT: copied stdin differs from generated brief"
+                )
+            launch_wrapper(path)
+    module = str(Path(__file__).resolve())
+    runner = shlex.join(
+        [specs[0]["interpreter"], module, "run-wave", "--run-dir", str(run_dir)]
+    )
+    script = run_dir / wave_driver.LAUNCH_SCRIPT_NAME
+    began = time.monotonic()
+    report = began + progress_interval
+    pending = [spec["prefix"] for spec in specs]
+    while pending:
+        for prefix in list(pending):
+            done, out = Path(prefix + ".done"), Path(prefix + ".out")
+            gone = None if done.exists() else _wrapper_gone(prefix)
+            if gone is not None and not done.exists() and not out.exists():
+                data = _not_completed(prefix, gone).encode()
+                _publish(out, data)
+                _publish(done, (hashlib.sha256(data).hexdigest() + "\n").encode())
+            if done.exists() or gone is not None:
+                pending.remove(prefix)
+        now = time.monotonic()
+        if pending and 0 < max_wait_seconds <= now - began:
+            rows = [
+                {
+                    "workstream": agent["name"],
+                    "state": "running" if spec["prefix"] in pending else "finished",
+                    "next": f"re-run `{runner}`; it reattaches",
+                }
+                for (agent, _), spec in zip(runs, specs, strict=True)
+            ]
+            return 75, {
+                "workstreams": rows,
+                "launch_script": str(script),
+                "launch_workflow_needed": False,
+            }
+        if pending and now >= report:
+            names = ", ".join(Path(prefix).name for prefix in pending)
+            print(
+                f"run-wave: {names} running after {now - began:.0f} s", file=sys.stderr
+            )
+            report = now + progress_interval
+        if pending:
+            time.sleep(poll_seconds)
+    evidence = claude_models.capture(catalogue, probes)
+    pipelines = [
+        agent for agent in launch["agents"] if not agent.get("workflow_executor")
+    ]
+    fixes = [False] * len(pipelines)
+    rows = []
+    for (agent, path), spec in zip(runs, specs, strict=True):
+        prefix = spec["prefix"]
+        row = {"workstream": agent["name"], "state": "ready", "reason": None}
+        try:
+            receipt = completed(spec, bind_record=False)
+        except ValueError as error:
+            out = Path(prefix + ".out")
+            header = out.read_text(errors="replace") if out.is_file() else ""
+            header = header.split("CODEX-FINAL-BEGIN\n", 1)[0]
+            rebind = shlex.join(
+                [spec["interpreter"], module, "rebind", "--spec", str(path)]
+            )
+            binding = re.search(r"^CODEX-EXIT=0$", header, re.M) and not re.search(
+                r"^WRAPPER-EXIT=0$", header, re.M
+            )
+            row.update(
+                state="failed",
+                reason=str(error),
+                next=f"run `{rebind}`, then re-run `{runner}`"
+                if binding
+                else f"read {prefix}.out and {prefix}.wrapper.log; prepare a successor run",
+            )
+        else:
+            if receipt["no_delivery"] and not _all_measure_only(
+                receipt["stdout"], spec["cards"]
+            ):
+                row.update(state="no_delivery", next=NO_DELIVERY_NEXT)
+            else:
+                fresh = _retained_route(path, spec, evidence)[2]
+                pipelines.append({"stages": fresh, "cards": spec["cards"]})
+                fixes.append(_requires_fix(receipt))
+                row.update(executor_requires_fix=fixes[-1], next=f"launch {script}")
+        rows.append(row)
+    needed = bool(pipelines)
+    script.write_text(
+        render_workflow(
+            guide=Path(launch["guide"]),
+            wave=int(launch["wave"]),
+            agents=pipelines,
+            initial_executor_failures=fixes,
+        )
+        if needed
+        else refusing_workflow(
+            Path(launch["guide"]),
+            int(launch["wave"]),
+            "DELEGATED_NOTHING_TO_LAUNCH: run-wave found no ready workstream; "
+            + "; ".join(f"{row['workstream']}: {row['state']}" for row in rows),
+        ),
+        encoding="utf-8",
+    )
+    failed = any(row["state"] == "failed" for row in rows)
+    return int(failed), {
+        "workstreams": rows,
+        "launch_script": str(script),
+        "launch_workflow_needed": needed,
+    }
 
 
 def _wrapper_gone(prefix: str) -> str | None:
@@ -2077,11 +2278,7 @@ def wait(spec_path: Path, seconds: float, rounds: int = 1) -> int:
             gone = _wrapper_gone(prefix)
             # The wrapper publishes .done before it ends, so this re-check is final.
             if gone is not None and not done.exists():
-                print(
-                    "CODEX-EXIT=NOT-COMPLETED\nWRAPPER-EXIT=NOT-COMPLETED\n"
-                    f"CODEX-FINAL-BEGIN\n{gone}; read {prefix}.wrapper.log\nCODEX-FINAL-END\n",
-                    end="",
-                )
+                print(_not_completed(prefix, gone), end="")
                 return 0
             if time.monotonic() >= until:
                 break
@@ -2187,6 +2384,23 @@ def main() -> int:
         target, changed = toolchain_rules(rules.parse_args(sys.argv[2:]).program)
         print(f"{'written' if changed else 'unchanged'}: {target}")
         return 0
+    if sys.argv[1:2] == ["run-wave"]:
+        runner = argparse.ArgumentParser(prog="workflow_codex.py run-wave")
+        runner.add_argument("--run-dir", type=Path, required=True)
+        runner.add_argument("--poll-seconds", type=float, default=5.0)
+        runner.add_argument("--max-wait-seconds", type=float, default=0.0)
+        runner.add_argument("--claude-catalogue", type=Path)
+        runner.add_argument("--claude-probes", type=Path)
+        options = runner.parse_args(sys.argv[2:])
+        code, result = run_wave(
+            options.run_dir,
+            poll_seconds=options.poll_seconds,
+            max_wait_seconds=options.max_wait_seconds,
+            catalogue=options.claude_catalogue,
+            probes=options.claude_probes,
+        )
+        print(json.dumps(result, indent=2))
+        return code
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
@@ -2204,7 +2418,7 @@ def main() -> int:
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=50)
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--from-role", choices=STAGE_ROLES, default="launcher")
+    parser.add_argument("--from-role", choices=STAGE_ROLES)
     parser.add_argument("--through-role", choices=STAGE_ROLES, default="fix")
     parser.add_argument("--claude-catalogue", type=Path)
     parser.add_argument("--claude-probes", type=Path)
