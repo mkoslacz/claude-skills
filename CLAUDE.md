@@ -531,14 +531,25 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `misdeclared_corpus_sweeps`, `ReceiptRoleCensusTests`' known-reader pins, the live-subject guard of
   `GateScopeDeclarationTests`, and one test per reader gate (an empty selection exits 5 and fails
   the dispatch). A whole-tree test that statically reaches `git log`/`git ls-files` over reports
-  needs a true-reason `RECEIPT_ROLE_EXEMPTIONS` entry (`tests/test_round_evidence.py`).
+  needs a true-reason `RECEIPT_ROLE_EXEMPTIONS` entry (`tests/test_round_evidence.py`). The six
+  newest-guide content readers of `tests/test_runtime_execution_contract.py` are `corpus-sweep`
+  (16.12.79 had moved them to `whole-tree`, so a defective guide failed only after it was
+  immutable); `test_the_newest_guide_readers_run_in_the_staged_gate` pins them (16.12.80).
 - A final `close-round` admits its own `context` step's commits: the committed re-record paths join
   the effective `--integration-path`/`--integration-repair` set (reason `context_budget_rerecord.py
   apply --advance-provenance`), the capture is refreshed and `integration_head` moves before
   `collect`/`readiness`; a resumed close re-reads them from `<run_dir>/context-committed-paths.json`.
   Its `handover.md` keeps `## Next command` and appends `## Post-close sequence` — the resolved
   `report-kit` → signer Workflow (`args.launchedAt`) → `report-author` → `round_close.py report` →
-  `launch-verify` commands; follow it rather than re-deriving them (16.12.79).
+  `launch-verify` commands; follow it rather than re-deriving them (16.12.79). In that sequence
+  the signer's facts skeleton carries `<...>` placeholders that `round_close.py draft` refuses
+  until filled; `report-author --decisions` names `signer_run_id` = the signer's Workflow agent id
+  (its `agent-<id>.jsonl`); `round_close.py report --facts` takes the signed facts plus key
+  `authorship` = `report-author`'s stdout JSON. `launch-outcome` needs `--collection` for every
+  close-round `collect.json` of the guide's waves plus `launch-verify/collect-final.json`, and
+  `package-preflight` runs its full check (`--ledger`/`--stages`) only after `ledger-init`.
+  `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
+  uncommitted declared path without `--message-file`) before any step (16.12.80).
 - `impl-guide`, `impl-verify` and `start-impl` keep static templates and checklists in on-demand
   `references/{skill}-templates.md`, cited where the text left. Keep the largest skill at or above
   45,455 B: below that, `tests.test_skill_payload_budget`'s live-tree re-derivation test fails
@@ -920,7 +931,10 @@ provenance resolves.
   the next invocation; a first-run failure the fix addresses is expected and a re-run passes.
 - **`writer_checks.py` puts `TMPDIR` inside the writer's worktree**, so tests that need a directory
   outside Git (`tests.test_finding_guard`, `tests.test_round_evidence`'s `decisions.md` case) fail
-  there and pass on a plain run; treat those as harness refusals, never card failures.
+  there and pass on a plain run; treat those as harness refusals, never card failures. A whole
+  suite started inside an agent's sandbox fails ~7 modules with `Operation not permitted` (writes
+  to the primary checkout's `.plumbrule/tmp.noindex/scratch/`) and can leave an empty
+  `.git/worktrees/<name>/index.lock` that blocks `git add`; the run of record is `close-round`'s.
 - **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
   subtractive repair (delete the check, demote non-invariant procedural checks from `REFUSE` to
   `WARN` per `tools/refusal_route.py`, or delete the duplicate reader) rather than adding bypasses.
