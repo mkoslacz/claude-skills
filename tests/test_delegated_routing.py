@@ -1500,6 +1500,84 @@ class StageDueTests(unittest.TestCase):
             self.due()
 
 
+class CleanRemeasurementStageDueTests(unittest.TestCase):
+    """B-8 OP-01: a `FAILED` card a clean re-measurement clears owes no `fix`."""
+
+    OWED = (
+        "the launcher return in codex-A.out did not end the pipeline with "
+        "DELEGATED_NO_DELIVERY, so the stage was due through fix"
+    )
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.spec = self.root / "codex-A.launch.json"
+        self.spec.write_text(json.dumps({"cards": ["IMPL-1"], "runner": "direct"}))
+        self.record = self.root / "executor.jsonl"
+        self.record.write_text("{}\n")
+
+    def run_with(
+        self,
+        state: str = "complete",
+        returned: str | None = "re-ran ps\nREMEASUREMENT=PASS\n",
+        rows: tuple[str, ...] | None = (
+            "| IMPL-1 | test | ps -p 1 | 0 | PASS | c | c |",
+        ),
+    ) -> str | None:
+        """`stage_due(..., "fix")` for an executor that declared `IMPL-1: FAILED`."""
+        data = (
+            'CODEX-EXIT=0\nCODEX-DELIVERY=["a.py"]\nWRAPPER-EXIT=0\n'
+            "CODEX-FINAL-BEGIN\nIMPL-1: FAILED — the sandbox refused `ps`\n"
+            f"Terminal state: {state}\nCODEX-FINAL-END\n"
+        ).encode()
+        (self.root / "codex-A.out").write_bytes(data)
+        (self.root / "codex-A.done").write_text(hashlib.sha256(data).hexdigest() + "\n")
+        saved = self.root / "codex-A.integrator-return.txt"
+        table = self.root / "codex-A.integration.md"
+        for path, text in (
+            (saved, returned),
+            (
+                table,
+                None
+                if rows is None
+                else "| Card | Kind | Command / reason | Exit | Observed | Commit | "
+                "Measured at |\n|---|---|---|---|---|---|---|\n" + "\n".join(rows),
+            ),
+        ):
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(text)
+        return stage_due(self.record, str(self.spec), "fix")
+
+    def test_a_cleared_run_owes_no_fix(self) -> None:
+        self.assertIsNone(self.run_with())
+
+    def test_every_other_run_owes_fix(self) -> None:
+        for name, kwargs in (
+            ("blocked", {"state": "blocked"}),
+            ("FAIL", {"returned": "REMEASUREMENT=FAIL\n"}),
+            ("neither line", {"returned": "re-ran ps\n"}),
+            (
+                "a non-zero exit",
+                {"rows": ("| IMPL-1 | test | ps -p 1 | 1 | refused | c | c |",)},
+            ),
+            (
+                "a non-integer exit",
+                {"rows": ("| IMPL-1 | test | ps -p 1 | — | not run | c | c |",)},
+            ),
+            (
+                "no test row",
+                {"rows": ("| IMPL-1 | no-test-owed | docs only | — | none | c | c |",)},
+            ),
+            ("a missing return", {"returned": None}),
+            ("a missing table", {"rows": None}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.run_with(**kwargs), self.OWED)
+
+
 class LauncherMeasureOnlyTests(unittest.TestCase):
     """Retain reads an empty delivery as the pipeline does: all measure-only runs on."""
 

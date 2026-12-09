@@ -415,13 +415,20 @@ def _pipeline_script() -> str:
     )
 
 
-def _run_pipeline(script: str, final: str) -> list[str]:
+#: An integrator return carrying neither `REMEASUREMENT=` line: after a `FAILED`
+#: card it still starts `fix` (B-8 OP-01), so the reading of the card decides.
+NO_VERDICT = "integrated\n"
+
+
+def _run_pipeline(
+    script: str, final: str, integrated: str = "REMEASUREMENT=PASS\n"
+) -> list[str]:
     launcher = (
         "CODEX-EXIT=0\nWRAPPER-EXIT=0\n"
         f'CODEX-OUT-SHA256={"a" * 64}\nCODEX-DELIVERY=["delivered.txt"]\n'
         f"CODEX-FINAL-BEGIN\n{final}\nCODEX-FINAL-END\n"
     )
-    responses = [launcher, "REMEASUREMENT=PASS\n", "fixed\n"]
+    responses = [launcher, integrated, "fixed\n"]
     harness = (
         f"const args = {{launchedAt: {int(time.time() * 1000)}}};\n"
         "const seen = []; let index = 0;\n"
@@ -441,16 +448,18 @@ def _run_pipeline(script: str, final: str) -> list[str]:
 @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
 class GeneratedRouteTests(unittest.TestCase):
     def test_executor_failure_or_blocked_starts_fix_after_integrator_pass(self):
+        # B-8 OP-01: a `FAILED` card the integrator's re-runs pass is cleared; a
+        # `blocked` executor still starts `fix` after `REMEASUREMENT=PASS`.
         script = _pipeline_script()
-        for final in (
-            "IMPL-8: FAILED\r\nTerminal state: complete",
-            "IMPL-8: OK\u2028Terminal state: blocked",
+        for final, expected in (
+            ("IMPL-8: FAILED\r\nTerminal state: complete", ["launcher", "integrator"]),
+            (
+                "IMPL-8: OK\u2028Terminal state: blocked",
+                ["launcher", "integrator", "fix"],
+            ),
         ):
             with self.subTest(final=final):
-                self.assertEqual(
-                    _run_pipeline(script, final),
-                    ["launcher", "integrator", "fix"],
-                )
+                self.assertEqual(_run_pipeline(script, final), expected)
 
     def test_bold_and_space_padded_executor_failure_starts_fix(self):
         script = _pipeline_script()
@@ -462,7 +471,7 @@ class GeneratedRouteTests(unittest.TestCase):
         ):
             with self.subTest(final=final):
                 self.assertEqual(
-                    _run_pipeline(script, final),
+                    _run_pipeline(script, final, NO_VERDICT),
                     ["launcher", "integrator", "fix"],
                 )
 
@@ -488,8 +497,10 @@ class GeneratedRouteTests(unittest.TestCase):
         script = _pipeline_script()
         for final, expected_fix in cases:
             with self.subTest(final=final), tempfile.TemporaryDirectory() as directory:
-                route_due = "fix" in _run_pipeline(script, final)
-                record, run = _stage_due_case(Path(directory), final, ["IMPL-8"])
+                route_due = "fix" in _run_pipeline(script, final, NO_VERDICT)
+                record, run = _stage_due_case(
+                    Path(directory), final, ["IMPL-8"], NO_VERDICT
+                )
                 retained_due = (
                     delegated_routing.stage_due(record, run, "fix") is not None
                 )
@@ -502,10 +513,12 @@ class GeneratedRouteTests(unittest.TestCase):
         for status, expected_fix in (("OK", False), ("FAILED", True)):
             final = READINGS_AFTER_STATUSES.format(status=status)
             with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
-                record, run = _stage_due_case(Path(root), final, ["IMPL-8", "IMPL-9"])
+                record, run = _stage_due_case(
+                    Path(root), final, ["IMPL-8", "IMPL-9"], NO_VERDICT
+                )
                 self.assertEqual(
                     (
-                        "fix" in _run_pipeline(script, final),
+                        "fix" in _run_pipeline(script, final, NO_VERDICT),
                         delegated_routing.stage_due(record, run, "fix") is not None,
                     ),
                     (expected_fix, expected_fix),
@@ -532,7 +545,9 @@ class GeneratedRouteTests(unittest.TestCase):
         )
 
 
-def _stage_due_case(root: Path, final: str, cards: list[str]) -> tuple[Path, str]:
+def _stage_due_case(
+    root: Path, final: str, cards: list[str], integrated: str = "REMEASUREMENT=PASS\n"
+) -> tuple[Path, str]:
     run_dir = root / "run"
     records = run_dir / "records"
     records.mkdir(parents=True)
@@ -560,7 +575,7 @@ def _stage_due_case(root: Path, final: str, cards: list[str]) -> tuple[Path, str
         + "\n"
     )
     Path(str(run)[: -len(".launch.json")] + ".integrator-return.txt").write_text(
-        "REMEASUREMENT=PASS\n"
+        integrated
     )
     return record, str(run)
 
@@ -1078,10 +1093,13 @@ class StageBriefTests(unittest.TestCase):
                             ],
                         )
                         self.assertIn(
-                            "executor-declared `FAILED` card or `blocked` state", text
+                            "A `blocked` executor or the FAIL line starts the fix stage; "
+                            "a passing `FAILED` card does not.",
+                            text,
                         )
                         self.assertIn(
-                            "if any re-run test exited non-zero or missed its card's expectation, "
+                            "if any re-run check exited non-zero, missed its card's "
+                            "expectation or was not run, or the executor is `blocked`, "
                             "else `REMEASUREMENT=PASS`",
                             text,
                         )

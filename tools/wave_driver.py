@@ -1781,7 +1781,7 @@ def render_brief(
         )
     )
     parts.append(
-        "A card is `OK` when every check that ran passed, even while checks are pending; list pending checks under `Pending integration checks`. `FAILED` means a check that ran failed after the change or a DoD item is unmet for another reason. Pending checks never make the terminal state `blocked`.\n"
+        "A card is `OK` when every check that ran passed, even while checks are pending; list pending checks under `Pending integration checks`. A check that failed or could not start only because of the sandbox or host boundary (an in-repository `TMPDIR`, a refused `ps`, `$(...)` or loopback socket, no browser) is pending too: list its exact command and the refusal it printed, copied verbatim, never re-typed. `FAILED` means a check that ran failed on the change itself or a DoD item is unmet. Pending checks never make the terminal state `blocked`.\n"
     )
     parts.append(
         "## Return this workstream report\n"
@@ -1796,8 +1796,8 @@ def render_brief(
             for card in agent.plan.cards
         )
         + "Changed paths: {exact list}\n"
-        "Pending integration checks: {none, or the verbatim stdout of "
-        f"`{checks} pending`}}\n"
+        "Pending integration checks: {none, the verbatim stdout of "
+        f"`{checks} pending`, and/or each sandbox-refused check's command and verbatim refusal}}\n"
         "Terminal state: complete | blocked\n"
         "Workspace closeout: {git status --porcelain, verbatim}\n"
         "Deviations: {none, or each with its reason}\n"
@@ -3533,11 +3533,10 @@ def retain_workflow_records(
         _launcher_end,
         _launcher_header,
         _reattached_return,
-        _remeasurement_failed,
         direct_end,
+        remeasured,
         stage_due,
         stage_record,
-        stage_return,
     )
     from tools.workflow_codex import STAGE_ROLES
 
@@ -4087,9 +4086,7 @@ def retain_workflow_records(
                         fix_due = (
                             stage_due(record, executor, role) is not None
                             if launcher is None
-                            else _remeasurement_failed(
-                                stage_return(executor, "integrator")
-                            )
+                            else remeasured(executor)[0] == "FAIL"
                         )
                     except ValueError as error:
                         detail, route = untail(error)
@@ -7099,7 +7096,12 @@ def _extract_native_return_text(record_path: Path) -> str:
 
 
 def _delegated_unfixed_failed_cards(closed: Mapping[str, Any]) -> list[str]:
-    """Return delegated failed cards not already repaired by a Fixed-by commit."""
+    """Return delegated failed cards neither repaired by a Fixed-by commit nor cleared.
+
+    A card is cleared by a non-`blocked` receipt's `workflow_codex.cleared` rows.
+    """
+    from tools.workflow_codex import cleared
+
     failed: list[str] = []
     for receipt in closed.get("delegated_execution", ()):
         if not isinstance(receipt, Mapping):
@@ -7116,7 +7118,14 @@ def _delegated_unfixed_failed_cards(closed: Mapping[str, Any]) -> list[str]:
                 if isinstance(card, str):
                     fixed.add(tier.normalise_card(card))
         for card in receipt.get("failed_cards", ()) or ():
-            if isinstance(card, str):
+            if isinstance(card, str) and not (
+                receipt.get("terminal_state") != "blocked"
+                and cleared(
+                    receipt.get("remeasurement"),
+                    receipt.get("integration_rows"),
+                    [card],
+                )
+            ):
                 norm = tier.normalise_card(card)
                 if norm not in fixed and norm not in failed:
                     failed.append(norm)

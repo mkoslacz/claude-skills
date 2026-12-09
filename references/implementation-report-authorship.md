@@ -108,8 +108,9 @@ classified `ready`, `no_delivery` (an empty delivery whose report marks every ca
 `ready`) or `failed`. A rollout binding failure names `workflow_codex.py rebind`, after which a
 re-run renders again. The render is `launch.workflow.js` over every ready workstream, beside any
 native writer in the launch input, with the model evidence read at render time: each `integrator`
-starts on its own prompt, with no `.out` relayed, and `fix` follows an executor `FAILED` card, a
-`blocked` state or an integrator `REMEASUREMENT=FAIL`. Exit 0 renders, 1 reports a failed
+starts on its own prompt, with no `.out` relayed, and `fix` follows a `blocked` executor, an
+integrator `REMEASUREMENT=FAIL`, or an executor `FAILED` card the integrator's return does not
+clear with `REMEASUREMENT=PASS`. Exit 0 renders, 1 reports a failed
 workstream and 75 reports `--max-wait-seconds` expired with executors still running.
 
 `workflow_codex.py collect` and wave close read `.out` and `.done` from disk and need no
@@ -231,11 +232,13 @@ verifier, which re-measures every card. Only the fix stage's own rows may use a 
 the form `| Card | control | <exact command> | <integer exit> | <observation> | <card commit or none> | <base or full commit inside base..HEAD> |`; it satisfies neither row requirement and never makes remeasurement fail. An unchanged worktree result is
 `DELEGATED_NO_DELIVERY` and cannot be closed as delivered. The pipeline has three stages, launcher,
 integrator and fix, and no reviewer: the integrator runs at the card's own resolved tier pair with
-an explicit effort and ends its return with `REMEASUREMENT=FAIL` when any re-run test exited non-zero
-or missed its card's expectation, or `REMEASUREMENT=PASS` otherwise. The fix stage, at that same
-pair, starts after an exact `REMEASUREMENT=FAIL` line or an executor-declared
-`FAILED` card or `blocked` state; a passing re-measurement with no executor failure ends the
-pipeline without it. `impl-verify` is the one review, and independent
+an explicit effort, re-runs the pending checks and every failing check of a `FAILED` card, and ends
+its return with `REMEASUREMENT=FAIL` when any re-run check exited non-zero, missed its card's
+expectation or was not run, or the executor ended `blocked`, or `REMEASUREMENT=PASS` otherwise. The
+fix stage, at that same pair, starts after a `blocked` executor, an exact `REMEASUREMENT=FAIL` line,
+or an executor-declared `FAILED` card without `REMEASUREMENT=PASS`; a passing re-measurement ends
+the pipeline without it, so a card that failed only at the sandbox is cleared and gets no
+redispatch. `impl-verify` is the one review, and independent
 verification owns closure.
 
 Wave close writes each admitted workstream's receipt into its run's `close.json`. Its `commits` rows

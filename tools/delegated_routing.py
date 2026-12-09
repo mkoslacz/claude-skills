@@ -257,23 +257,29 @@ def _reattached_return(run: object) -> tuple[str, str] | None:
         ) from error
 
 
-def _remeasurement_failed(saved: Path) -> bool:
-    """Whether the integrator's saved return holds the line that starts the fix stage.
+def remeasured(run: object) -> tuple[str | None, list[dict[str, Any]] | None]:
+    """The integrator's saved `REMEASUREMENT=` value (`FAIL` wins) and table rows, or ``None``."""
+    from tools import workflow_codex as wc
 
-    It reads the lines as the generated pipeline's `/^REMEASUREMENT=FAIL$/m` does.
-    An integrator that saved no return owes no fix: its own stage is the missing one.
-    """
-    from tools.workflow_codex import REMEASUREMENT_FAILED
-
-    if not saved.is_file():
-        return False
+    saved = stage_return(run, "integrator")
+    table = Path(f"{wc.completion_prefix(Path(str(run)))}.integration.md")
     try:
-        text = saved.read_text(encoding="utf-8")
+        text = saved.read_text(encoding="utf-8") if saved.is_file() else ""
     except (OSError, UnicodeError) as error:
         raise ValueError(
             f"the saved integrator return {saved.name} is unreadable"
         ) from error
-    return REMEASUREMENT_FAILED in _JS_LINE_TERMINATOR.split(text)
+    lines = _JS_LINE_TERMINATOR.split(text)
+    state = next((s for s in ("FAIL", "PASS") if f"REMEASUREMENT={s}" in lines), None)
+    return state, [
+        {
+            "card": wc._normalise_card_cell(c) or c,
+            "kind": k,
+            "exit": int(x) if re.fullmatch(r"-?\d+", x) else None,
+        }
+        for c, k, _, x, *_ in wc._table_rows(table.read_text(encoding="utf-8"))
+        if (c, k) != ("Card", "Kind") and k.strip("-: ")
+    ] if table.is_file() else None
 
 
 def direct_run(run: object) -> bool:
@@ -322,9 +328,9 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     `workflow_codex.py resume` of *run* was rendered through, else the last. A
     pipeline ended otherwise owes only the stages such a resume was rendered
     through, as after `rebind`. The `fix` stage is owed when the retained executor
-    result declares a failed card or blocked terminal state, or when the integrator's
-    saved return carries the `REMEASUREMENT=FAIL` line; a passing re-measurement ends
-    the pipeline only when the executor declared no failure. A run whose spec declares
+    result declares a blocked terminal state, when the integrator's saved return
+    carries the `REMEASUREMENT=FAIL` line, or when a failed card lacks
+    `workflow_codex.cleared` clearance (:func:`remeasured`). A run whose spec declares
     `"runner": "direct"` has no launcher: its published receipt decides
     (:func:`direct_end`). A return that cannot be read raises ``ValueError``.
     """
@@ -336,6 +342,7 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     from tools.workflow_codex import (
         STAGE_ROLES,
         _executor_result,
+        cleared,
         final_block_lines,
         _published,
         completion_prefix,
@@ -392,7 +399,8 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
     if through is None or STAGE_ROLES.index(role) > STAGE_ROLES.index(through):
         return None
     if role == "fix":
-        executor_failed = False
+        failed: list[str] = []
+        blocked = False
         if ended is None:
             try:
                 executor_spec = json.loads(Path(run).read_text(encoding="utf-8"))
@@ -423,22 +431,20 @@ def stage_due(record: Path, run: object, role: str) -> str | None:
                     cards if isinstance(cards, list) else [],
                     require_complete=isinstance(cards, list) and bool(cards),
                 )
-                executor_failed = report is None or bool(
-                    report
-                    and (
-                        any(status == "FAILED" for status in report[0].values())
-                        or report[1] == "blocked"
-                    )
-                )
+                blocked = report is None or report[1] == "blocked"
+                failed = [c for c, s in (report or ({},))[0].items() if s == "FAILED"]
             if Path(prefix + ".out").exists():
-                failed_cards, terminal_state = _executor_result(
+                failed, terminal_state = _executor_result(
                     executed,
                     cards if isinstance(cards, list) else [],
                     require_complete=isinstance(cards, list) and bool(cards),
                 )
-                executor_failed = bool(failed_cards) or terminal_state == "blocked"
-        if not executor_failed and not _remeasurement_failed(
-            stage_return(run, "integrator")
+                blocked = terminal_state == "blocked"
+        state, table = remeasured(run)
+        if (
+            not blocked
+            and state != "FAIL"
+            and (not failed or cleared(state, table, failed))
         ):
             return None
     if ended:

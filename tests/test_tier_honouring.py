@@ -2739,5 +2739,48 @@ class DirectRunnerHonouringTests(TierHonouringFixture):
         )
 
 
+class ClearedFixStageHonouringTests(TierHonouringFixture):
+    """B-8 OP-01: a `FAILED` card a clean re-measurement cleared owes no `fix` record."""
+
+    MODEL = DirectRunnerHonouringTests.MODEL
+    direct = DirectRunnerHonouringTests.direct
+    keep = DirectRunnerHonouringTests.keep
+    reading = DirectRunnerHonouringTests.reading
+
+    def remeasured(self, returned: str) -> None:
+        (self.root / "codex-A.integrator-return.txt").write_text(returned)
+        (self.root / "codex-A.integration.md").write_text(
+            "| Card | Kind | Command / reason | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| IMPL-1 | test | ps -p 1 | 0 | PASS | c | c |\n"
+        )
+
+    def test_a_cleared_failure_needs_no_fix_record_until_the_remeasurement_fails(
+        self,
+    ) -> None:
+        guide = self.direct(card="FAILED — the sandbox refused `ps`")
+        self.keep("integrator")
+        self.remeasured("re-ran ps\nREMEASUREMENT=PASS\n")
+        self.assertEqual(self.reading(guide), (TIER.EXIT_OK, [(TIER.AGREE, [])]))
+        self.remeasured("re-ran ps\nREMEASUREMENT=FAIL\n")
+        self.assertEqual(
+            self.reading(guide),
+            (
+                TIER.EXIT_REFUSED,
+                [
+                    (
+                        TIER.REFUSED,
+                        [
+                            "STAGE_RECORD_MISSING: fix stage record executor.fix.jsonl "
+                            "was not kept; the launcher return in codex-A.out did not "
+                            "end the pipeline with DELEGATED_NO_DELIVERY, so the stage "
+                            "was due through fix"
+                        ],
+                    )
+                ],
+            ),
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover - direct invocation
     unittest.main()

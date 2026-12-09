@@ -1004,6 +1004,7 @@ def stages(
                     + "; "
                     "stop on refusal. Read model, effort, exit and usage from that validated .out, never from the brief. "
                     "Re-run each test the executor return lists under `Pending integration checks` at its card's commit as a `test` row, preserving the exact command, real exit, observation and full commit IDs. "
+                    "Re-run each failing check the executor return names for a `FAILED` card the same way. "
                     "Do not run card readings or negative controls; `close-round --final` runs each card's guide-time readings, and the independent verifier re-measures every card. "
                     f"The exact card IDs for this workstream are: {', '.join(spec.get('cards') or agent.plan.cards)}. Use those IDs in the Card cell; do not use ranges or lists. "
                     "Commit one focused commit per card through that route; split shared files by hunk. "
@@ -1018,8 +1019,9 @@ def stages(
                     + f"Save your complete stage return verbatim to `{prefix}.integrator-return.txt`. "
                     f"Wave close persists the executor receipt and this table in `{spec_path.parent / CLOSE_RECORD}`, "
                     "the durable record the implementation report cites; never transcribe them by hand. "
-                    f"End your return with exactly one line, `{REMEASUREMENT_FAILED}` if any re-run test exited non-zero "
-                    "or missed its card's expectation, else `REMEASUREMENT=PASS`. An executor-declared `FAILED` card or `blocked` state still starts the fix stage. "
+                    f"End your return with exactly one line, `{REMEASUREMENT_FAILED}` if any re-run check exited non-zero, "
+                    "missed its card's expectation or was not run, or the executor is `blocked`, else `REMEASUREMENT=PASS`. "
+                    "A `blocked` executor or the FAIL line starts the fix stage; a passing `FAILED` card does not. "
                     "Return the card commits, table path and unresolved claims.\n"
                 )
                 if _corpus_owed(spec, agent):
@@ -1145,7 +1147,7 @@ def render_workflow(
     wave: int,
     agents: Sequence[Mapping[str, Any]],
     initial_returns: Sequence[str | None] | None = None,
-    initial_executor_failures: Sequence[bool] | None = None,
+    initial_executor_failures: Sequence[bool | str] | None = None,
 ) -> str:
     """One tracked pipeline per workstream; its evidence is checked once, at launch.
 
@@ -1214,11 +1216,12 @@ def render_workflow(
         "  if (stages.some((stage) => launchedAt >= stage.expires)) throw new Error('CLAUDE_MODEL_EVIDENCE_STALE: prepare before launch');\n"
         "  let previous = INITIAL_RETURNS[pipelineIndex] || '';\n"
         "  let executorRequiresFix = INITIAL_EXECUTOR_FAILURES[pipelineIndex];\n"
+        "  let executorBlocked = executorRequiresFix === 'blocked';\n"
         "  const results = [];\n"
         "  for (const stage of stages) {\n"
-        "    if (stage.role === 'fix' && !executorRequiresFix && !/^"
+        "    if (stage.role === 'fix' && !executorBlocked && !/^"
         + REMEASUREMENT_FAILED
-        + "$/m.test(previous)) continue;\n"
+        + "$/m.test(previous) && (!executorRequiresFix || /^REMEASUREMENT=PASS$/m.test(previous))) continue;\n"
         "    const attempts = stage.role === 'launcher' ? "
         + str(LAUNCHER_REATTACH_ATTEMPTS)
         + " : 1;\n"
@@ -1255,7 +1258,7 @@ def render_workflow(
         "        const headerStates = lines.map((line) => line.match(/^#*\\s*Agent \\d+ \\u2014 Workstream\\b.*?(?:\\u2014|\\u2013|:)\\s*(complete|blocked)$/)).filter(Boolean);\n"
         "        const terminalState = explicitStates.length ? explicitStates[0][1] : headerStates.length === 1 ? headerStates[0][1] : null;\n"
         "        const completeTerminal = explicitStates.length === 1 ? explicitStates[0][1] === 'complete' : explicitStates.length === 0 && headerStates.length > 0 && headerStates.every((state) => state[1] === 'complete');\n"
-        "        executorRequiresFix = finalBlock === null || lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line)) || terminalState === 'blocked';\n"
+        "        executorBlocked = finalBlock === null || terminalState === 'blocked'; executorRequiresFix = executorBlocked || lines.some((line) => /^IMPL-\\d+\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*FAILED\\b/.test(line));\n"
         "        results.push({label: stage.label, role: stage.role, result});\n"
         # A card's repeated status rows count once, as `_all_measure_only` reads them.
         "        const cardRows = lines.map((line) => line.match(/^(IMPL-\\d+)\\s*(?::|\\u2014|\\u2013|\\s-\\s)\\s*(OK|FAILED)(.*)$/)).filter(Boolean).filter((row, index, rows) => rows.findIndex((other) => other[1] === row[1]) === index);\n"
@@ -1371,6 +1374,17 @@ def _record_cards(record: Mapping[str, Any]) -> list[str]:
     return [card] if isinstance(card, str) else []
 
 
+def cleared(state: str | None, rows: object, failed: Sequence[str]) -> bool:
+    """`PASS`, no non-zero (or non-integer `test`) `Exit`, a `test` row per failed card."""
+    if state != "PASS" or not isinstance(rows, list):
+        return False
+    tests = {row["card"] for row in rows if row["kind"] == "test"}
+    return all(
+        row["exit"] == 0 or (row["exit"] is None and row["kind"] != "test")
+        for row in rows
+    ) and all((_normalise_card_cell(card) or card) in tests for card in failed)
+
+
 def _close_agent(
     agent: Mapping[str, Any],
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -1428,6 +1442,9 @@ def _close_agent(
             )
     executor = f"Executed-by: codex {receipt['model']} {receipt['effort']} (delegated)"
     allowed = {executor}
+    from tools.delegated_routing import remeasured
+
+    state, rows = remeasured(str(spec_path))
     for stage in agent.get("stages", []):
         if stage.get("role") not in STAGE_ROLES or stage.get("role") == "launcher":
             continue
@@ -1482,6 +1499,9 @@ def _close_agent(
         "remeasurement_table": table,
         "commits": commit_records,
         "failed_cards": list(receipt.get("failed_cards", ())),
+        "terminal_state": receipt["terminal_state"],
+        "remeasurement": state,
+        "integration_rows": rows,
         "run_directory": str(spec_path.parent),
     }, []
 
@@ -2077,11 +2097,11 @@ def resume_workflow(
     return destination
 
 
-def _requires_fix(receipt: Mapping[str, Any] | None) -> bool:
-    """Whether an executor receipt declares a `FAILED` card or a `blocked` state."""
-    return receipt is not None and (
-        bool(receipt["failed_cards"]) or receipt["terminal_state"] == "blocked"
-    )
+def _requires_fix(receipt: Mapping[str, Any] | None) -> bool | str:
+    """`blocked` for a blocked executor, else whether it declares a `FAILED` card."""
+    if receipt is not None and receipt["terminal_state"] == "blocked":
+        return "blocked"
+    return receipt is not None and bool(receipt["failed_cards"])
 
 
 def _not_completed(prefix: str, gone: str) -> str:
@@ -2183,7 +2203,7 @@ def run_wave(
         if not agent.get("workflow_executor"):
             claude_models.require_pair(agent["model"], agent["effort"], evidence)
             pipelines.append({**agent, "model_evidence": evidence})
-    fixes = [False] * len(pipelines)
+    fixes: list[bool | str] = [False] * len(pipelines)
     rows = []
     for (agent, path), spec in zip(runs, specs, strict=True):
         prefix = spec["prefix"]
@@ -2216,7 +2236,9 @@ def run_wave(
                 fresh = _retained_route(path, spec, evidence)[2]
                 pipelines.append({"stages": fresh, "cards": spec["cards"]})
                 fixes.append(_requires_fix(receipt))
-                row.update(executor_requires_fix=fixes[-1], next=f"launch {script}")
+                row.update(
+                    executor_requires_fix=bool(fixes[-1]), next=f"launch {script}"
+                )
         rows.append(row)
     needed = bool(pipelines)
     script.write_text(

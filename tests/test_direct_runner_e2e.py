@@ -519,7 +519,13 @@ class DirectRunnerE2ETests(flow.DeliveryFlowFixture):
             stage["label"] for agent in prepared["agents"] for stage in agent["stages"]
         )
         publish = workflow.DirectRunnerTests.publish
-        # A `FAILED` card and a `blocked` state each start `fix`, however the integrator ends.
+        first_fix = next(
+            stage["label"]
+            for stage in prepared["agents"][0]["stages"]
+            if stage["role"] == "fix"
+        )
+        # A `blocked` state starts `fix` however the integrator ends; a `FAILED`
+        # card whose re-runs end `REMEASUREMENT=PASS` (B-8 OP-01) does not.
         publish(first, "FAILED")
         publish(second, "OK", state="blocked")
         code, result, _ = self.run_wave(prepared, deliver=())
@@ -530,7 +536,8 @@ class DirectRunnerE2ETests(flow.DeliveryFlowFixture):
             status,
             sorted(option["label"] for option in seen),
         )
-        # Retention owes `fix` its transcript, naming the first workstream's.
+        # Retention owes `fix` its transcript, naming the first workstream's while
+        # its integrator saved no clearing return, then the blocked one's.
         integrators = self.stage_transcripts(prepared)
         self.retain(
             "fix",
@@ -539,6 +546,26 @@ class DirectRunnerE2ETests(flow.DeliveryFlowFixture):
             refusal=(
                 2,
                 "WAVE_DRIVER_RETAIN: Agent 1/fix needs exactly one completed transcript",
+            ),
+        )
+        Path(first["prefix"] + ".integrator-return.txt").write_text(
+            "fixture\nREMEASUREMENT=PASS\n"
+        )
+        Path(first["prefix"] + ".integration.md").write_text(
+            "| Card | Kind | Command / reason | Exit | Observed | Commit | Measured at |\n"
+            "|---|---|---|---|---|---|---|\n"
+            + "".join(
+                f"| {card} | test | ps -p 1 | 0 | PASS | c | c |\n"
+                for card in first["cards"]
+            )
+        )
+        self.retain(
+            "fix",
+            "fix",
+            integrators,
+            refusal=(
+                2,
+                "WAVE_DRIVER_RETAIN: Agent 2/fix needs exactly one completed transcript",
             ),
         )
         # A clean executor and an integrator ending `REMEASUREMENT=FAIL` start it too.
@@ -576,7 +603,7 @@ class DirectRunnerE2ETests(flow.DeliveryFlowFixture):
                 retained["owed"],
             ),
             (
-                (0, [True, True], 0, labels),
+                (0, [True, True], 0, [label for label in labels if label != first_fix]),
                 (0, [False, False], 0, labels),
                 [
                     "Agent 1/integrator",

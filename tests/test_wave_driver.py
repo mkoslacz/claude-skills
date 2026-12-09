@@ -7275,6 +7275,47 @@ class WriterWaitBoundaryTests(GitFixture):
         )
 
 
+class SandboxPendingWriterPromptTests(GitFixture):
+    """B-8 OP-01: a check refused only by the sandbox is pending, never `FAILED`."""
+
+    def test_a_sandbox_refused_check_is_pending_with_its_verbatim_refusal(
+        self,
+    ) -> None:
+        rendered = subject.render_brief(
+            guide_path=self.root / GUIDE_PATH,
+            guide=LAUNCHABLE_GUIDE,
+            wave=1,
+            base=self.base,
+            agent=subject.read_wave_agents(LAUNCHABLE_GUIDE, 1)[0],
+            prefix="PREFIX\n",
+            brief=self.directory / "brief.txt",
+        )
+        lines = rendered.splitlines()
+        rule = next(line for line in lines if line.startswith("A card is `OK`"))
+        self.assertEqual(
+            rule,
+            "A card is `OK` when every check that ran passed, even while checks are "
+            "pending; list pending checks under `Pending integration checks`. A check "
+            "that failed or could not start only because of the sandbox or host "
+            "boundary (an in-repository `TMPDIR`, a refused `ps`, `$(...)` or loopback "
+            "socket, no browser) is pending too: list its exact command and the "
+            "refusal it printed, copied verbatim, never re-typed. `FAILED` means a "
+            "check that ran failed on the change itself or a DoD item is unmet. "
+            "Pending checks never make the terminal state `blocked`.",
+        )
+        field = next(
+            line for line in lines if line.startswith("Pending integration checks: ")
+        )
+        head, tail = field.split(" pending`, ", 1)
+        self.assertEqual(
+            (head.split("`", 1)[0], tail),
+            (
+                "Pending integration checks: {none, the verbatim stdout of ",
+                "and/or each sandbox-refused check's command and verbatim refusal}",
+            ),
+        )
+
+
 class GuideSourcePathsTests(unittest.TestCase):
     def test_source_entries_accept_plain_and_backticked_paths_and_strip_selectors(
         self,

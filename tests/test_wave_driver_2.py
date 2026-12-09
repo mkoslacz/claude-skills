@@ -9273,3 +9273,128 @@ class PublicationArtifactPathTests(unittest.TestCase):
                 self.assertIn("byte count", publication)
                 self.assertIn("SHA-256", publication)
                 self.assertIn("never the report text", publication)
+
+
+def _delegated_receipt(
+    terminal_state: str = "complete",
+    remeasurement: str | None = "PASS",
+    rows: list[dict[str, Any]] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """One close receipt whose executor declared `IMPL-5: FAILED`."""
+    return {
+        "failed_cards": ["IMPL-5"],
+        "terminal_state": terminal_state,
+        "commits": [],
+        "remeasurement": remeasurement,
+        "integration_rows": [{"card": "IMPL-5", "kind": "test", "exit": 0}]
+        if rows is None
+        else rows,
+        **extra,
+    }
+
+
+class ClearedDelegatedFailureTests(unittest.TestCase):
+    """B-8 OP-01: a card failed only by its sandbox is cleared by a passing re-measurement."""
+
+    def unfixed(self, *receipts: dict[str, Any]) -> list[str]:
+        return subject._delegated_unfixed_failed_cards(
+            {"delegated_execution": list(receipts)}
+        )
+
+    def test_the_op_01_reading_clears_only_the_passing_non_blocked_receipt(
+        self,
+    ) -> None:
+        self.assertEqual(
+            (
+                self.unfixed(_delegated_receipt()),
+                self.unfixed(_delegated_receipt("blocked")),
+                self.unfixed(
+                    _delegated_receipt(
+                        remeasurement="FAIL",
+                        rows=[{"card": "IMPL-5", "kind": "test", "exit": 1}],
+                    )
+                ),
+            ),
+            ([], ["IMPL-5"], ["IMPL-5"]),
+        )
+
+    def test_a_pass_without_a_clean_test_row_keeps_the_card(self) -> None:
+        for name, receipt in (
+            ("no test row", _delegated_receipt(rows=[])),
+            (
+                "only a no-test-owed row",
+                _delegated_receipt(
+                    rows=[{"card": "IMPL-5", "kind": "no-test-owed", "exit": None}]
+                ),
+            ),
+            (
+                "a row at exit 1",
+                _delegated_receipt(
+                    rows=[
+                        {"card": "IMPL-5", "kind": "test", "exit": 0},
+                        {"card": "IMPL-5", "kind": "test", "exit": 1},
+                    ]
+                ),
+            ),
+            (
+                "a non-integer test exit",
+                _delegated_receipt(
+                    rows=[{"card": "IMPL-5", "kind": "test", "exit": None}]
+                ),
+            ),
+            (
+                "no integration rows",
+                _delegated_receipt(rows=None, integration_rows=None),
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.unfixed(receipt), ["IMPL-5"])
+
+    def test_a_receipt_written_before_the_new_keys_keeps_today_s_answer(self) -> None:
+        legacy = {"failed_cards": ["IMPL-5"], "commits": []}
+        fixed = {
+            **legacy,
+            "commits": [
+                {
+                    "commit": "abc1234",
+                    "card": "IMPL-5",
+                    "attribution": "Fixed-by: claude-opus-4-6 high (delegated fix stage)",
+                }
+            ],
+        }
+        self.assertEqual((self.unfixed(legacy), self.unfixed(fixed)), (["IMPL-5"], []))
+
+    def test_a_close_hands_no_redispatch_to_a_cleared_card(self) -> None:
+        case = CloseRoundTests(
+            "test_delegated_failed_cards_redispatch_and_skip_fixed_by"
+        )
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        real_close = subject.close
+        receipts = [
+            {
+                **_delegated_receipt(),
+                "failed_cards": ["IMPL-1"],
+                "integration_rows": [{"card": "IMPL-1", "kind": "test", "exit": 0}],
+            },
+            {
+                **_delegated_receipt(
+                    remeasurement="FAIL",
+                    rows=[{"card": "IMPL-2", "kind": "test", "exit": 1}],
+                ),
+                "failed_cards": ["IMPL-2"],
+            },
+        ]
+
+        def close_with_delegated_receipts(**kwargs: Any) -> dict[str, Any]:
+            return {**real_close(**kwargs), "delegated_execution": receipts}
+
+        with patch.object(subject, "close", side_effect=close_with_delegated_receipts):
+            code, result, err = case.close_round()
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        words = shlex.split(result["next_command"])
+        self.assertEqual(
+            (result["failed_cards_redispatch"], words[words.index("--cards") + 1]),
+            (["IMPL-2"], "IMPL-2"),
+        )

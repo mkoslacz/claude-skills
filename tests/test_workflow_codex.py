@@ -3438,22 +3438,27 @@ class DirectRunnerTests(DelegatedRunFixture):
         (_, failed), (_, blocked) = self.specs(prepared)
         fixes = [agent["stages"][1]["label"] for agent in prepared["agents"]]
         integrators = [agent["stages"][0]["label"] for agent in prepared["agents"]]
-        for receipts, integrated, requires, labels in (
+        # B-8 OP-01: a `FAILED` card whose re-runs pass ends without `fix`; a
+        # `blocked` executor, rendered apart from it, still starts `fix`.
+        for receipts, integrated, requires, rendered, labels in (
             (
                 ("FAILED", "complete", "OK", "blocked"),
                 "REMEASUREMENT=PASS",
                 [True, True],
-                integrators + fixes,
+                [True, "blocked"],
+                integrators + fixes[1:],
             ),
             (
                 ("OK", "complete", "OK", "complete"),
                 "REMEASUREMENT=FAIL",
+                [False, False],
                 [False, False],
                 integrators + fixes,
             ),
             (
                 ("OK", "complete", "OK", "complete"),
                 "REMEASUREMENT=PASS",
+                [False, False],
                 [False, False],
                 integrators,
             ),
@@ -3474,7 +3479,7 @@ class DirectRunnerTests(DelegatedRunFixture):
                         self.rendered(script)[2],
                         sorted(o["label"] for o in seen),
                     ),
-                    (0, requires, requires, sorted(labels)),
+                    (0, requires, rendered, sorted(labels)),
                 )
 
     def test_a_native_writer_in_the_launch_input_renders_beside_the_pipeline(self):
@@ -3744,6 +3749,192 @@ class MixedWaveEvidenceTests(DelegatedRunFixture):
                 path.write_bytes(text.encode("latin-1"))
                 with self.assertRaisesRegex(ValueError, "DELEGATED_EXECUTOR_INPUT"):
                     subject.collect(path)
+
+
+#: The pair every stage of `CleanRemeasurementFixSkipTests` declares.
+CLEAN_PAIR = {"model": "claude-sonnet-5-5", "effort": "high"}
+
+
+class CleanRemeasurementFixSkipTests(unittest.TestCase):
+    """B-8 OP-01: a `FAILED` card the integrator's re-runs pass starts no `fix`."""
+
+    @staticmethod
+    def labels(roles, initial, responses):
+        """The stage labels a rendered pipeline runs on Node, given each stage's return."""
+        stages = [
+            {
+                **CLEAN_PAIR,
+                "role": role,
+                "label": f"{role}:clean",
+                "model_evidence": {},
+                "prompt": role,
+            }
+            for role in roles
+        ]
+        with (
+            patch("tools.claude_models.require_pair"),
+            patch("tools.claude_models.expires_at", return_value=3_000_000_000_000),
+        ):
+            script = subject.render_workflow(
+                guide=Path("guide.md"),
+                wave=1,
+                agents=[{"cards": ["IMPL-1"], "stages": stages}],
+                initial_executor_failures=None if initial is None else [initial],
+            )
+        harness = (
+            "const args = {launchedAt: 1000000000000};\n"
+            "const phase = () => {};\n"
+            "const parallel = (tasks) => Promise.all(tasks.map((task) => task()));\n"
+            f"const responses = {json.dumps(responses)}; let index = 0; const seen = [];\n"
+            "const agent = async (prompt, options) => { seen.push(options.label); return responses[index++]; };\n"
+            "(async () => {\n"
+            + script.replace("export const meta =", "const meta =")
+            + "\n})().then(() => console.log(JSON.stringify(seen)))"
+            ".catch((error) => { console.error(error); process.exitCode = 1; });\n"
+        )
+        result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise AssertionError(result.stderr + result.stdout)
+        return [label.split(":")[0] for label in json.loads(result.stdout)]
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_a_direct_pipeline_skips_fix_only_after_a_clean_pass(self):
+        direct = ["integrator", "fix"]
+        for initial, integrated, expected in (
+            (True, "REMEASUREMENT=PASS", ["integrator"]),
+            (True, "REMEASUREMENT=FAIL", direct),
+            ("blocked", "REMEASUREMENT=PASS", direct),
+            (True, "integrated", direct),
+            (False, "integrated", ["integrator"]),
+        ):
+            with self.subTest(initial=initial, integrated=integrated):
+                self.assertEqual(
+                    self.labels(direct, initial, [integrated, "fixed"]), expected
+                )
+
+    @unittest.skipUnless(shutil.which("node"), "Node runs the generated Workflow")
+    def test_a_launcher_pipeline_reads_blocked_apart_from_failed_cards(self):
+        def relay(final):
+            return LAUNCHER_RETURN.replace("complete\n", final + "\n", 1)
+
+        roles = ["launcher", "integrator", "fix"]
+        for final, integrated, expected in (
+            (
+                "IMPL-1: FAILED\nTerminal state: complete",
+                "REMEASUREMENT=PASS",
+                roles[:2],
+            ),
+            ("IMPL-1: FAILED\nTerminal state: blocked", "REMEASUREMENT=PASS", roles),
+            ("IMPL-1: FAILED\nTerminal state: complete", "integrated", roles),
+        ):
+            with self.subTest(final=final, integrated=integrated):
+                self.assertEqual(
+                    self.labels(roles, None, [relay(final), integrated, "fixed"]),
+                    expected,
+                )
+        no_block = LAUNCHER_RETURN.split("CODEX-FINAL-BEGIN")[0]
+        self.assertEqual(
+            self.labels(roles, None, [no_block, "REMEASUREMENT=PASS", "fixed"]), roles
+        )
+
+    def test_the_close_receipt_carries_the_executor_state_and_the_remeasurement(self):
+        with tempfile.TemporaryDirectory(
+            dir=evidence_retention.provision_kind(fixtures.ROOT, "scratch")
+        ) as directory:
+            agent, _ = integrity._close_fixture(
+                Path(directory),
+                "IMPL-8: FAILED — the sandbox refused `ps`\nTerminal state: complete",
+            )
+            prefix = subject.read_spec(Path(agent["workflow_executor"]))["prefix"]
+            Path(prefix + ".integrator-return.txt").write_text(
+                "re-ran it\nREMEASUREMENT=PASS\n", encoding="utf-8"
+            )
+            closed = subject.close_receipts({"agents": [agent]})
+        self.assertEqual(closed.refusals, [])
+        receipt = closed[0]
+        self.assertEqual(
+            (
+                receipt["failed_cards"],
+                receipt["terminal_state"],
+                receipt["remeasurement"],
+                receipt["integration_rows"],
+            ),
+            (
+                ["IMPL-8"],
+                "complete",
+                "PASS",
+                [
+                    {"card": "IMPL-8", "kind": "test", "exit": 0},
+                    {"card": "IMPL-8", "kind": "reading", "exit": 0},
+                ],
+            ),
+        )
+        self.assertEqual(
+            wave_driver._delegated_unfixed_failed_cards(
+                {"delegated_execution": [receipt]}
+            ),
+            [],
+        )
+
+    def test_the_integrator_brief_re_runs_a_failed_card_s_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory)
+            agent = SimpleNamespace(
+                label="Agent 1 — Workstream A",
+                workstream="A",
+                files=("src/alpha_owned.py",),
+                plan=SimpleNamespace(
+                    name="Agent 1",
+                    assigned_tier="high",
+                    start_profile="default",
+                    cards=("IMPL-1",),
+                ),
+            )
+            spec = {
+                "prefix": str(run_dir / "codex-A"),
+                "stdin": str(run_dir / "codex-A.brief.txt"),
+                "brief_source": str(run_dir / "codex-A.generated.txt"),
+                "worktree": str(run_dir / "worktree"),
+                "base": "b" * 40,
+                "guide": str(run_dir / "guide.md"),
+                "cards": ["IMPL-1"],
+                "interpreter": sys.executable,
+                "model": "gpt-6-luna",
+                "effort": "max",
+            }
+            stages = subject.stages(
+                agent=agent,
+                spec=spec,
+                spec_path=run_dir / "codex-A.launch.json",
+                model_evidence=integrity.model_evidence(),
+                toolkit=fixtures.ROOT,
+                write=True,
+            )
+            integrator = next(s for s in stages if s["role"] == "integrator")
+            prompt = Path(integrator["brief"]).read_text(encoding="utf-8")
+        sentences = re.split(r"(?<=\. )", prompt)
+        kept = next(
+            index
+            for index, sentence in enumerate(sentences)
+            if sentence.startswith("Re-run each test the executor return lists")
+        )
+        ending = next(
+            index
+            for index, sentence in enumerate(sentences)
+            if sentence.startswith("End your return with exactly one line")
+        )
+        self.assertEqual(
+            (sentences[kept + 1], "".join(sentences[ending : ending + 2])),
+            (
+                "Re-run each failing check the executor return names for a `FAILED` "
+                "card the same way. ",
+                "End your return with exactly one line, `REMEASUREMENT=FAIL` if any "
+                "re-run check exited non-zero, missed its card's expectation or was not "
+                "run, or the executor is `blocked`, else `REMEASUREMENT=PASS`. A "
+                "`blocked` executor or the FAIL line starts the fix stage; a passing "
+                "`FAILED` card does not. ",
+            ),
+        )
 
 
 if __name__ == "__main__":
