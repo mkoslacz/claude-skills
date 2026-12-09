@@ -11,3 +11,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261209-1147-b6-deterministic-luna-delegation-impl-guide-20261209-1200.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2 | b6-w1 | launch:f96191722783e97e0805fb49fdf1faa6666fcafa7f6a998559610cba81de3ef4 |
+| docs/impl-guides/operator-findings-20261209-1147-b6-deterministic-luna-delegation-impl-guide-20261209-1200.md | initial | 1 | 0 | planned | 2 | Agent 3 | b6-w2 | launch:264c8913e208390f8608112845f94031d89a7d0b5715c43fb7afa1f5c45619d9 |
