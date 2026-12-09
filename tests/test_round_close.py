@@ -40,6 +40,10 @@ ROOT = Path(__file__).resolve().parents[1]
 #: The tool a handover's route runs, at the toolkit's own resolved path.
 ROUND_CLOSE_TOOL = ROOT / "tools" / "round_close.py"
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
+ADMISSION_REFUSAL = (
+    "expected exactly one reader-visible '## Protected independent admission' "
+    "section, found 0"
+)
 FIRST_REPORT_REF = identity("docs/audits/first-report.md#OP-01")
 SECOND_REPORT_REF = identity("docs/audits/second-report.md#OP-01")
 REPORT_GUIDE_REF = identity("docs/impl-guides/guide.md")
@@ -7003,7 +7007,9 @@ class MechanicalReportDraftTests(GitFixture):
             "--role",
             "verification",
         )
-        self.assertEqual((1, [refusal]), (code, json.loads(out)["errors"]))
+        self.assertEqual(
+            (1, [refusal, ADMISSION_REFUSAL]), (code, json.loads(out)["errors"])
+        )
 
     def test_only_a_verification_head_holds_is_committed_evidence(self) -> None:
         # IMPL-1 is this draft's only repairable row. Were the earlier report's

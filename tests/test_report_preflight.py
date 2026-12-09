@@ -22,6 +22,11 @@ from tools import round_evidence as evidence
 from tools import tier_honouring
 from tools.refusal_route import next_step, untail
 
+ADMISSION_REFUSAL = (
+    "expected exactly one reader-visible '## Protected independent admission' "
+    "section, found 0"
+)
+
 
 class SourceIdentityTests(unittest.TestCase):
     def test_aliases_preserve_order_and_reject_other_sources(self):
@@ -650,6 +655,131 @@ class DirectAdmissionEnvelopePreflightTests(unittest.TestCase):
             subject.DraftError, "before generating the cost receipt"
         ):
             subject.bind_admission_envelope(cost_bound, record=self.record)
+
+
+class ProtectedAdmissionPreflightTests(unittest.TestCase):
+    """OP-02: preflight asks a protected draft for one reader-visible admission."""
+
+    HEADING = "## Protected independent admission"
+    PLACEHOLDER = HEADING + "\n\n```json\n{}\n```\n"
+    ROLES = (
+        (
+            "verification",
+            "docs/impl-guides/x-impl-guide-20261209-0300-verify-report-20261209-0301.md",
+        ),
+        ("outcome", "docs/audits/outcome-review-x-20261209-0302.md"),
+    )
+
+    def setUp(self):
+        from tests.test_report_content_contract_2 import (
+            DirectProtectedAdmissionInVerificationReportsTests,
+            PreAdmissionBlockedVerificationReportsTests,
+        )
+        from tests.test_round_close import MechanicalReportDraftTests
+
+        facts = MechanicalReportDraftTests().facts()
+        facts["admission"] = (
+            DirectProtectedAdmissionInVerificationReportsTests().record()
+        )
+        self.path = MechanicalReportDraftTests.REPORT_PATH
+        self.admitted = subject.render_draft(facts, artifact_path=self.path)
+        self.blocked = PreAdmissionBlockedVerificationReportsTests().report()
+        head, _, tail = self.admitted.partition(self.HEADING)
+        _section, _, rest = tail.partition("\n## ")
+        self.agy = head + self.PLACEHOLDER + "\n## " + rest
+        self.missing = head + "## " + rest
+
+    def missing_for(self, role: str) -> str:
+        if role == "verification":
+            return self.missing
+        return self.missing.replace("## Verification moment", "## Review moment", 1)
+
+    def hidden(self, role: str) -> str:
+        moment = "Verification moment" if role == "verification" else "Review moment"
+        fence = "```"
+        return "\n".join(
+            ["# Report", "", f"## {moment}", "- **Commit:** x", "- **Pairs:** reading"]
+            + [f"  {fence}text", "0 collisions", f"  {fence}", "", self.PLACEHOLDER]
+            + ["## Handoff", "- Source: x", ""]
+        )
+
+    def errors(self, text, role, path, **keywords):
+        return subject.draft_errors(text, artifact_path=path, role=role, **keywords)
+
+    def preflight(self, text: str, role: str, path: str) -> dict[str, Any]:
+        toolkit = Path(__file__).resolve().parents[1]
+        environment = dict(os.environ)
+        environment["PYTHONPATH"] = os.pathsep.join(
+            entry
+            for entry in environment.get("PYTHONPATH", "").split(os.pathsep)
+            if entry and Path(entry).resolve() != toolkit
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            draft = Path(directory) / "draft.md"
+            draft.write_text(text, encoding="utf-8")
+            done = subprocess.run(
+                [sys.executable, str(toolkit / "tools" / "round_close.py")]
+                + ["preflight", "--draft", str(draft)]
+                + ["--artifact-path", path, "--role", role],
+                capture_output=True,
+                text=True,
+                cwd=directory,
+                env=environment,
+                check=False,
+            )
+        return json.loads(done.stdout)
+
+    def test_a_hidden_or_missing_section_is_refused_by_the_cli_for_both_roles(self):
+        for role, path in self.ROLES:
+            for shape, text in (
+                ("hidden", self.hidden(role)),
+                (
+                    "missing",
+                    self.missing.replace("Verification moment", "Review moment"),
+                ),
+            ):
+                with self.subTest(role=role, shape=shape):
+                    out = self.preflight(text, role, path)
+                    self.assertEqual(
+                        [ADMISSION_REFUSAL],
+                        [e for e in out["errors"] if "reader-visible" in e],
+                    )
+                    self.assertFalse(out["mechanically_valid"])
+
+    def test_the_keyword_adds_only_the_admission_refusal(self):
+        for role, path in self.ROLES:
+            text = self.hidden(role)
+            with self.subTest(role=role):
+                self.assertEqual(
+                    self.errors(text, role, path) + [ADMISSION_REFUSAL],
+                    self.errors(text, role, path, require_admission=True),
+                )
+
+    def test_controls_gain_no_visibility_refusal(self):
+        controls = (
+            ("admitted", self.admitted, "verification", self.path),
+            ("antigravity", self.agy, "verification", self.path),
+            ("blocked", self.blocked, "verification", self.ROLES[0][1]),
+        )
+        for name, text, role, path in controls:
+            with self.subTest(control=name):
+                self.assertEqual(
+                    self.errors(text, role, path),
+                    self.errors(text, role, path, require_admission=True),
+                )
+        outcome = self.admitted.replace("## Verification moment", "## Review moment", 1)
+        self.assertEqual(
+            self.errors(outcome, "outcome", self.ROLES[1][1]),
+            self.errors(outcome, "outcome", self.ROLES[1][1], require_admission=True),
+        )
+
+    def test_other_roles_are_never_asked_for_an_admission(self):
+        for role in ("implementation", "source"):
+            with self.subTest(role=role):
+                self.assertEqual(
+                    self.errors(self.missing, role, self.path),
+                    self.errors(self.missing, role, self.path, require_admission=True),
+                )
 
 
 PACKAGE = (
@@ -2187,7 +2317,8 @@ class CardCellReaderPreflightTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(
-            (done.returncode, json.loads(done.stdout)["errors"]), (1, [self.REFUSAL])
+            (done.returncode, json.loads(done.stdout)["errors"]),
+            (1, [self.REFUSAL, ADMISSION_REFUSAL]),
         )
 
 

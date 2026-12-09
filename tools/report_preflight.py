@@ -2779,12 +2779,18 @@ def draft_errors(
     root: Path | None = None,
     source_reports: Sequence[str] | None = None,
     require_cost_receipt: bool = False,
+    require_admission: bool = False,
 ) -> list[str]:
     """Check editable bytes; this is never an admission or semantic verdict.
 
     ``require_cost_receipt`` is the compact-projection intent: a draft that will
     be answered by the projection must carry its receipt, so absence is refused
     by name instead of passing as a report that simply has no cost section.
+    ``require_admission`` is the publication intent of a protected role: a
+    ``verification`` or ``outcome`` draft must show one reader-visible admission
+    section, so a hidden or deleted one is refused by ``admission_payload``
+    instead of passing as a report that simply has none. The pre-admission
+    blocked form keeps its own grammar and never carries the section.
     """
     if role not in ROLES:
         return [f"unknown report role: {role}"]
@@ -3006,7 +3012,9 @@ def draft_errors(
         refs = set(_guard()._extract_refs(artifact.handoff.get("Scope", "")))
         if refs != set(artifact.decisions):
             errors.append("decision Handoff Scope must equal its exact decided refs")
-    if ADMISSION_HEADING in headings:
+    if ADMISSION_HEADING in headings or (
+        require_admission and role in {"verification", "outcome"} and not pre_admission
+    ):
         payload, defects = admission_payload(text)
         errors.extend(defects)
         if payload is not None:

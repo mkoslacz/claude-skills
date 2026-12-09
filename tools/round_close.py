@@ -10409,6 +10409,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 root=args.root,
                 source_reports=args.source_reports,
                 require_cost_receipt=args.require_cost_receipt,
+                require_admission=True,
             )
             if args.before_verifier is not None:
                 if args.role != "implementation":
