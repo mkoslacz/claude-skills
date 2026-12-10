@@ -686,7 +686,7 @@ class ReviewLimitTests(unittest.TestCase):
         )
 
     def test_patched_band_limit_moves_the_upper_band_and_its_label(self) -> None:
-        with mock.patch.object(review_facts, "PRODUCTION_BAND_LINE_LIMIT", 700):
+        with mock.patch.object(review_facts, "BAND_LINES", 700):
             sizes = packet({"src/Low.swift": lines(600), "src/High.swift": lines(800)})[
                 "file_sizes"
             ]
