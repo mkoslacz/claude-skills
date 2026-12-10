@@ -531,6 +531,54 @@ class DefaultVerifyTargetTests(unittest.TestCase):
         self.assertTrue(target.name.startswith("source-a-"))
 
 
+class DefaultOutcomeTargetTests(unittest.TestCase):
+    def test_outside_and_inside_outputs_choose_their_required_parents(self) -> None:
+        root = Path(tempfile.gettempdir()) / "outcome-source"
+        outside = Path(tempfile.gettempdir()) / "records" / "launch-outcome"
+        inside = root / ".plumbrule" / "tmp.noindex" / "outcome" / "o1"
+
+        outside_target = subject.default_outcome_target(root, outside)
+        inside_target = subject.default_outcome_target(root, inside)
+
+        self.assertEqual(outside.resolve(), outside_target.parent)
+        outside_digest = hashlib.sha256(
+            f"{root.resolve()}\0{outside.resolve()}".encode()
+        ).hexdigest()[:16]
+        self.assertEqual(
+            f"{root.name}-{outside_digest}",
+            outside_target.name,
+        )
+        self.assertEqual(
+            (evidence_retention.SHARE / "outcome").resolve(), inside_target.parent
+        )
+        self.assertFalse(inside_target.is_relative_to(root.resolve()))
+
+    def test_target_is_deterministic_and_distinct_for_roots_and_verify(self) -> None:
+        root = Path(tempfile.gettempdir()) / "outcome-source"
+        out = root / ".plumbrule" / "outcome"
+        target = subject.default_outcome_target(root, out)
+
+        self.assertEqual(target, subject.default_outcome_target(root, out))
+        self.assertTrue(target.name.startswith(f"{root.name}-"))
+        self.assertNotEqual(
+            target,
+            subject.default_outcome_target(
+                Path(tempfile.gettempdir()) / "source-b", out
+            ),
+        )
+        self.assertNotEqual(target, subject.default_verify_target(root, out))
+
+    def test_target_is_durable(self) -> None:
+        from tools import workflow_codex
+
+        root = Path(tempfile.gettempdir()) / "outcome-source"
+        out = root / ".plumbrule" / "outcome"
+
+        target = subject.default_outcome_target(root, out)
+
+        self.assertEqual(target.resolve(), workflow_codex.durable(target))
+
+
 class PlanSectionAnchoringTests(unittest.TestCase):
     """`OP-12`: the plan slice anchors at a line start and takes the last one."""
 

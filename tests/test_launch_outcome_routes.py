@@ -15,6 +15,31 @@ from tools.refusal_route import next_step
 
 
 class LaunchOutcomeRouteTests(unittest.TestCase):
+    def test_target_can_be_omitted_from_the_launch_outcome_parser(self):
+        args = wave_driver._parser().parse_args(
+            [
+                "launch-outcome",
+                "--source",
+                "s",
+                "--verification",
+                "v",
+                "--guide",
+                "g",
+                "--head",
+                "h",
+                "--model",
+                "m",
+                "--effort",
+                "e",
+                "--run-nonce",
+                "n",
+                "--out",
+                "o",
+            ]
+        )
+
+        self.assertIsNone(args.target)
+
     def launch_fixture(self):
         from tests.test_wave_driver import GUIDE_PATH
         from tests.test_wave_driver_2 import LaunchOutcomeTests

@@ -2044,7 +2044,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             "import pathlib, sys, time\n"
             f"sys.path.insert(0, {str(ROOT)!r})\n"
             "from tools import lifecycle_gate_dispatch as dispatch\n"
-            "def hang(root, plan, runner=None):\n"
+            "def hang(root, plan, runner=None, capture_output=False):\n"
             f"    pathlib.Path({str(started)!r}).touch()\n"
             "    time.sleep(120)\n"
             "dispatch.dispatch_plan = hang\n"
@@ -2487,12 +2487,248 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             ):
                 self.assertEqual(dispatch.main(), 0)
             run.assert_called_once_with(root.resolve(), executable)
-        plan_output, transcript = dispatch.split_executed_gate_observer_output(
+        normalized_output, transcript = dispatch.split_executed_gate_observer_output(
             stdout.getvalue()
         )
+        plan_output = normalized_output.splitlines()[0]
         self.assertEqual(json.loads(plan_output)["disposition"], "exact")
         self.assertEqual(transcript.gate_ids, (dispatch.GateId.LOSSLESS,))
         self.assertEqual(transcript.launched, 1)
+
+
+@test_level(E2E_LEVEL)
+class CompactGreenGateOutputTests(unittest.TestCase):
+    GATES = (dispatch.GateId.LOSSLESS, dispatch.GateId.REPORT_READER)
+
+    def invoke(
+        self,
+        root: Path,
+        specs: tuple[tuple[bytes, bytes, int], ...],
+        *,
+        then_commit: bool = False,
+        timeout_at: int | None = None,
+    ) -> tuple[int, bytes, bytes]:
+        commands = {}
+        for index, (stdout, stderr, status) in enumerate(specs):
+            script = root / f"gate-{index}.py"
+            script.write_text(
+                "import sys\n"
+                f"sys.stdout.buffer.write({stdout!r})\n"
+                f"sys.stderr.buffer.write({stderr!r})\n"
+                f"sys.exit({status})\n",
+                encoding="utf-8",
+            )
+            commands[self.GATES[index]] = dispatch.GateCommand(
+                (sys.executable, str(script)), "target", str(root)
+            )
+        plan = finding_guard.StagedGatePlan("exact", self.GATES[: len(specs)], ())
+        argv = ["dispatch", "--root", str(root), "--execute"]
+        if then_commit:
+            argv.extend(
+                (
+                    "--then-commit",
+                    "--path",
+                    "docs/audits/report.md",
+                    "--message-file",
+                    str(root / "message.txt"),
+                    "--capture-base",
+                    "a" * 40,
+                    "--capture-output",
+                    str(root / "capture.json"),
+                )
+            )
+        stdout_bytes, stderr_bytes = io.BytesIO(), io.BytesIO()
+        stdout = io.TextIOWrapper(stdout_bytes, encoding="utf-8", write_through=True)
+        stderr = io.TextIOWrapper(stderr_bytes, encoding="utf-8", write_through=True)
+
+        def spawn(command, **options):
+            options.pop("grace", None)
+            if (
+                timeout_at is not None
+                and Path(command[1]).name == f"gate-{timeout_at}.py"
+            ):
+                options["stdout"].write(b"timeout stdout\n")
+                options["stderr"].write(b"timeout stderr\n")
+                raise subprocess.TimeoutExpired(command, 5)
+            return subprocess.run(command, check=False, **options).returncode
+
+        def commit(*_args, **_kwargs):
+            print("commit summary")
+            print('{"capture":"ok"}')
+            print("a" * 40)
+            return 0
+
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(dispatch, "derive_staged_gate_plan", return_value=plan),
+            patch.object(dispatch, "GATE_COMMANDS", commands),
+            patch.object(dispatch.host_gate_lock, "spawn", side_effect=spawn),
+            patch.object(dispatch, "_commit_gated_plan", side_effect=commit),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = dispatch.main()
+        stdout.flush()
+        stderr.flush()
+        return status, stdout_bytes.getvalue(), stderr_bytes.getvalue()
+
+    def test_green_gates_are_compact_and_the_committed_head_stays_last(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            status, stdout, stderr = self.invoke(
+                root,
+                (
+                    (b"o" * 20000 + b"\nRan 3 tests in 0.1s\n", b"e" * 20000, 0),
+                    (b"o" * 20000, b"e" * 20000 + b"\nRan 4 tests in 0.2s\n", 0),
+                ),
+                then_commit=True,
+            )
+
+        lines = stdout.decode("utf-8").splitlines()
+        self.assertEqual(0, status)
+        self.assertEqual(b"", stderr)
+        self.assertLessEqual(len(stdout) + len(stderr), 4096)
+        self.assertEqual("exact", json.loads(lines[0])["disposition"])
+        self.assertEqual(
+            [
+                f"{self.GATES[0].value}: Ran 3 tests in 0.1s",
+                f"{self.GATES[1].value}: Ran 4 tests in 0.2s",
+            ],
+            lines[1:3],
+        )
+        self.assertEqual(["commit summary", '{"capture":"ok"}'], lines[3:5])
+        self.assertEqual("a" * 40, lines[-1])
+
+    def test_a_red_gate_replays_its_full_output_before_the_commit_refusal(self) -> None:
+        failure_stdout = (
+            b"o" * 20000
+            + b"\nFAIL: test_broken (tests.test_x.ProbeTests.test_broken)\n"
+        )
+        failure_stderr = b"e" * 20000 + b"\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            status, stdout, stderr = self.invoke(
+                root,
+                (
+                    (b"\nRan 3 tests in 0.1s\n", b"", 0),
+                    (failure_stdout, failure_stderr, 1),
+                ),
+                then_commit=True,
+            )
+
+        plan, rest = stdout.split(b"\n", 1)
+        self.assertEqual(1, status)
+        self.assertEqual("exact", json.loads(plan)["disposition"])
+        self.assertEqual(
+            f"{self.GATES[0].value}: Ran 3 tests in 0.1s\n".encode() + failure_stdout,
+            rest,
+        )
+        self.assertEqual(
+            failure_stderr
+            + b"dispatcher refused: commit requires a complete successful gate plan\n",
+            stderr,
+        )
+
+        from tools import report_preflight
+
+        failures = report_preflight._staged_gate_refusals(
+            1, (stdout + stderr).decode("utf-8")
+        )
+        self.assertTrue(any("test_broken" in failure for failure in failures))
+
+    def test_a_timed_out_gate_replays_captured_output_before_its_refusal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            status, stdout, stderr = self.invoke(
+                root,
+                (
+                    (b"\nRan 3 tests in 0.1s\n", b"", 0),
+                    (b"", b"", 0),
+                ),
+                timeout_at=1,
+            )
+
+        plan, rest = stdout.split(b"\n", 1)
+        self.assertEqual(1, status)
+        self.assertEqual("exact", json.loads(plan)["disposition"])
+        self.assertEqual(
+            f"{self.GATES[0].value}: Ran 3 tests in 0.1s\n".encode()
+            + b"timeout stdout\n",
+            rest,
+        )
+        self.assertTrue(stderr.startswith(b"timeout stderr\n"))
+        self.assertIn(b"dispatcher refused: a planned gate did not finish", stderr)
+
+    def test_an_injected_runner_keeps_its_original_call_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command = dispatch.GateCommand(("gate",), "target")
+            calls = []
+
+            def runner(argv, **options):
+                calls.append((argv, options))
+                return SimpleNamespace(returncode=0)
+
+            result = dispatch._run_fixed((command,), root, runner, capture_output=True)
+
+        self.assertEqual((0,), tuple(item.returncode for item in result))
+        self.assertEqual(
+            [
+                (
+                    ("gate",),
+                    {"cwd": root.resolve(), "shell": False, "check": False},
+                )
+            ],
+            calls,
+        )
+
+    def test_a_batched_reader_child_uses_its_status_file_and_is_captured_once(
+        self,
+    ) -> None:
+        commands = tuple(
+            dispatch.GateCommand(
+                (sys.executable, "-m", "unittest", f"tests.test_reader_{index}"),
+                "toolkit",
+                env=(
+                    (
+                        dispatch.GATE_SCOPE_ENVIRONMENT,
+                        dispatch.STAGED_ARTIFACT_SCOPE,
+                    ),
+                ),
+            )
+            for index in range(2)
+        )
+        plan = finding_guard.StagedGatePlan("exact", self.GATES, ())
+        self.assertEqual(
+            dispatch._reader_batch_key(commands[0]),
+            dispatch._reader_batch_key(commands[1]),
+        )
+        self.assertIsNotNone(dispatch._reader_batch_key(commands[0]))
+        stdout = b"Ran 3 tests in 0.1s\nRan 4 tests in 0.2s\n"
+        stderr = b"reader detail\n"
+
+        def spawn(argv, **options):
+            status_file = Path(argv[argv.index("--internal-reader-batch") + 1])
+            status_file.write_text("[0, 1]", encoding="utf-8")
+            options["stdout"].write(stdout)
+            options["stderr"].write(stderr)
+            return 1
+
+        with (
+            patch.object(
+                dispatch,
+                "GATE_COMMANDS",
+                dict(zip(self.GATES, commands, strict=True)),
+            ),
+            patch.object(dispatch.host_gate_lock, "spawn", side_effect=spawn) as run,
+        ):
+            results = dispatch.dispatch_plan(ROOT, plan, capture_output=True)
+
+        self.assertEqual([0, 1], [result.returncode for result in results])
+        self.assertEqual(stdout.splitlines()[0], results[0].stdout)
+        self.assertEqual(stdout, results[1].stdout)
+        self.assertEqual(stderr, results[1].stderr)
+        run.assert_called_once()
 
 
 @test_level(E2E_LEVEL)
@@ -4504,7 +4740,7 @@ class RootRetainedEvidenceDispatchTests(unittest.TestCase):
             ):
                 self.assertEqual(dispatch.main(), 0)
 
-        plan = json.loads(stdout.getvalue())
+        plan = json.loads(stdout.getvalue().splitlines()[0])
         self.assertEqual(plan["paths"][0]["role"], "retained-evidence")
         self.assertNotIn("no validator for retained program kind", stderr.getvalue())
 

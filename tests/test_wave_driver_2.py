@@ -5487,6 +5487,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         model: str = "opus",
         effort: str = "high",
         include_default_capture: bool = True,
+        include_target: bool = True,
         timeout: float | None = 7200,
         source: str | None = None,
         verification: str | None = None,
@@ -5505,6 +5506,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             and timeout is not None
         ):
             runtime_args = (*extra, "--timeout", str(timeout))
+        target_args = ("--target", str(self.target)) if include_target else ()
         code, out, err = drive(
             "launch-outcome",
             "--root",
@@ -5525,8 +5527,7 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
             effort,
             "--run-nonce",
             "outcome-1",
-            "--target",
-            str(self.target),
+            *target_args,
             "--out",
             str(self.out),
             "--claude-catalogue",
@@ -7145,6 +7146,135 @@ class LaunchOutcomeTests(base.StubToolkitFixture):
         self.assertEqual(0, observation["iteration"])
 
 
+class LaunchOutcomeDefaultTargetTests(unittest.TestCase):
+    def fixture(self) -> LaunchOutcomeTests:
+        case = LaunchOutcomeTests("test_a_committed_empty_observation_is_admitted")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        return case
+
+    def default_target(self, case: LaunchOutcomeTests) -> Path:
+        return subject.default_outcome_target(case.root, case.out)
+
+    def clone_target(self, case: LaunchOutcomeTests, target: Path) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        git(
+            case.root, "clone", "--shared", "--no-checkout", str(case.root), str(target)
+        )
+        git(target, "checkout", "--quiet", "--detach", case.head)
+
+    def test_an_omitted_target_is_provisioned_and_binds_the_envelope_cwd(
+        self,
+    ) -> None:
+        case = self.fixture()
+        target = self.default_target(case)
+
+        code, result, err = case.launch_outcome(include_target=False)
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertTrue(target.is_dir())
+        self.assertEqual(case.head, git(target, "rev-parse", "HEAD"))
+        self.assertEqual("", git(target, "status", "--porcelain"))
+        context = json.loads((case.out / "launch-context.json").read_text())
+        self.assertEqual(
+            str(target),
+            context["protected_dispatch"]["envelope"]["canonical_cwd"],
+        )
+
+    def test_an_existing_clean_target_at_head_is_reused(self) -> None:
+        case = self.fixture()
+        target = self.default_target(case)
+        self.clone_target(case, target)
+        inode = target.stat().st_ino
+
+        code, result, err = case.launch_outcome(include_target=False)
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(inode, target.stat().st_ino)
+        self.assertEqual(case.head, git(target, "rev-parse", "HEAD"))
+
+    def test_an_empty_default_target_is_filled(self) -> None:
+        case = self.fixture()
+        target = self.default_target(case)
+        target.mkdir(parents=True)
+
+        code, result, err = case.launch_outcome(include_target=False)
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual(case.head, git(target, "rev-parse", "HEAD"))
+        self.assertEqual("", git(target, "status", "--porcelain"))
+
+    def test_dirty_and_foreign_default_targets_refuse_with_a_next_step(self) -> None:
+        for kind in ("dirty", "foreign"):
+            with self.subTest(kind=kind):
+                case = self.fixture()
+                target = self.default_target(case)
+                if kind == "dirty":
+                    self.clone_target(case, target)
+                    (target / "dirty.txt").write_text("dirty\n", encoding="utf-8")
+                else:
+                    target.mkdir(parents=True)
+                    (target / "foreign.txt").write_text("foreign\n", encoding="utf-8")
+
+                code, _result, err = case.launch_outcome(include_target=False)
+
+                self.assertNotEqual(0, code)
+                self.assertIn("--target", err)
+                self.assertIn("Next: ", err)
+
+    def test_codex_uses_the_default_target_for_cd_and_request_root(self) -> None:
+        case = self.fixture()
+        catalogue = case.directory / "codex-catalogue.json"
+        catalogue.write_text(
+            json.dumps(
+                {
+                    "runtime": {"version": "codex-cli 0.157.1"},
+                    "data": [
+                        {
+                            "model": "gpt-6-astra",
+                            "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        target = self.default_target(case)
+        with patch.object(
+            subject,
+            "build_protected_launch_bundle",
+            wraps=subject.build_protected_launch_bundle,
+        ) as build_bundle:
+            code, result, err = case.launch_outcome(
+                "--runtime",
+                "codex",
+                "--codex-catalogue",
+                str(catalogue),
+                model="gpt-6-astra",
+                effort="ultra",
+                include_target=False,
+            )
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        argv = json.loads((case.out / "dispatch-calls.json").read_text())[0]["argv"]
+        self.assertEqual(str(target), argv[argv.index("--cd") + 1])
+        self.assertEqual(target, build_bundle.call_args.kwargs["root"])
+
+    def test_an_explicit_target_is_passed_through_without_provisioning(self) -> None:
+        case = self.fixture()
+
+        code, result, err = case.launch_outcome()
+
+        self.assertEqual((0, "ok"), (code, result["status"]), (result, err))
+        self.assertEqual([], list(case.target.iterdir()))
+        context = json.loads((case.out / "launch-context.json").read_text())
+        self.assertEqual(
+            str(case.target),
+            context["protected_dispatch"]["envelope"]["canonical_cwd"],
+        )
+
+
 class DelegatedAndSiblingCloseTests(base.StubToolkitFixture):
     def setUp(self) -> None:
         super().setUp()
@@ -8716,9 +8846,9 @@ class PostCloseSequenceTests(unittest.TestCase):
             "--model",
             "--effort",
             "--run-nonce",
-            "--target",
             "--out",
         )
+        self.assertNotIn("--target", outcome)
         for words in (dispatcher, observe, resume, outcome):
             self.assertEqual(root, self.values(words, "--root"))
         for words in (observe, resume, outcome):

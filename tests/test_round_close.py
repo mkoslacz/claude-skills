@@ -2264,6 +2264,100 @@ class RoundCloseReportCommandTests(GitFixture):
         self.assertEqual("b" * 40, result["committed_head"])
 
 
+class CompactReportStdoutTests(unittest.TestCase):
+    def fixture(self) -> RoundCloseReportCommandTests:
+        case = RoundCloseReportCommandTests(
+            "test_a_bad_facts_shape_refuses_before_writing_anything"
+        )
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        return case
+
+    def arguments(self, case: RoundCloseReportCommandTests) -> list[str]:
+        facts = RoundCloseReportCommandTests.write_facts(
+            case, RoundCloseReportCommandTests.facts(case)
+        )
+        return [
+            "report",
+            "--root",
+            str(case.root),
+            "--guide",
+            str(case.guide),
+            "--facts",
+            str(facts),
+            "--output",
+            str(case.output),
+            "--message-file",
+            str(case.message),
+            "--capture-base",
+            case.base,
+            "--capture-output",
+            str(case.capture_output),
+            "--skill",
+            str(ROOT / "start-impl" / "SKILL.md"),
+        ]
+
+    def test_green_report_prints_only_its_canonical_receipt(self) -> None:
+        case = self.fixture()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            _patched_gate(result_lines=["gate progress", "chore: report", "a" * 40]),
+            patch.object(sys, "argv", ["round_close.py", *self.arguments(case)]),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = subject.main()
+
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(0, status)
+        self.assertEqual(1, len(stdout.getvalue().splitlines()))
+        self.assertEqual(
+            {
+                "schema",
+                "guide",
+                "report",
+                "cards",
+                "committed_head",
+                "capture_owner",
+                "capture_owner_forwarded",
+                "capture_owner_effective",
+            },
+            set(receipt),
+        )
+        self.assertEqual("a" * 40, receipt["committed_head"])
+        self.assertNotIn("gate progress", stdout.getvalue())
+        self.assertEqual("", stderr.getvalue())
+
+    def test_red_report_refusal_keeps_the_dispatchers_complete_stderr(self) -> None:
+        case = self.fixture()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        gate_stderr = (
+            "FAIL: test_broken (tests.test_x.ProbeTests.test_broken)\n"
+            "AssertionError: fixture failed"
+        )
+        original_run = subprocess.run
+
+        def red_gate(argv, **options):
+            if any("lifecycle_gate_dispatch.py" in str(part) for part in argv):
+                return subprocess.CompletedProcess(
+                    argv, 1, stdout="gate stdout", stderr=gate_stderr
+                )
+            return original_run(argv, **options)
+
+        with (
+            patch.object(subject.subprocess, "run", side_effect=red_gate),
+            patch.object(sys, "argv", ["round_close.py", *self.arguments(case)]),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = subject.main()
+
+        self.assertEqual(1, status)
+        self.assertEqual("", stdout.getvalue())
+        self.assertIn(gate_stderr, stderr.getvalue())
+        self.assertIn("test_broken", stderr.getvalue())
+
+
 class RoundCloseRetainTests(unittest.TestCase):
     """IMPL-7: the round's generated inputs are retained inside the repository."""
 

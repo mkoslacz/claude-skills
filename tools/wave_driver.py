@@ -103,8 +103,7 @@ LAUNCH_VERIFY_ROUTE = (
 LAUNCH_OUTCOME_ROUTE = (
     f"{DRIVER} launch-outcome --source <source report> --verification "
     "<verification report> --guide <guide> --head <full head SHA> --model "
-    "<family alias> --effort <effort> --run-nonce <nonce> --target <target> "
-    "--out <directory>"
+    "<family alias> --effort <effort> --run-nonce <nonce> --out <directory>"
 )
 COMMIT_ROUTE = (
     f"{_tool('lifecycle_gate_dispatch.py')} --root <repository> "
@@ -5724,6 +5723,15 @@ def default_verify_target(root: Path, out: Path) -> Path:
     return parent / f"{root.name}-{digest}"
 
 
+def default_outcome_target(root: Path, out: Path) -> Path:
+    root, out = root.resolve(), out.resolve()
+    digest = hashlib.sha256(f"{root}\0{out}".encode()).hexdigest()[:16]
+    parent = (
+        out if not out.is_relative_to(root) else evidence_retention.SHARE / "outcome"
+    )
+    return parent / f"{root.name}-{digest}"
+
+
 def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
     root, target = root.resolve(), target.resolve()
     if target == root or target.is_relative_to(root):
@@ -5789,14 +5797,13 @@ def _ensure_verify_target(root: Path, target: Path, head: str) -> None:
         )
 
 
-def _ensure_agy_outcome_target(root: Path, target: Path, head: str) -> None:
-    """Provision an agy outcome owner's ``--target`` as a clean checkout of ``head``.
+def _ensure_outcome_target(root: Path, target: Path, head: str) -> None:
+    """Provision an outcome owner's ``--target`` as a clean checkout of ``head``.
 
-    The agy outcome collect derives its admitted state at the envelope's
+    The outcome collect derives its admitted state at the envelope's
     ``canonical_cwd``, which is ``--target``; an empty or absent directory there
-    refuses as an unreadable writer provenance. ``launch-verify`` provisions its
-    target in its payload step; ``launch-outcome`` under agy does the same here,
-    and an existing checkout must already be clean at ``head``.
+    refuses as an unreadable writer provenance. An existing checkout must
+    already be clean at ``head``.
     """
 
     target = target.resolve()
@@ -8415,7 +8422,7 @@ def close_round(
                     f"{shlex.join(collection_parts)} "
                     f"--collection {shlex.quote(str(verification_out / 'collect-final.json'))} "
                     "--model <family alias> --effort <effort> --run-nonce <nonce> "
-                    "--target <clean checkout at the verification commit> --out <outcome directory>",
+                    "--out <outcome directory>",
                 ),
             ),
         )
@@ -8643,7 +8650,7 @@ class OutcomeLaunchInputs:
     model: str
     effort: str
     run_nonce: str
-    target: Path
+    target: Path | None
     out: Path
     runtime: str = "claude-code"
     captures: tuple[Path, ...] = ()
@@ -10453,6 +10460,8 @@ def launch_outcome(
     def refuse(message: str) -> WaveDriverError:
         return WaveDriverError(f"WAVE_DRIVER_OUTCOME: {message}")
 
+    target = inputs.target or default_outcome_target(root, inputs.out)
+
     def refused_before_steps(message: str) -> dict[str, Any]:
         return {
             "command": "launch-outcome",
@@ -10745,12 +10754,13 @@ def launch_outcome(
     agy_route: tuple[Path, str, str, str] | None = None
     if inputs.runtime == agy_models.ANTIGRAVITY_RUNTIME:
         agy_route = _agy_judgment_route(inputs.agy_listing)
-        try:
-            _ensure_agy_outcome_target(root, inputs.target, inputs.head)
-        except WaveDriverError as error:
-            raise refuse(str(error)) from error
     elif inputs.agy_listing is not None:
         raise refuse("--agy-models belongs to --runtime antigravity")
+    if inputs.target is None or agy_route is not None:
+        try:
+            _ensure_outcome_target(root, target, inputs.head)
+        except WaveDriverError as error:
+            raise refuse(str(error)) from error
 
     outcome_accounting: Any = None
     if inputs.outcome_accounting is not None:
@@ -11146,7 +11156,7 @@ def launch_outcome(
                     "--task-class",
                     "verification",
                     "--cd",
-                    str(inputs.target),
+                    str(target),
                     "--log",
                     str(out / "codex-launch.log"),
                     "--launch-context",
@@ -11189,7 +11199,7 @@ def launch_outcome(
                 "authority": "final",
                 **judgment_fields,
             }
-            request_root = inputs.target if inputs.runtime == "codex" else root
+            request_root = target if inputs.runtime == "codex" else root
             inventory_envelope = {
                 key: value for key, value in envelope.items() if key != "authority"
             }
@@ -11224,7 +11234,7 @@ def launch_outcome(
                     row["owner"] for row in merged["writers"]
                 ),
                 "authority": "final",
-                "canonical_cwd": str(inputs.target),
+                "canonical_cwd": str(target),
                 "collections": collected,
                 "dispatch_calls": str(paths["dispatch-calls"]),
                 "outcome_scratch": str(scratch),
@@ -11669,7 +11679,7 @@ def _parser() -> argparse.ArgumentParser:
     outcome.add_argument("--effort", required=True)
     outcome.add_argument("--run-nonce", required=True)
     outcome.add_argument("--timeout", type=float)
-    outcome.add_argument("--target", type=Path, required=True)
+    outcome.add_argument("--target", type=Path)
     outcome.add_argument("--out", type=Path, required=True)
     outcome.add_argument("--claude-catalogue", type=Path)
     outcome.add_argument("--claude-probes", type=Path)
@@ -12006,7 +12016,7 @@ def main(
                     model=args.model,
                     effort=args.effort,
                     run_nonce=args.run_nonce,
-                    target=args.target.resolve(),
+                    target=args.target.resolve() if args.target is not None else None,
                     out=args.out.resolve(),
                     runtime=args.runtime,
                     captures=tuple(args.capture),
