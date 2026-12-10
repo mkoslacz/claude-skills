@@ -1022,6 +1022,10 @@ def stages(
                     f"End your return with exactly one line, `{REMEASUREMENT_FAILED}` if any re-run check exited non-zero, "
                     "missed its card's expectation or was not run, or the executor is `blocked`, else `REMEASUREMENT=PASS`. "
                     "A `blocked` executor or the FAIL line starts the fix stage; a passing `FAILED` card does not. "
+                    "`REMEASUREMENT=PASS` after an executor-declared `FAILED` card is legal "
+                    "only when `.integration.md` records a `test` row with `Exit` 0 for each "
+                    "such card and no row with a non-zero `Exit`; otherwise end with "
+                    "`REMEASUREMENT=FAIL` — the rule `cleared()` applies. "
                     "Return the card commits, table path and unresolved claims.\n"
                 )
                 if _corpus_owed(spec, agent):

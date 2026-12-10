@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import io
 import json
 import os
@@ -2519,7 +2520,11 @@ class ExternalWriterTmpdirTests(WriterChecksCase):
         temp_root.mkdir()
         self.assertEqual(
             self._check_tmpdir(repo, temp_root, inherit_tmpdir=True),
-            str(temp_root / "plumbrule-writer"),
+            str(
+                temp_root
+                / "plumbrule-writer"
+                / hashlib.sha256(str(repo).encode()).hexdigest()[:16]
+            ),
         )
 
     def test_an_unwritable_external_temp_root_falls_back_to_writer_scratch(
@@ -2551,6 +2556,40 @@ class ExternalWriterTmpdirTests(WriterChecksCase):
         self.assertEqual(
             self._check_tmpdir(repo, temp_root, inherit_tmpdir=False),
             "unset",
+        )
+
+
+class PerWorktreeWriterTmpdirTests(WriterChecksCase):
+    def test_distinct_toplevels_get_distinct_temp_directories(self) -> None:
+        first = self.scratch / "repo-a"
+        second = self.scratch / "repo-b"
+        first.mkdir()
+        second.mkdir()
+        self.assertNotEqual(
+            subject._external_writer_tmpdir(first),
+            subject._external_writer_tmpdir(second),
+        )
+
+    def test_one_toplevel_gets_the_same_temp_directory_each_time(self) -> None:
+        toplevel = self.scratch / "repo"
+        toplevel.mkdir()
+        self.assertEqual(
+            subject._external_writer_tmpdir(toplevel),
+            subject._external_writer_tmpdir(toplevel),
+        )
+
+    def test_temp_directory_name_uses_the_first_16_sha256_digits(self) -> None:
+        toplevel = self.scratch / "repo"
+        toplevel.mkdir()
+        tmpdir = subject._external_writer_tmpdir(toplevel)
+        self.assertIsNotNone(tmpdir)
+        assert tmpdir is not None
+        self.assertEqual(
+            (tmpdir.name, tmpdir.parent.name),
+            (
+                hashlib.sha256(str(toplevel).encode()).hexdigest()[:16],
+                "plumbrule-writer",
+            ),
         )
 
 

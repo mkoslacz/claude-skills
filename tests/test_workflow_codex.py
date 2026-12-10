@@ -3755,6 +3755,44 @@ class MixedWaveEvidenceTests(DelegatedRunFixture):
 CLEAN_PAIR = {"model": "claude-sonnet-5-5", "effort": "high"}
 
 
+def _integrator_prompt_for_test() -> str:
+    with tempfile.TemporaryDirectory() as directory:
+        run_dir = Path(directory)
+        agent = SimpleNamespace(
+            label="Agent 1 — Workstream A",
+            workstream="A",
+            files=("src/alpha_owned.py",),
+            plan=SimpleNamespace(
+                name="Agent 1",
+                assigned_tier="high",
+                start_profile="default",
+                cards=("IMPL-1",),
+            ),
+        )
+        spec = {
+            "prefix": str(run_dir / "codex-A"),
+            "stdin": str(run_dir / "codex-A.brief.txt"),
+            "brief_source": str(run_dir / "codex-A.generated.txt"),
+            "worktree": str(run_dir / "worktree"),
+            "base": "b" * 40,
+            "guide": str(run_dir / "guide.md"),
+            "cards": ["IMPL-1"],
+            "interpreter": sys.executable,
+            "model": "gpt-6-luna",
+            "effort": "max",
+        }
+        stages = subject.stages(
+            agent=agent,
+            spec=spec,
+            spec_path=run_dir / "codex-A.launch.json",
+            model_evidence=integrity.model_evidence(),
+            toolkit=fixtures.ROOT,
+            write=True,
+        )
+        integrator = next(stage for stage in stages if stage["role"] == "integrator")
+        return Path(integrator["brief"]).read_text(encoding="utf-8")
+
+
 class CleanRemeasurementFixSkipTests(unittest.TestCase):
     """B-8 OP-01: a `FAILED` card the integrator's re-runs pass starts no `fix`."""
 
@@ -3877,41 +3915,7 @@ class CleanRemeasurementFixSkipTests(unittest.TestCase):
         )
 
     def test_the_integrator_brief_re_runs_a_failed_card_s_checks(self):
-        with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory)
-            agent = SimpleNamespace(
-                label="Agent 1 — Workstream A",
-                workstream="A",
-                files=("src/alpha_owned.py",),
-                plan=SimpleNamespace(
-                    name="Agent 1",
-                    assigned_tier="high",
-                    start_profile="default",
-                    cards=("IMPL-1",),
-                ),
-            )
-            spec = {
-                "prefix": str(run_dir / "codex-A"),
-                "stdin": str(run_dir / "codex-A.brief.txt"),
-                "brief_source": str(run_dir / "codex-A.generated.txt"),
-                "worktree": str(run_dir / "worktree"),
-                "base": "b" * 40,
-                "guide": str(run_dir / "guide.md"),
-                "cards": ["IMPL-1"],
-                "interpreter": sys.executable,
-                "model": "gpt-6-luna",
-                "effort": "max",
-            }
-            stages = subject.stages(
-                agent=agent,
-                spec=spec,
-                spec_path=run_dir / "codex-A.launch.json",
-                model_evidence=integrity.model_evidence(),
-                toolkit=fixtures.ROOT,
-                write=True,
-            )
-            integrator = next(s for s in stages if s["role"] == "integrator")
-            prompt = Path(integrator["brief"]).read_text(encoding="utf-8")
+        prompt = _integrator_prompt_for_test()
         sentences = re.split(r"(?<=\. )", prompt)
         kept = next(
             index
@@ -3935,6 +3939,27 @@ class CleanRemeasurementFixSkipTests(unittest.TestCase):
                 "`FAILED` card does not. ",
             ),
         )
+
+
+class RemeasurementPassClauseTests(unittest.TestCase):
+    def test_integrator_brief_places_the_pass_clause_after_the_pinned_pair(self):
+        prompt = _integrator_prompt_for_test()
+        sentences = re.split(r"(?<=\. )", prompt)
+        pinned_pair_end = next(
+            index
+            for index, sentence in enumerate(sentences)
+            if sentence.startswith(
+                "A `blocked` executor or the FAIL line starts the fix stage;"
+            )
+        )
+        clause = (
+            "`REMEASUREMENT=PASS` after an executor-declared `FAILED` card is legal "
+            "only when `.integration.md` records a `test` row with `Exit` 0 for each "
+            "such card and no row with a non-zero `Exit`; otherwise end with "
+            "`REMEASUREMENT=FAIL` — the rule `cleared()` applies."
+        )
+        self.assertEqual(sentences[pinned_pair_end + 1], clause + " ")
+        self.assertEqual(prompt.count(clause), 1)
 
 
 if __name__ == "__main__":

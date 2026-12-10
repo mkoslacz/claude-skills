@@ -725,7 +725,11 @@ def _writer_scratch_dir(toplevel: Path | None) -> Path | None:
 def _external_writer_tmpdir(toplevel: Path | None) -> Path | None:
     if toplevel is None:
         return None
-    scratch = Path(tempfile.gettempdir()) / "plumbrule-writer"
+    scratch = (
+        Path(tempfile.gettempdir())
+        / "plumbrule-writer"
+        / hashlib.sha256(str(toplevel).encode()).hexdigest()[:16]
+    )
     try:
         scratch.mkdir(parents=True, exist_ok=True)
         scratch = scratch.resolve()
