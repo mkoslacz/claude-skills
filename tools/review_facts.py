@@ -28,7 +28,9 @@ DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "e2e"}
 FLOW = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)
 LAYERS = {"core", "domain", "service", "model", "services", "models", "domains"}
-COLS = ("line", "name", "lines", "max_nesting", "param_count", "bool_flags")
+OUTLIER_CAP = 50
+SORT_COLUMNS = ("param_count", "bool_flags")
+COLS = ("line", "name", "lines", "max_nesting", *SORT_COLUMNS)
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "else", "guard"}
 TEST_NAME = re.compile(
     r"^test(?:_|[A-Z])|(?:[_.-]t|[a-z0-9]T)ests?\.|(?:[_.-]s|[a-z0-9]S)pec\."
@@ -170,10 +172,7 @@ def _edges(path: str, t: str, files: set[str], stems: dict[str, set[str]]) -> se
         else:
             continue
         for name, loose in names:
-            if (
-                not getattr(n, "level", 0)
-                and name.split(".", 1)[0] in sys.stdlib_module_names
-            ):
+            if name in sys.stdlib_module_names and not getattr(n, "level", 0):
                 continue
             stem = name.rsplit(".", 1)[-1]
             hit = hits(name.replace(".", "/"))
@@ -283,7 +282,7 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
         key=lambda r: (
             -r["lines"],
             -(r["max_nesting"] or 0),
-            *(-r[k] for k in COLS[4:]),
+            *(-r[k] for k in SORT_COLUMNS),
             *(r[k] for k in ("path", "line", "name")),
         )
     )
@@ -325,7 +324,7 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
         "import_cycles": _import_cycles(src),
         "file_sizes": sizes,
         "naming_smells": smells,
-        "readability_outliers": rows[:50],
+        "readability_outliers": rows[:OUTLIER_CAP],
         "readability_outliers_total": len(rows),
         "layer_imports": imports,
         "conditional_and_scripts": {

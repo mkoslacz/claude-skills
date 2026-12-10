@@ -511,6 +511,16 @@ class ImportCycleTests(unittest.TestCase):
         )["import_cycles"]
         self.assertEqual(cycles, [["pkg/a.py", "pkg/b.py"]])
 
+    def test_dotted_first_party_path_named_like_stdlib_resolves(self) -> None:
+        cycles = packet(
+            {
+                "platform/__init__.py": "",
+                "platform/core.py": "from platform.util import helper\n",
+                "platform/util.py": "def f():\n    import platform.core\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [["platform/core.py", "platform/util.py"]])
+
     def test_relative_from_import_resolves_against_its_package(self) -> None:
         cycles = packet(
             {
