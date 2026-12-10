@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.83] - 2026-12-10
+
+Package B-8 — Codex Luna sandbox fixes and Review Cycle repairs — delivered through one bounded Review Cycle with Codex `gpt-6-luna` writers for every economy and standard card (executor act X-11) to `cycle_complete` in 2 of 5 rounds (round 1 verification `d00475d1`, IMPL-1..IMPL-7 verified, emitting the low `IV-01`..`IV-03`; the target-IV replan's verification `aa85022a` closed all three; closing outcome `80314cc3`, OP-01..OP-03 and OP-05..OP-07 achieved; `EFF-01` on OP-04's defective source reading closed by the operator decision `a850ea87`; terminal ledger `e3a1ae18`). Verified on the full published local quality gate (7091/7091 tests across 192 modules, coverage floors, guard, payload budget, ruff, mypy, shellcheck).
+
+### Changed
+- **Delegated writers and sandbox refusals**: a check the Codex sandbox refuses (in-repo `TMPDIR`, headless browser, loopback socket, refused command substitution) is reported under `Pending integration checks` for the integrator instead of `IMPL-n: FAILED`; the `fix` stage is skipped after a clean `REMEASUREMENT=PASS`, and a clean integrator clears `_delegated_unfixed_failed_cards` (`docs/audits/operator-findings-20261209-2105-b8-luna-sandbox-and-cycle-fixes.md#OP-01`).
+- **`tools/writer_checks.py`** prefers a writable `TMPDIR` outside the writer's worktree and falls back to the in-worktree scratch only when none is writable (`#OP-02`).
+- **`negative_control_key_coverage_defects`** lives in `tools/report_preflight.py` and is enforced prospectively by `draft_errors` and `finding_guard.py check`; committed reports stay admitted (`#OP-03`).
+- **Retained evidence**: `_RETAINED_EVIDENCE_PATH` admits a bounded root `docs/(plumbrule/)cycle-state/evidence/<name>.json`, so an outcome-accounting file is planned `retained-evidence` rather than `executable`; nested paths keep their meaning (`#OP-04`).
+- **`launch-verify` without `--target`** uses `wave_driver.default_verify_target(root, out)`: inside `--out` when that lies outside the repository, else `~/.local/share/plumbrule/verify/`, never in the system temporary directory, where delegated run directories are refused (`#OP-05`, IV-01 of the round-1 verification).
+- **`tools/review_facts.py`** reads plural layer names (`services`, `models`, `domains`) and sorts and caps `readability_outliers` at 50 with `readability_outliers_total` (`#OP-06`).
+- **Claude `economy` calibration** in `references/runtime-execution.md` is Haiku 5.5 at `high` (`#OP-07`).
+
+### Known
+- Orchestration code is 4,321,559 B against the 4,324,000 B cap (2,441 B headroom); the review context family is at 194,524 B against its 214,000 B ceiling.
+- The full gate ran 7,091 tests in 420.9 s.
+
 ## [16.12.82] - 2026-12-09
 
 Package B-7 — code-review blind spots and Review Cycle fixes — delivered through one bounded Review Cycle to `cycle_complete` in 2 of 5 rounds (round 1 verification `e03bcfb0`, IMPL-1..IMPL-10 verified, emitting the low `IV-01`/`IV-02` in `tools/review_facts.py`; the target-IV replan's verification `9a156821` closed both; closing outcome `8e56835c`, OP-01..OP-10 achieved, no EFF; terminal ledger `32ae4629`). Verified on the full published local quality gate (7053/7053 tests across 192 modules, coverage floors, guard, payload budget, ruff, mypy, shellcheck).

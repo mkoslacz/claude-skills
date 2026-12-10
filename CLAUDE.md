@@ -513,7 +513,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `16.12.82`.
+- Version: `16.12.83`.
 - The release notes and delivery history this section carried until 16.12.26 are in
   `docs/current-state-history.md`; `CHANGELOG.md` records every release.
 - A repair verification closes a prior **card-bound** `IV-nn` directly when every card it names is
