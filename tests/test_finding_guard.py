@@ -9461,6 +9461,112 @@ class ProspectiveNegativeControlGuardTests(_FindingGuardSupport, unittest.TestCa
                 self.assertEqual(refused, bool(self.control(output)))
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
+class StrictSubsetNegativeControlGuardTests(_FindingGuardSupport, unittest.TestCase):
+    PATH = "docs/audits/review.md"
+    BAD = '`python3 -c 1` — proxy: printed keys; negative control: alt → {"b": False}'
+    EMPTY_CONTROL = "`python3 -c 1` — proxy: printed keys; negative control: alt → {}"
+    EMPTY_UNREACHED = BAD + "; unreached: {}"
+    NAMED = BAD + "; unreached: {a}"
+    EXTRA_KEY = (
+        "`python3 -c 1` — proxy: printed keys; negative control: alt → "
+        '{"b": False, "c": True}'
+    )
+
+    def row(self, read_how: str) -> str:
+        return f'| `{self.PATH}#CR-01` | x | {read_how} | {{"a": 1, "b": 1}} |'
+
+    def report(self, read_how: str) -> str:
+        return EFFECT_SOURCE.format(rows=f"{self.row(read_how)}\n{EFFECT_ROW_TWO}")
+
+    @staticmethod
+    def control(errors: list[str] | str) -> list[str]:
+        return [error for error in errors.splitlines() if "control" in error.split()]
+
+    def repository(self, root: Path, committed: str | None = None) -> None:
+        self.init_git(root)
+        self.write(root, "README.md", "base\n")
+        if committed is not None:
+            self.write(root, self.PATH, committed)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "base")
+
+    def test_new_control_rows_refuse_unreached_keys_and_admit_boundaries(
+        self,
+    ) -> None:
+        for name, read_how, refused in (
+            ("strict subset", self.BAD, True),
+            ("empty unreached", self.EMPTY_UNREACHED, True),
+            ("named absent key", self.NAMED, False),
+            ("extra control key", self.EXTRA_KEY, False),
+            ("empty control", self.EMPTY_CONTROL, False),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.write(root, self.PATH, self.report(read_how))
+
+                code, stderr = self.run_guard_in_process(
+                    root, "check", "--base", "HEAD"
+                )
+
+                self.assertEqual(refused, code != 0, stderr)
+                self.assertEqual(refused, bool(self.control(stderr)))
+
+    def test_the_same_text_at_a_committed_path_is_history(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.repository(root)
+            self.write(root, self.PATH, self.report(self.BAD))
+            self.git(root, "add", self.PATH)
+            self.git(root, "commit", "-qm", "the report")
+
+            code, stderr = self.run_guard_in_process(root, "check", "--base", "HEAD~1")
+
+        self.assertEqual(0, code, stderr)
+        self.assertEqual([], self.control(stderr))
+
+    def test_the_real_script_imports_both_readers_without_the_root_on_pythonpath(
+        self,
+    ) -> None:
+        inherited = os.environ.get("PYTHONPATH", "")
+        kept = [
+            entry
+            for entry in inherited.split(os.pathsep)
+            if entry and Path(entry).resolve() != ROOT
+        ]
+        environment = dict(os.environ, PYTHONPATH=os.pathsep.join(kept))
+        for name, read_how, refused in (
+            ("strict subset", self.BAD, True),
+            ("named absent key", self.NAMED, False),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.repository(root)
+                self.write(root, self.PATH, self.report(read_how))
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "references" / "finding_guard.py"),
+                        "check",
+                        "--root",
+                        str(root),
+                        "--base",
+                        "HEAD",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    cwd=root,
+                    env=environment,
+                )
+                output = result.stdout + result.stderr
+
+                self.assertNotIn("ModuleNotFoundError", output)
+                self.assertEqual(refused, result.returncode != 0, output)
+                self.assertEqual(refused, bool(self.control(output)))
+
+
 class ShardTwoReExportTests(unittest.TestCase):
     """IMPL-24: names `IMPL-5`'s shard split moved off this module resolve again here."""
 

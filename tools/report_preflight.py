@@ -3043,8 +3043,8 @@ def negative_control_key_coverage_defect(
     """Why *read_how*'s declared negative control does not reach every printed
     key, given the row's own *value_at_emission* cell — or None when the row
     is out of this check's subject (no declared control, not exactly one
-    literal dict on each side, one printed key, or a mismatched key set) or
-    every unreached key is already named.
+    literal dict on each side, fewer than two printed keys, an empty control,
+    a control key absent from the emission, or every unreached key is named.
 
     A printed key whose control-substitution value equals its value at
     emission never moved under that substitution: it read something the
@@ -3055,19 +3055,28 @@ def negative_control_key_coverage_defect(
     match = NEGATIVE_CONTROL_CLAUSE.search(read_how)
     if match is None:
         return None
-    control_dicts = _literal_dicts(match.group(1))
+    control_text = match.group(1)
+    named_match = UNREACHED_KEYS_CLAUSE.search(control_text)
+    if named_match is not None:
+        control_text = control_text[: named_match.start()]
+    control_dicts = _literal_dicts(control_text)
     emission_dicts = _literal_dicts(value_at_emission)
     if len(control_dicts) != 1 or len(emission_dicts) != 1:
         return None
     control_dict, emission_dict = control_dicts[0], emission_dicts[0]
-    if len(emission_dict) < 2 or set(control_dict) != set(emission_dict):
+    if (
+        len(emission_dict) < 2
+        or not control_dict
+        or not set(control_dict) <= set(emission_dict)
+    ):
         return None
     unreached = sorted(
-        key for key in emission_dict if control_dict[key] == emission_dict[key]
+        key
+        for key in emission_dict
+        if key not in control_dict or control_dict[key] == emission_dict[key]
     )
     if not unreached:
         return None
-    named_match = UNREACHED_KEYS_CLAUSE.search(read_how)
     named: set[str] = set()
     if named_match:
         named = {
