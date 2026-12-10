@@ -43,12 +43,9 @@ protected synthesis reopens them before it owns semantic meaning.
 
 A structural error — an omitted or duplicate source, changed digest/head, retired route key,
 malformed assignment, extra record, unsafe path, symlink, unreadable file, or unknown consumer —
-**refuses** the plan. It used to expand every recoverable expected source to all five clusters
-instead, which turned one bad row into the widest possible review and reported that as a route; a
-refusal says the inventory was not trustworthy, and expanding a source is now something only its
-own classification does. The protected expected-path inventory remains independently held; if that
-inventory is invalid, cannot be read completely, or the target root is unavailable, the response is
-non-actionable rather than falsely partial.
+**refuses** the plan. A refusal means the inventory is untrustworthy; only a row's classification
+may expand it. The protected expected-path inventory remains independent; if invalid, incomplete,
+or unavailable, the response is non-actionable rather than falsely partial.
 A valid row classified `unknown`, `ambiguous`, or `sensitive` expands only that row to all five
 clusters; safely covered rows keep their valid narrow assignments. `FULL` is losslessly C1 through
 C5, never an omission.

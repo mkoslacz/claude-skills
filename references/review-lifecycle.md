@@ -38,27 +38,21 @@ pinned vocabulary or byte-exact contract wording — and declares `prose-contrac
 `tests/gate_scope.py`. An undeclared assertion is behavioural and must exercise the toolkit action;
 the assertion cannot turn that action into enforcement by finding its instruction sentence.
 
-This boundary is grounded in the six measured failure rows `F-35`, `F-98`, `F-101`, `F-103`,
-`F-104`, and `F-105` in
-`docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md`, plus the three
-failed effects `EFF-01`, `EFF-02`, and `EFF-03` in
+Evidence: failures `F-35`, `F-98`, `F-101`, `F-103`, `F-104`, and `F-105` in
+`docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md`; effects
+`EFF-01`, `EFF-02`, and `EFF-03` in
 `docs/audits/outcome-review-operator-findings-20260908-1112-round-21-package-20260908-1655.md`.
 
 ## Artifact roots
 
-A lifecycle artifact lives under one of two roots, and the checker resolves a cited path against
-both. In a repository the toolkit **newly enters**, artifacts are born under `docs/plumbrule/` —
-`docs/plumbrule/audits/`, `docs/plumbrule/impl-guides/` — so they stop sitting beside the project's
-own documentation, where a reader who does not know the skillset cannot tell them apart. A
-repository that **already carries** them under the bare `docs/audits/` and `docs/impl-guides/`
-keeps them exactly where they are: every committed lifecycle artifact is immutable, and here that
-meant 26,595 path citations across 900 frozen artifacts a physical move would have had to rewrite.
+A lifecycle artifact uses one of two roots; the checker resolves citations against both. A new
+adopter stores them under `docs/plumbrule/audits/` or `docs/plumbrule/impl-guides/`; a repository
+already using `docs/audits/` or `docs/impl-guides/` keeps those paths because committed artifacts
+are immutable.
 
-Neither root is rewritten and neither is preferred at read time. `docs/audits/x.md#OP-01` and
-`docs/plumbrule/audits/x.md#OP-01` are the same identity, so a citation written before a
-repository migrated still resolves after it. A repository carrying both roots is legal and both are
-discovered; what is refused is the same basename under both, because one identity cannot be two
-files.
+Neither root is rewritten or preferred at read time: `docs/audits/x.md#OP-01` and
+`docs/plumbrule/audits/x.md#OP-01` are the same identity, so older citations resolve after migration.
+Both roots may coexist, but the same basename cannot appear in both.
 
 Migration is opt-in and belongs to no skill: `python3 <resolved-toolkit>/references/finding_guard.py
 migrate --root {target-repository}` is the only thing that moves a file, and it refuses the instant
@@ -67,32 +61,26 @@ a committed citation would be rewritten, naming the first one.
 ## Artifact names
 
 A lifecycle artifact's basename is `{scope-stem}-{role}-YYYYMMDD-HHMM.md`. `{role}` is `impl-guide`,
-`impl-report` or `verify-report`; `{scope-stem}` is the source artifact's basename with **every**
-trailing `-{role}-YYYYMMDD-HHMM` group removed. The stem is therefore invariant across a lineage,
-and a name stays bounded by `len(stem) + 28` however many rounds that lineage takes. A stem built
-from the predecessor's whole name instead grows 25 to 28 bytes per round toward the filesystem's
-255-byte ceiling, which two lineages here have already reached.
+`impl-report` or `verify-report`; `{scope-stem}` removes **every** trailing
+`-{role}-YYYYMMDD-HHMM` group from the source basename. The stem stays invariant through a lineage,
+and the name is bounded by `len(stem) + 28`. Using the predecessor's whole name grows 25 to 28
+bytes per round toward the 255-byte ceiling.
 
 The ceiling a write actually gets is **229 bytes** per basename, not 255: an editor writes through
-a `.tmp.<pid>.<hash>` sibling measured 26 bytes longer than the name it is writing, so `NAME_MAX`
-255 minus that 26-byte sibling is the real limit and a 237-byte name already failed with
-`ENAMETOOLONG` before reaching the filesystem. Before minting a chained name, subtract the hop it
-is about to append from the room left: `-impl-guide-YYYYMMDD-HHMM.md` costs 25 bytes,
-`-impl-report-YYYYMMDD-HHMM.md` 26, `-verify-report-YYYYMMDD-HHMM.md` 28. An agent whose stem
-leaves less room than its own hop refuses to mint the name — the write would fail, and a name that
-cannot be stored is not a shorter problem than a name that was never chosen. The deepest writable
-tracked basename is 209 bytes, so `(229 - 209) // 25` leaves **0** further hops on that lineage:
-the room is already gone, and the stem rule above is what recovers it. No name is exempt: the ceiling reads the staged path, or product paths and the newest
-`docs/` name, never a historical one.
+a `.tmp.<pid>.<hash>` sibling measured 26 bytes longer, so `NAME_MAX` 255 minus that sibling is the
+limit; a 237-byte name already failed with `ENAMETOOLONG` before reaching the filesystem. Before
+minting a chained name, subtract its hop: `-impl-guide-YYYYMMDD-HHMM.md` costs 25 bytes,
+`-impl-report-YYYYMMDD-HHMM.md` 26, and `-verify-report-YYYYMMDD-HHMM.md` 28. Refuse to mint if
+the stem leaves less room than its hop. The deepest writable tracked basename is 209 bytes, so
+`(229 - 209) // 25` leaves **0** further hops; the stem rule recovers it. No name is exempt: read
+the staged path, or product paths and newest `docs/` name, never a historical one.
 
-Nothing reads ancestry out of a name: a path yields a role marker and a minute stamp, never a
-lineage. Lineage is carried by `**Source:**` and `## Handoff` `Source:`, which is what the checker
-parses, and those fields have no length limit. Committed names are never renamed; this rule is
-forward-only.
+Names yield a role marker and minute stamp, never ancestry. The checker reads lineage from
+`**Source:**` and `## Handoff` `Source:`; those fields have no length limit. Committed names are
+never renamed; the rule is forward-only.
 
-Two artifacts of the same role and the same stem written in the same minute therefore produce the
-same basename, where a chained stem sometimes differentiated them. The immutability guard refuses
-the second rather than overwriting it; write the next minute.
+Two artifacts with the same role and stem in one minute share a basename. The immutability guard
+refuses the second rather than overwriting it; write the next minute.
 
 ## Canonical rows
 
@@ -141,25 +129,17 @@ Allowed implementation outcomes: `implemented`, `failed`, `skipped`, `blocked`.
 Until active at HEAD, even as a committed Handoff-less stub, its exact `Attempted card subset`
 refs and Handoff Scope must equal these rows; then they are its attempted set.
 
-An Evidence cell that quotes a mapping literal (a pasted reading, `{...}`) must name, in a backtick
-span beside it, the same commit as the report's own `Result commit` label — `render_report` refuses
-a cell that quotes one naming no commit or a different one, so a reading copied from an earlier
-worktree can never ship unchallenged. Reader: `RoundCloseReportTests` in `tests/test_round_close.py`.
-That cell must also close the literal it opens: a cell cut mid-reading is refused rather than
-exempted, because truncation is the case where dating the reading matters most, and an elision is
-written as one. Reader: `card_result_cell_termination_errors` in
-`tests/test_report_content_contract.py`.
+An Evidence cell quoting a mapping literal must name, beside it, the same commit as the report's own
+`Result commit` label, in a backtick span. `render_report` refuses a missing or different commit. A
+mapping literal may be a pasted reading (`{...}`); truncation is refused, so write elisions as one.
+Readers: `RoundCloseReportTests` in `tests/test_round_close.py` and
+`card_result_cell_termination_errors` in `tests/test_report_content_contract.py`.
 
-A report sentence that asserts the state of another lifecycle artifact is a checkable claim about
-the tree the report is committed into, not prose, and must resolve there. Both halves are bound
-separately, because they are two different artifacts: a failure-register row id the report claims
-as registered must be carried by the run's own failure register under `docs/cycle-state/`, and a
-path literal a `## Deviations from plan` entry attributes to the plan or guide must occur in the
-guide the report names. The authority split is the one the staged role gate already uses — a
-committed report is read against its own adding commit, a staged-new report against the live tree —
-so a register that grew after the report was written can never launder the report's claim. Readers:
-`register_claim_errors` and `deviation_guide_claim_errors` in
-`tests/test_report_content_contract.py`.
+A report claim about another lifecycle artifact must resolve in the tree receiving it. A claimed
+failure-register ID must occur in that run's register under `docs/cycle-state/`; a path in
+`## Deviations from plan` must occur in the named guide. Check both separately: committed reports
+use their adding commit; staged-new reports use the live tree. Readers: `register_claim_errors` and
+`deviation_guide_claim_errors` in `tests/test_report_content_contract.py`.
 
 An independent verification report contains one row for every card in the guide:
 
@@ -178,20 +158,18 @@ A record-only re-card closes its finding on the reading, not on new bytes: its o
 at guide time` re-run returning its target is the evidence, and the outcome is `verified` with no
 linked commit — the bytes already reached the tree in the blocked round this one re-cards.
 
-Closure is optimistic: outcomes union across reports, so one `verified` holds even when another
-disagrees. A verification that downgrades a card an earlier committed report marked `verified` to
-`failed`, `partial`, or `blocked` MUST emit an `IV-nn` finding whose row names the downgraded card
-in a cell that *is* that ref or ID by itself — any column, never a sentence containing it, and
-never a row whose own ID is not `IV-nn`. The checker enforces it per card. `not checked` abstains
-from the card and is not a downgrade.
+Closure is optimistic: outcomes union, so one `verified` holds despite disagreement. A downgrade of
+an earlier committed `verified` to `failed`, `partial`, or `blocked` MUST emit an `IV-nn` row naming
+the card ref or ID alone in any cell, not a sentence; the row's own ID must be `IV-nn`. The checker
+enforces this per card. `not checked` abstains and is not a downgrade.
 
-Dirty target cards require same-guide repair before IV replan. Each verification carries all open
-target IVs by original exact ref in `## Carried target IVs` (`Finding | Card`) and Handoff Scope;
-Findings and Expected effects contain only new issues. Carry creates no finding or closure.
-Historical `Carried from` copies resolve only through exact predecessor refs with matching card,
-type and location. Guard, planning, closure and resume retain these identities and provenance;
-validate original ledger digests before canonical projection. IV replan evidence binds the current
-head's carried refs in `TargetIVReplanEvidence.carried_target_ivs`; its cards cite those originals.
+Dirty target cards need same-guide repair before IV replan. Each verification carries all open target
+IVs by original exact ref in `## Carried target IVs` (`Finding | Card`) and Handoff Scope; Findings
+and Expected effects list only new issues. Carry neither mints a finding nor closes one. A historical
+`Carried from` copy resolves only through its exact predecessor ref with matching card, type and
+location. Guard, planning, closure and resume retain identity/provenance; validate original ledger
+digests before canonical projection. `TargetIVReplanEvidence.carried_target_ivs` binds current-head
+refs, which its cards cite.
 
 `Source=holistic` IVs keep their report/cycle identity, empty card binding and open status through
 repair/replan. Carry `Card=holistic`; validate original and predecessor. They cannot cover
@@ -264,14 +242,11 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   a bare ID collides across reports.
 - `Confirmed by` names the operator; the conversation is the containing minute-stamped decision
   report itself, so the cell need not restate it. A decision
-  confirmed outside a report-producing session (a verbal call, a ticket) is admissible on the bar
-  `## Expected effects` already sets: reproducibility, not automation. No checker reads this cell's
-  content, so that rule is yours, like `Revisit when` below — it only enforces that the cell is
-  filled. A skill proposes decisions and never writes one itself; an unconfirmed decision stays
-  open and is reported as open.
-- `Revisit when` is the **fact** that reopens the finding, never a date: a trigger reopens on
-  reality, an expiry forces re-litigation on a schedule. No checker separates them, so that rule is
-  yours too.
+  confirmed outside a report-producing session (a verbal call or ticket) is admissible under
+  `## Expected effects`: reproducibility, not automation. The checker only requires a filled cell.
+  Skills may propose, never write, decisions; an unconfirmed decision stays open and is reported open.
+- `Revisit when` is the **fact** that reopens a finding, not a date: a trigger follows reality; an
+  expiry schedules re-litigation. No checker separates them, so the operator must.
 - A rejection closes only work no active guide plans. Overriding a live card would turn the escape
   hatch into a silent way to drop planned work, so such a row is an error.
 - **Abandoned planning is not active planning.** A finding whose every planning card ran and
@@ -305,14 +280,11 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
   like any other correction.
 
-`open` stops listing a decided finding; the finding count is unchanged, because a decision closes
-a finding rather than deleting it. The checker enforces the location, the ref shape, the five-cell
-(six for `discharged`, eight for `landed`) and three-word vocabulary presence checks, the
-no-override-of-a-planned-card rule — a row it refuses records no decision, so a refusal never
-doubles as the closure it refuses — the discharge preconditions above, the `landed` commit
-resolution and inline-repair bound, and the duplicate, dangling-ref, and Handoff rules every
-other lifecycle row already obeys. It never reads what a filled cell says; each such carve-out is
-stated at its own cell above.
+`open` stops listing decided findings without changing the finding count. The checker enforces
+location, ref shape, five cells (six for `discharged`, eight for `landed`), vocabulary, no override
+of planned cards, discharge preconditions, `landed` commit resolution and inline-repair bound, plus
+the duplicate, dangling-ref and Handoff rules for all lifecycle rows. A refused row records no
+decision, and the checker never interprets filled-cell content; each carve-out appears at its cell.
 
 ## Expected effects
 
@@ -531,26 +503,19 @@ The integration writer's boundary has exactly **four** sources, and `integration
    collection records it under `integration_declaration`. A retained collection that widened its
    boundary while recording no declaration is not admissible evidence of its own ownership result.
 
-The third source is derived rather than listed because `start-impl` mandates the context-budget
-re-record before the verdict run (`F-46`) and that re-record writes paths no agent line grants: a
-boundary admitting neither them nor an explicit declaration blocks every round, which is what it did
-the first time it ran. Deriving them from the writing tool's own declaration keeps the boundary
-moving with that tool rather than going stale against it, and an unimportable tool widens nothing —
-it refuses. Any path outside all four is refused by name, and the repair is to add it to an agent
-line or to declare it, never to widen the constant: the property is that every byte in a round's
-admitted diff was produced by a writer some card's agent line grants the path to, and an unnamed
-writer exempted from the check is how identical bytes came to be refused under an agent's name and
-admitted under `orchestrator:integration`. A correction that widens this boundary owes this
-paragraph the same edit — round 16 added sources 3 and 4 to the code and left the text saying there
-were two, which is the same defect the named constant exists to prevent.
+The third source is live-derived rather than listed: `start-impl` mandates the context-budget
+re-record before the verdict run (`F-46`), and its outputs may not be granted to a writer.
+`context_rerecord_targets()` reads the tool's `OUTPUTS`, so the boundary follows it; an unimportable
+tool widens nothing and refuses. Any path outside the four sources is refused by name; add it to an
+agent line or declare it via `--integration-path`, never widen the constant. Every byte in an
+admitted diff must come from a writer whose agent line grants its path; no unnamed writer may be
+exempted under `orchestrator:integration`. Keep this paragraph aligned with the boundary: round 16
+added sources 3 and 4 while the text still named two.
 
-Deriving a past round's declaration afterwards is not a substitute for that record, because the
-third source above is deliberately live-derived from `tools/context_budget_rerecord.py`'s own
-`OUTPUTS`: which paths a past round declared therefore changes whenever that tool changes. Measured
-on round 16, whose capture was admitted with `--integration-path tests/test_codex_wave.py` and whose
-retained collection carries the string `integration-path` zero times, the re-derivation under
-today's declaration set returns exactly `['tests/test_codex_wave.py']` — an answer that moves with
-the tool rather than with the round.
+Re-deriving a past round's declaration cannot replace its record: `tools/context_budget_rerecord.py`'s
+current `OUTPUTS` changes with the tool. Round 16 used `--integration-path tests/test_codex_wave.py`,
+though its retained collection contains `integration-path` zero times; today's derivation returns
+`['tests/test_codex_wave.py']`. This result moves with the tool, not the round.
 
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes

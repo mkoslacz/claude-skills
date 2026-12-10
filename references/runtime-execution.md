@@ -134,11 +134,10 @@ semantic adapter after the result refuses too. A failed pilot/shadow keeps full 
 and never run records `failed` — dormant by design, no candidate declared today.
 
 The B1/B2 observations made before a durable B0 receipt are historical and inadmissible for
-cutover. The former `candidate-memoized-v2` and `candidate-role-aware-v2` observations remain
-historical rather than becoming evidence for a successor revision. Neither a legacy candidate, its
-shadow, nor this implementation changes a default. Any later cutover is a distinct observed and
-admitted transition backed by its own prospectively written same-commit receipt; until then
-the single lossless reader and the single staged plan remain the only routes.
+cutover. The former `candidate-memoized-v2` and `candidate-role-aware-v2` remain historical, and
+no candidate, shadow, or implementation changes a default. A later cutover needs its own
+prospectively written, observed, admitted same-commit receipt; until then the single lossless reader
+and staged plan remain the only routes.
 
 Running such an observation is an on-demand procedure, not part of any invocation: when a card
 proposes replacing a default route with a cheaper candidate, read
@@ -148,15 +147,11 @@ what an observation binds, and who may call a revision eligible. Skip it otherwi
 ### Delegation cost baseline (none recorded as of 2026-09-03)
 
 No delegation cost baseline exists: the A/B has never been run. It would be the same cards
-implemented twice from one base commit, once by the orchestrating runtime and once by a delegated
-execution runtime, in separate isolated workspaces, and it waits on one operator decision — whether
-a second run's spend at one base commit is authorized. A table of recorded absences stood here and
-was removed: a record carrying no data is not a baseline, and the guard now refuses one.
+implemented by both runtimes from one base commit in separate workspaces; the second run requires
+operator authorization. The table of recorded absences was removed because it held no baseline
+data, and the guard refuses it.
 
-**Single sample, not an A/B.** One read-only `codex exec` probe answered three one-line questions in
-118 s wall clock for 35,133 tokens, roughly 90 s of that an unrelated cache-warning detour taken
-after the answer was already in hand. One executor, one trivial task, no second side: a single
-observation, and it satisfies no reading that names a delta.
+**Single sample, not an A/B.** One read-only `codex exec` probe cannot supply a delta.
 
 ## Protected independent admission
 
@@ -473,10 +468,9 @@ The existing `Protected admission` line carries exactly one parseable, backticke
 code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`. A prior or copied receipt is
 not reusable.
 
-Runtime record map (measured 2026-08-26), re-measured 2026-08-31 against one live record of each
-kind. The runtime's own records win; revisit this table whenever a harness changes. The verifier's launch receipt and a
-writer's terminal record need not be the same file: a handover whose writers ran in an earlier
-session, or in the other runtime, reads each side with that runtime's own adapter.
+Runtime record map (measured 2026-08-26), re-measured 2026-08-31 on one live record per kind. Its
+records win; revisit the table when a harness changes. A verifier's launch receipt and a writer's
+terminal record may be different files; read each side with the adapter for the runtime that wrote it.
 
 | Runtime | Launch receipt | Writer terminal record |
 |---|---|---|
@@ -599,18 +593,14 @@ binds the rung, and neither stands in for the other.
 - Re-measure the **values**, not the delegated task — a cheap local command satisfies this.
 - A card recording a delegated return without that re-measure is a defect this contract names.
 
-A conforming delegated launch pins its sandbox explicitly, and **the task class decides which
-value is admissible**: a launch that only asks a question or runs a probe pins `--sandbox
-read-only`; a launch that produces artifacts pins `--sandbox workspace-write`; the widest value,
-`danger-full-access`, is admissible for neither. A launch omitting the value its own class pins is
-not conforming, and `.claude/settings.json` carries one grant per admitted value, so such a launch
-falls outside every granted prefix and prompts. Two corrections measured on
-this host: `approval: never` and `sandbox: danger-full-access` are **not** CLI defaults but settings
-in the operator's own `~/.codex/config.toml`, so refusing
-`--dangerously-bypass-approvals-and-sandbox` by name buys nothing; and passing the pinned value on
-the invocation **does** override that config, proven by `zsh:1: operation not permitted: ps` in the
-probe transcript. Nothing here reads or modifies that config — the override is on the invocation,
-and a wider posture is an operator decision filed where the graph can see it.
+A conforming delegated launch pins sandbox by task class: questions and probes use `--sandbox
+read-only`, artifact writers use `--sandbox workspace-write`, and `danger-full-access` is never
+admissible. The `.claude/settings.json` grant must cover the selected value; omission prompts.
+On this host, `approval: never` and `sandbox: danger-full-access` are settings in
+`~/.codex/config.toml`, not CLI defaults. `--dangerously-bypass-approvals-and-sandbox` is therefore
+unnecessary; the invocation's pinned value overrides that config, as
+`zsh:1: operation not permitted: ps` showed. This file does not read or modify config; a wider
+posture is an operator decision filed where the graph can see it.
 
 A probe — a question, a smoke turn, a child-thread check — is the `economy` task class, and it
 resolves its pair through the resolver exactly as a card does, never from a literal model typed
@@ -988,11 +978,10 @@ before running a gate. A bound-kill is not a gate failure.
 
 ## Isolated workspace
 
-Each agent gets its own checkout, so agents may share file scope. The worktree must be provisioned at
-the expected base before launch. A provisioning harness may otherwise cut it from a stale
-remote tracking ref — measured at 30 of 54 agents in one session — while the guide names a newer
-local commit. Because the delegated sandbox cannot update linked-worktree Git administration, that
-mismatch is a provisioning defect the worker reports blocked, never a recovery it attempts.
+Each agent gets its own checkout, so agents may share file scope. Provision it at the expected base
+before launch; a stale remote tracking ref can leave a worktree beneath the guide's newer local
+commit. Because the delegated sandbox cannot update linked-worktree Git administration, the worker
+reports that mismatch blocked and never attempts recovery.
 
 Every agent prompt must carry the `## Mandatory HEAD precondition` block below and both verbatim
 blocks of this section — first the exact-base stop rule, phrased for the agent that runs it, then the
@@ -1023,17 +1012,14 @@ For delegated closeout, the orchestrator commits the returned bytes verbatim, ta
 `retained-clean` capture, and then runs `git worktree remove <worker-checkout>`; the delegated runtime
 does not run the commit, tag, or removal steps itself.
 
-That per-writer removal is the only reclamation the boundary had, and the harness removes a worktree
-of its own accord only where the agent left it unchanged — which a producing writer never does — so
-the leak is exactly proportional to work done: measured on this host at the round-12 boundary, 32
-abandoned harness worktrees held 2.5 GB, every one of them clean and integrated rounds ago.
-`tools/wave_driver.py close` reclaims the finished wave's worktrees in its own `reclaim` step,
-**after** integration and never before, and only where it can prove each one is the run's own
-(provisioned under its run directory or named by its retained Workflow record), clean by its own
-`git status --porcelain`, unlocked in `git worktree list --porcelain`, and with its HEAD an ancestor
-or patch-equivalent of the integration commit; an unreachable HEAD is tagged `impl-save/` first.
-The step reports the count and the reclaimed bytes; every worktree it keeps is named with the exact
-reason it was kept.
+Per-writer removal left finished worktrees behind. `tools/wave_driver.py close` reclaims a wave's
+worktrees in its own `reclaim` step **after**
+integration, only when it proves
+they belong to that run (provisioned under its run directory or named in its retained Workflow
+record), are clean by `git status --porcelain`, unlocked in
+`git worktree list --porcelain`, and have a HEAD ancestor or patch-equivalent to integration; tag an
+unreachable HEAD `impl-save/` first. The step reports reclaimed count and bytes and gives an exact
+reason for each retained worktree.
 
 On finish, timeout, or crash recover in order: tag `git tag -l "impl-save/*"` (survives cleanup),
 a hash `git cat-file -t <hash>`, branch `git log <branch> --oneline`, then directory; otherwise
@@ -1080,26 +1066,16 @@ Everything above scopes to the agents of one dispatch. This is the invocation le
 dimensions decide it and their remedies differ, so answering only one both forbids something safe
 and permits something that corrupts a measurement.
 
-**Tree/HEAD collision.** Never let a commit land on the branch a running measurement is reading, and
-never let two writers share one checkout. A measurement is the tree and index it was pointed at; a
-commit, stash, checkout or staged re-run underneath it changes what it measured, and the report then
-describes a tree that never existed. Stated as the rule a dispatcher reads: **two measuring runs
-never share one checkout**, because each report's mandated staged re-run makes that checkout's index
-the measurement state, so each run would read the other's uncommitted report as part of its own
-subject. **Remedy: isolation** — one checkout per invocation, pinned to its own commit, and the
-collision cannot occur; serializing the two runs answers this dimension too, at the cost of wall
-clock.
+**Tree/HEAD collision.** Never commit to a branch under measurement or let separate runs' writers
+share a checkout. A commit, stash, checkout, staged re-run, or concurrent writer can change the
+measured tree or index, making the report describe a state that never existed. **Two measuring runs
+never share one checkout.** Isolate each invocation at its own commit, or serialize runs at added
+wall-clock cost.
 
-**Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in. The
-gate block saturates this host: the suites starve each other and a bounded command dies on its
-budget rather than on a defect, so the second run fails naming a timeout instead of the code. Stated
-as the rule a dispatcher reads: **two full gate blocks never run at once regardless of checkout** —
-the cause is the host, not the tree. Measured: a Node gate run overlapped by a second block expired
-against its own named budget — the constant and the wall clock it was sized from live beside
-`NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`, so read the figure there rather than from a
-copy here that would go stale. **Isolation does not cure this** — a second worktree buys a second
-tree, not a second machine. **Remedy: serialization** — let one gate block finish before the next
-starts.
+**Machine contention.** Two full gate blocks never run at once, regardless of checkout: they
+saturate this host, starve each other, and can time out against their budgets. Read those bounds
+beside `NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`. Isolation does not add another
+machine; serialize gate blocks.
 
 | Invocation pair | Tree/HEAD collision | Machine contention |
 |---|---|---|
@@ -1137,14 +1113,12 @@ directory-redirection flag (`-C`), so every command handed to an agent is plain 
    The worker runs no repository-state recovery command and discards no work.
    The orchestrator provisions expected HEAD before retrying a mismatch.
 
-Why mandatory, not just detected: in the 2026-08-02 attempt two of three agents sat at
-`8c86eae` — a lineage-era commit missing the guide and `references/finding_guard.py` — and noticed
-only because they looked. On 2026-08-17 it recurred and three of four workstreams wasted 547,175
-subagent tokens. The 2026-09-09 linked-worktree measurement pinned in
-`tests/test_runtime_execution_contract.py` then showed every candidate state-changing command
-refused on Git-administration locks under the delegated sandbox. Exact-base provisioning therefore
-belongs before launch; a stale base produces plausible work against the wrong code and cannot be
-repaired safely by the writer.
+Why mandatory, not just detected: two of three agents used `8c86eae` on 2026-08-02, a commit
+missing the guide and `references/finding_guard.py`; on 2026-08-17, three of four workstreams
+wasted 547,175 subagent tokens. The 2026-09-09 linked-worktree measurement in
+`tests/test_runtime_execution_contract.py` showed state-changing commands refused on Git-admin
+locks in the delegated sandbox. Provision exact base before launch; a worker cannot safely repair a
+stale one.
 
 ## What the implementation report and verification report must record
 
