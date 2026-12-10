@@ -8,9 +8,10 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 The parallel-execution split shared by the three review skills — one agent per cluster:
 `C1` covers areas `1, 2, 3, 9, 16` (structure, readability, complexity and bloat);
 `C2` covers areas `5, 7, 8, 14, 15` (security, reliability, concurrency and data integrity);
-`C3` covers areas `4, 6, 17` (performance, tests and the quality loop); `C4` covers areas
-`10, 11, 12, 13` (configuration, DevOps, observability and dependencies); and `C5` covers
-areas `18-24` (LLM/agentic — a project with no AI components inspects the cluster and records
+`C3` covers areas `4, 6, 17` (performance, tests and the quality loop);
+`C4` covers areas `10, 11, 12, 13` (configuration, DevOps, observability and dependencies);
+and `C5` covers areas `18-24` (LLM/agentic —
+a project with no AI components inspects the cluster and records
 it as N/A). These sets live only here; the review skills cite this block instead of restating them.
 
 ## Code-lens source routing
