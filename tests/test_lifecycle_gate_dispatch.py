@@ -2636,7 +2636,9 @@ class CompactGreenGateOutputTests(unittest.TestCase):
         )
         self.assertTrue(any("test_broken" in failure for failure in failures))
 
-    def test_a_timed_out_gate_replays_captured_output_before_its_refusal(self) -> None:
+    def test_a_timed_out_gate_replays_its_captured_output_before_its_refusal(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             status, stdout, stderr = self.invoke(
@@ -2651,11 +2653,7 @@ class CompactGreenGateOutputTests(unittest.TestCase):
         plan, rest = stdout.split(b"\n", 1)
         self.assertEqual(1, status)
         self.assertEqual("exact", json.loads(plan)["disposition"])
-        self.assertEqual(
-            f"{self.GATES[0].value}: Ran 3 tests in 0.1s\n".encode()
-            + b"timeout stdout\n",
-            rest,
-        )
+        self.assertEqual(b"timeout stdout\n", rest)
         self.assertTrue(stderr.startswith(b"timeout stderr\n"))
         self.assertIn(b"dispatcher refused: a planned gate did not finish", stderr)
 

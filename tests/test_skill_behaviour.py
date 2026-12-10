@@ -8091,7 +8091,7 @@ def instructs_a_findings_report(text: str) -> bool:
 
 
 STEP_1_ITEM_1 = re.compile(
-    r"### Step 1: Parse the source report\n\n1\. (.*?)\n2\. ", re.DOTALL
+    r"### Step 1: Parse the source report\n\n(?:[^\n]+\n\n)?1\. (.*?)\n2\. ", re.DOTALL
 )
 
 

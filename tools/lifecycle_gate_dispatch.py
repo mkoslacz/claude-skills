@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import hashlib
 import importlib.util
 import json
@@ -767,14 +768,21 @@ def _batch_statuses(status_file: Path, gates: int) -> list[int]:
     return reported
 
 
+_RAN_LINE = rb"(?m)^Ran [^\r\n]*\btests?[^\r\n]*"
+
+
+def _captured_bytes(value: Any) -> bytes:
+    return value if isinstance(value, bytes) else b""
+
+
 def _read_capture(stream: Any) -> bytes:
     stream.flush()
     stream.seek(0)
-    return stream.read()
+    return bytes(stream.read())
 
 
 def _captured_call(
-    runner: Run, argv: Sequence[str], options: dict[str, Any]
+    runner: Run, argv: Sequence[str], **options: Any
 ) -> subprocess.CompletedProcess[Any]:
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
@@ -788,11 +796,7 @@ def _captured_call(
 
 
 def _run_reader_batch(
-    group: Sequence[GateCommand],
-    root: Path,
-    runner: Run,
-    *,
-    capture_output: bool = False,
+    group: Sequence[GateCommand], root: Path, runner: Run
 ) -> list[subprocess.CompletedProcess[Any]]:
     """Run consecutive staged-artifact readers in one child interpreter.
 
@@ -811,48 +815,31 @@ def _run_reader_batch(
             str(status_file),
             *(",".join(command.argv[3:]) for command in group),
         )
-        options = {
-            "cwd": _gate_cwd(first, root),
-            "shell": False,
-            "check": False,
-            "env": {**os.environ, **dict(first.env)},
-        }
-        try:
-            child = (
-                _captured_call(runner, argv, options)
-                if capture_output
-                else runner(argv, **options)
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            error.__dict__["completed_gates"] = tuple(
-                subprocess.CompletedProcess(c.argv, s)
-                for c, s in zip(
-                    group, _batch_statuses(status_file, len(group)), strict=False
-                )
-            )
-            raise
+        child = runner(
+            argv,
+            cwd=_gate_cwd(first, root),
+            shell=False,
+            check=False,
+            env={**os.environ, **dict(first.env)},
+        )
         statuses = _batch_statuses(status_file, len(group))
     child_status = int(child.returncode)
     if len(statuses) < len(group) and not (statuses and statuses[-1]):
         statuses.append(child_status or 1)
     elif len(statuses) == len(group) and not statuses[-1] and child_status:
         statuses[-1] = child_status
-    results = [
+    results: list[subprocess.CompletedProcess[Any]] = [
         subprocess.CompletedProcess(command.argv, status)
         for command, status in zip(group, statuses, strict=False)
     ]
-    if capture_output and results:
-        ran_lines = re.findall(
-            rb"(?m)^Ran [^\r\n]*\btests?[^\r\n]*", child.stdout + child.stderr
-        )
-        failed = next(
-            (i for i, result in enumerate(results) if result.returncode), None
-        )
-        for result, ran in zip(results, ran_lines, strict=False):
-            result.stdout = ran
-        if failed is not None:
-            results[failed].stdout = child.stdout
-            results[failed].stderr = child.stderr
+    if isinstance(getattr(child, "stdout", None), bytes):
+        ran = re.findall(_RAN_LINE, child.stdout + child.stderr)
+        for result, line in zip(results, ran, strict=False):
+            result.stdout = line
+        for result in results:
+            if result.returncode:
+                result.stdout, result.stderr = child.stdout, child.stderr
+                break
     return results
 
 
@@ -866,49 +853,39 @@ def _run_fixed(
     # Only this module's own process runners batch: an injected runner receives
     # one call per command, exactly as it was written to.
     batching = any(runner is default for default in _BATCHING_RUNNERS)
-    capture_output = capture_output and batching
+    if capture_output and batching:
+        runner = functools.partial(_captured_call, runner)
     if batching:
         for command in commands:
             _gate_cwd(command, root)
     results: list[Any] = []
     index = 0
-    try:
-        while index < len(commands):
-            end = index + 1
-            key = _reader_batch_key(commands[index]) if batching else None
-            while key is not None and end < len(commands):
-                if _reader_batch_key(commands[end]) != key:
-                    break
-                end += 1
-            if end - index > 1:
-                batch = _run_reader_batch(
-                    commands[index:end], root, runner, capture_output=capture_output
-                )
-                results.extend(batch)
-            else:
-                command = commands[index]
-                options = {
-                    "cwd": _gate_cwd(command, root),
-                    "shell": False,
-                    "check": False,
-                }
-                if command.env:
-                    options["env"] = {**os.environ, **dict(command.env)}
-                result = (
-                    _captured_call(runner, command.argv, options)
-                    if capture_output
-                    else runner(command.argv, **options)
-                )
-                results.append(result)
-            index = end
-            if int(results[-1].returncode) != 0:
+    while index < len(commands):
+        end = index + 1
+        key = _reader_batch_key(commands[index]) if batching else None
+        while key is not None and end < len(commands):
+            if _reader_batch_key(commands[end]) != key:
                 break
-    except (OSError, subprocess.TimeoutExpired) as error:
-        error.__dict__["completed_gates"] = (
-            *results,
-            *error.__dict__.get("completed_gates", ()),
-        )
-        raise
+            end += 1
+        if end - index > 1:
+            results.extend(_run_reader_batch(commands[index:end], root, runner))
+        else:
+            command = commands[index]
+            cwd = _gate_cwd(command, root)
+            if command.env:
+                result = runner(
+                    command.argv,
+                    cwd=cwd,
+                    shell=False,
+                    check=False,
+                    env={**os.environ, **dict(command.env)},
+                )
+            else:
+                result = runner(command.argv, cwd=cwd, shell=False, check=False)
+            results.append(result)
+        index = end
+        if int(results[-1].returncode) != 0:
+            break
     return tuple(results)
 
 
@@ -976,24 +953,17 @@ def dispatch_staged(
 def _emit_execution(
     plan: GatePlan, results: Sequence[Any], failure: BaseException | None = None
 ) -> None:
-    output = (b"", b"")
+    output = getattr(failure, "captured_output", ())
     for gate, result in zip(plan.gates, results, strict=False):
-        stdout, stderr = (
-            getattr(result, "stdout", None),
-            getattr(result, "stderr", None),
-        )
+        streams = [
+            _captured_bytes(getattr(result, k, None)) for k in ("stdout", "stderr")
+        ]
         if result.returncode:
-            output = (stdout or b"", stderr or b"")
+            output = streams
             break
-        summary = re.search(
-            rb"(?m)^Ran [^\r\n]*\btests?[^\r\n]*",
-            (stdout or b"") + (stderr or b""),
-        )
-        print(f"{gate.value}: {summary.group().decode()}" if summary else gate.value)
-    else:
-        if failure is not None:
-            output = failure.__dict__.get("captured_output", output)
-    for stream, value in zip((sys.stdout, sys.stderr), output, strict=True):
+        ran = re.search(_RAN_LINE, b"".join(streams))
+        print(f"{gate.value}: {ran.group().decode()}" if ran else gate.value)
+    for stream, value in zip((sys.stdout, sys.stderr), output, strict=False):
         if value:
             stream.flush()
             stream.buffer.write(value)
@@ -2405,7 +2375,7 @@ def main() -> int:
         print(f"dispatcher refused: {error}", file=sys.stderr)
         return 1
     except (subprocess.TimeoutExpired, OSError) as error:
-        _emit_execution(plan, error.__dict__.get("completed_gates", ()), error)
+        _emit_execution(plan, (), error)
         outcome = (
             "did not finish"
             if isinstance(error, subprocess.TimeoutExpired)

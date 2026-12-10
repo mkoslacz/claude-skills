@@ -12155,14 +12155,28 @@ class RequiredModificationPathTests(unittest.TestCase):
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_newest_guide_satisfies_the_modification_reader(self) -> None:
+        """A committed guide is read against the paths tracked at its own commit: a
+        file one of its cards creates is not one a sibling's prose must change."""
+        additions = tracked_guide_additions() or {}
         defects = []
         for record in newest_guide_subjects(
             GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT
         ):
             guide = (ROOT / record).read_text(encoding="utf-8")
+            commit = additions.get(record)
+            tracked = (
+                None
+                if commit is None
+                else frozenset(
+                    git_lines("ls-tree", "-r", "-z", "--name-only", commit, root=ROOT)
+                    or ()
+                )
+            )
             defects.extend(
                 f"{record}: {defect}"
-                for defect in card_required_modification_path_defects(guide)
+                for defect in card_required_modification_path_defects(
+                    guide, tracked=tracked
+                )
             )
         self.assertEqual(defects, [])
 
