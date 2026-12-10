@@ -928,7 +928,7 @@ class PerfHotspotsTests(unittest.TestCase):
                 "comprehension.py": (
                     "items = [json.loads(value) for value in values]\n"
                     "nested = [value for left in values for value in left]\n"
-                    "for item in sorted(glob()):\n    pool.submit(subprocess.run, item)\n"
+                    "for item in json.loads(source):\n    pool.submit(subprocess.run, item)\n"
                     "while json.loads(next_value()):\n    keep()\n"
                 )
             }
@@ -946,6 +946,202 @@ class PerfHotspotsTests(unittest.TestCase):
         )
         self.assertEqual(result["nested_loops"], [])
         self.assertEqual(result["serial_external_loops"], [])
+
+    def test_python_for_else_loops_start_a_separate_nesting_count(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "for-else.py": (
+                    "def collect(items, others, more):\n"
+                    "    for item in items:\n"
+                    "        keep(item)\n"
+                    "    else:\n"
+                    "        for other in others:\n"
+                    "            for value in more:\n"
+                    "                keep(other, value)\n"
+                )
+            }
+        )
+        self.assertEqual(
+            result["nested_loops"],
+            [{"path": "for-else.py", "line": 5, "function": "collect", "depth": 2}],
+        )
+
+    def test_qualified_python_concurrency_primitives_cover_the_enclosing_scope(
+        self,
+    ) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "qualified.py": (
+                    "async def grouped(urls):\n"
+                    "    async with asyncio.TaskGroup() as group:\n"
+                    "        for url in urls:\n"
+                    "            await fetch(url)\n"
+                    "def threaded(commands):\n"
+                    "    with concurrent.futures.ThreadPoolExecutor() as pool:\n"
+                    "        for command in commands:\n"
+                    "            subprocess.run(command)\n"
+                    "async def imported(urls):\n"
+                    "    async with TaskGroup() as group:\n"
+                    "        for url in urls:\n"
+                    "            await fetch(url)\n"
+                )
+            }
+        )
+        self.assertEqual(result["serial_external_loops"], [])
+
+    def test_braced_method_owners_and_dart_else_if_scopes_are_correct(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "owners.go": (
+                    "func (s *S) h(cmds []string) {\n"
+                    "  for _, c := range cmds {\n"
+                    "    for _, d := range cmds {\n"
+                    "      exec.Command(c, d).Run()\n"
+                    "    }\n"
+                    "  }\n"
+                    "}\n"
+                    "func other() { go run() }\n"
+                    "func g(cmds []string) {\n"
+                    "  ergo := 1\n"
+                    "  for _, c := range cmds { exec.Command(c).Run() }\n"
+                    "}\n"
+                ),
+                "owners.js": (
+                    "class Worker {\n"
+                    "  async collect(urls) {\n"
+                    "    for (const url of urls) { await fetch(url); }\n"
+                    "  }\n"
+                    "  static unrelated() { Promise.all([]); }\n"
+                    "}\n"
+                ),
+                "owners.dart": (
+                    "Future<void> batched(List<Uri> urls) async {\n"
+                    "  if (urls.isEmpty) { keep(); } else if (urls.isNotEmpty) {\n"
+                    "    for (final url in urls) { await http.get(url); }\n"
+                    "  }\n"
+                    "  await Future.wait([]);\n"
+                    "}\n"
+                    "Future<void> serial(List<Uri> urls) async {\n"
+                    "  if (urls.isEmpty) { keep(); } else if (urls.isNotEmpty) {\n"
+                    "    for (final url in urls) { await http.get(url); }\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            result["nested_loops"],
+            [{"path": "owners.go", "line": 2, "function": "h", "depth": 2}],
+        )
+        self.assertEqual(
+            result["serial_external_loops"],
+            [
+                {
+                    "path": "owners.dart",
+                    "line": 9,
+                    "function": "serial",
+                    "calls": ["await", "http.get("],
+                },
+                {
+                    "path": "owners.go",
+                    "line": 2,
+                    "function": "h",
+                    "calls": ["exec.Command("],
+                },
+                {
+                    "path": "owners.go",
+                    "line": 3,
+                    "function": "h",
+                    "calls": ["exec.Command("],
+                },
+                {
+                    "path": "owners.go",
+                    "line": 11,
+                    "function": "g",
+                    "calls": ["exec.Command("],
+                },
+                {
+                    "path": "owners.js",
+                    "line": 3,
+                    "function": "collect",
+                    "calls": ["await", "fetch("],
+                },
+            ],
+        )
+
+    def test_lexical_markers_do_not_match_identifier_substrings(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "markers.js": (
+                    "async function count(values) {\n"
+                    "  for (const value of values) { awaitingCount += 1; }\n"
+                    "}\n"
+                ),
+                "markers.go": (
+                    "func count(commands []string) {\n"
+                    "  ergo := 1\n"
+                    "  for _, command := range commands {\n"
+                    "    exec.Command(command).Run()\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            result["loop_io"],
+            [
+                {
+                    "path": "markers.go",
+                    "line": 4,
+                    "loop_line": 3,
+                    "call": "exec.Command(",
+                }
+            ],
+        )
+        self.assertEqual(
+            result["serial_external_loops"],
+            [
+                {
+                    "path": "markers.go",
+                    "line": 3,
+                    "function": "count",
+                    "calls": ["exec.Command("],
+                }
+            ],
+        )
+
+    def test_swift_argument_labels_forward_unchanged_parameters(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "labelled.swift": (
+                    "func fwd(value: Int) -> Int { return inner(value: value) }\n"
+                    "func use() -> Int { return fwd(value: 1) }\n"
+                )
+            }
+        )
+        self.assertEqual(
+            result["wrappers"],
+            [
+                {
+                    "path": "labelled.swift",
+                    "line": 1,
+                    "name": "fwd",
+                    "target": "inner",
+                    "call_sites": 1,
+                }
+            ],
+        )
+
+    def test_suffix_matching_is_case_insensitive(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "upper.PY": "def collect(items):\n    for item in items:\n        open(item)\n"
+            }
+        )
+        self.assertEqual(
+            result["loop_io"],
+            [{"path": "upper.PY", "line": 3, "loop_line": 2, "call": "open"}],
+        )
 
     def test_nested_python_scopes_do_not_leak_into_the_parent_loop(self) -> None:
         result = review_perf_facts.perf_hotspots(
