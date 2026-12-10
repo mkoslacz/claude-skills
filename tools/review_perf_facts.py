@@ -195,8 +195,8 @@ def _split(text: str) -> list[str]:
 
 
 def _params(text: str, ext: str, call: bool = False) -> list[str]:
-    if call and ext == ".swift":
-        text = re.sub(r"\b\w+\s*:\s*", "", text)
+    if call:
+        return _split(re.sub(r"\b\w+\s*:\s*", "", text) if ext == ".swift" else text)
     index = -1 if ext in (".swift", ".rs", ".dart") else 0
     return [
         fields[index]
@@ -237,7 +237,7 @@ def _functions(text: str, ext: str) -> list[Block]:
 
 def _marker(word: str) -> str:
     left = r"(?<![\w$])" if word[0].isalnum() else ""
-    right = r"(?![\w$])" if word[-1].isalnum() and word != "String(contentsOf" else ""
+    right = r"(?![\w$])" if word == "await" else ""
     return left + re.escape(word) + right
 
 
