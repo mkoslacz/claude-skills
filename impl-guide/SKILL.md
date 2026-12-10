@@ -126,6 +126,8 @@ reading already returns its target changes no byte, and one that does not is rep
 
 ### Step 1: Parse the source report
 
+Before reading any file, run `python3 <resolved-toolkit>/tools/plan_facts.py --root . --source <source report>` once; its `files`, `test_reach`, `budgets` and `test_classes` are a mechanical inventory that never replaces reading the originals.
+
 1. For `conversation` or a loose description in chat, **MUST** first read and complete
    `references/operator-intake-research.md` before allocating an operator-findings report path,
    deriving a finding, or writing an `OP-nn` row. Preserve its brief coverage,

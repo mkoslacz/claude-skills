@@ -400,6 +400,7 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
 | check launch tier vs. plan | `tools/tier_honouring.py` |
 | worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
+| mechanical pre-flight facts for a planner | `<resolved-toolkit>/tools/plan_facts.py` |
 | close wave | `<resolved-toolkit>/tools/wave_driver.py close`, `tools/codex_wave.py close` |
 | close evidence at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
 | test suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |

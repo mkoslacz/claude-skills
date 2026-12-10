@@ -40,6 +40,7 @@ NOT_LIFECYCLE: dict[str, str] = {
     "tools/review_evidence.py:_blob": "Reads a submodule gitlink payload while building review-evidence identity data.",
     "tools/review_evidence.py:_tree_entries": "Lists a committed tree to inventory review-evidence inputs.",
     "tools/review_facts.py:_text": "Reads a tracked source file for the review facts packet, never a lifecycle artifact.",
+    "tools/plan_facts.py:_read_file": "Reads the operator-named source report and its cited working-tree files by their given paths; it resolves no lifecycle identity and reads no Git object.",
     "tools/round_close.py:_appended_registers": "Reads the cycle-state register and its pending index version.",
     "tools/round_close.py:_continued_initial_attempt": "Reads the execution-budget ledger; report artifacts use the lifecycle path owner.",
     "tools/round_close.py:_head_texts": "One cat-file --batch read of the names ls-tree printed at HEAD; Git-printed physical names (the guide's named batch residual).",

@@ -379,6 +379,8 @@ python3 <resolved-toolkit>/tools/round_close.py resume --root <target-repository
 
 ## Planner pre-flight checks
 
+Before manual grep, run `python3 <resolved-toolkit>/tools/plan_facts.py --root . --source <source report>` once: `files` saves path-by-path location checks, `test_reach` saves test-module sweeps, `budgets` saves fixture and skill-size arithmetic, and `test_classes` saves opening large reached test modules.
+
 The guide readers of `tests/test_runtime_execution_contract.py` run in the gate over the newest guide, so
 a planner that meets them first spends no round on their refusals. `newest_guide_subjects` chooses the
 guide the gate reads: the staged one, else the newest of the committed additions plus the guide-shaped
