@@ -7270,7 +7270,7 @@ class LaunchOutcomeDefaultTargetTests(unittest.TestCase):
         self.assertEqual([], list(case.target.iterdir()))
         context = json.loads((case.out / "launch-context.json").read_text())
         self.assertEqual(
-            str(case.target),
+            str(case.target.resolve()),
             context["protected_dispatch"]["envelope"]["canonical_cwd"],
         )
 
