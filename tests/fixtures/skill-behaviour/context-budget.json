@@ -9,7 +9,7 @@
   "families": {
     "review": {
       "ceiling_bytes": 214000,
-      "measured_max_bytes": 189996,
+      "measured_max_bytes": 190217,
       "measured_max_skill": "redo-code-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 79000,
@@ -133,20 +133,20 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 124000,
         "previous_measured_max_bytes": 115828,
-        "current_measured_max_bytes": 189996,
-        "delta_bytes": 74168,
+        "current_measured_max_bytes": 190217,
+        "delta_bytes": 74389,
         "trim_action": "none",
         "component_deltas": {
           "redo-code-review/SKILL.md": 1852,
           "references/memory-schema.md": 3404,
-          "references/review-areas.md": 2604,
+          "references/review-areas.md": 2825,
           "references/review-lifecycle.md": 16161,
           "references/runtime-execution.md": 48038,
           "references/artifact-roots.md": 2011,
           "references/untrusted-content.md": 98
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 189,996 B (+74,168 B); components: redo-code-review/SKILL.md +1,852 B; references/memory-schema.md +3,404 B; references/review-areas.md +2,604 B; references/review-lifecycle.md +16,161 B; references/runtime-execution.md +48,038 B; references/artifact-roots.md +2,011 B; references/untrusted-content.md +98 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 190,217 B (+74,389 B); components: redo-code-review/SKILL.md +1,852 B; references/memory-schema.md +3,404 B; references/review-areas.md +2,825 B; references/review-lifecycle.md +16,161 B; references/runtime-execution.md +48,038 B; references/artifact-roots.md +2,011 B; references/untrusted-content.md +98 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "delivery": {
       "ceiling_bytes": 266000,
