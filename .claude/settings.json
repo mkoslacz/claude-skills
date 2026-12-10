@@ -118,7 +118,11 @@
       "Bash(tools/plumbrule-env python3 -m unittest*)",
       "Bash(tools/plumbrule-env python3 -m ruff*)",
       "Bash(tools/plumbrule-env python3 -m mypy*)",
-      "Bash(tools/plumbrule-env bash brain-memory/setup/doctor.sh*)"
+      "Bash(tools/plumbrule-env bash brain-memory/setup/doctor.sh*)",
+      "Bash(tools/plumbrule-env python3 tools/evidence_retention.py list*)",
+      "Bash(tools/plumbrule-env python3 tools/evidence_retention.py close*)",
+      "Bash(bash brain-memory/setup/doctor.sh --session-quality*)",
+      "Bash(python3 references/learning_report_guard.py check*)"
     ]
   }
 }

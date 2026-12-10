@@ -550,6 +550,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `package-preflight` runs its full check (`--ledger`/`--stages`) only after `ledger-init`.
   `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
   uncommitted declared path without `--message-file`) before any step (16.12.80).
+- Both full code reviews run `tools/review_facts.py --root .` once (current tree only; stateless,
+  stdlib-only, ≤ 12,000 B, review limits as named constants); `redo-code-review` still reads no
+  prior audit. The expected-effect proxy reader lives once in `tools/report_preflight.py` and
+  `finding_guard.py check` refuses an undeclared proxy in a report not active at HEAD.
+  `attempt_identity.dispatch_holders(..., record=)` scopes holders to one cycle's ledger (16.12.82).
+  The `review` context family has **zero** headroom: its 194,527 B maximum plus the re-record
+  test's 18 B is the 194,545 B bound of the 214,000 B ceiling, so any byte added to a review
+  mandatory path needs an equal cut.
 - A Claude→Codex delegated wave is two-stage (16.12.81): `prepare` stamps `"runner": "direct"`,
   emits `[integrator, fix]` and writes a `launch.workflow.js` that throws `DELEGATED_EXECUTOR_NOT_RUN`;
   run its `executor_runner` (`workflow_codex.py run-wave --run-dir <run_dir>`) as a background shell
@@ -901,6 +909,9 @@ provenance resolves.
   `PLUMBRULE_PYTHON`, else the `python3` on PATH; an interpreter that cannot import the
   toolkit refuses the commit by name instead of admitting it blind. Measured on the bot host:
   `/usr/bin/python3` (3.9) cannot import `markdown_it`, so export `PLUMBRULE_PYTHON` there.
+  Merging `main` into a delivery branch before a release (`git merge --no-commit main`) is
+  refused for `.claude/settings.json`; commit the merge with `--commit-index --message-file`,
+  which keeps both parents.
 - **A non-login SSH shell on the bot host has `PATH=/usr/bin:/bin:/usr/sbin:/sbin`.** Its
   global `filter.lfs.required` then finds no `git-lfs`, and every `git add` of an LFS-attributed
   path exits 128 — the managed-probe LFS estimator test errors for a reason that reads like a
@@ -934,11 +945,16 @@ provenance resolves.
   `tests/test_finding_guard.py` and `tests/test_finding_guard_2.py` must share one agent. An agent
   line names its cards as `IMPL-a, IMPL-b` only — prose such as `IMPL-2, then IMPL-3` parses as no
   cards; put the order in the wave relations.
-- **Multi-wave and EFF closing mechanics.** A non-final `close-round` currently fails `reach-new`
-  on 13 modules that are red under `PLUMBRULE_TEST_ARTIFACT_LAYOUT=new` at any base (`--skip
-  reach-new` is refused): diff the red set against the base, run `ruff`/`mypy` yourself and prepare
-  the next wave — the writers are already committed. The final close takes `--collection` for every
-  earlier wave's `collect.json`. A closing outcome that emits an EFF needs `--outcome-accounting`
+- **Multi-wave and EFF closing mechanics.** A non-final `close-round`'s `reach-new` runs
+  `default ∩ LANE` of `tests/artifact_layout.py` (16.12.82), so it passes at a green base; modules
+  outside the lane that are red under the new layout no longer fail it. The final close takes `--collection` for every earlier wave's `collect.json`, and its
+  `--integration-path`/`--integration-repair` pairs must name every path any repair commit of the
+  round touched, earlier waves' repairs included, or `collect` refuses "changed outside guide
+  ownership". `wave_driver.py prepare` reserves the dispatch itself; a separate
+  `inner_redispatch --reserve` first makes it refuse "dispatch already reserved".
+  `launch-outcome` refuses while the latest `O(n)` has a non-empty target subset: an IV at or above
+  the floor needs its direct target-IV replan (fresh planner, guide Source = the verification
+  report, `prepare --verification <it> --cards …`) and a verified round before the closing outcome. A closing outcome that emits an EFF needs `--outcome-accounting`
   (`outcome-entering-ref-accounting-v1`, rows `ref`/`subject`/`prior_cycle_count`/
   `current_cycle_cost`/`provenance`) on `observe` and `resume`, `observe --target-subset` must list
   every still-open target ref, and after a decision row write the next `O(n)` before `resume`.
