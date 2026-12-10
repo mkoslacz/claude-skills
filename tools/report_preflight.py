@@ -3105,6 +3105,53 @@ def negative_control_key_coverage_defects(text: str) -> list[str]:
     return defects
 
 
+def _normalise_negative_control_value(value: str, *, emission: bool = False) -> str:
+    value = value.replace("`", "")
+    if emission:
+        value = re.sub(r"\s*;\s*target:.*$", "", value, flags=re.DOTALL)
+        value = re.sub(r"\s+at\s+[0-9a-fA-F]{7,40}\s*$", "", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def negative_control_identity_defect(
+    read_how: str, value_at_emission: str
+) -> str | None:
+    match = NEGATIVE_CONTROL_CLAUSE.search(read_how)
+    if match is None:
+        return None
+    _, arrow, result = match.group(1).partition("→")
+    if not arrow:
+        return None
+    unreached = UNREACHED_KEYS_CLAUSE.search(result)
+    if unreached is not None:
+        result = result[: unreached.start()]
+    result = result.rstrip().removesuffix(";")
+    control_value = _normalise_negative_control_value(result)
+    emission_value = _normalise_negative_control_value(value_at_emission, emission=True)
+    if not control_value or not emission_value:
+        return None
+    identical = control_value == emission_value
+    if not identical:
+        try:
+            control_literal = ast.literal_eval(control_value)
+            emission_literal = ast.literal_eval(emission_value)
+        except (ValueError, SyntaxError):
+            pass
+        else:
+            identical = control_literal == emission_literal
+    if not identical:
+        return None
+    return f"negative control {control_value!r} equals emission"
+
+
+def negative_control_identity_defects(text: str) -> list[str]:
+    return [
+        f"{finding}: {defect}"
+        for finding, read_how, value_at_emission in expected_effect_rows(text)
+        if (defect := negative_control_identity_defect(read_how, value_at_emission))
+    ]
+
+
 def draft_errors(
     text: str,
     *,
@@ -3346,6 +3393,7 @@ def draft_errors(
         prospective = proxy_reading_defects(
             text
         ) + negative_control_key_coverage_defects(text)
+        prospective += negative_control_identity_defects(text)
         if prospective and not (
             root is not None
             and _guard()._committed_history(root, artifact_path) is True

@@ -1824,6 +1824,129 @@ class ProspectiveNegativeControlTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+class IdenticalNegativeControlTests(unittest.TestCase):
+    PATH = "docs/audits/op.md"
+    PREFIX = "`python3 -c 1` — proxy: output; negative control: alt → "
+    MATRIX = (
+        (
+            "backticks, commit and target note",
+            PREFIX + "`False True`",
+            "`False True` at `dc8e0133`; target: `True True`",
+            True,
+        ),
+        ("literal dictionaries", PREFIX + "{'a': 1}", '{"a": 1}', True),
+        (
+            "unreached clause",
+            PREFIX + "True False; unreached: {}",
+            "True False",
+            True,
+        ),
+        ("whitespace", PREFIX + "True  False", "True False", True),
+        ("discriminating result", PREFIX + "False False", "True False", False),
+        (
+            "result-less control",
+            "`python3 -c 1` — proxy: output; negative control: alt True False",
+            "True False",
+            False,
+        ),
+        ("no control", "x", "True False", False),
+        ("case is preserved", PREFIX + "true false", "True False", False),
+        ("empty emission", PREFIX + "True False", "", False),
+    )
+
+    def report(self, read_how: str, value_at_emission: str) -> str:
+        return (
+            "# Operator findings\n\n"
+            "## Findings\n\n"
+            "| ID | Severity | Area | Finding |\n"
+            "|---|---|---|---|\n"
+            "| OP-01 | high | app | Gap |\n\n"
+            "## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            f"| `{self.PATH}#OP-01` | x | {read_how} | {value_at_emission} |\n\n"
+            "## Handoff\n- Source: operator\n- Scope: `OP-01`\n"
+            "- State: `reviewed`\n- Evidence: `abc`\n"
+            f"- Next: `/impl-guide {self.PATH}`\n"
+        )
+
+    @staticmethod
+    def identity_errors(
+        errors: list[str],
+    ) -> list[str]:
+        return [error for error in errors if "negative control " in error]
+
+    def draft_identity_errors(
+        self,
+        read_how: str,
+        value_at_emission: str,
+        *,
+        role: str = "source",
+        root: Path | None = None,
+    ) -> list[str]:
+        errors = subject.draft_errors(
+            self.report(read_how, value_at_emission),
+            artifact_path=self.PATH,
+            role=role,
+            root=root,
+        )
+        return self.identity_errors(errors)
+
+    def repository(self, text: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        evidence.git(root, "init", "-q")
+        evidence.git(root, "config", "user.email", "test@example.invalid")
+        evidence.git(root, "config", "user.name", "fixture")
+        path = root / self.PATH
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        evidence.git(root, "add", "-A")
+        evidence.git(root, "commit", "-qm", "fixture")
+        return root
+
+    def test_normalization_matrix(self) -> None:
+        actual = [
+            subject.negative_control_identity_defect(read_how, value) is not None
+            for _, read_how, value, _ in self.MATRIX
+        ]
+
+        self.assertEqual([case[3] for case in self.MATRIX], actual)
+
+    def test_draft_errors_applies_every_matrix_case(self) -> None:
+        for name, read_how, value, refused in self.MATRIX:
+            with self.subTest(name=name):
+                errors = self.draft_identity_errors(read_how, value)
+
+                self.assertEqual(refused, bool(errors), errors)
+
+    def test_a_committed_identical_row_is_history(self) -> None:
+        _, read_how, value, _ = self.MATRIX[0]
+        text = self.report(read_how, value)
+        root = self.repository(text)
+
+        self.assertEqual([], self.draft_identity_errors(read_how, value, root=root))
+
+    def test_a_non_source_role_is_untouched(self) -> None:
+        _, read_how, value, _ = self.MATRIX[0]
+
+        self.assertEqual(
+            [],
+            self.draft_identity_errors(read_how, value, role="implementation"),
+        )
+
+    def test_the_proxy_reader_still_names_a_resultless_control(self) -> None:
+        read_how = "`grep foo` — proxy: output; negative control: alt True False"
+        value = "True False"
+        errors = subject.draft_errors(
+            self.report(read_how, value), artifact_path=self.PATH, role="source"
+        )
+
+        self.assertTrue(any("control" in error.split() for error in errors), errors)
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
 class StrictSubsetNegativeControlTests(unittest.TestCase):
     PATH = "docs/audits/op.md"
     BAD = '`python3 -c 1` — proxy: keys; negative control: alt → {"b": False}'

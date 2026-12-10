@@ -5089,6 +5089,7 @@ def _proxy_reading_errors(
     if toolkit not in sys.path:
         sys.path.insert(0, toolkit)
     from tools.report_preflight import (
+        negative_control_identity_defects,
         negative_control_key_coverage_defects,
         proxy_reading_defects,
     )
@@ -5098,6 +5099,7 @@ def _proxy_reading_errors(
         text = (root / path).read_text(encoding="utf-8")
         defects = proxy_reading_defects(text)
         defects.extend(negative_control_key_coverage_defects(text))
+        defects.extend(negative_control_identity_defects(text))
         if not defects:
             continue
         history = _active_at_head(root, prefix, path)
