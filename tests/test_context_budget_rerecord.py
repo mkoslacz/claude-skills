@@ -752,12 +752,16 @@ class ContextBudgetRerecordTests(unittest.TestCase):
 
     def test_current_acknowledgement_rebinds_without_rewriting_historical_prose(self):
         budget = copy.deepcopy(self.budget)
+        # The test writes its own acknowledgement below. When every family of the
+        # tree clears 10 % headroom (none acknowledged), the copy re-floors one
+        # family's ceiling to the headroom rule's minimum so it sits below 10 %.
+        acknowledged = [
+            name
+            for name, spec in budget["families"].items()
+            if "headroom_acknowledgement" in spec
+        ]
         family = max(
-            (
-                name
-                for name, spec in budget["families"].items()
-                if "headroom_acknowledgement" in spec
-            ),
+            acknowledged or list(budget["families"]),
             key=lambda name: (
                 budget["families"][name]["ceiling_bytes"] / 1.10
                 - self.live.maxima[name][0]
@@ -765,7 +769,10 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         )
         spec = budget["families"][family]
         before, skill = self.live.maxima[family]
+        if not acknowledged:
+            spec["ceiling_bytes"] = -(-(before + 19) * 11 // 10 // 1000) * 1000
         headroom = spec["ceiling_bytes"] - before
+        self.assertLess(headroom / spec["ceiling_bytes"], 0.10)
         history = (
             " remain; extract detail before the next addition. "
             "Prior acknowledgement: 12,345 B (7.89%) at its historical boundary."

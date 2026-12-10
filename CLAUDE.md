@@ -556,7 +556,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `finding_guard.py check` refuses an undeclared proxy in a report not active at HEAD.
   `attempt_identity.dispatch_holders(..., record=)` scopes holders to one cycle's ledger (16.12.82).
   Package B-9's `OP-02` reclaimed the `review` window; before editing a review mandatory path,
-  use the family one-liner under `## Gotchas` to read its live window.
+  use the family one-liner in the Gotchas section to read its live window.
 - A Claude→Codex delegated wave is two-stage (16.12.81): `prepare` stamps `"runner": "direct"`,
   emits `[integrator, fix]` and writes a `launch.workflow.js` that throws `DELEGATED_EXECUTOR_NOT_RUN`;
   run its `executor_runner` (`workflow_codex.py run-wave --run-dir <run_dir>`) as a background shell
