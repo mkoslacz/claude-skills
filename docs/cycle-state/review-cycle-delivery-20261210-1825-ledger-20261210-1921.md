@@ -12,3 +12,4 @@
 | Guide | Feedback | Limit | Cycle | Kind | Wave | Agents | Dispatch | Cost event |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | docs/impl-guides/operator-findings-20261210-1805-b10-performance-bundling-and-ergonomics-impl-guide-20261210-1825.md | initial | 1 | 0 | planned | 1 | Agent 1,Agent 2,Agent 3,Agent 4,Agent 5,Agent 6 | b10-w1 | launch:1523cbc72d2c556bc9748abd1b9a9859b54d748cbd29eccd3644ca5fd794fd78 |
+| docs/impl-guides/operator-findings-20261210-1805-b10-performance-bundling-and-ergonomics-impl-guide-20261210-1825.md | docs/impl-guides/operator-findings-20261210-1805-b10-performance-bundling-and-ergonomics-impl-guide-20261210-1825-verify-report-20261210-2300.md | 1 | 0 | planned | 1 | Agent 1,Agent 2 | b10-r2 | launch:cac0d46ec1a69e8836cf080e54bae5ba691fd21d066f8527700396e8991b72c9 |
