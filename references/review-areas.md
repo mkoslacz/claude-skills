@@ -6,12 +6,12 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 ## Canonical cluster split
 
 The parallel-execution split shared by the three review skills — one agent per cluster:
-`C1` covers areas 1-4 (quality, architecture, duplication, tests); `C2` covers areas 5-8
-(security, performance, errors, defensive); `C3` covers areas 9-13 (readability,
-configuration, devops, observability, dependencies); `C4` covers areas 14-17 (concurrency,
-data integrity, bloat, quality feedback loop); and `C5` covers areas 18-24 (LLM/agentic — a
-project with no AI components inspects the cluster and records it as N/A).
-These ranges live only here; the review skills cite this block instead of restating them.
+`C1` covers areas `1, 2, 3, 9, 16` (structure, readability, complexity and bloat);
+`C2` covers areas `5, 7, 8, 14, 15` (security, reliability, concurrency and data integrity);
+`C3` covers areas `4, 6, 17` (performance, tests and the quality loop); `C4` covers areas
+`10, 11, 12, 13` (configuration, DevOps, observability and dependencies); and `C5` covers
+areas `18-24` (LLM/agentic — a project with no AI components inspects the cluster and records
+it as N/A). These sets live only here; the review skills cite this block instead of restating them.
 
 ## Code-lens source routing
 
@@ -127,10 +127,16 @@ C5, never an omission.
 - Untrusted deserialization
 
 ### 6. Performance
-- Computational complexity (O(n^2) where O(n) suffices)
-- N+1 queries, missing caching, unnecessary re-rendering
-- Bundle/payload size, lazy loading, pagination
-- Memory leaks, unclosed connections, hot path optimization
+- Read and confirm or dismiss every `perf_hotspots` row in `loop_io`, `nested_loops`,
+  `serial_external_loops` and `wrappers`; this packet never replaces the checklist. Never rate
+  this area ✅ without reading `perf_hotspots` and the test suite's own timings.
+- Check sequential external-call loops (subprocess, network, LLM, `await`) that could be batched
+  or run concurrently.
+- Check repeated file reads, parsing, regex compilation or Git/DB calls inside loops for missing
+  memoisation or caching; check `O(n²)` scans and unindexed lookups.
+- Check hot-path and test-suite 80/20 bottlenecks, plus unnecessary indirection that costs runtime
+  and comprehension. A performance finding's expected effect is a structural count (calls,
+  subprocesses, file reads, loop nesting), never wall-clock seconds.
 
 ### 7. Error Handling & Resilience
 - Catching, logging, communicating errors

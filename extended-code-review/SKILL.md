@@ -68,9 +68,10 @@ and the adapter's scope/report boundaries to relevant reviewers; synthesis owns 
 **Convention fit:** when the project holds code, apply `references/convention-fit.md` with the
 whole project as its subject: C1's brief carries it, and a sequential review of fewer than ten
 source files applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once beside `<resolved-toolkit>/tools/review_route_plan.py`.
-Area 2 records its `layout` section; each cluster brief carries its `layout`, `file_sizes`, `naming_smells`,
-`readability_outliers`, `layer_imports`, `conditional_and_scripts` and `module_test_map` sections as mechanical
-evidence that never replaces the checklist; C1's brief also carries `import_cycles` beside `layout` and `file_sizes`.
+Area 2 records its `layout` section; C1's brief also carries `layout`, `file_sizes`, `naming_smells`,
+`readability_outliers`, `layer_imports` and `import_cycles`; C3's brief carries `module_test_map` and
+`perf_hotspots`; C4's brief carries `conditional_and_scripts`. The sections stay mechanical evidence that
+never replaces the checklist.
 
 **Pragmatic pillar (optional, off by default):** Ponytail covers code simplification; the broader
 cost/justification review remains opt-in. When the operator asks the subtractive question — is
@@ -123,7 +124,7 @@ hotspots and owns deduplication, semantic findings, clean/security meaning, and 
 
 ### Root-cause consolidation
 
-Between steps 1 and 2, before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. Record one row per systemic root in `## Root-cause clusters`: name it `RC1`, `RC2`, …, list each `CR-nn` row it explains, order `/impl-guide` to fix roots before symptoms, and state the blast radius. If no shared root exists, write one `No shared root` row saying so. Cluster IDs use the `RC1` form, never a finding-shaped identity. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
+Between steps 1 and 2, before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. Record one row per systemic root in `## Root-cause clusters`: name it `RC1`, `RC2`, …, list each `CR-nn` row it explains, order `/impl-guide` to fix roots before symptoms, and state the blast radius. If no shared root exists, write one `No shared root` row saying so. Cluster IDs use the `RC1` form, never a finding-shaped identity. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find. A verified performance bottleneck (a `perf_hotspots` row the cluster confirmed) or an unnecessary-complexity simplification is a root like any other: give it an `RCn` row in `## Root-cause clusters` and, when cheap, a line in `## Quick Wins`; its expected effect is a structural count, never wall-clock seconds.
 
 ---
 

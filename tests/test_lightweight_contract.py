@@ -6697,6 +6697,287 @@ class ReviewFactsWiringContractTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+class PerClusterFactsRoutingContractTests(unittest.TestCase):
+    """The review facts block assigns only its cluster's mechanical sections."""
+
+    SKILLS = (
+        "extended-code-review/SKILL.md",
+        "redo-code-review/SKILL.md",
+        "latest-changes-review/SKILL.md",
+    )
+    COMMAND = "python3 <resolved-toolkit>/tools/review_facts.py --root ."
+    EXPECTED = {
+        "C1": {
+            "layout",
+            "file_sizes",
+            "naming_smells",
+            "readability_outliers",
+            "layer_imports",
+            "import_cycles",
+        },
+        "C3": {"module_test_map", "perf_hotspots"},
+        "C4": {"conditional_and_scripts"},
+    }
+    MUTATION_KEYS = {
+        "C1": "naming_smells",
+        "C3": "module_test_map",
+        "C4": "conditional_and_scripts",
+    }
+    CLAUSE = re.compile(r"C([134])'s brief (?:also )?(?:carries|gets)\b")
+
+    def shipped(self) -> dict[str, str]:
+        return {path: (ROOT / path).read_text(encoding="utf-8") for path in self.SKILLS}
+
+    def routing(self, text: str) -> tuple[bool, dict[str, set[str]], dict[str, int]]:
+        blocks = [
+            token
+            for token in MarkdownIt().parse(text)
+            if token.type == "inline" and "review_facts.py" in token.content
+        ]
+        if len(blocks) != 1:
+            return False, {}, {}
+        block = blocks[0]
+        children = block.children or []
+        start = next(
+            (
+                index
+                for index, child in enumerate(children)
+                if child.type == "code_inline" and "review_facts.py" in child.content
+            ),
+            len(children),
+        )
+        children = children[start:]
+        spans = {child.content for child in children if child.type == "code_inline"}
+        assignments: dict[str, set[str]] = {}
+        counts: dict[str, int] = {}
+        active_cluster = ""
+        for child in children:
+            if child.type == "text":
+                clauses = list(self.CLAUSE.finditer(child.content))
+                if clauses:
+                    active_cluster = f"C{clauses[-1][1]}"
+                    counts[active_cluster] = counts.get(active_cluster, 0) + len(
+                        clauses
+                    )
+                    assignments.setdefault(active_cluster, set())
+            elif child.type == "code_inline" and active_cluster:
+                assignments[active_cluster].add(child.content)
+        return self.COMMAND in spans, assignments, counts
+
+    def mutate_clause(self, text: str, cluster: str) -> str:
+        key = self.MUTATION_KEYS[cluster]
+        before, command, tail = text.partition("review_facts.py")
+        clause_start = tail.find(f"{cluster}'s brief")
+        self.assertGreaterEqual(clause_start, 0)
+        end = tail.find(";", clause_start)
+        if end < 0:
+            end = len(tail)
+        clause = tail[clause_start:end]
+        changed = clause.replace(f"`{key}`", f"`missing_{key}`", 1)
+        self.assertNotEqual(changed, clause)
+        return before + command + tail[:clause_start] + changed + tail[end:]
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_all_three_skill_blocks_route_exact_sections_per_cluster(self) -> None:
+        for path, text in self.shipped().items():
+            command, assignments, counts = self.routing(text)
+            with self.subTest(skill=path):
+                self.assertTrue(command)
+                self.assertEqual(assignments, self.EXPECTED)
+                self.assertEqual(counts, {"C1": 1, "C3": 1, "C4": 1})
+                if path.startswith("latest-changes-review/"):
+                    collapsed = " ".join(text.split())
+                    self.assertIn("at least two changed sources", collapsed)
+                    self.assertIn(
+                        "rows whose `path` is a changed source or whose `import_cycles` component contains one",
+                        collapsed,
+                    )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_mutating_each_cluster_clause_reddens_its_own_reading(self) -> None:
+        for path, text in self.shipped().items():
+            for cluster in self.EXPECTED:
+                mutated = self.mutate_clause(text, cluster)
+                command, assignments, counts = self.routing(mutated)
+                with self.subTest(skill=path, cluster=cluster):
+                    self.assertTrue(command)
+                    self.assertEqual(counts, {"C1": 1, "C3": 1, "C4": 1})
+                    self.assertNotEqual(assignments[cluster], self.EXPECTED[cluster])
+                    self.assertEqual(
+                        {
+                            name: sections
+                            for name, sections in assignments.items()
+                            if name != cluster
+                        },
+                        {
+                            name: sections
+                            for name, sections in self.EXPECTED.items()
+                            if name != cluster
+                        },
+                    )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class PerformanceAreaContractTests(unittest.TestCase):
+    """Area 6 and root-cause guidance consume confirmed structural evidence."""
+
+    REVIEWS = {
+        "extended-code-review/SKILL.md": "## Quick Wins",
+        "redo-code-review/SKILL.md": "## Quick wins",
+    }
+    PERF_SPANS = {
+        "perf_hotspots",
+        "loop_io",
+        "nested_loops",
+        "serial_external_loops",
+        "wrappers",
+    }
+    CHECKS = (
+        ("sequential external-call loops", "could be batched", "run concurrently"),
+        (
+            "repeated file reads, parsing, regex compilation or Git/DB calls inside loops",
+            "memoisation or caching",
+        ),
+        ("O(n²) scans and unindexed lookups",),
+        ("hot-path and test-suite 80/20 bottlenecks",),
+        ("unnecessary indirection that costs runtime and comprehension",),
+    )
+
+    def areas_text(self) -> str:
+        return (ROOT / "references/review-areas.md").read_text(encoding="utf-8")
+
+    def area_section(self, text: str) -> str:
+        return text.partition("### 6. Performance")[2].split("\n### ", 1)[0]
+
+    def area_reading(self, text: str) -> tuple[bool, ...]:
+        section = self.area_section(text)
+        detector_section = section.split(";", 1)[0]
+        spans, _ = _code_spans_and_headings(detector_section)
+        flattened = " ".join(section.replace("`", "").split())
+        check_results = tuple(
+            all(phrase.replace("`", "") in flattened for phrase in check)
+            for check in self.CHECKS
+        )
+        return (
+            *(span in spans for span in sorted(self.PERF_SPANS)),
+            *check_results,
+            "Never rate this area ✅ without reading perf_hotspots and the test suite's own timings."
+            in flattened,
+        )
+
+    def root_section(self, text: str) -> tuple[str, set[str]]:
+        tokens = MarkdownIt().parse(text)
+        content = []
+        active = False
+        spans = set()
+        for index, token in enumerate(tokens):
+            if token.type == "heading_open":
+                heading = tokens[index + 1].content.strip()
+                if active:
+                    break
+                active = heading == "Root-cause consolidation"
+            elif active and token.type == "inline":
+                content.append(token.content)
+                spans.update(
+                    child.content
+                    for child in token.children or []
+                    if child.type == "code_inline"
+                )
+        return " ".join(content), spans
+
+    def root_reading(self, text: str, quick_wins_heading: str) -> tuple[bool, ...]:
+        prose, spans = self.root_section(text)
+        return (
+            "perf_hotspots" in spans,
+            "unnecessary-complexity simplification" in prose,
+            "RCn" in spans,
+            "## Root-cause clusters" in spans,
+            quick_wins_heading in spans,
+            "structural count" in prose,
+            "never wall-clock seconds" in prose,
+        )
+
+    def mutate_root(self, text: str, old: str, new: str) -> str:
+        heading = "### Root-cause consolidation\n\n"
+        before, marker, after = text.partition(heading)
+        if not marker:
+            return text
+        paragraph, separator, rest = after.partition("\n\n")
+        changed = paragraph.replace(old, new)
+        return before + marker + changed + separator + rest
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_area_six_carries_five_spans_five_checks_and_its_rating_rule(self) -> None:
+        areas = self.areas_text()
+        self.assertEqual(self.area_reading(areas), (True,) * 11)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_each_area_six_requirement_reddens_when_mutated(self) -> None:
+        original = self.areas_text()
+        section = self.area_section(original)
+        mutations = [
+            (f"`{span}`", f"`missing_{span}`") for span in sorted(self.PERF_SPANS)
+        ]
+        mutations.extend(
+            (phrase, "missing performance check")
+            for phrase in (
+                "sequential external-call loops",
+                "repeated file reads",
+                "`O(n²)`",
+                "hot-path and test-suite 80/20 bottlenecks",
+                "unnecessary indirection that costs runtime",
+            )
+        )
+        mutations.append(("Never rate", "Rate"))
+        for index, (old, new) in enumerate(mutations):
+            changed_section = section.replace(old, new, 1)
+            self.assertNotEqual(changed_section, section)
+            mutated = original.replace(section, changed_section, 1)
+            with self.subTest(requirement=index):
+                reading = self.area_reading(mutated)
+                self.assertFalse(reading[index])
+                self.assertEqual(
+                    [position for position, passed in enumerate(reading) if not passed],
+                    [index],
+                )
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_both_full_reviews_tie_roots_to_quick_wins_and_structural_effects(
+        self,
+    ) -> None:
+        for path, heading in self.REVIEWS.items():
+            text = (ROOT / path).read_text(encoding="utf-8")
+            with self.subTest(skill=path):
+                self.assertEqual(self.root_reading(text, heading), (True,) * 7)
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_each_full_review_root_clause_is_mutation_sensitive(self) -> None:
+        for path, heading in self.REVIEWS.items():
+            original = (ROOT / path).read_text(encoding="utf-8")
+            mutations = (
+                ("`perf_hotspots`", "`performance_data`", 0),
+                ("`RCn`", "`RXn`", 2),
+                ("`## Root-cause clusters`", "`## Clusters`", 3),
+                (f"`{heading}`", "`## Wins`", 4),
+                ("structural count", "elapsed time", 5),
+                ("never wall-clock seconds", "wall-clock seconds", 6),
+            )
+            for old, new, expected_index in mutations:
+                mutated = self.mutate_root(original, old, new)
+                with self.subTest(skill=path, phrase=old):
+                    reading = self.root_reading(mutated, heading)
+                    self.assertFalse(reading[expected_index])
+                    self.assertEqual(
+                        [
+                            position
+                            for position, passed in enumerate(reading)
+                            if not passed
+                        ],
+                        [expected_index],
+                    )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
 class RootCauseClusterContractTests(unittest.TestCase):
     """OP-04: both full reviews report root clusters and pass saved protocol prefixes."""
 

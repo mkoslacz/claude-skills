@@ -151,6 +151,8 @@ reviewer keeps the complete original bytes for every changed source. A one-sourc
 invalid or malformed plan is **refused**, not silently widened to every cluster: fix the inventory
 and re-run it. A refusal is never a licence to review less.
 
+When the routed plan delegates (at least two changed sources), run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once and give each cluster brief only its sections, retaining rows whose `path` is a changed source or whose `import_cycles` component contains one: C1's brief carries `layout`, `file_sizes`, `naming_smells`, `readability_outliers`, `layer_imports` and `import_cycles`; C3's brief carries `module_test_map` and `perf_hotspots`; C4's brief carries `conditional_and_scripts`.
+
 ### Step 4: Quality gates (opt-in)
 
 **Only run if** the diff touches ≤3 files AND quality scripts exist (see `references/quality-feedback-loop.md` > How to Detect Quality Scripts). Mutation testing on 1-3 files is fast; on 10+ files it dominates the review time. For larger diffs, skip — full quality gates run during `/start-impl` and `/impl-verify`.

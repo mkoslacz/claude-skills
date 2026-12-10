@@ -95,6 +95,7 @@ from __future__ import annotations
 import ast
 import copy
 import hashlib
+import itertools
 import json
 import platform
 import re
@@ -137,6 +138,7 @@ WORD = re.compile(r"\w+", re.UNICODE)
 REFERENCE = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
 AREA_HEADING = re.compile(r"^### (\d{1,2})\.", re.MULTILINE)
 AREA_RANGE = re.compile(r"\b(\d{1,2})-(\d{1,2})\b")
+CODE_CLUSTER_ASSIGNMENT = re.compile(r"`(C[1-5])` covers\s+areas\s+`([^`]+)`")
 EMPHASIS = re.compile(r"\*{1,3}|__")
 IMPERATIVE_READ = re.compile(r"^(?:[-*]\s+|\d+\.\s+)?Read\b")
 HEADING = re.compile(r"^##\s+\S.*$")
@@ -4551,11 +4553,11 @@ class AreaClusterTests(unittest.TestCase):
             int(match.group(1)) for match in AREA_HEADING.finditer(cls.areas_text)
         )
         cls.area_count = cls.area_numbers[-1] if cls.area_numbers else 0
-        cls.clusters = [
-            (int(match.group(1)), int(match.group(2)))
-            for line in section(cls.areas_text, "## Canonical cluster split")
-            for match in AREA_RANGE.finditer(line)
-        ]
+        split = section(cls.areas_text, "## Canonical cluster split")
+        cls.clusters = {
+            cluster: _cluster_area_set(area_text)
+            for cluster, area_text in CODE_CLUSTER_ASSIGNMENT.findall("\n".join(split))
+        }
 
     @staticmethod
     def area_ranges(text: str) -> list[tuple[int, int]]:
@@ -4579,21 +4581,24 @@ class AreaClusterTests(unittest.TestCase):
         self.assertTrue(
             self.clusters, "review-areas.md lost its canonical cluster split"
         )
-        expected_start = 1
-        for start, end in self.clusters:
-            self.assertEqual(start, expected_start, f"cluster gap before {start}-{end}")
-            self.assertLessEqual(start, end, f"inverted cluster {start}-{end}")
-            expected_start = end + 1
+        self.assertEqual(set(self.clusters), {"C1", "C2", "C3", "C4", "C5"})
+        all_areas = [area for cluster in self.clusters.values() for area in cluster]
         self.assertEqual(
-            expected_start - 1,
-            self.area_count,
-            f"the split ends at {expected_start - 1} but the checklist defines "
-            f"{self.area_count} areas — the last cluster silently drops areas",
+            set(all_areas),
+            set(range(1, self.area_count + 1)),
+            "the cluster sets must partition every checklist area",
+        )
+        self.assertEqual(
+            len(all_areas), len(set(all_areas)), "an area appears in two clusters"
         )
 
     def test_every_documented_area_range_aligns_with_the_split(self) -> None:
-        starts = {start for start, _ in self.clusters}
-        ends = {end for _, end in self.clusters}
+        cluster_sets = list(self.clusters.values())
+        valid_ranges = {
+            frozenset().union(*selected)
+            for size in range(1, len(cluster_sets) + 1)
+            for selected in itertools.combinations(cluster_sets, size)
+        }
         documents = {skill: read(skill_files()[skill]) for skill in self.REVIEW_SKILLS}
         documents["references/review-areas.md"] = self.areas_text
         for name, text in documents.items():
@@ -4601,21 +4606,24 @@ class AreaClusterTests(unittest.TestCase):
             for start, end in ranges:
                 with self.subTest(document=name, range=f"{start}-{end}"):
                     self.assertIn(
-                        start,
-                        starts,
-                        f"{name} documents areas {start}-{end}, which starts inside "
-                        "a canonical cluster",
-                    )
-                    self.assertIn(
-                        end,
-                        ends,
-                        f"{name} documents areas {start}-{end}, which ends inside a "
-                        "canonical cluster — the rest of that cluster is silently "
-                        "dropped",
+                        frozenset(range(start, end + 1)),
+                        valid_ranges,
+                        f"{name} documents areas {start}-{end}, which splits a canonical cluster",
                     )
 
 
-CODE_CLUSTER_ASSIGNMENT = re.compile(r"`(C[1-5])` covers areas (\d{1,2})-(\d{1,2})")
+def _cluster_area_set(value: str) -> set[int]:
+    areas = set()
+    for item in value.split(","):
+        item = item.strip()
+        if "-" in item:
+            start, end = (int(number) for number in item.split("-", 1))
+            areas.update(range(start, end + 1))
+        elif item:
+            areas.add(int(item))
+    return areas
+
+
 CODE_LENS_CONSUMERS = (
     "extended-code-review",
     "redo-code-review",
@@ -4687,15 +4695,15 @@ def review_cluster_contract_defects(
     """Return structural gaps in the ephemeral, fail-full code-lens policy."""
     defects: list[str] = []
     assignments = {
-        cluster: (int(start), int(end))
-        for cluster, start, end in CODE_CLUSTER_ASSIGNMENT.findall(reference)
+        cluster: _cluster_area_set(area_text)
+        for cluster, area_text in CODE_CLUSTER_ASSIGNMENT.findall(reference)
     }
     expected = {
-        "C1": (1, 4),
-        "C2": (5, 8),
-        "C3": (9, 13),
-        "C4": (14, 17),
-        "C5": (18, 24),
+        "C1": {1, 2, 3, 9, 16},
+        "C2": {5, 7, 8, 14, 15},
+        "C3": {4, 6, 17},
+        "C4": {10, 11, 12, 13},
+        "C5": set(range(18, 25)),
     }
     missing = sorted(set(expected) - set(assignments))
     if missing:
