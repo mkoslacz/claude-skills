@@ -411,16 +411,7 @@ def _is_ancestor(root: Path, commit: str, head: str) -> bool:
 
 def _already_applied(root: Path, writer: str, head: str) -> bool:
     """True when this writer's patch is already on the primary checkout.
-
-    A cherry-pick onto a HEAD that is not the writer's own parent mints a new
-    commit, so the writer's producing commit does not become an ancestor of HEAD
-    and ancestry cannot answer this. ``git cherry`` compares patch ids: it prints
-    ``+`` for a commit HEAD has not got, ``-`` for one it already carries under
-    another identity, and nothing at all when HEAD already reaches the writer.
-    That is what makes a second pass over an integrated wave report every pick
-    ``done`` instead of picking it twice. A record-only commit has no patch id,
-    so it is always ``+``; it carries no bytes to apply and is ignored (`OP-22`).
-    """
+    Git patch identity catches cherry-picks with new commit hashes; record-only commits carry no patch to apply."""
 
     lines = [
         line
@@ -612,18 +603,7 @@ def integrate(
     integration_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Cherry-pick the writers in order, commit the integrator, take its capture.
-
-    The primary checkout must still contain the wave base before the first pick, so
-    unrelated commits can be preserved while a writer's bytes are integrated. The
-    picks run on a clean checkout, then the integrator's pending paths are restaged.
-    Only reserved cost rows, rows appended to the cycle's own registers, and declared
-    integration paths may stay pending. A writer whose patch HEAD already carries,
-    and an integration commit whose index is empty, are both
-    reported ``done`` instead of repeated — which is what makes the two passes of an
-    ordinary round idempotent — and a record-only writer commit, which carries no
-    bytes, is reported without a pick. With ``wave`` and the default owner, the
-    capture owner includes the wave and the commit it captures.
-    """
+    Picks start at the wave base on a clean checkout; only declared and cycle-register paths remain pending, and already-integrated writers are skipped."""
 
     root = root.resolve()
     _require_sha(base, label="integrate --base")
@@ -1156,18 +1136,7 @@ def report(
     capture_owner: str = REPORT_CAPTURE_OWNER,
 ) -> dict[str, Any]:
     """Validate before writing, write and stage, then run the report's own gate.
-
-    A refused run — the local pre-validation below or the staged-role gate
-    itself — leaves the index and working tree exactly as it found them:
-    nothing is staged and no partial output survives to block the next
-    attempt's exclusive write (`OP-20`/`E-20`).
-
-    The capture the gate takes inside its own commit is owned by ``capture_owner``,
-    which must differ from the wave's `INTEGRATION_CAPTURE_OWNER`: a round takes
-    both captures, and `collect_receipts` refuses the second as a duplicate while
-    `merge_collections` refuses it as ``writer ... is admitted by more than one
-    collection`` — after the launch it blocks has already been paid for (`OP-01`).
-    """
+    A refusal leaves the index and tree unchanged; this capture owner must differ from the integration capture owner."""
 
     root = root.resolve()
     _require_sha(capture_base, label="report --capture-base")
@@ -1687,18 +1656,7 @@ def observe(
     global_gate_resumption: str | None = None,
 ) -> dict[str, Any]:
     """Write one `O(n)` observation: digest, cardinality, left and entered.
-
-    A missing `--previous` is a refusal at every iteration but the cycle's first
-    (`OP-02`): `— (first observation)` is the iteration-0 row's own cell, so
-    writing it for an unmeasured movement makes the two indistinguishable — in the
-    exact cells the loop's stall terminator reads. Each observation retains its own
-    refs snapshot beside the round's evidence, so the next one has a predecessor to
-    be given. The snapshot is named for this ledger, because the round directory
-    is shared by every cycle a repository runs: an earlier cycle's `open-refs-0.json`
-    once stood in for a new cycle's O(0), and the next deltas were read against
-    another cycle's set. A predecessor is admitted only when it holds exactly the
-    set this ledger recorded for the previous observation.
-    """
+    Every noninitial observation names this ledger’s previous snapshot, whose refs must equal the preceding observation."""
 
     if previous is None and iteration != 0:
         raise RoundCloseError(
@@ -4313,23 +4271,7 @@ def chain_closing_evidence(
     root: Path, *, guide: str, verification: str
 ) -> tuple[tuple[str, ...], dict[str, Any] | None]:
     """The committed closing outcomes and retained accounting an effect chain replays.
-
-    A context-free caller reconstructing a chain that holds an effect replan
-    would otherwise meet `resume_machine`'s refusal of an effect guide whose
-    closing outcomes it was never handed, though both are committed. This reads
-    the heads that precede each effect segment of the chain `resume_machine`
-    reconstructs for ``guide`` and ``verification``, collects their committed
-    `Mode: closing` outcomes in the original-root order the replay consumes, and,
-    when one emits an `EFF-nn`, the one retained `outcome-entering-ref-accounting-v1`
-    file under the evidence root whose rows cover every emitted ref (an earlier
-    per-round subset file beside a later cumulative one is not a candidate; a
-    superset reaches resume's `unused` refusal). Equal parsed contents
-    are one candidate; none or several distinct ones refuse by name, and the
-    candidate's own shape and provenance are refused by `resume_machine` with the
-    accounting reader's reason. Only HEAD bytes are read. A chain with no effect
-    segment, or one `resume_machine` itself refuses to reconstruct, returns no
-    evidence, so that caller's behaviour and refusal are unchanged.
-    """
+    Read each effect segment’s committed closing outcome and its single cumulative accounting candidate from HEAD."""
     root = root.resolve()
     try:
         guide, guide_text = _committed_text(root, guide)
@@ -4439,15 +4381,7 @@ def closing_outcome_owner_errors(
     root: Path, text: str, payload: str, artifact_path: str
 ) -> list[str]:
     """Owner freshness of an editable closing outcome, by the replay's own rule.
-
-    The replay refuses a closing outcome whose `no_history_run_id`,
-    `execution_owner` or `verdict_owner` is blank or already used by its closing
-    verification or by another closing outcome of that head, but only after the
-    report is committed and immutable. This reads the same committed identities
-    through `report_preflight.unfresh_launch_identities` while the draft can
-    still change. Any other mode has no closing head and is not judged here; a
-    head or admission that cannot be read is an error, never a pass.
-    """
+    Check closing outcome IDs against replay’s uniqueness rules; unreadable history is an error."""
     root = root.resolve()
     try:
         if _unquoted(_package_field(text, "Mode")) != "closing":
@@ -4772,15 +4706,7 @@ def _decision_closures(
     where: str,
 ) -> tuple[Any, ...]:
     """Typed closures for held target refs a committed artifact omits.
-
-    A held target ref may leave only through a decision row the canonical reader admits.
-    It is read from a lifecycle corpus identical to HEAD, because an uncommitted
-    report can widen what that reader admits, and from a decision report that
-    already held its committed bytes at ``anchor(head)``: the commit that first
-    wrote the omitting observation row, verification or replan guide. A later
-    decision therefore never rewrites the history before it. An omitted ref no
-    decision closes gets no closure, and the oracle refuses it.
-    """
+    Only a decision admitted at the observation's anchored history closes an omitted held ref."""
     candidates = [
         (ref, sorted(decided.get(analysis.canonical_finding(ref), ())))
         for ref in sorted(omitted)
@@ -4898,16 +4824,7 @@ def _card_closures(
     anchor: Callable[[str], str],
 ) -> tuple[Any, ...]:
     """Typed closures for the dirty cards every Source of which a decision closed.
-
-    A `discharged` row closes a Source on the residue cards it names; a `landed`
-    or `rejected` row closes it outright, because the canonical reader admits
-    one on planned work only once every planning card ran and stopped short.
-    Read under the held-IV rule: from a lifecycle corpus identical to HEAD, and
-    only from decision reports that already held their committed bytes at
-    ``anchor(head)``, the commit that first wrote the observation. A Source this
-    O(n) still lists, or a decision committed after the observation, closes
-    nothing yet; a later observation may admit it.
-    """
+    A decision closes a Source only under the held-IV rule; discharged rows close only their named residue cards."""
     candidates = {}
     for card in sorted(machine._dirty_target_cards()):
         refs = sources.get(card, ())
@@ -5612,20 +5529,7 @@ def expected_previous_head(
     root: Path, *, guide: str, report: str, lineage: Sequence[str] = ()
 ) -> str | None:
     """The previous verification-chain head an implementation report must name.
-
-    Its own guide's chain decides, never a replan source or any other execution
-    feedback, read from HEAD as `progress` reads it: a verification is a report
-    its content or name makes one, belonging to the first guide it links, with
-    `_previous_head` and `_named_attempts`. A chain with more than one tip
-    refuses. Otherwise the first verification of this attempt (the report or
-    one it provably replaces, `attempt_lineage`) recorded it — a
-    re-measurement's own previous head is that verification, never the
-    attempt's. Before one does, the tip, provided the attempt is newer than it:
-    `None` while the guide has no verification, a target-IV replan guide's
-    first pass included. An attempt no verification names, older than the tip,
-    is one the chain moved past and refuses. A path is returned as its
-    repository names it.
-    """
+    Resolve the guide's own verification chain; reject forks or stale attempts and return its sole tip, or None before one exists."""
     guide_id = canonical_ref(guide)
     attempt = {canonical_ref(report), *(canonical_ref(path) for path in lineage)}
     texts = _head_texts(root, LIFECYCLE_MARKDOWN)
@@ -5897,17 +5801,7 @@ def correct_supplement(
 
 def correct_source(*, root: Path, report: str, output: Path) -> dict[str, Any]:
     """Write the same-attempt successor correcting only a verification's `Source reports`.
-
-    ``report`` is a committed verification report whose `Source reports` resume
-    refuses (`source_reports_refusal`). The successor at ``output`` — the same
-    guide's verification name with a later stamp — restates it byte for byte with
-    that one line set to the value `accepted_source_reports` names first, plus a
-    `## Superseded report` section (the guard's `restate_source_reports`). The
-    original stays the attempt's verification for resume, observe, progress and
-    the terminal — its cards, verdicts, admission, round, cost and findings —
-    and resume reads its `Source reports` from the correction. It is written,
-    never staged or committed (pragmatic v159 CR-02).
-    """
+    The successor keeps the same attempt and all original fields except Source reports; the original verification remains authoritative."""
 
     root = root.resolve()
     old, text = _committed_text(root, report)
@@ -6728,18 +6622,7 @@ def _remeasured_cards(check: Any, attempted: frozenset[str]) -> frozenset[str]:
 
 def _admitted_repair_selection(machine: Any) -> frozenset[str]:
     """The exact card set the next same-guide `/start-impl` must name.
-
-    It is the contract's own admission selection — the latest measured
-    partial/failed/blocked rows — and never `_dirty_target_cards`, which is the
-    cumulative routing set: a card a committed report verified and a later one
-    re-measured `partial` stays closed under the optimistic union, so routing
-    omits it, while `begin_implementation_attempt` refuses any attempt without
-    it. Measured on Asystent's 1146 head: routing `{IMPL-122,126,127}`,
-    admission `{IMPL-122,126,127,129}`. Outside a dirty verification, or once
-    only a target-IV replan may follow, no repair is admissible at all. The
-    phase is compared through its own enum because each `_phase_contract()`
-    load is a fresh module.
-    """
+    Use the latest measured partial/failed/blocked set, not the cumulative routing union; repairs require a dirty verification."""
     if (
         machine.phase is not type(machine.phase).VERIFY_DIRTY
         or machine._target_iv_replan_due()
@@ -6900,18 +6783,7 @@ def resume_machine(
     _effect_pending_only: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
     """Reconstruct a committed Goal-package delivery through the oracle.
-
-    The ledger's first observation supplies historical cost only. Each linked
-    current-package implementation/verification pair is accepted once through
-    the ordinary transitions. IV guides retain their direct verification source;
-    EFF guides retain their outcome source and its closing verification. Closing
-    outcomes are replayed before the guide they authorize, and typed IV/EFF guide
-    admission preserves the existing budget. No verdict is imported from a
-    bootstrap facts file. An automatic terminator the replay itself returns (a
-    stall) leaves the machine BLOCKED with that reason; history after it refuses.
-    `_effect_pending_only` retains replay and accounting checks while leaving the
-    final current-open-set reconciliation to consumers that need a resume verdict.
-    """
+    Replay linked implementation/verification pairs and closing outcomes through ordinary transitions, preserving typed IV/EFF sources, cost and stalls."""
     root = root.resolve()
     if re.search(
         r"(?m)^## Observation metadata correction[ \t]*$",
@@ -9147,15 +9019,7 @@ def _other_package(first: Mapping[str, str], second: Mapping[str, str]) -> bool:
 
 def _progress_chain(root: Path, guide: str, text: str) -> _ProgressChain:
     """Select a chain's reports by their explicit links, never by file name.
-
-    A guide is a file carrying a `### IMPL-nn:` card heading; a report belongs to
-    the guide its own Source names first. A guide whose `**Source:**` is exactly
-    one verification report continues that report's guide (a target-IV replan,
-    as `resume` reads it), followed both ways, so every guide of the chain reads
-    the same head and rounds. Reports declaring another Goal package are not the
-    chain's, and a chain that forks, conflicts or cannot be resolved is
-    unavailable rather than the newest file.
-    """
+    Follow each report's explicit Source links; reject forks, conflicts and reports from another Goal package."""
     tracked = _tracked(root, "docs/impl-guides/*.md", "docs/plumbrule/impl-guides/*.md")
     texts = _report_texts(root, tracked)
     by_identity = {canonical_ref(path): path for path in tracked}

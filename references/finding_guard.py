@@ -774,47 +774,7 @@ def _read_markdown(
     inline_blocks: list[tuple[int, int]] | None = None,
 ) -> tuple[list[str], dict[int, int]]:
     """Split a document into lines and say which of them a reader sees as code.
-
-    Both halves come from the parser, because keeping either one locally is
-    what the last four cycles did.
-
-    The **line array** is markdown-it's own. `str.splitlines()` breaks on
-    U+000B, U+000C, U+001C-U+001E, U+0085, U+2028 and U+2029; CommonMark breaks
-    only on `\\n`, `\\r` and `\\r\\n`. A single rendered line therefore became
-    several lines to this module, so lifecycle identity could be hidden inside
-    a sentence a reviewer reads as prose (`IV-05`). That is not hypothetical
-    here: a committed guide in this repository carries a U+2028 and a U+2029
-    inside a backtick span, and `splitlines()` reads that one bullet as three
-    lines — the whole of the line-model difference over the corpus, 1055 lines
-    read as 1053, in one file, identity unchanged. Taking the array from
-    `StateBlock`'s own line marks — after the core
-    pipeline has normalised `\\r\\n` and `\\r` — leaves no second line model to
-    disagree with the first.
-
-    The **quoted** half is the `map` of every `QUOTED_BLOCKS` token: the source
-    line range the parser assigned the block, opener and closer included, in
-    absolute document lines even for a block nested in a list item or a
-    blockquote. The value keeps the block's first line so `_swallowed_lifecycle`
-    can name what ate a report's content.
-
-    Both halves are read off `_BLOCK_ONLY`, which is `_COMMONMARK`'s preset with
-    the core rule producing neither of them turned off. Nothing here parses less
-    Markdown for it: the block structure is the same block structure, measured
-    file by file over the whole corpus.
-
-    When requested, `inline_blocks` receives the line ranges of the inline
-    tokens produced by this same block pass.
-
-    `setdefault` and `min(end, len(lines))` are both **defensive**, and the
-    honest reading is that neither branch has a reachable input here (`IV-17`):
-    CommonMark gives these three token types no children, so none of them can
-    contain another, and their maps never overlap or run past the last line.
-    `test_no_quoted_range_overlaps_or_runs_past_the_document` measures exactly
-    that over every tracked `*.md` rather than leaving the claim in prose — so
-    a preset or block type that did nest two quoted ranges would fail there
-    first, and the outermost-wins rule these two expressions encode would then
-    have a subject.
-    """
+    Uses markdown-it's line map and quote tokens for absolute document ranges; optional inline ranges come from the same parse."""
     parser = _BLOCK_ONLY
     state = StateCore(content, parser, {})
     _BLOCK_ONLY.core.process(state)
@@ -1436,38 +1396,7 @@ def _masked_refs(text: str) -> str:
 
 def _naming_mentions(cell: str) -> set[str]:
     """Refs and IDs a table cell *is*, not ones its prose merely contains.
-
-    A cell names a card when what remains after removing every ref and bare
-    ID from it carries no word character — so `` `docs/…/guide.md#IMPL-01` ``,
-    a bare `IMPL-01`, a grouped `` `docs/…/guide.md#{IMPL-01,IMPL-02}` ``, the
-    same wrapped in bold, and any of them with a trailing period or joined by
-    punctuation are all naming cells, while `unrelated typo; mentions IMPL-01
-    only in passing` is not. Reading the whole row instead let an incidental
-    mention anywhere in it license reopening a `verified` card: the regression
-    disappeared from `open` and the run exited 0. The residue rule is the
-    invariant stated directly — the cell names cards and nothing else — rather
-    than a list of the prose shapes seen so far.
-
-    An HTML comment and a strikethrough span are stripped, marker and content
-    together, before any of that runs. An ID a rendered reader cannot see
-    (`<!-- IMPL-01 -->`) or one shown crossed out (`~~IMPL-01~~`) must not
-    license reopening a `verified` card on the strength of characters no
-    reader is shown — the same reader-facing principle CR-02 named, applied to
-    the naming cell itself rather than to a mention buried in prose. A cell
-    naming a card outside the stripped span still licenses via that ref: only
-    the hidden or struck span is removed, not the whole cell.
-
-    A naming cell may hold refs, IDs, and punctuation only — no descriptive
-    word (see `references/review-lifecycle.md`'s naming-cell rule). `holistic
-    / IMPL-4` is therefore prose, not a naming cell, by the same residue test;
-    write the bare ref instead.
-
-    Abbreviated refs are deliberately *not* resolved here. An abbreviation
-    carries no path of its own, exactly like the bare ID it shortens, so it
-    reads as one — which keeps it under `_silent_downgrades`' existing refusal
-    when a report's downgrades span more than one guide, where a card ID names
-    nothing on its own.
-    """
+    After hidden spans are removed, only refs, IDs and punctuation may name a card; prose mentions cannot reopen it."""
     stripped = cell.lstrip(" ")
     if (
         "\n" not in cell
@@ -2266,62 +2195,7 @@ def _parse_projection(lines: list[str], artifact: Artifact) -> None:
 
 def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     """Collect operator-confirmed rejections: the only closure outside `verified`.
-
-    A row closes a finding, so every cell that keeps the closure auditable is
-    mandatory — the exact `path#ID` ref, the single word `rejected`, who
-    confirmed it, the reason, and the fact that reopens it. Identity comes from
-    the first cell, as everywhere else here: a first cell naming no ID at all is
-    a header, a separator, or prose, creates nothing, and leaves the finding
-    open, which is the safe direction.
-
-    The section is legal only in a report under `docs/audits/`, and that is a
-    refusal here rather than a convention stated in the contract. A rejection is
-    the toolkit's one closure that never passes through an independent
-    `verified` outcome, and its only remaining structural safeguard — beyond "a
-    rejection closes only work no active guide plans", which one author holding
-    both halves satisfies by simply not writing the card — is that the decision
-    lives in its own artifact instead of the guide that plans around it. Left
-    unenforced the rule read as mandatory and was not: the identical table under
-    `docs/impl-guides/` closed its finding and `check` exited 0, byte for byte
-    the same behaviour. The prefix is matched against the artifact's path
-    relative to `--root`, never an absolute one, so a decision report in another
-    repository or a vault is judged by that root's own `docs/audits/`. A
-    misplaced section records no decision at all, so the refusal cannot double
-    as the closure it refuses. A bare ID there is refused rather than
-    ignored, because `CR-27` names a row in every report that ever emitted one
-    and a silent no-op would read as a closure to whoever wrote it. One ref per
-    row: a group would spread a single reason and revisit trigger over several
-    findings, and the per-finding reasoning is the entire reason this row
-    exists. `Revisit when` is checked for presence and never for shape — a
-    trigger reopens on reality while a date forces re-litigation on a schedule,
-    but no regex separates "when a third party runs the workflow" from "in Q3",
-    so the contract states that rule and this parser only refuses an empty
-    cell. The vocabulary stays at one word; `duplicate`, `obsolete`, `deferred`,
-    and any severity-based auto-close each need their own measured failure
-    first. A malformed row records no decision, so a refusal never doubles as a
-    closure. Duplicates are counted per artifact like every other row inventory
-    in this module: the same finding decided twice across two reports closes it
-    once and loses nothing, while twice in one table is an unreviewed copy.
-
-    `discharged` is the vocabulary's second word and the one narrower exception
-    to "a rejection closes only work no active guide plans". Measured: a finding
-    whose substantive card is independently `verified` while a remaining card's
-    DoD names text inside a committed, immutable report can be neither rejected
-    (a guide plans it) nor verified (no legal edit satisfies the bullet), so it
-    stays open through no defect in the code. The word is separate rather than a
-    sixth cell bolted onto `rejected` because intent has to be declared: with one
-    word the row's meaning would depend on whether the checker happened to find a
-    conflict, and a plain rejection that grew an extra cell would silently gain
-    override power over planned work. Declared, the strong word carries a
-    mandatory sixth cell naming exact card refs — the verified card that carried
-    the finding's substance and every planning card that cannot converge — or
-    one, for the sole-planning-card case `_one_card_discharge` settles. Every
-    precondition behind it is re-derived in `analyze`, where the cards and their
-    outcomes are visible; this parser sees one artifact and can only check the
-    row's shape, so it admits any positive count and decides none. Why those
-    cards cannot converge is the reason cell's job, and no checker reads it,
-    exactly as with `Confirmed by` and `Revisit when`.
-    """
+    Rows require a path#ID, supported decision, confirmer, reason and revisit trigger; discharged rows also name exact card refs."""
     if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOTS):
         artifact.errors.append(
             f"{DECISION_HEADING}: an operator decision report lives under "
@@ -2427,40 +2301,7 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
 
 def _parse_effects(lines: list[str], artifact: Artifact) -> None:
     """Collect the observable each finding claims, for a report that opts in.
-
-    A finding says what is wrong and recommends a fix; nothing obliges it to
-    say what would be observably different once the fix lands, so every closure
-    the toolkit derives is a conformance closure — the card said do X, X exists.
-    This table carries the missing falsifiable half: the observable, how to read
-    it, and its value at emission, so a later outcome review can re-read the
-    same number instead of re-litigating the recommendation. Structure follows
-    `## Finding decisions` and for the same reasons — identity comes from the
-    first cell, a bare `CR-27` names a row in every report that ever emitted
-    one, and one subject per row keeps an observable attached to a single
-    finding, because a group would spread one measurement over several. A row
-    naming no ID at all is a header, a separator, or prose and creates nothing.
-
-    Two rules are this section's own. The subject must be a finding *this*
-    report emits: an expected effect for someone else's finding is a claim
-    about a document its author does not own, and it would read as coverage
-    while covering nothing here. And the table must be complete — a
-    half-filled table is precisely how this obligation decays into ritual, so
-    every `## Findings` row in the report needs exactly one row here.
-
-    The whole check is gated on the heading being present, deliberately. Every
-    committed report predates this obligation, `check --base HEAD` reads them
-    all, and the immutability guard forbids editing them, so an unconditional
-    requirement would deadlock with no legal repair. The forcing function for
-    new reports lives in the skills and the contract; this parser only refuses
-    an opt-in that is not carried through. Presence is read from the
-    fence-stripped lines, so the worked example the contract quotes registers
-    nothing, exactly as a quoted verification table closes no card.
-
-    `effects` stays out of `_validate_scope`'s role precedence on purpose: a
-    source report's Scope lists its own findings as bare IDs, and letting this
-    section win that chain would demand exact refs there instead — a Handoff
-    change no measured failure asks for.
-    """
+    When opted in, each emitted finding needs one complete observable row keyed by its ref; quoted content does not opt in."""
     if "## Expected effects" not in lines:
         return
     for line in _section(lines, "## Expected effects"):
@@ -3206,50 +3047,7 @@ def _abandoned_findings(
     planned: Mapping[str, list[str]], outcomes: Mapping[str, set[str]]
 ) -> set[str]:
     """Findings whose every planning card ran, stopped short, and was left there.
-
-    Measured as `…-1150-unclosable-finding.md#OP-01`: the operator decided the
-    work behind `…-flow-speed-gaps.md#OP-10` should not be done, and no closure
-    word could execute that decision. Five cards across five committed,
-    immutable guides plan the finding and none ever recorded `verified`, so
-    `rejected` was refused for conflicting with planned work, `discharged` wants
-    a `verified` card there is none of, `landed` wants a delivery commit for
-    work that was never done, and `verified` wants a DoD the operator has
-    decided must not be satisfied. The finding was held open in perpetuity by
-    its own abandoned cards.
-
-    The repair is to narrow what "actively planned" means rather than to mint a
-    fifth decision word. The vocabulary's own rule is that a new word needs a
-    measured failure no existing word can carry, and `rejected` carries this one
-    exactly — the operator decided against work nothing is still doing — once
-    the graph stops calling an abandoned card a live plan. A word would also
-    have to be learned, written correctly, and re-derived; this is the same
-    `rejected` row with a truer reading of the conflict beneath it.
-
-    Two derivations, both from the graph and neither from the row:
-
-    **Supersession.** A guide planning this finding is superseded when another
-    guide *planning the same finding* carries a strictly later minute stamp.
-    Lineage is the finding's own planning chain, never age: a newer guide that
-    does not plan the finding contributes no stamp and supersedes nothing, and
-    an unstamped guide neither supersedes nor is superseded. Superseded cards
-    are exempt because the plan for that finding demonstrably moved on; the
-    guide that took it over is judged on its own.
-
-    **Terminal, non-verified.** Every card that is *not* superseded must carry
-    at least one `TERMINAL_OUTCOMES` outcome. A card with no recorded outcome,
-    or only `not checked`, is work still in flight and keeps the finding open —
-    which is what makes "a finding with one terminal card and one card in a live
-    guide stays open" true.
-
-    A `verified` outcome anywhere disqualifies the finding outright, before
-    either derivation: work that landed is closed by the verification, and this
-    route may never take it back.
-
-    It narrows the conflict rule, so it reaches `landed` as well as `rejected`.
-    That is the same notion in both — what an active guide still plans — and
-    carving it to one word would need its own reason. `landed`'s own bar is
-    untouched and is the stronger of the two.
-    """
+    Superseded plans are ignored; each remaining card must be terminal and non-verified, and any verified outcome excludes the finding."""
 
     abandoned: set[str] = set()
     for finding, card_refs in planned.items():
@@ -3885,69 +3683,8 @@ def _git(
     config: Sequence[str] = (),
     stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str] | str:
-    """Run a git subcommand with a 60-second timeout, insulated from the
-    target repository's executable configuration.
-
-    `config` carries per-call `-c` overrides that follow `_HOST_GIT_CONFIG`;
-    today only the filter neutralisation `guard_changes` computes uses it, and
-    it is argv for this one call, never anything written to the target's own
-    configuration. `stdin` feeds the process's standard input, which
-    `check-attr --stdin` needs because the guarded path list is unbounded and
-    argv is not.
-
-    Returns a CompletedProcess on success, a timeout error string on
-    TimeoutExpired, or an OSError message string (e.g., when git is not found),
-    all routed through the normal error channel.
-
-    THE INVARIANT: no caller may touch `.returncode` or `.stdout` on this
-    return value without first ruling out the `str` case — a caller that
-    skips the check reads a wedged git as a clean answer, silently disabling
-    whichever guard depends on it. Three rounds have each found one unrouted
-    call site at a time (the timeout itself, then two sites, then a third),
-    so the enumeration now lives here instead of in a report a fourth round
-    could not check against:
-
-    - `_default_base`: `rev-parse --is-inside-work-tree`, then
-      `rev-parse --verify --quiet HEAD`.
-    - `_resolve_base`: `rev-parse --verify --end-of-options <base>^{commit}`.
-    - `_worktree_prefix`: `rev-parse --show-prefix`.
-    - `_tracked_artifacts`: `ls-files -z -- docs/audits docs/impl-guides`.
-    - `_changed_paths`: `diff --name-only … --end-of-options <base> …`, then
-      `status --porcelain=v1 …`.
-    - `_active_at_ref`: `show --end-of-options <base>:<path>`, once per
-      changed artifact at the caller's base (`guard_changes`), and at `HEAD`
-      through `_active_at_head`: once per changed artifact that recorded a
-      malformed expected-effects row (`_effect_cell_count_errors`), once per
-      active artifact whose attempted-card declaration the prospective
-      validator refuses (`_attempted_subset_errors`), once per staged `M`
-      lifecycle entry (`derive_staged_gate_plan`), and once per refused draft
-      given a root (`_committed_history`, for
-      `tools/report_preflight.py::draft_errors`, after its own `_default_base`
-      and `_worktree_prefix` calls).
-    - `analyze`: `cat-file --batch-check=%(objecttype) %(objectname)`, once per
-      `analyze` that has `landed` decision rows, resolving their argument
-      coordinates in one batch.
-    - `_inline_repair_errors`: `log --no-walk=unsorted -z <trailer format>
-      --stdin`, once per `analyze` that resolved any `landed` delivery commit.
-    - `inline_repair_refusal`: `diff-tree … <commit>` for a trailered delivery
-      commit, or `diff-index --cached … HEAD` for the dispatcher's staged set,
-      then `log -z --grep=<report#ID> <trailer format> <commit or HEAD>`.
-    - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
-    - `_committed_verified_card_refs`: after its own `_default_base` calls,
-      `ls-tree -r -z --end-of-options <HEAD> -- docs/audits docs/impl-guides`,
-      then `cat-file blob <oid>` once per committed artifact whose working-tree
-      bytes do not hash to its blob; only when a changed report, or a draft
-      given a root, names a `/start-impl` repair.
-    - `_declared_filter_drivers`: `config --null --get-regexp <filter key regex>`.
-    - `_filter_attributed_paths`: `check-attr -z --stdin filter`.
-
-    Each site binds its result to one name and isinstance-checks that name
-    against `str` before doing anything else with it. That shape is not just
-    documented: `tests/test_finding_guard.py`'s `git_call_sites` walks this
-    module's own AST for every `_git(` call and asserts each one is routed,
-    so a sixth site that skips the check fails that test instead of shipping
-    silently a fourth time.
-    """
+    """Run a git subcommand with a 60-second timeout, insulated from the target repository's executable configuration.
+    target repository's executable configuration. Returns process output, timeout text or OS-error text; callers must reject str before reading process fields."""
     protected = _ROLE_D2_PROTECTED_GIT.get()
     executable = "git"
     environment = {**os.environ, **_HOST_GIT_ENVIRONMENT}
@@ -4843,43 +4580,7 @@ def _changed_paths(
     root: Path, base: str, config: Sequence[str] = ()
 ) -> tuple[set[str], list[str]]:
     """Enumerate every artifact path touched since `base`, both rename ends.
-
-    `config` carries the filter neutralisation `_declared_filter_drivers`
-    computed. These are the only two calls in this module that hash working-tree
-    content, so they are the only two that can run a `clean` driver, and the
-    overrides ride on them rather than on `_HOST_GIT_CONFIG` — a global override
-    would also reach `show`, where a neutralised driver would change what the
-    immutability guard reads rather than only what it executes.
-
-    `--no-renames` keeps a committed `git mv` visible as one addition plus one
-    deletion: with rename detection active the diff prints only the
-    destination, the vanished source never reaches `_active_at_ref`, and a
-    committed rename of a committed artifact passes the immutability guard.
-    The status side reports rename records with both ends and is parsed as
-    such in `_status_paths`.
-
-    `--diff-filter=AMDRT` adds `T` (typechange) to the base set: without it a
-    committed file→symlink swap is invisible to this diff, so the swapped
-    path never reaches `_active_at_ref` and the artifact's effective content
-    becomes the unguarded symlink target — mutable forever with green checks.
-    `T` covers both directions (file→symlink and symlink→file); only the
-    file→symlink direction is regression-tested, since that is the one that
-    defeats the guard. `_discover` separately rejects a symlink still present
-    in the worktree, closing the case even before a base is chosen.
-
-    `--no-relative` pins the **namespace**, which `_under_root` assumes and
-    could not check. `diff.relative=true` makes this call print paths relative
-    to the current directory — `--root` itself, under `git -C <root>` — so
-    below the work-tree root every path failed `_under_root`'s prefix test and
-    was dropped, the changed set emptied, and the immutability, silent-downgrade
-    and Handoff guards visited nothing. The partial-reach rule cannot see that:
-    `ls-files` is unaffected, so reach stays at `C == T` by construction
-    (`IV-09`, measured `compared 2 of 2`, exit 0, against a control that exits
-    1). Pinning it here rather than refusing the config leaves an operator's own
-    `diff.relative` preference working everywhere else, and it is the only site
-    that needs it — `status --porcelain` ignores `status.relativePaths` and
-    always prints repository-root-relative paths.
-    """
+    It disables rename and relative rewriting, includes typechanges, and keeps filter overrides local to content-hashing calls."""
     errors: list[str] = []
     changed = _git(
         root,
@@ -5409,53 +5110,7 @@ def _proxy_reading_errors(
 
 def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     """Refuse a base comparison that reached fewer artifacts than it discovered.
-
-    Fourth instance of the hollow-`ok` class, and the first fix written against
-    the *state* rather than one more input. A typo'd `--root` (v10 `CR-20`) and
-    an empty `--base` (v11 `CR-07`) were each closed by refusing one specific
-    value, which is why there was a third: `--root` below the work-tree root
-    reached the same state through a namespace mismatch nobody had enumerated.
-
-    So the rule here is not about any input. It reads the outcome: how many of
-    the artifacts `_discover` found could the base comparison see at all —
-    tracked by Git, or reported changed after normalisation into `--root`'s
-    namespace. Any shortfall means the immutability, silent-downgrade and
-    Handoff guards never ran for the rest, while those artifacts still
-    contribute findings, cards and outcomes to the graph.
-
-    **The threshold, not the mechanism, is what changed.** Both numbers were
-    already computed and already printed on the `ok` line — as `compared 1 of 4
-    artifacts against the base`, the wording `IV-12` retired — so a broken
-    artifact among the three unreached was an observed state that nothing failed
-    on: a green CI gate reading a disclosure no gate read. Two
-    routes reach it and neither is exotic: a symlinked `docs/audits` directory,
-    which `rglob` follows and Git does not track under that name (`IV-11`), and
-    a filename written NFD on macOS while Git stores NFC, so the two strings
-    never compare equal (`IV-12`).
-
-    The unreached paths are named because the count alone does not say which
-    artifact went unchecked, and with the names in hand each cause is one read
-    away.
-
-    Two boundaries this rule deliberately does **not** cross. A repository with
-    no artifacts reaches zero of zero legitimately and passes — there is
-    nothing for the guards to have missed. And an artifact the current round
-    just wrote is untracked, therefore reported by `status --untracked-files=all`,
-    therefore in `changed`, therefore reached: measured at `compared 3 of 3`
-    both brand-new and staged, so this is not a refusal of every round's own
-    new report.
-
-    What it does not buy is a full coverage guarantee, and it is **not** the
-    closure of the namespace class — reading it as one is what left that class
-    open for two rounds (`IV-12`). It is a floor over the *outcome*, never a
-    replacement for pinning each Git namespace at its call site:
-    `diff.relative=true` emptied the changed half while `ls-files` kept the
-    tracked half full, so reach stayed at `C == T` and this rule could not see
-    it at all (`IV-09`/`IV-10`). That one is closed where it lives, in
-    `_changed_paths`; the residue — a rewrite that keeps a path it should have
-    stripped — is closed by `_namespace_error`, which reads the changed half
-    against Git's own output instead of against the tracked half.
-    """
+    It allows zero-of-zero but refuses any shortfall; namespace mismatches that preserve counts belong to _namespace_error."""
     unreached = sorted(discovered - reachable)
     if not unreached:
         return []

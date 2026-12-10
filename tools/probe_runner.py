@@ -1,243 +1,40 @@
 #!/usr/bin/env python3
 """Validate a revert-probe spec against the working tree, then measure it.
 
-A revert probe is the admissible form of an expected effect whose observable is
-existence rather than a quantity (`references/review-lifecycle.md`, `## Expected
-effects`): delete the fix, confirm the named test fails. The specification is
-written by whoever implements a card and executed by whoever integrates the
-round, so the payload travels between two agents as text and nothing checked it
-against the artifact before it ran.
+A probe applies one byte-exact replacement to a target, runs its declared test command, and compares the reddened test identities with the prediction. The spec is input data; results go to stdout. No archive, registry, cache, or run history is written.
 
-The measured cost of that gap, from one round of eighteen probes: two specs were
-not executable as written — one carried a trailing prose paragraph inside its
-payload, one named code and test methods its author had since revised — and four
-more were reported unexecutable by a hand-written driver rather than by the
-invariant under test. Worse, one probe was *vacuous*: its "new" text was
-byte-identical to the text already in the file, so it was green before the fix
-and green after, exercising neither rule. It was caught by an adversarial audit,
-not by execution, because a probe that changes nothing cannot fail.
+Spec and validation
+------------------
+The spec is one JSON object with a `probes` list. Each probe names `probe_id`, `target_path`, `payload_old`, `payload_new`, `command`, and `predicted_reddened_tests`; `card` is optional provenance. `payload_old` must occur verbatim exactly once, and applying `payload_new` must change the file bytes. An empty `payload_new` deletes the old text. An empty prediction is valid only when the spec declares a `green_control` and says what it demonstrates.
 
-So this runner refuses first and measures second. Every refusal below names the
-code it emits, and `tests/test_probe_runner.py` compares that list against the
-codes the module actually emits, in both directions — because the containment
-rule in the next bullet was declared in exactly this docstring and implemented
-nowhere for two rounds (`docs/audits/code-review-report-v11.md#CR-08`), and prose
-is not a guard:
+The target must be a regular file. Both root and target are resolved before containment is checked, so an absolute path, `..`, or a symlink at any level cannot escape the root. A probe command is lexed with shell quoting rules but is never passed through a shell. Its first word must name an allowed test runner (`python`, `node`, `npm`, `npx`, or `pytest`), with a trailing version removed and a venv's executable accepted by basename. An unquoted shell operator is refused; `&&` alone is allowed as sequencing between argument lists, stopping on the first failure. Quoted operators remain one argument.
 
-* the target must exist and be a regular file (`target-missing:`), and must
-  resolve to a path under the root (`target-outside-root:`);
-* `payload_old` must be present in it **verbatim and exactly once**
-  (`payload-absent:`, `payload-ambiguous:`);
-* the mutation must change the file's bytes — `payload_new == payload_old`, and
-  any payload whose application leaves the file byte-identical, is refused as
-  inert (`payload-inert:`), which is the vacuous-probe case above;
-* every predicted test name must resolve to a test defined in the repository
-  (`predicted-test-unknown:`);
-* a probe predicting *no* reddened test must declare itself a green control and
-  say what it demonstrates (`undeclared-green-prediction:`).
+Predicted names must resolve to tests declared in the repository. Python predictions use full unittest identities; Node predictions use statically readable `test`/`it` title strings, and dynamic template titles are omitted. PHPUnit predictions may use `Class::method with data set #N` or a named data set; exported argument text is discarded when matching identities.
 
-That last pair is the distinction the card asks for. "Changed nothing the
-assertion reads" and "expected to stay green" both end in a green run, so
-execution can never separate them. The runner separates them before execution
-instead: an inert payload is refused outright, and a legitimately green probe
-must say so in its spec. A green result then means the file really did change
-and the assertion really did not move — evidence rather than an absence.
+Every refusal code emitted by this module is named here: `target-missing:`, `target-outside-root:`, `payload-absent:`, `payload-ambiguous:`, `payload-inert:`, `predicted-test-unknown:`, `undeclared-green-prediction:`, `command-refused:`, `command-unrunnable:`, `command-timeout:`, `mutation-failed:`, `baseline-uncollected:`, `probed-uncollected:`, `command-signalled:`, `phpunit-status-contradiction:`, `scenario-uncollected:`, `scenario-output-empty:`, `temp-root-contained:`, `group-discrimination-mismatch:`, `grouped-fail-stop:`, `grouped-run-skipped:`, `grouped-plan-refused:`, `collection-shrunk:`, `probe-raised:`, `tree-left-mutated:`, `run-abandoned:`, and `incomplete-prediction:`. These codes describe refused or incomplete measurements; a refusal is never converted to an ordinary mismatch.
 
-Containment is checked on the **resolved** path, on both sides, because the
-check has to see what the filesystem will see: a `../` segment, an absolute
-`target_path` (which throws the root away entirely), and a symlink anywhere
-along the way — at the leaf or at a parent directory — all reach outside a root
-that reads as containing them. Resolving the root too is what keeps a
-legitimately symlinked or relative root from reading as an escape. This is a
-cross-agent trust boundary, not a typo check: the spec is authored by whoever
-implements a card and executed by whoever integrates the round.
+Measurement
+-----------
+The runner executes the same command once before and once after a mutation. It accepts a run as collected only when output proves that the suite actually ran: unittest's completion line must account for at least one test beyond any loader substitute, and PHPUnit's collection must agree with the child status. A mutated run whose collected count shrinks below its baseline is refused, because deleted or undiscovered tests can hide a regression. The reddened set is the normalized difference between the two runs, not the raw failure total, so known failures remain outside the probe's result.
 
-The `command` of that same spec object crosses that boundary too, and for two
-rounds it crossed unchecked: it was handed verbatim to `sh -c` in the root, so
-everything the containment rule bought was void one field to the right.
-Measured: `echo owned > <tmp>/escaped.txt ; echo ran` returned no refusal and
-wrote a file the snapshot/restore does not cover, outside the root
-(`docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-06`).
-So a command no longer reaches a shell. It is lexed the way a shell lexes —
-quoting respected, so `-c "import x; x.y()"` stays one argument — and then
-started from that argument list. Two things are refused rather than silently
-demoted to literal arguments (`command-refused:`): an unquoted shell operator,
-because `> file` as an argument does not do what it reads like; and a first word
-that is not one of the test runners a probe legitimately starts, because `rm -rf
-~` needs no metacharacter at all and argv alone would still run it.
+A matching result requires the observed reddened identities to equal the prediction. If the set strictly contains the prediction, `incomplete-prediction:` names the extra tests for the card to account for. A predicted failure that stays green remains a mismatch. A green control is evidence only after a real mutation and two collected runs establish an empty difference; a payload that changes no bytes is refused as inert. When the effective temporary root is inside the probe tree and the difference is empty, the runner refuses as `temp-root-contained:` because it cannot distinguish a valid temporary-storage-dependent test from a missing predicted failure. A probe may request external temporary storage through `run-probes --capability external-temporary-storage`; a green control carries that caveat in its result.
 
-`&&` is the single named exception, and it is sequencing rather than a shell:
-the runner executes each `&&`-separated argument list in turn and stops at the
-first non-zero exit. Its measurement is in the tree —
-`tests/test_managed_probe_entrypoint_contract.py` drives two live specs that
-chain a `-c` write to the checkout and the suite that reads it, and
-`reported_test_count` has summed the `Ran N tests` lines of a chained command
-since the day it was written. No redirection, pipeline, expansion, substitution
-or second statement survives, so the exception costs one operator with no I/O of
-its own rather than the whole surface.
+If consecutive probes use the same command and target, the next baseline may inherit the previous baseline only after that probe's restore was verified byte for byte. A changed command, changed target, or unverified restore forces a fresh baseline. Each result names `baseline_source` as `measured` or `inherited`.
 
-Execution refuses after validation too, and those refusals carry codes as well:
-a command that may not be started at all (`command-refused:`), one that will not
-start (`command-unrunnable:`), one that outlives the bound
-(`command-timeout:`), a mutation that cannot be written (`mutation-failed:`), a
-payload inert in the bytes on disk rather than in the decoded text
-(`payload-inert:` again), and a run that started but never executed the suite —
-before the mutation (`baseline-uncollected:`) or under it
-(`probed-uncollected:`).
+Grouped evidence
+----------------
+Without a top-level `evidence_plan`, each Probe is measured singly. With one, the plan is validated before any checkout is allocated; an invalid plan does not degrade into singleton execution. `grouping_route` is retired and refused by name. A valid plan records raw assertion count, ordered selected assertions, one or two compile-safe pilot groups, and ordered groups. Each group names one probe and members whose assertion IDs and predicted red sets union exactly to that probe's prediction. Predictions are full test IDs, member red sets are disjoint across the batch, and each observation must discriminate every member.
 
-A child ended by a signal is refused (`command-signalled:`). PHPUnit collection
-that contradicts its child exit status is refused
-(`phpunit-status-contradiction:`). A declared script that has no completed
-status is refused as a scenario (`scenario-uncollected:`), and one that emits
-neither stdout nor stderr is refused as `scenario-output-empty:`.
+The plan also records the command group, measured or inherited baseline source, one mutation action, and planned total actions for each group and the batch. The runner checks these against consecutive exact command-and-target identities before acting. A grouped mismatch, neutral result, uncollected run, compile/refusal, or restore failure stops the batch; remaining probes are reported skipped, with no singleton fallback. A discrimination failure is refused as `group-discrimination-mismatch:`.
 
-One shape is conservatively refused: an **empty** reddened set while the
-effective temporary root (`TMPDIR`, else `TMP`/`TEMP`, else
-`tempfile.gettempdir()`) resolves inside the probe root
-(`temp-root-contained:`). The runner knows only that containment and the empty
-difference; it cannot establish whether a subject needed temporary storage
-outside a Git work tree or a predicted failure did not occur. A probe whose
-subject needs temporary storage outside a Git work tree may request
-`run-probes --capability external-temporary-storage`, which points those same
-variables at the lease-owned external root. A prediction-free green control keeps its
-`green-control` verdict and carries the same sentence in its own `caveat` field
-instead — never in the `Reddened` cell, which the report contract requires to be
-exactly `—`. A run that reddens anything, and any run whose temporary root is
-outside the probe root, is untouched.
+Mutation window and closeout
+----------------------------
+Immediately before changing a target, the runner snapshots the working-tree bytes, not `HEAD`: the measured round may contain uncommitted changes. It writes through a temporary file and atomic replacement, then verifies the working tree against the snapshot after each probe. The child is bounded by the command timeout. On timeout, signal, exception, or normal completion, the child is ended before restoration; temporary files are removed, the snapshot is restored, and exact bytes are checked. The signal path covers a second signal during closeout as well as the first, so no child can overwrite a completed restore. A failed restore reports the affected path and abandons remaining probes instead of measuring against a changed tree.
 
-Grouping is selected by the evidence plan itself: a top-level ``evidence_plan``
-selects grouped execution and its absence measures every Probe singly. There is
-no route key and no arm to pick — ``grouping_route`` is retired and supplying it
-is refused by name rather than aliased to the surviving behaviour. A statically
-invalid plan is refused *before* any checkout is allocated; it never degrades
-into a singleton batch, because a plan its author wrote and got wrong is a defect
-of the spec rather than a reason to measure something else. The plan records raw
-``raw_assertion_count``, ordered ``selected_assertions``, one or two leading
-``pilot_group_ids``, and ordered ``groups``. Each group names one ``probe_id``,
-an optional ``pilot_compile_safety`` rationale (required for a pilot), and
-``members`` whose ``assertion_id`` and ``predicted_reddened_tests`` directly
-union exactly to the Probe prediction. Grouped predictions are full unittest
-IDs (``module.Class.test_method``); observations retain those IDs instead of
-collapsing them to a lossy method name. Member red sets are batch-wide disjoint
-after test-name normalization. Before execution, each group declares a
-``command_group_id``, ``planned_baseline_source`` (``measured`` or
-``inherited``), ``planned_mutation_actions`` (exactly one), and
-``planned_total_actions``; the plan declares their aggregate
-``planned_total_actions``. These values are checked against consecutive exact
-command+target identity before the first action. A grouped observation that
-cannot discriminate every member reports ``group-discrimination-mismatch:``. Any non-match reports
-``grouped-fail-stop:`` and every remaining Probe gets a
-``grouped-run-skipped:`` row; the same run never executes a singleton fallback.
-A plan that does not validate statically never runs at all: every Probe gets a
-``grouped-plan-refused:`` row instead, before a checkout is allocated.
+A probe exception is converted into a result so the remaining report can be printed; the runner then checks whether the target survived. The working tree must equal the bytes found before mutation. The runner never repairs the checkout with Git and never uses `HEAD` as a restore source.
 
-That last pair is the difference between a result and the absence of one. A set
-difference is evidence only when both runs actually executed the suite; when
-neither did, the two collapses cancel and the probe reads `mismatch` on a
-measurement that never happened. Collection is therefore *proven* rather than
-assumed: a run is collected only when its output carries `unittest`'s own
-completion line accounting for at least one test the loader did not substitute,
-and every other output — including one with nothing in it at all — is
-uncollected. Deriving the rule from the round that produced it gave the opposite
-default: the two shapes that round happened to print were refused, while a
-misspelled interpreter, a shell syntax error, a command killed by a signal and a
-runner that is not `unittest` printed no completion line at all and read as
-success. Measured: five probes of one round ran against a `python3` lacking a
-newly added runtime dependency, so every run reported one synthetic import
-failure, `ran=1`, and an empty difference — five mismatches that were not
-results. The refusal covers the mutated run too, not only the baseline: a
-mutation that breaks the import collapses that side alone, and the difference
-then names the collapse instead of the assertion.
-
-A mutation can also shrink what it collects without ever printing a collapse
-marker — a deleted test method or a narrowed discovery pattern lowers `Ran N
-tests` on its own, so both runs clear `uncollected_reason` and an empty
-difference used to read as a passing `green-control`. So the probed count is
-compared against the baseline's rather than read alone, and a drop between them
-is refused (`collection-shrunk:`), because the loss can hide the very failure
-the probe exists to surface.
-
-Proportion is the other half of that same rule, and the direction the derivation
-error runs in when it is reversed: `unittest discover` over a tree with one
-unimportable module among many announces that collapse and still executes every
-other test. So the loader's stand-in is counted and compared against the count
-the run itself reported rather than merely looked for — a collapse that does not
-account for the run is not a collapse, and refusing one discards a measurement
-that was taken.
-
-Nothing here outlives the run. The spec is an input file the caller supplies and
-the results go to stdout; no archive, registry, or run history is written. The
-tree is restored from a snapshot of the **working tree** taken immediately before
-the mutation, never from `HEAD`, because the round under measurement is
-uncommitted while its probes run, and the restore is verified byte for byte.
-
-That restore is the runner's whole safety property, and it has to survive every
-way a run can end, not just the ordinary one: the invariant is that the runner
-never leaves the working tree in a state it created. So the mutation window is
-closed on three paths that share one idempotent restore — normal completion, an
-exception, and a signal. The mutation itself is written through a temporary file
-and `os.replace`, so the target is never observed truncated; the command runs
-under `COMMAND_TIMEOUT_SECONDS` and one that exceeds it is killed and the probe
-`refused` rather than left holding the tree; and SIGTERM or SIGINT during the
-window kills the command **first**, drops any temporary that write left in
-flight, restores the snapshot, and only then re-raises, because a command that
-writes to the target itself must not be alive to overwrite the restore. Before
-the fix that added those three, a wedged command plus a `kill -TERM` left the
-target permanently empty, and since the snapshot is of the working tree on an
-uncommitted round, `git checkout` was not a recovery.
-
-A *second* signal arriving inside that close is its own member of the class, not
-a variation on the first: it used to find the window already flagged closed,
-restore the default disposition and kill the process while the restore was still
-in flight, which is the same permanent destruction one signal deeper. So the
-window carries two flags — closing and closed — and a signal that lands between
-them is recorded and delivered by the frame it interrupted, after the tree is
-back the way it was found.
-
-No probe may end the run by raising, either. Each one is measured inside a
-wrapper that turns an escaping exception into a verdict (`probe-raised:`), so the
-results table is printed however the run ends — the measured failure was a
-`PermissionError` out of a restore, which discarded every already-measured
-result before `report` ran and named no file
-(`docs/audits/code-review-report-v11.md#CR-10`). The wrapper then compares the
-target against the bytes the runner found: if they match, the tree survived and
-the run continues; if they do not, the verdict is `restore-failed`, the reason
-names the path left mutated (`tree-left-mutated:`), and every remaining probe is
-reported `abandoned` (`run-abandoned:`) rather than measured — a measurement
-taken against a tree the runner changed is not a measurement of the round.
-
-Reddened tests are reported as a set *difference* against a baseline run of the
-same command, so a tree carrying known failures reports what this probe broke
-rather than a raw total, and a scoped command (one module rather than the suite)
-is measured against its own baseline.
-
-A mismatch whose reddened set strictly contains its prediction — every
-predicted test reddened, and further tests with them — carries
-``incomplete-prediction:`` naming the extra members, because
-`references/review-lifecycle.md` has that card amend the predicted set and
-re-run rather than report it, while a mismatch holding a predicted test
-that stayed green stays reported. The discrimination is a reason the
-published verdict vocabulary never grows a word for.
-
-Consecutive probes in one spec that share a command **and** a target reuse
-that baseline instead of re-measuring it: a batch of N such probes costs
-N + 1 runs of the command rather than 2N, because the second and later
-baselines are provably the same question asked again — the command has not
-changed, the target has not changed, and the probe immediately before this
-one had its own restore independently verified byte-for-byte, so the tree is
-back exactly where that baseline found it. Any one of those three failing —
-a different command, a different target, or a restore this runner did not
-itself confirm — forces a fresh baseline rather than trusting the carried
-one. Every result names which happened in `baseline_source`
-(`"measured"` or `"inherited"`), printed in the table `report` prints, so a
-reused baseline is never invisible in the evidence it helps produce
-(`docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01`).
-
-Spec format — JSON, one object with a `probes` list:
-
-PHPUnit predictions may use `Class::method with data set #N` or
-`Class::method with data set "name"`; PHPUnit's parenthesized argument export
-is discarded when comparing identities.
+Example
+-------
 
     {"probes": [{
         "probe_id": "PROBE-1",
@@ -249,16 +46,7 @@ is discarded when comparing identities.
         "predicted_reddened_tests": ["test_something"]
     }]}
 
-`payload_new: ""` deletes the payload. `card` is optional provenance. A probe
-predicting an empty set adds `"green_control": "<what it demonstrates>"`.
-
-Usage:
-
-    python3 tools/probe_runner.py --spec probes.json [--root .] [--validate-only]
-                                 [--timeout 900]
-
-Exit code 0 only when every probe was executable and matched its prediction.
-"""
+`payload_new: ""` deletes the payload. A probe predicting an empty set adds `green_control` with its rationale. Run `python3 tools/probe_runner.py --spec probes.json [--root .] [--validate-only] [--timeout 900]`. Exit code 0 means every probe was executable and matched its prediction."""
 
 from __future__ import annotations
 

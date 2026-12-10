@@ -12,44 +12,8 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
 
-# Raised 30,000 -> 33,000 on 2026-08-19 by IMPL-28 of
-# docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md,
-# on an operator decision taken against a measurement rather than a feeling.
-#
-# What was measured. After that round, four independent delivery files sat inside 334 B of the
-# 30,000 B target -- start-impl 29,972, impl-verify 29,970, impl-guide 29,864, review-cycle
-# 29,666 -- while the fifth-largest skill was 3,580 B clear of it. Slicing each of the four by
-# heading and testing every title as a literal across tests/ put 11.6-15.7 kB per file under
-# headings no test names, so the mass to move exists. It is procedure steps (`Step 4: Implement`
-# 3,687 B, `Step 1: Gather materials` 4,390 B), not multi-area checklists, and extracting those
-# splits one procedure across two files -- which is what this target exists to prevent, not to
-# cause. The `references/{skill}-areas-{NN}-{NN}.md` shape fits review lenses, and every review
-# lens is already split or small.
-#
-# Why raise rather than refactor. The two budgets measure different things: moving delivery
-# contract into a mandatory-path reference silences this tool while leaving the per-invocation
-# cost unchanged, and raises it for every other skill that reads the new shared file. The number
-# follows this repository's own headroom rule, the one
-# tests/fixtures/skill-behaviour/context-budget.json applies to family ceilings:
-# 29,972 * 1.10 = 32,969.2, rounded up to the next 1,000.
-#
-# What did not move, and does not. HARD_CAP_BYTES stays 50,000 with no waivers. The largest
-# SKILL.md had 6,058 B of cap headroom at the decision, so the risk the cap bounds was not in
-# play; a refactor of the delivery family remains available as its own finding and its own round.
-# 2026-09-03: 33,000 -> 37,000, the SECOND application of the rule above, and the last one that
-# should use it. Source: docs/audits/operator-findings-20260903-0825-payload-target-saturated.md#OP-01.
-# What forced it. Four delivery skills sat within 13 B of 33,000 and impl-verify was exactly on
-# it, and four cards of the then-open merged-review-v5 round were implemented and reverted for
-# size alone -- IMPL-45 (impl-guide, 210 B), IMPL-56 (start-impl, 194 B), IMPL-59 (start-impl,
-# 229 B), IMPL-74 (start-impl, 177 B). A fifth, IMPL-73, landed only by splitting its rule across
-# two files. The reverts name the budget, not a defect.
-# The number is derived from two independent inputs and they agree, which is why it is 37,000 and
-# not a number chosen to clear the four cards: the largest non-exempt skill at the decision
-# (impl-verify 33,000 * 1.10 = 36,300) and the largest projected after the four restores land
-# (start-impl a projected 33,596 * 1.10 = 36,955.6), each rounded up to the next 1,000.
-# Affordability was re-derived, not assumed: start-impl's binding context family is `delivery`,
-# and the four restores consume 600 B of that family's headroom.
-#
+# Raise decision: IMPL-28, docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md; 30,000 -> 33,000 on 2026-08-19.
+# Raise decision: docs/audits/operator-findings-20260903-0825-payload-target-saturated.md#OP-01; 33,000 -> 37,000 on 2026-09-03.
 # IV-19 re-record, IMPL-30 of merged-review-v6. Both cited inputs above were typed at decision
 # time and NEITHER reproduces on the delivered tree; the conclusion does, so only the inputs are
 # refreshed and TARGET_BYTES itself is untouched. Both readings below were measured at
@@ -154,13 +118,11 @@ from pathlib import Path
 # What did not move. HARD_CAP_BYTES stays 50,000, still with no waivers. There is no longer a live
 # exemption to check for staleness; a future skill that cannot shrink below the target earns a new,
 # reviewed TARGET_EXEMPTIONS entry rather than a reuse of this one.
+# Largest non-exempt skill x 1.10, rounded up to 1,000 B (derivation above).
 TARGET_BYTES = 48_000
+# Absolute cap; no waivers.
 HARD_CAP_BYTES = 50_000
-# Zero-Net-Growth ceiling for orchestration Python code (`tools/*.py` + `references/*.py`).
-# Prevents complexity from spilling out of `SKILL.md` into unbounded tool growth.
-# Rule (OP-05, operator decision G-451 option c): ceiling = measured orchestration bytes M x 1.02,
-# rounded up to the next 1,000 B, computed in integers as -(-M*102//100000)*1000. Re-derived after the
-# debloat removals so reclaimed bytes are not left as headroom for regrowth.
+# Zero-net-growth cap: measured orchestration bytes x 1.02, rounded up to 1,000 B (G-451).
 ORCHESTRATION_CODE_CAP_BYTES = 4_324_000
 
 # The rule every raise above states in prose, now executable (OP-04): the largest
@@ -181,18 +143,7 @@ HEADROOM_FLOOR_BYTES = 500
 # being re-guessed at every call site.
 _FIGURE_RE = re.compile(r"^([\d,]+) B\b")
 
-# The target's one waiver mechanism (OP-03). A skill named here may sit over the
-# target, never over the hard cap, and only while its recorded
-# measurement still holds: `stale_exemptions` fails the run once the skill drops
-# back under the target, *or* once its recorded figure stops matching the live
-# measurement (IV-06/IMPL-4) — a reviewed exemption whose number nobody checks
-# is a guard that cannot fail. The hard cap has no waivers. An entry states the
-# measurement and the reason the mandatory path cannot shrink; add one only with
-# a review, mirroring the npm-audit policy.
-# Empty since 2026-09-07 (OP-04): design-prototype's entry left with its skill's
-# extraction, and the re-derived target now clears every surviving skill without a waiver
-# (see the raise comment above `TARGET_BYTES`). Add an entry here only with a review, the
-# way the npm-audit policy pins its own exception list.
+# Reviewed exceptions may exceed TARGET_BYTES, never HARD_CAP_BYTES, only while size and necessity remain valid.
 TARGET_EXEMPTIONS: dict[str, str] = {}
 
 
