@@ -5717,11 +5717,11 @@ def _collect_between_collections(
 def default_verify_target(root: Path, out: Path) -> Path:
     root, out = root.resolve(), out.resolve()
     digest = hashlib.sha256(f"{root}\0{out}".encode()).hexdigest()[:16]
-    return (
-        Path(tempfile.gettempdir()).resolve()
-        / "plumbrule-verify"
-        / f"{root.name}-{digest}"
+    # Delegated-run fixtures refuse verifier checkouts under temporary roots (IV-01).
+    parent = (
+        out if not out.is_relative_to(root) else evidence_retention.SHARE / "verify"
     )
+    return parent / f"{root.name}-{digest}"
 
 
 def _ensure_verify_target(root: Path, target: Path, head: str) -> None:

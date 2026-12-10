@@ -465,16 +465,13 @@ def drive(*argv: str, environ: dict[str, str] | None = None) -> tuple[int, str, 
 class DefaultVerifyTargetTests(unittest.TestCase):
     def test_default_target_is_outside_root_and_under_system_temp(self) -> None:
         root = Path(tempfile.gettempdir()) / "verify-source"
-        out = root / ".plumbrule" / "verify" / "v1"
+        out = Path(tempfile.gettempdir()) / "verify-records" / "launch-verify"
 
         target = subject.default_verify_target(root, out)
 
         self.assertFalse(target.is_relative_to(root.resolve()))
-        self.assertTrue(
-            target.is_relative_to(
-                Path(tempfile.gettempdir()).resolve() / "plumbrule-verify"
-            )
-        )
+        self.assertTrue(target.is_relative_to(Path(tempfile.gettempdir()).resolve()))
+        self.assertEqual(out.resolve(), target.parent)
 
     def test_default_target_is_stable_for_the_same_pair(self) -> None:
         root = Path(tempfile.gettempdir()) / "verify-source"
@@ -509,6 +506,29 @@ class DefaultVerifyTargetTests(unittest.TestCase):
             "--target must be outside the source repository",
         ):
             subject._ensure_verify_target(root, root / "target", "0" * 40)
+
+    def test_an_output_inside_the_root_puts_the_target_in_the_data_directory(
+        self,
+    ) -> None:
+        from tools import workflow_codex
+
+        root = Path(tempfile.gettempdir()) / "verify-source"
+        out = root / ".plumbrule" / "v1"
+
+        target = subject.default_verify_target(root, out)
+
+        self.assertEqual((evidence_retention.SHARE / "verify").resolve(), target.parent)
+        self.assertFalse(target.is_relative_to(root.resolve()))
+        self.assertEqual(target.resolve(), workflow_codex.durable(target))
+
+    def test_an_output_outside_the_root_holds_the_target(self) -> None:
+        root = Path("/source-a")
+        out = Path("/records/run-1/launch-verify")
+
+        target = subject.default_verify_target(root, out)
+
+        self.assertEqual(out.resolve(), target.parent)
+        self.assertTrue(target.name.startswith("source-a-"))
 
 
 class PlanSectionAnchoringTests(unittest.TestCase):
