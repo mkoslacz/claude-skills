@@ -22,6 +22,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from markdown_it import MarkdownIt
+from tests.gate_scope import (
+    PROSE_CONTRACT_SUBJECT,
+    WHOLE_TREE_SCOPE,
+    assertion_subject,
+    gate_scope,
+)
 from tools.refusal_route import next_step
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1157,6 +1164,82 @@ def rendered_ledger(progress: str) -> str:
         "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
         f"{iteration_ledger_row(0, progress)}\n"
     )
+
+
+CRITICAL_PATH_REQUIREMENTS = (
+    "Each round's summary and each terminator report",
+    "using existing timestamps and receipts",
+    "planner's launch and return",
+    "each wave's slowest agent from its close's collected receipts",
+    "full gate from the runner's own `Ran … in X s` line",
+    "print `unavailable`",
+    "never a gate or threshold",
+    "never enters a DoD",
+)
+PERFORMANCE_FLOOR_REQUIREMENTS = (
+    "verified performance",
+    "complexity-simplification finding",
+    "at or above the floor",
+    "enters delivery cards on equal footing with a defect finding",
+    "never deferred as nice to have",
+)
+
+
+def critical_path_contract(text: str) -> bool:
+    termination = text.partition("\n## Termination")[2].split("\n## ")[0]
+    line = next(
+        (line for line in termination.splitlines() if "`Critical path`" in line),
+        "",
+    )
+    spans = {
+        child.content
+        for token in MarkdownIt().parse(termination)
+        if token.type == "inline" and token.children
+        for child in token.children
+        if child.type == "code_inline"
+    }
+    return "Critical path" in spans and all(
+        requirement in line for requirement in CRITICAL_PATH_REQUIREMENTS
+    )
+
+
+def performance_floor_contract(text: str) -> bool:
+    floor = text.partition("### 4. Severity floor")[2].split("\n### ")[0]
+    return all(requirement in floor for requirement in PERFORMANCE_FLOOR_REQUIREMENTS)
+
+
+class CriticalPathContractTests(unittest.TestCase):
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_round_and_terminator_critical_path_is_measured_and_non_gating(
+        self,
+    ) -> None:
+        skill = SKILL_PATH.read_text(encoding="utf-8")
+        self.assertTrue(critical_path_contract(skill))
+        for requirement in ("`Critical path`", *CRITICAL_PATH_REQUIREMENTS):
+            with self.subTest(requirement=requirement):
+                mutated = skill.replace(requirement, "", 1)
+                self.assertFalse(critical_path_contract(mutated))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_verified_performance_and_simplification_findings_meet_the_floor(
+        self,
+    ) -> None:
+        skill = SKILL_PATH.read_text(encoding="utf-8")
+        self.assertTrue(performance_floor_contract(skill))
+        floor = skill.partition("### 4. Severity floor")[2].split("\n### ")[0]
+        sentence = next(
+            line
+            for line in floor.splitlines()
+            if line.startswith("A verified performance")
+        )
+        for requirement in PERFORMANCE_FLOOR_REQUIREMENTS:
+            with self.subTest(requirement=requirement):
+                mutated = skill.replace(requirement, "", 1)
+                self.assertFalse(performance_floor_contract(mutated))
+        self.assertIn(sentence, floor)
+        self.assertFalse(performance_floor_contract(skill.replace(sentence, "", 1)))
 
 
 class StepOwnershipTests(unittest.TestCase):

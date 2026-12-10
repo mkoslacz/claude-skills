@@ -252,6 +252,8 @@ source reports sits at or above it, `capability` and `direct-change` when no ref
 their exact operator-findings source report does and every stated acceptance check
 passes; unrelated legacy refs remain visible in the final report.
 
+A verified performance or complexity-simplification finding at or above the floor enters delivery cards on equal footing with a defect finding, never deferred as nice to have.
+
 | Floor | Success means | When to choose it |
 |---|---|---|
 | `critical` | no open `❌ crit.` ref | a release gate, or a cost-bounded cycle |
@@ -283,6 +285,8 @@ the general success condition. The floor is — and where the phase machine disp
 target-lineage and drained-queue rules.
 
 ### The four terminators, each ending in a report
+
+Each round's summary and each terminator report print one `Critical path` line in this shape: `Critical path: planner Xm · wave-1 max Ym · … · full-gate Zm`, using existing timestamps and receipts for the planner's launch and return, each wave's slowest agent from its close's collected receipts, and the full gate from the runner's own `Ran … in X s` line; print `unavailable` for an unreadable figure; this line is never a gate or threshold and never enters a DoD.
 
 | Terminator | Condition | The closing report says |
 |---|---|---|
@@ -396,11 +400,11 @@ When a round prepares, launches and closes its waves, `references/execution-cost
 | launch pairs | `tools/launch_preconditions.py`, `tools/claude_models.py`, `tools/agy_models.py` |
 | declare writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare`, via `tools/delegated_routing.py` |
 | worker packets | `<resolved-toolkit>/tools/context_packet.py`; `tools/critical_paths.py` |
+| mechanical pre-flight facts for a planner | `<resolved-toolkit>/tools/plan_facts.py` |
 | render briefs; reserve cost | `<resolved-toolkit>/tools/wave_driver.py prepare`, `tools/inner_redispatch.py`, `tools/attempt_identity.py` |
 | launch | Workflow: `tools/workflow_codex.py`, `tools/workflow_codex.sh`; Native: `tools/codex_native.py`; CLI/app-server: `tools/codex_wave.py` and `tools/codex_thread.py`; runtime/catalogue: `tools/codex_runtime.py`; writer checks: `tools/writer_checks.py` |
 | check launch tier vs. plan | `tools/tier_honouring.py` |
 | worker terminal receipt | `<resolved-toolkit>/tools/worker_terminal_record.py` |
-| mechanical pre-flight facts for a planner | `<resolved-toolkit>/tools/plan_facts.py` |
 | close wave | `<resolved-toolkit>/tools/wave_driver.py close`, `tools/codex_wave.py close` |
 | close evidence at `floor met` | `<resolved-toolkit>/tools/evidence_retention.py close` |
 | test suite at declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth: `<resolved-toolkit>/tools/gate_depth.py`, host lock `<resolved-toolkit>/tools/host_gate_lock.py` |

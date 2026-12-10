@@ -11076,6 +11076,52 @@ def mixed_tier_plan(first: str, second: str, cell: str) -> str:
     )
 
 
+class LongPoleFirstContractTests(unittest.TestCase):
+    @gate_scope(WHOLE_TREE_SCOPE)
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_long_pole_first_is_ordered_only_within_step_four_relations(self) -> None:
+        planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        section = planner.split("### Step 4:")[1].split("### Step 5:")[0]
+        sentence = next(
+            line for line in section.splitlines() if "`long-pole-first`" in line
+        )
+        spans = {
+            child.content
+            for token in MarkdownIt().parse(section)
+            if token.type == "inline" and token.children
+            for child in token.children
+            if child.type == "code_inline"
+        }
+        self.assertIn("long-pole-first", spans)
+        self.assertIn("wave 1", sentence)
+        self.assertIn("dependency, relation or launch-call tier split orders", sentence)
+        self.assertIn("smaller disjoint workstreams packed beside it", sentence)
+        self.assertLess(section.index(sentence), section.index("**Four relations"))
+        self.assertEqual(
+            step_four_relation_reading(planner),
+            {
+                "measures_a_siblings_bytes": 3,
+                "extends_a_created_artifact": 1,
+                "same_agent_packing_rule": 2,
+                "binds_a_recorded_measurement": 2,
+                "post_removal_subject": 1,
+                "fail_closed": 1,
+                "linear_chain_one_agent": 1,
+                "concurrent_sibling_only": 2,
+            },
+        )
+        without_rule = planner.replace(sentence + "\n", "", 1)
+        without_section = without_rule.split("### Step 4:")[1].split("### Step 5:")[0]
+        without_spans = {
+            child.content
+            for token in MarkdownIt().parse(without_section)
+            if token.type == "inline" and token.children
+            for child in token.children
+            if child.type == "code_inline"
+        }
+        self.assertNotIn("long-pole-first", without_spans)
+
+
 class WaveAxisRelationTests(unittest.TestCase):
     """The wave axis is disjointness plus logic, and tier is an agent property."""
 

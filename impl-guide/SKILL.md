@@ -282,6 +282,8 @@ A guide execution wave is bounded by implementation disjointness — file owners
 An agent that runs a sequence of cards carries one tier, because that sequence resolves to one model and one effort.
 A linear dependent chain defaults to one sequential agent; it splits into ordered waves only when the boundary unlocks later parallelism or bounds an agent's context.
 
+`long-pole-first` — among workstreams that no dependency, relation or launch-call tier split orders, the largest one (most owned paths, then the most test modules `gate_depth.test_reach` selects for them) goes in wave 1 with the smaller disjoint workstreams packed beside it, never behind them.
+
 **Four relations file ownership cannot see.** Derive each one for every pair of cards before
 packing, from what a card already declares — its `#### What to do`, `- Files:` list, Definition of
 Done, and `#### Test scenarios` — and, for the third, from what this repository binds to those paths:
