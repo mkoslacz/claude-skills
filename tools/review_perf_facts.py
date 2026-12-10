@@ -51,14 +51,15 @@ RS_CONCURRENCY = _words("join_all|try_join_all|tokio::spawn|join!|try_join!|par_
 JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
 
 
-def _vocabulary(suffix: str) -> tuple[list[str], ...]:
+def _vocab(ext: str) -> tuple[list[str], ...]:
     return tuple(
-        globals()[f"{'JS' if suffix in JS_SUFFIXES else suffix[1:].upper()}_{kind}"]
+        globals()[f"{'JS' if ext in JS_SUFFIXES else ext[1:].upper()}_{kind}"]
         for kind in ("LOOP_IO", "EXTERNAL", "CONCURRENCY")
     )
 
 
-BOUNDARIES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+BOUNDARIES = (*DEFS, ast.Lambda, ast.ClassDef)
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
 FUNCTION = r"\b(?:function|func|fn)\s+(?:\([^)]*\)\s+)?(\w+)\s*\(([^)]*)\)[^{;]*\{"
 ARROW = r"\b(?:const|let|var)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*\{?"
@@ -67,7 +68,6 @@ JS_METHOD = r"\b(?!if\b|for\b|while\b|switch\b|catch\b|with\b)(\w+)\s*\(([^)]*)\
 FORWARD = r"(?:return\s+)?([\w.$:]+)\s*\((.*?)\)\s*;?"
 LOOP = r"\b(?:for|while)\s+[^{}\n]*\{"
 JS_LOOP = r"\b(?:for|while)\s*\([^{}]*\)\s*\{"
-WHILE_KEYWORD_LENGTH = len("while")
 SKIPPED = re.compile(r"main|__.*__")
 
 
@@ -77,10 +77,6 @@ def _row(path: str, line: int, **fields: Any) -> Out:
 
 def _line(text: str, at: int) -> int:
     return text.count("\n", 0, at) + 1
-
-
-def _suffix(path: str) -> str:
-    return PurePosixPath(path).suffix.lower()
 
 
 def _emit(out: Out, path: str, line: int, scope: str, found: Block, depth: int) -> None:
@@ -94,35 +90,35 @@ def _emit(out: Out, path: str, line: int, scope: str, found: Block, depth: int) 
         out["nested_loops"].append(_row(path, line, function=scope, depth=depth))
 
 
-def _walk(node: ast.AST) -> Any:
-    if not isinstance(node, BOUNDARIES):
-        yield node
-        for child in ast.iter_child_nodes(node):
-            yield from _walk(child)
+def _walk(nodes: Any) -> Any:
+    for node in nodes:
+        if not isinstance(node, BOUNDARIES):
+            yield node
+            yield from _walk(ast.iter_child_nodes(node))
 
 
 def _py_hits(body: Any, markers: list[str]) -> Any:
-    for node in (child for item in body for child in _walk(item)):
+    for node in _walk(body):
         if not isinstance(node, ast.Await | ast.Call):
             continue
         called = ast.unparse(node.func) if isinstance(node, ast.Call) else "await"
         yield from (
-            (node.lineno, marker)
-            for marker in markers
-            if marker == called
-            or called.endswith("." + marker)
-            or marker[0] == "."
-            and called.endswith(marker)
-            or marker[-1] == "."
-            and called.startswith(marker)
+            (node.lineno, word)
+            for word in markers
+            if word == called
+            or called.endswith("." + word)
+            or word[0] == "."
+            and called.endswith(word)
+            or word[-1] == "."
+            and called.startswith(word)
         )
 
 
-def _py_wrapper(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+def _py_wrapper(node: Any) -> str | None:
     body = node.body
     if node.decorator_list or SKIPPED.fullmatch(node.name) or len(body) != 1:
         return None
-    call = body[0].value if isinstance(body[0], (ast.Return, ast.Expr)) else None
+    call = body[0].value if isinstance(body[0], ast.Return | ast.Expr) else None
     if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
         return None
     args = node.args
@@ -159,12 +155,12 @@ def _python(path: str, text: str, out: Out, defs: Any) -> None:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return
-    io, external, pools = _vocabulary(".py")
+    io, external, pools = _vocab(".py")
     scopes = [("<module>", tree.body)]
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef):
             scopes.append(("<module>", node.body))
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        elif isinstance(node, DEFS):
             defs[node.name] += 1
             scopes.append((node.name, node.body))
             if target := _py_wrapper(node):
@@ -173,16 +169,14 @@ def _python(path: str, text: str, out: Out, defs: Any) -> None:
                 )
     for scope, body in scopes:
         parallel = any(_py_hits(body, pools))
-        loops = [
-            node for item in body for node in _walk(item) if isinstance(node, LOOPS)
-        ]
+        loops = [node for node in _walk(body) if isinstance(node, LOOPS)]
         spans = [
             (loop.lineno, loop.lineno + 1, (loop.body[-1].end_lineno or 0) + 1, 0)
             for loop in loops
         ]
         for loop, depth in zip(loops, _depths(spans), strict=True):
             test = [loop.test] if isinstance(loop, ast.While) else []
-            calls = {marker for _, marker in _py_hits(loop.body, external)}
+            calls = {word for _, word in _py_hits(loop.body, external)}
             found = (
                 list(_py_hits([*loop.body, *test], io)),
                 sorted(calls) * (not parallel),
@@ -194,16 +188,16 @@ def _split(text: str) -> list[str]:
     parts, start, depth = [], 0, 0
     for at, char in enumerate(text):
         depth += (char in "(<[{") - (char in ")>]}")
-        if char == "," and depth == 0:
+        if char == "," and not depth:
             parts.append(text[start:at].strip())
             start = at + 1
     return [part for part in [*parts, text[start:].strip()] if part]
 
 
-def _params(text: str, suffix: str, call: bool = False) -> list[str]:
-    if call and suffix == ".swift":
+def _params(text: str, ext: str, call: bool = False) -> list[str]:
+    if call and ext == ".swift":
         text = re.sub(r"\b\w+\s*:\s*", "", text)
-    index = -1 if suffix in (".swift", ".rs", ".dart") else 0
+    index = -1 if ext in (".swift", ".rs", ".dart") else 0
     return [
         fields[index]
         for part in _split(text)
@@ -212,18 +206,18 @@ def _params(text: str, suffix: str, call: bool = False) -> list[str]:
     ]
 
 
-def _close(text: str, opening: int) -> int:
+def _close(text: str, brace: int) -> int:
     depth = 0
-    for at in range(opening, len(text)):
+    for at in range(brace, len(text)):
         depth += (text[at] == "{") - (text[at] == "}")
         if not depth:
             return at + 1
     return len(text)
 
 
-def _functions(text: str, suffix: str) -> list[Block]:
-    patterns = [FUNCTION] + [ARROW, JS_METHOD] * (suffix in JS_SUFFIXES)
-    patterns += [DART_FUNCTION] * (suffix == ".dart")
+def _functions(text: str, ext: str) -> list[Block]:
+    patterns = [FUNCTION] + [ARROW, JS_METHOD] * (ext in JS_SUFFIXES)
+    patterns += [DART_FUNCTION] * (ext == ".dart")
     found: list[Block] = []
     matches = {
         match.start(1): (pattern, match)
@@ -231,9 +225,9 @@ def _functions(text: str, suffix: str) -> list[Block]:
         for match in re.finditer(pattern, text)
     }
     for pattern, match in matches.values():
-        opening = text.find("{", match.start(), match.end())
-        end = _close(text, opening) if opening >= 0 else text.find(";", match.end()) + 1
-        left = opening + 1 if opening >= 0 else match.end()
+        brace = text.find("{", match.start(), match.end())
+        end = _close(text, brace) if brace >= 0 else text.find(";", match.end()) + 1
+        left = brace + 1 if brace >= 0 else match.end()
         if end > left:
             found.append(
                 (*match.groups(), match.start(), end, left, end - 1, pattern != ARROW)
@@ -241,17 +235,15 @@ def _functions(text: str, suffix: str) -> list[Block]:
     return found
 
 
-def _marker(marker: str) -> str:
-    left = r"(?<![\w$])" if marker[0].isalnum() else ""
-    right = (
-        r"(?![\w$])" if marker[-1].isalnum() and marker != "String(contentsOf" else ""
-    )
-    return left + re.escape(marker) + right
+def _marker(word: str) -> str:
+    left = r"(?<![\w$])" if word[0].isalnum() else ""
+    right = r"(?![\w$])" if word[-1].isalnum() and word != "String(contentsOf" else ""
+    return left + re.escape(word) + right
 
 
 def _hits(text: str, markers: list[str], spans: Any) -> Any:
     pattern = re.compile(
-        "|".join(_marker(marker) for marker in sorted(markers, key=len, reverse=True))
+        "|".join(_marker(word) for word in sorted(markers, key=len, reverse=True))
     )
     return [
         (hit.start(), hit.group())
@@ -260,40 +252,38 @@ def _hits(text: str, markers: list[str], spans: Any) -> Any:
     ]
 
 
-def _braced(path: str, text: str, suffix: str, out: Out, defs: Any) -> None:
-    io, external, pools = _vocabulary(suffix)
-    funcs = _functions(text, suffix)
+def _braced(path: str, text: str, ext: str, out: Out, defs: Any) -> None:
+    io, external, pools = _vocab(ext)
+    funcs = _functions(text, ext)
     for name, params, start, _end, left, right, is_def in funcs:
         defs[name] += is_def
         if (
             (match := re.fullmatch(FORWARD, text[left:right].strip(), re.S))
             and not SKIPPED.fullmatch(name)
-            and _params(match.group(2), suffix, True) == _params(params, suffix)
+            and _params(match.group(2), ext, True) == _params(params, ext)
         ):
             target = match.group(1).split(".")[-1].split("::")[-1]
             out["wrappers"].append(
                 _row(path, _line(text, start), name=name, target=target)
             )
     loops = []
-    pattern = JS_LOOP if suffix in JS_SUFFIXES else LOOP
-    pattern += r"|\bloop\s*\{" * (suffix == ".rs")
+    pattern = JS_LOOP if ext in JS_SUFFIXES else LOOP
+    pattern += r"|\bloop\s*\{" * (ext == ".rs")
     for match in re.finditer(pattern, text):
         start = match.start()
-        opening = text.find("{", start, match.end())
+        brace = text.find("{", start, match.end())
         inside = [func for func in funcs if func[2] < start < func[3]]
         owner = min(inside, key=lambda func: func[3] - func[2], default=None)
-        loops.append(
-            (start, opening + 1, _close(text, opening) - 1, owner, match.group())
-        )
+        loops.append((start, brace + 1, _close(text, brace) - 1, owner, match.group()))
     depths = _depths([loop[:4] for loop in loops])
     for (start, left, right, owner, head), depth in zip(loops, depths, strict=True):
         spans = [(left, right)]
         if head.startswith("while"):
-            spans.append((start + WHILE_KEYWORD_LENGTH, left))
+            spans.append((start + len("while"), left))
         owner_text = text[owner[4] : owner[5]] if owner else text
         found = (
-            [(_line(text, at), marker) for at, marker in _hits(text, io, spans)],
-            sorted({marker for _, marker in _hits(text, external, spans)})
+            [(_line(text, at), word) for at, word in _hits(text, io, spans)],
+            sorted({word for _, word in _hits(text, external, spans)})
             * (not _hits(owner_text, pools, [(0, len(owner_text))])),
         )
         scope = owner[0] if owner else "<module>"
@@ -305,11 +295,11 @@ def perf_hotspots(src: dict[str, str]) -> dict[str, Any]:
     out: Out = {key: [] for key in keys}
     defs: Any = Counter()
     for path, text in sorted(src.items()):
-        suffix = _suffix(path)
-        if suffix == ".py":
+        ext = PurePosixPath(path).suffix.lower()
+        if ext == ".py":
             _python(path, text, out, defs)
-        elif suffix in JS_SUFFIXES | {".swift", ".dart", ".go", ".rs"}:
-            _braced(path, text, suffix, out, defs)
+        elif ext in JS_SUFFIXES | {".swift", ".dart", ".go", ".rs"}:
+            _braced(path, text, ext, out, defs)
     sites = Counter(re.findall(r"(?<![\w$])(\w+)\s*\(", "\0".join(src.values())))
     out["wrappers"] = [
         {**row, "call_sites": count}
