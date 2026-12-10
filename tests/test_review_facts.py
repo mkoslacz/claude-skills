@@ -521,6 +521,16 @@ class ImportCycleTests(unittest.TestCase):
         )["import_cycles"]
         self.assertEqual(cycles, [["platform/core.py", "platform/util.py"]])
 
+    def test_dotted_stdlib_import_adds_no_stem_edge(self) -> None:
+        cycles = packet(
+            {
+                "util/a.py": "import os.path\nimport xml.etree\n",
+                "util/path.py": "import a\n",
+                "lib/etree.py": "import util.a\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [])
+
     def test_relative_from_import_resolves_against_its_package(self) -> None:
         cycles = packet(
             {

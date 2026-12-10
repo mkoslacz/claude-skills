@@ -29,6 +29,7 @@ TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "e2e"}
 FLOW = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)
 LAYERS = {"core", "domain", "service", "model", "services", "models", "domains"}
 OUTLIER_CAP = 50
+STD = sys.stdlib_module_names
 SORT_COLUMNS = ("param_count", "bool_flags")
 COLS = ("line", "name", "lines", "max_nesting", *SORT_COLUMNS)
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "else", "guard"}
@@ -172,11 +173,11 @@ def _edges(path: str, t: str, files: set[str], stems: dict[str, set[str]]) -> se
         else:
             continue
         for name, loose in names:
-            if name in sys.stdlib_module_names and not getattr(n, "level", 0):
+            if name in STD and loose:
                 continue
-            stem = name.rsplit(".", 1)[-1]
+            stem = name.split(".")[-1]
             hit = hits(name.replace(".", "/"))
-            if not hit and loose:
+            if not hit and loose and name.split(".")[0] not in STD:
                 hit = hits(f"{here / stem}") or stems.get(stem, set())
             if len(hit) == 1:
                 out |= hit
