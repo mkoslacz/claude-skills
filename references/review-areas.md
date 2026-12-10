@@ -128,6 +128,10 @@ C5, never an omission.
 - Untrusted deserialization
 
 ### 6. Performance
+- Computational complexity (O(n^2) where O(n) suffices)
+- N+1 queries, missing caching, unnecessary re-rendering
+- Bundle/payload size, lazy loading, pagination
+- Memory leaks, unclosed connections, hot path optimization
 - Read and confirm or dismiss every `perf_hotspots` row in `loop_io`, `nested_loops`,
   `serial_external_loops` and `wrappers`; this packet never replaces the checklist. Never rate
   this area ✅ without reading `perf_hotspots` and the test suite's own timings.

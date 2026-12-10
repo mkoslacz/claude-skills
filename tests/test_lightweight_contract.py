@@ -6697,6 +6697,7 @@ class ReviewFactsWiringContractTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class PerClusterFactsRoutingContractTests(unittest.TestCase):
     """The review facts block assigns only its cluster's mechanical sections."""
 
@@ -6818,6 +6819,7 @@ class PerClusterFactsRoutingContractTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+@assertion_subject(PROSE_CONTRACT_SUBJECT)
 class PerformanceAreaContractTests(unittest.TestCase):
     """Area 6 and root-cause guidance consume confirmed structural evidence."""
 
@@ -6842,6 +6844,12 @@ class PerformanceAreaContractTests(unittest.TestCase):
         ("hot-path and test-suite 80/20 bottlenecks",),
         ("unnecessary indirection that costs runtime and comprehension",),
     )
+    LEGACY_BULLETS = (
+        "Computational complexity (O(n^2) where O(n) suffices)",
+        "N+1 queries, missing caching, unnecessary re-rendering",
+        "Bundle/payload size, lazy loading, pagination",
+        "Memory leaks, unclosed connections, hot path optimization",
+    )
 
     def areas_text(self) -> str:
         return (ROOT / "references/review-areas.md").read_text(encoding="utf-8")
@@ -6858,11 +6866,15 @@ class PerformanceAreaContractTests(unittest.TestCase):
             all(phrase.replace("`", "") in flattened for phrase in check)
             for check in self.CHECKS
         )
+        bullet_lines = {
+            line[2:] for line in section.splitlines() if line.startswith("- ")
+        }
         return (
             *(span in spans for span in sorted(self.PERF_SPANS)),
             *check_results,
             "Never rate this area ✅ without reading perf_hotspots and the test suite's own timings."
             in flattened,
+            *(bullet in bullet_lines for bullet in self.LEGACY_BULLETS),
         )
 
     def root_section(self, text: str) -> tuple[str, set[str]]:
@@ -6909,7 +6921,7 @@ class PerformanceAreaContractTests(unittest.TestCase):
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_area_six_carries_five_spans_five_checks_and_its_rating_rule(self) -> None:
         areas = self.areas_text()
-        self.assertEqual(self.area_reading(areas), (True,) * 11)
+        self.assertEqual(self.area_reading(areas), (True,) * 15)
 
     @assertion_subject(PROSE_CONTRACT_SUBJECT)
     def test_each_area_six_requirement_reddens_when_mutated(self) -> None:
@@ -6929,6 +6941,9 @@ class PerformanceAreaContractTests(unittest.TestCase):
             )
         )
         mutations.append(("Never rate", "Rate"))
+        mutations.extend(
+            (bullet, "missing legacy bullet") for bullet in self.LEGACY_BULLETS
+        )
         for index, (old, new) in enumerate(mutations):
             changed_section = section.replace(old, new, 1)
             self.assertNotEqual(changed_section, section)
