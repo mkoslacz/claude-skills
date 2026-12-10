@@ -772,6 +772,42 @@ class MixedTierWaveTests(GitFixture):
     def test_a_directive_never_launches_a_card_below_its_rung(self) -> None:
         prepare = (GUIDE_PATH, 1, self.base)
         tiers = "|".join(tier_honouring.TIER_WORDS)
+        model, effort = subject.resolve_launch_pair("economy", "default", toolkit=ROOT)
+        with self.subTest(operator_pair=f"{model}:{effort}"):
+            route = subject._driver(
+                "prepare",
+                *prepare,
+                "--operator-pair <a MODEL:EFFORT at or above standard/default>=REASON "
+                "--routing-override <path#decision-id>",
+            )
+            expected = (
+                f"--operator-pair {model}:{effort} would launch Agent 1 — Workstream A: "
+                "alpha below its standard/default rung"
+            )
+            self.assertEqual(
+                (
+                    2,
+                    "",
+                    "wave driver: "
+                    + tailed(f"WAVE_DRIVER_TIER: {expected}", route)
+                    + "\n",
+                ),
+                drive(
+                    "prepare",
+                    GUIDE_PATH,
+                    "1",
+                    self.base,
+                    "--root",
+                    str(self.root),
+                    "--records-root",
+                    str(self.records_root),
+                    "--run-id",
+                    "refused-below-standard-rung",
+                    "--json",
+                    "--operator-pair",
+                    f"{model}:{effort}=cheaper",
+                ),
+            )
         for flags, expected, route in (
             (
                 ("--operator-pair", "claude-haiku-5-5:low=cheaper"),
