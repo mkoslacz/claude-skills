@@ -67,8 +67,8 @@ and the name is bounded by `len(stem) + 28`. Using the predecessor's whole name 
 bytes per round toward the 255-byte ceiling.
 
 The ceiling a write actually gets is **229 bytes** per basename, not 255: an editor writes through
-a `.tmp.<pid>.<hash>` sibling measured 26 bytes longer, so `NAME_MAX` 255 minus that sibling is the
-limit; a 237-byte name already failed with `ENAMETOOLONG` before reaching the filesystem. Before
+a `.tmp.<pid>.<hash>` sibling measured 26 bytes longer, so `NAME_MAX` 255 minus that 26-byte
+sibling is the limit; a 237-byte name already failed with `ENAMETOOLONG` before reaching the filesystem. Before
 minting a chained name, subtract its hop: `-impl-guide-YYYYMMDD-HHMM.md` costs 25 bytes,
 `-impl-report-YYYYMMDD-HHMM.md` 26, and `-verify-report-YYYYMMDD-HHMM.md` 28. Refuse to mint if
 the stem leaves less room than its hop. The deepest writable tracked basename is 209 bytes, so
@@ -160,8 +160,8 @@ linked commit — the bytes already reached the tree in the blocked round this o
 
 Closure is optimistic: outcomes union, so one `verified` holds despite disagreement. A downgrade of
 an earlier committed `verified` to `failed`, `partial`, or `blocked` MUST emit an `IV-nn` row naming
-the card ref or ID alone in any cell, not a sentence; the row's own ID must be `IV-nn`. The checker
-enforces this per card. `not checked` abstains and is not a downgrade.
+the card in a cell that *is* that ref or ID by itself — any column, never a sentence containing it,
+and never a row whose own ID is not `IV-nn`. The checker enforces this per card. `not checked` abstains and is not a downgrade.
 
 Dirty target cards need same-guide repair before IV replan. Each verification carries all open target
 IVs by original exact ref in `## Carried target IVs` (`Finding | Card`) and Handoff Scope; Findings
@@ -243,7 +243,8 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 - `Confirmed by` names the operator; the conversation is the containing minute-stamped decision
   report itself, so the cell need not restate it. A decision
   confirmed outside a report-producing session (a verbal call or ticket) is admissible under
-  `## Expected effects`: reproducibility, not automation. The checker only requires a filled cell.
+  `## Expected effects`: reproducibility, not automation. No checker reads this cell's content, so
+  that rule is yours, like `Revisit when` below — it only enforces that the cell is filled.
   Skills may propose, never write, decisions; an unconfirmed decision stays open and is reported open.
 - `Revisit when` is the **fact** that reopens a finding, not a date: a trigger follows reality; an
   expiry schedules re-litigation. No checker separates them, so the operator must.
@@ -261,8 +262,7 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   `landed` row stays admitted once its planning verifies, both recording one delivery. This
   narrows the rule above, not excepting it, so it reaches `landed` on the same terms;
   `discharged` remains the only declared exception. Measured on
-  `docs/audits/operator-findings-20260908-1150-unclosable-finding.md#OP-01`, where five immutable
-  guides held one finding open and every closure word refused it.
+  `docs/audits/operator-findings-20260908-1150-unclosable-finding.md#OP-01`.
 - `discharged` is that rule's one exception and is narrower than it: the finding's planned work
   has landed, and each remaining card cannot legally reach `verified` — a DoD naming text in an
   immutable report, or an operator decision foreclosing its substance. Its mandatory sixth cell,
@@ -283,8 +283,8 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 `open` stops listing decided findings without changing the finding count. The checker enforces
 location, ref shape, five cells (six for `discharged`, eight for `landed`), vocabulary, no override
 of planned cards, discharge preconditions, `landed` commit resolution and inline-repair bound, plus
-the duplicate, dangling-ref and Handoff rules for all lifecycle rows. A refused row records no
-decision, and the checker never interprets filled-cell content; each carve-out appears at its cell.
+the duplicate, dangling-ref and Handoff rules for all lifecycle rows; a row it refuses records no
+decision. It never interprets filled-cell content; each carve-out appears at its cell.
 
 ## Expected effects
 
@@ -319,9 +319,7 @@ carries a worked findings row and its matching effects row.
 - A `Read how` never reproduces the finding's defect standalone: it reads the observable from the
   finding's own subject — the exact path, symbol, or command the finding names — never from a
   command that returns the same value before and after a correct repair; a cell whose command names
-  none of the finding's own paths or symbols is inadmissible. Measured in one round: a cell
-  reproduced a CPU-timing defect with its own synthetic child process instead of ever opening the
-  module it named, so it returned the same value before and after the correct repair landed.
+  none of the finding's own paths or symbols is inadmissible.
 - Four shapes are inadmissible whatever else they satisfy: an **absolute line range** in a file
   the fix edits, because the round's own edits move the code and the reader then returns a
   stale-but-identical value — a false pass indistinguishable from a real one; **one spelling of a
@@ -365,10 +363,8 @@ carries a worked findings row and its matching effects row.
   inadmissible: the transport stores every tool result as a JSON string and escapes the quotes
   inside it, so a `Read how` that greps `agent-*.jsonl` for a quoted JSON key measures the
   transport's quoting rather than the mechanism, and returns the same zero whether the mechanism is
-  absent or shipped. Measured over 940 transcripts for one such cell: 0 carried the bare key it
-  required, 223 carried it escaped, 263 carried the schema name — and the gate it was supposed
-  to be reading had by then run four times for real, exit 0, with canonical receipts. The reading
-  must run the mechanism, or read the artifact the mechanism writes.
+  absent or shipped. The reading must run the mechanism, or read the artifact the mechanism
+  writes.
 - A `Read how` that reaches its observable through a **substring**, regex, first-occurrence or
   ordinal proxy **declares** in its own cell that it is one and carries a **negative control**: a
   named input the reading must not match, executed at emission with its result. Both ride in the
@@ -376,12 +372,7 @@ carries a worked findings row and its matching effects row.
   → {result}`, so the row keeps its four cells. An exact structural reading — parsing a table,
   running a named suite, reading a structured field — is exempt from both, and a reader that
   demanded them of one would refuse rows that were never at risk. A negative control the reading
-  *does* match is a defect of the row at emission, not a warning. Measured four times in one round,
-  three of them invalidated by a sibling card of the finding's own guide: a classifier keyed on one
-  word that a memoisation moved 17 tests across; a recipe that replaced the first occurrence in a
-  file rather than the block it meant, and passed for the wrong reason from its own base; and two
-  controls that counted a mention of a symbol as an instruction to use it. Each cost a later repair
-  agent a full round, and each was cheap to catch at emission. The rule reaches no row committed
+  *does* match is a defect of the row at emission, not a warning. The rule reaches no row committed
   before it landed. A declared negative control's substituted input reaches every printed key of
   the reading too; where the reading prints more than one key and the control does not move them
   all, the same clause names the unreached ones as `unreached: {key1, key2}`. `IV-01` of the

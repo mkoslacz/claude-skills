@@ -134,10 +134,10 @@ semantic adapter after the result refuses too. A failed pilot/shadow keeps full 
 and never run records `failed` — dormant by design, no candidate declared today.
 
 The B1/B2 observations made before a durable B0 receipt are historical and inadmissible for
-cutover. The former `candidate-memoized-v2` and `candidate-role-aware-v2` remain historical, and
-no candidate, shadow, or implementation changes a default. A later cutover needs its own
-prospectively written, observed, admitted same-commit receipt; until then the single lossless reader
-and staged plan remain the only routes.
+cutover. The former `candidate-memoized-v2` and `candidate-role-aware-v2` observations remain
+historical. Neither a legacy candidate, its shadow, nor this implementation changes a default. Any later cutover is a distinct observed and
+admitted transition backed by its own prospectively written same-commit receipt; until then
+the single lossless reader and the single staged plan remain the only routes.
 
 Running such an observation is an on-demand procedure, not part of any invocation: when a card
 proposes replacing a default route with a cheaper candidate, read
@@ -146,12 +146,12 @@ what an observation binds, and who may call a revision eligible. Skip it otherwi
 
 ### Delegation cost baseline (none recorded as of 2026-09-03)
 
-No delegation cost baseline exists: the A/B has never been run. It would be the same cards
-implemented by both runtimes from one base commit in separate workspaces; the second run requires
-operator authorization. The table of recorded absences was removed because it held no baseline
-data, and the guard refuses it.
+No delegation cost baseline exists: the A/B has never been run. It would run the same cards from
+one base commit in both runtimes, in separate isolated workspaces, once an operator decision
+authorizes the second run's spend. A record carrying no data is not a baseline; the guard refuses one.
 
-**Single sample, not an A/B.** One read-only `codex exec` probe cannot supply a delta.
+**Single sample, not an A/B.** One read-only `codex exec` probe is one executor, one trivial task,
+no second side: a single observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
@@ -586,21 +586,21 @@ orchestrator's own independent re-measurement is the admissible reading, the sam
 delegated-card bullet under `## What the implementation report and verification report must record`
 binds the rung, and neither stands in for the other.
 
-- Exit status `0` and well-formed output in the requested shape are not admission. Measured: one
-  read-only probe returned two of three facts correctly and `VERSION=1.0.1` against a true
-  `12.0.1`, having printed the correct value itself one command earlier; nothing in the reply
-  distinguished the wrong field.
+- Exit status `0` and well-formed output in the requested shape are not admission. Measured: a
+  probe returned `VERSION=1.0.1` against a true `12.0.1` it had printed one command earlier.
 - Re-measure the **values**, not the delegated task — a cheap local command satisfies this.
 - A card recording a delegated return without that re-measure is a defect this contract names.
 
-A conforming delegated launch pins sandbox by task class: questions and probes use `--sandbox
-read-only`, artifact writers use `--sandbox workspace-write`, and `danger-full-access` is never
-admissible. The `.claude/settings.json` grant must cover the selected value; omission prompts.
-On this host, `approval: never` and `sandbox: danger-full-access` are settings in
-`~/.codex/config.toml`, not CLI defaults. `--dangerously-bypass-approvals-and-sandbox` is therefore
-unnecessary; the invocation's pinned value overrides that config, as
-`zsh:1: operation not permitted: ps` showed. This file does not read or modify config; a wider
-posture is an operator decision filed where the graph can see it.
+A conforming delegated launch pins its sandbox explicitly, and **the task class decides which
+value is admissible**: a launch that only asks a question or runs a probe pins `--sandbox
+read-only`; a launch that produces artifacts pins `--sandbox workspace-write`; the widest value,
+`danger-full-access`, is admissible for neither. `.claude/settings.json` carries one grant per
+admitted value, so a launch omitting its class's value falls outside every grant and prompts.
+`approval: never` and `sandbox: danger-full-access` are **not** CLI defaults but settings in the
+operator's own `~/.codex/config.toml`, so refusing `--dangerously-bypass-approvals-and-sandbox` by
+name buys nothing; the pinned value on the invocation overrides that config
+(`zsh:1: operation not permitted: ps`). Nothing here reads or modifies that config; a wider posture
+is an operator decision filed where the graph can see it.
 
 A probe — a question, a smoke turn, a child-thread check — is the `economy` task class, and it
 resolves its pair through the resolver exactly as a card does, never from a literal model typed
@@ -979,9 +979,9 @@ before running a gate. A bound-kill is not a gate failure.
 ## Isolated workspace
 
 Each agent gets its own checkout, so agents may share file scope. Provision it at the expected base
-before launch; a stale remote tracking ref can leave a worktree beneath the guide's newer local
-commit. Because the delegated sandbox cannot update linked-worktree Git administration, the worker
-reports that mismatch blocked and never attempts recovery.
+before launch, not from a stale remote tracking ref (30 of 54 agents in one session) beneath the
+guide's newer local commit. The delegated sandbox cannot update linked-worktree Git administration,
+so that mismatch is a provisioning defect the worker reports blocked, never a recovery it attempts.
 
 Every agent prompt must carry the `## Mandatory HEAD precondition` block below and both verbatim
 blocks of this section — first the exact-base stop rule, phrased for the agent that runs it, then the
@@ -1066,16 +1066,19 @@ Everything above scopes to the agents of one dispatch. This is the invocation le
 dimensions decide it and their remedies differ, so answering only one both forbids something safe
 and permits something that corrupts a measurement.
 
-**Tree/HEAD collision.** Never commit to a branch under measurement or let separate runs' writers
-share a checkout. A commit, stash, checkout, staged re-run, or concurrent writer can change the
-measured tree or index, making the report describe a state that never existed. **Two measuring runs
-never share one checkout.** Isolate each invocation at its own commit, or serialize runs at added
-wall-clock cost.
+**Tree/HEAD collision.** Never let a commit land on the branch a running measurement is reading, and
+never let two writers share one checkout: a commit, stash, checkout or staged re-run underneath a
+measurement leaves its report describing a tree that never existed. Likewise **two measuring runs
+never share one checkout**: each report's mandated staged re-run makes that checkout's index the
+measurement state, so each run would read the other's uncommitted report. **Remedy: isolation** —
+one checkout per invocation, pinned to its own commit; serializing also works, at wall-clock cost.
 
-**Machine contention.** Two full gate blocks never run at once, regardless of checkout: they
-saturate this host, starve each other, and can time out against their budgets. Read those bounds
-beside `NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`. Isolation does not add another
-machine; serialize gate blocks.
+**Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in: the
+suites starve each other and a bounded command dies on its budget rather than on a defect, so
+**two full gate blocks never run at once regardless of checkout**. The measured budgets live beside
+`NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`. **Isolation does not cure this** — a second
+worktree buys a second tree, not a second machine. **Remedy: serialization** — let one gate block
+finish before the next starts.
 
 | Invocation pair | Tree/HEAD collision | Machine contention |
 |---|---|---|
