@@ -273,6 +273,7 @@ class ReportKitTests(unittest.TestCase):
         readings_path = self.run_dir / "close-round" / "required-readings.json"
         readings_path.parent.mkdir()
         readings_path.write_text(json.dumps(readings), encoding="utf-8")
+        self._write_receipt(["IMPL-1", "IMPL-2", "IMPL-3"])
 
         report_kit.generate(
             root=self.root,
@@ -1006,6 +1007,157 @@ class ReportKitTests(unittest.TestCase):
 
     def test_signer_owned_values_are_not_prefilled_in_the_skeleton(self) -> None:
         self.assertEqual(class_history_sites(ROOT), [])
+
+
+class CollectionCoverageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.guide = self.root / "docs" / "impl-guides" / "fixture.md"
+        self.guide.parent.mkdir(parents=True)
+        self.guide.write_text(
+            "### IMPL-1: first\n\n#### Definition of Done\n- [ ] Complete.\n\n"
+            "### IMPL-2: second\n\n#### Definition of Done\n- [ ] Complete.\n",
+            encoding="utf-8",
+        )
+        self.run_paths = [self.root / "runs" / f"wave-{number}" for number in (1, 2)]
+        for path in self.run_paths:
+            path.mkdir(parents=True)
+        self.collection_paths = [
+            self.root / "runs" / f"wave-{number}" / "collect.json" for number in (1, 2)
+        ]
+        from tests.test_launch_preconditions import model_catalogue_fixture
+
+        self.catalogue = self.root / "codex-preflight.json"
+        self.catalogue.write_text(
+            json.dumps(
+                {
+                    "status": "ready",
+                    "version": "codex-cli 0.157.1",
+                    "catalogue": model_catalogue_fixture(),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def write_launch(
+        self, run_path: Path, cards: list[str], *, attempt_context: str | None = None
+    ) -> None:
+        launch = {"agents": [{"cards": cards}]}
+        if attempt_context is not None:
+            launch["attempt_context"] = attempt_context
+        (run_path / "launch-input.json").write_text(
+            json.dumps(launch), encoding="utf-8"
+        )
+
+    def write_collection(
+        self, collection_path: Path, cards: list[str], *, state: str = "complete"
+    ) -> None:
+        collection_path.write_text(
+            json.dumps({"receipts": [{"cards": cards, "terminal_state": state}]}),
+            encoding="utf-8",
+        )
+
+    def generate(
+        self,
+        run_paths: list[Path],
+        collection_paths: list[Path],
+        output_name: str,
+    ) -> dict:
+        return report_kit.generate(
+            root=self.root,
+            guide=self.guide.relative_to(self.root),
+            run_dirs=[path.relative_to(self.root) for path in run_paths],
+            collections=[path.relative_to(self.root) for path in collection_paths],
+            output_dir=Path(output_name),
+            runtime="codex",
+            catalogue=self.catalogue.relative_to(self.root),
+        )
+
+    def test_omitted_wave_collection_refuses_and_writes_no_kit(self) -> None:
+        self.write_launch(self.run_paths[0], ["IMPL-1"])
+        self.write_launch(self.run_paths[1], ["IMPL-2"])
+        self.write_collection(self.collection_paths[1], ["IMPL-2"])
+
+        with self.assertRaises(round_close.RoundCloseError) as refused:
+            self.generate(self.run_paths, [self.collection_paths[1]], "omitted-wave")
+
+        self.assertEqual(["IMPL-1"], re.findall(r"IMPL-\d+", str(refused.exception)))
+        self.assertFalse((self.root / "omitted-wave").exists())
+
+    def test_every_waves_collection_covers_its_cards(self) -> None:
+        self.write_launch(self.run_paths[0], ["IMPL-1"])
+        self.write_launch(self.run_paths[1], ["IMPL-2"])
+        self.write_collection(self.collection_paths[0], ["IMPL-1"], state="failed")
+        self.write_collection(self.collection_paths[1], ["IMPL-2"])
+
+        self.generate(self.run_paths, self.collection_paths, "all-waves")
+
+        brief = (self.root / "all-waves" / "signer-brief.md").read_text(
+            encoding="utf-8"
+        )
+        card_section = brief.split("## Card IDs\n\n", 1)[1].split("\n\n", 1)[0]
+        cards = re.findall(r"^- `([^`]+)`$", card_section, re.MULTILINE)
+        self.assertEqual(
+            [
+                identity("docs/impl-guides/fixture.md#IMPL-1"),
+                identity("docs/impl-guides/fixture.md#IMPL-2"),
+            ],
+            [identity(card) for card in cards],
+        )
+
+    def test_uncovered_required_reading_refuses(self) -> None:
+        self.write_collection(self.collection_paths[0], ["IMPL-1"])
+        readings_path = self.run_paths[0] / "close-round" / "required-readings.json"
+        readings_path.parent.mkdir()
+        readings_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "card": "docs/impl-guides/fixture.md#IMPL-2",
+                        "command": "true",
+                        "result": "(no stdout; exit 0)",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        with self.assertRaises(round_close.RoundCloseError) as refused:
+            self.generate([self.run_paths[0]], [self.collection_paths[0]], "unread")
+
+        self.assertEqual(["IMPL-2"], re.findall(r"IMPL-\d+", str(refused.exception)))
+
+    def test_attempt_context_excludes_an_uncovered_card(self) -> None:
+        context_path = self.root / "attempt-context.json"
+        context_path.write_text(
+            json.dumps({"attempted_cards": ["docs/impl-guides/fixture.md#IMPL-2"]}),
+            encoding="utf-8",
+        )
+        self.write_launch(
+            self.run_paths[0],
+            ["IMPL-1"],
+            attempt_context=str(context_path.relative_to(self.root)),
+        )
+        self.write_collection(self.collection_paths[0], ["IMPL-2"])
+
+        self.generate([self.run_paths[0]], [self.collection_paths[0]], "attempt-scope")
+
+        self.assertTrue((self.root / "attempt-scope" / "signer-brief.md").is_file())
+
+    def test_missing_launch_input_and_launch_without_agents_add_no_expected_cards(
+        self,
+    ) -> None:
+        self.write_collection(self.collection_paths[0], [])
+        (self.run_paths[1] / "launch-input.json").write_text("{}", encoding="utf-8")
+
+        for run_path, output_name in zip(
+            self.run_paths, ("missing-input", "no-agents"), strict=True
+        ):
+            with self.subTest(output=output_name):
+                self.generate([run_path], [self.collection_paths[0]], output_name)
+                self.assertTrue((self.root / output_name / "signer-brief.md").is_file())
 
 
 if __name__ == "__main__":

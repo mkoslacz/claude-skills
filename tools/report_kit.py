@@ -66,6 +66,76 @@ def _display(path: Path, root: Path) -> str:
         return str(path)
 
 
+def verify_collections_cover_runs(
+    root: Path,
+    guide_path: Path,
+    run_paths: Sequence[Path],
+    collection_paths: Sequence[Path],
+    attempt_context_cards: set[str] | None,
+) -> None:
+    """Refuse a report kit when its collections omit cards from any wave."""
+    guide_ref = _display(guide_path, root)
+    guide_cards = {
+        round_close.canonical_ref(f"{guide_ref}#{card}"): card
+        for card in round_close.CARD_HEADING.findall(
+            guide_path.read_text(encoding="utf-8")
+        )
+    }
+    guide_card_ids = set(guide_cards.values())
+
+    def card_ref(value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        if value in guide_card_ids:
+            value = f"{guide_ref}#{value}"
+        ref = round_close.canonical_ref(value)
+        return ref if ref in guide_cards else None
+
+    expected: set[str] = set()
+
+    def expect(card: object) -> None:
+        ref = card_ref(card)
+        if ref is not None and (
+            attempt_context_cards is None or ref in attempt_context_cards
+        ):
+            expected.add(ref)
+
+    for run_path in run_paths:
+        launch_path = run_path / "launch-input.json"
+        if launch_path.is_file():
+            launch = json.loads(launch_path.read_text(encoding="utf-8"))
+            agents = launch.get("agents") if isinstance(launch, dict) else ()
+            for agent in agents or ():
+                if isinstance(agent, dict):
+                    for card in attempt_identity.record_value(agent, "cards") or ():
+                        expect(card)
+
+        readings_path = run_path / "close-round" / "required-readings.json"
+        if readings_path.is_file():
+            for reading in json.loads(readings_path.read_text(encoding="utf-8")):
+                if isinstance(reading, dict):
+                    expect(reading.get("card"))
+
+    covered: set[str] = set()
+    for collection_path in collection_paths:
+        collection = json.loads(collection_path.read_text(encoding="utf-8"))
+        for receipt in collection.get("receipts") or ():
+            if not isinstance(receipt, dict):
+                continue
+            for card in attempt_identity.record_value(receipt, "cards") or ():
+                ref = card_ref(card)
+                if ref is not None:
+                    covered.add(ref)
+
+    missing = [card for card in guide_cards if card in expected and card not in covered]
+    if missing:
+        names = ", ".join(guide_cards[card] for card in missing)
+        raise round_close.RoundCloseError(
+            f"report-kit: collections do not cover cards {names}; pass every wave's "
+            f"--collection <run-dir>/collect.json; {next_step(KIT_COMMAND)}"
+        )
+
+
 #: G-399 (v147 CR-01): the author dry-runs its publication gate before returning,
 #: so a refusal reaches the author while the facts are still its own to change.
 STAGED_GATE_DRY_RUN = (
@@ -559,6 +629,20 @@ def generate(
     collection_paths = [
         _input_path(root, path, directory=False) for path in collections
     ]
+    required_readings: list[dict[str, str]] = []
+    for run_path in run_paths:
+        readings_path = run_path / "close-round" / "required-readings.json"
+        if not readings_path.is_file():
+            continue
+        try:
+            required_readings.extend(
+                json.loads(readings_path.read_text(encoding="utf-8"))
+            )
+        except (OSError, json.JSONDecodeError) as error:
+            raise round_close.RoundCloseError(
+                f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
+                f"; {next_step()}"
+            ) from error
     predicted: dict[str, str] = {}
     for path in collection_paths:
         try:
@@ -582,6 +666,9 @@ def generate(
                     predicted.setdefault(f"{guide_ref}#{card}", "implemented")
                 else:
                     predicted[f"{guide_ref}#{card}"] = str(state)
+    verify_collections_cover_runs(
+        root, guide_path, run_paths, collection_paths, attempt_context_cards
+    )
     if report is None:
         draft = None
         draft_display = None
@@ -676,20 +763,6 @@ def generate(
         raise round_close.RoundCloseError(
             f"report-kit: generated brief has an unfilled placeholder; {next_step()}"
         )
-    required_readings: list[dict[str, str]] = []
-    for run_path in run_paths:
-        readings_path = run_path / "close-round" / "required-readings.json"
-        if not readings_path.is_file():
-            continue
-        try:
-            required_readings.extend(
-                json.loads(readings_path.read_text(encoding="utf-8"))
-            )
-        except (OSError, json.JSONDecodeError) as error:
-            raise round_close.RoundCloseError(
-                f"report-kit: required readings are not readable JSON: {readings_path}: {error}"
-                f"; {next_step()}"
-            ) from error
     if required_readings:
         section = [
             "",
