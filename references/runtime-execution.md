@@ -901,7 +901,7 @@ shared-directory path below or move the card into its own guide execution wave �
 
 ## Advisory calibration (measured 2026-08-03; model update 2026-09-22; catalogue updated 2026-10-08)
 
-Step 2's enumerated values always win; choose best match, note degradation; revisit families.
+Step 2's enumerated values always win; record degradation.
 
 Claude launches use canonical IDs, never aliases. `tools/claude_models.py` resolves newest-in-family
 and per-model efforts from fresh `~/.claude/cache/model-catalog` (`refresh` renews it), else
@@ -914,7 +914,7 @@ Missing evidence, older models and unmeasured efforts are named refusals, includ
 | `standard` | Sonnet 5.5 at `high` (`claude-sonnet-5-5`; `default`; $2/$10) → Opus 5.5 at `high` (`promoted`) | Luna at its strongest accepted effort (`max` measured; `default`; $0.10/$0.50) → Sol at its strongest accepted effort (6.1; `promoted`; $2/$10) |
 | `economy` | Haiku 5.5 at `high` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`) | Luna at `high` when offered, else its strongest accepted effort ($0.10/$0.50) |
 
-**Mateusz, 2026-12-09:** Reliability at negligible cost.
+**Economy reason:** Mateusz, 2026-12-09: reliability at negligible cost.
 
 **Report drafter reason:** Mateusz, 2026-10-08 chose Sonnet medium: Haiku launchers returned early; Haiku 5.5 ignored exact-output instructions. Summary, guide#IMPL references, Card walk, Probe verdicts and repair fields need reliable transcription.
 
