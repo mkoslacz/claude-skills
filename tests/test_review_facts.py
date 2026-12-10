@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from tools import layout_census, review_facts
+from tools import layout_census, review_facts, review_perf_facts
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools/review_facts.py"
@@ -27,6 +27,7 @@ SECTIONS = {
     "layer_imports",
     "conditional_and_scripts",
     "module_test_map",
+    "perf_hotspots",
 }
 EMPTY = {
     "layout": {"flat": []},
@@ -38,6 +39,14 @@ EMPTY = {
     "layer_imports": [],
     "conditional_and_scripts": {"directives": [], "scripts": []},
     "module_test_map": {"mentions": {}, "zero_test_mentions": []},
+    "perf_hotspots": {
+        "loop_io": [],
+        "nested_loops": [],
+        "nested_loops_total": 0,
+        "serial_external_loops": [],
+        "wrappers": [],
+        "wrappers_total": 0,
+    },
 }
 
 
@@ -720,6 +729,439 @@ class OutlierCapAndPluralLayerTests(unittest.TestCase):
             [(row["path"], row["import"]) for row in imports],
             [("domains/item.ts", "react"), ("models/item.py", "tkinter")],
         )
+
+
+class PerfHotspotsTests(unittest.TestCase):
+    SUFFIXES = ("py", "js", "ts", "swift", "dart", "go", "rs")
+    POSITIVE = {
+        "io": {
+            "py": "def collect(items):\n    for item in items:\n        subprocess.run(item)\n",
+            "js": "async function collect(items) {\n  for (const item of items) {\n    await fetch(item);\n  }\n}\n",
+            "ts": "async function collect(items: string[]) {\n  for (const item of items) {\n    await fetch(item);\n  }\n}\n",
+            "swift": "func collect(items: [String]) {\n  for item in items {\n    _ = try String(contentsOf: url)\n  }\n}\n",
+            "dart": "void collect(List<String> items) {\n  for (final item in items) {\n    File(item).readAsString();\n  }\n}\n",
+            "go": "func collect(items []string) {\n  for _, item := range items {\n    os.ReadFile(item)\n  }\n}\n",
+            "rs": "fn collect(items: Vec<String>) {\n  for item in items {\n    std::fs::read_to_string(item);\n  }\n}\n",
+        },
+        "io-control": {
+            "py": "def collect(path, items):\n    json.loads(open(path).read())\n    for item in items:\n        keep(item)\n",
+            "js": "async function collect(url, items) {\n  const response = await fetch(url);\n  for (const item of items) { keep(item); }\n}\n",
+            "ts": "function collect(path: string, items: string[]) {\n  fs.readFileSync(path);\n  for (const item of items) { keep(item); }\n}\n",
+            "swift": "func collect(path: String, items: [String]) throws {\n  _ = try String(contentsOf: url)\n  for item in items { keep(item) }\n}\n",
+            "dart": "void collect(String path, List<String> items) {\n  File(path).readAsString();\n  for (final item in items) { keep(item); }\n}\n",
+            "go": "func collect(path string, items []string) {\n  os.ReadFile(path)\n  for _, item := range items { keep(item) }\n}\n",
+            "rs": "fn collect(path: String, items: Vec<String>) {\n  std::fs::read_to_string(path);\n  for item in items { keep(item); }\n}\n",
+        },
+        "nested": {
+            "py": "def collect(left, right):\n    for item in left:\n        for other in right:\n            keep(item, other)\n",
+            "js": "function collect(left, right) {\n  for (const item of left) {\n    for (const other of right) { keep(item, other); }\n  }\n}\n",
+            "ts": "function collect(left: number[], right: number[]) {\n  for (const item of left) {\n    for (const other of right) { keep(item, other); }\n  }\n}\n",
+            "swift": "func collect(left: [Int], right: [Int]) {\n  for item in left {\n    for other in right { keep(item, other) }\n  }\n}\n",
+            "dart": "void collect(List<int> left, List<int> right) {\n  for (final item in left) {\n    for (final other in right) { keep(item, other); }\n  }\n}\n",
+            "go": "func collect(left []int, right []int) {\n  for _, item := range left {\n    for _, other := range right { keep(item, other) }\n  }\n}\n",
+            "rs": "fn collect(left: Vec<i32>, right: Vec<i32>) {\n  for item in left {\n    for other in right { keep(item, other); }\n  }\n}\n",
+        },
+        "nested-control": {
+            "py": "def collect(left, right):\n    for item in left:\n        keep(item)\n    for other in right:\n        keep(other)\n",
+            "js": "function collect(left, right) {\n  for (const item of left) { keep(item); }\n  for (const other of right) { keep(other); }\n}\n",
+            "ts": "function collect(left: number[], right: number[]) {\n  for (const item of left) { keep(item); }\n  for (const other of right) { keep(other); }\n}\n",
+            "swift": "func collect(left: [Int], right: [Int]) {\n  for item in left { keep(item) }\n  for other in right { keep(other) }\n}\n",
+            "dart": "void collect(List<int> left, List<int> right) {\n  for (final item in left) { keep(item); }\n  for (final other in right) { keep(other); }\n}\n",
+            "go": "func collect(left []int, right []int) {\n  for _, item := range left { keep(item) }\n  for _, other := range right { keep(other) }\n}\n",
+            "rs": "fn collect(left: Vec<i32>, right: Vec<i32>) {\n  for item in left { keep(item); }\n  for other in right { keep(other); }\n}\n",
+        },
+        "serial": {
+            "py": "def collect(items):\n    for item in items:\n        subprocess.run(item)\n",
+            "js": "async function collect(items) {\n  for (const item of items) { await fetch(item); }\n}\n",
+            "ts": "async function collect(items: string[]) {\n  for (const item of items) { await fetch(item); }\n}\n",
+            "swift": "func collect(items: [URL]) async {\n  for item in items { await URLSession.shared.data(from: item) }\n}\n",
+            "dart": "Future<void> collect(List<Uri> items) async {\n  for (final item in items) { await http.get(item); }\n}\n",
+            "go": "func collect(items []string) {\n  for _, item := range items { exec.Command(item).Run() }\n}\n",
+            "rs": "async fn collect(items: Vec<String>) {\n  for item in items { fetch_one(item).await; }\n}\n",
+        },
+        "serial-control": {
+            "py": "def collect(items):\n    for item in items:\n        subprocess.check_call(item)\n    ThreadPoolExecutor()\n",
+            "js": "function collect(items) {\n  for (const item of items) { fetch(item); }\n  Promise.all([]);\n}\n",
+            "ts": "function collect(items: string[]) {\n  for (const item of items) { fetch(item); }\n  Promise.allSettled([]);\n}\n",
+            "swift": "func collect(items: [URL]) async {\n  async let task = load(1)\n  for item in items { await URLSession.shared.data(from: item) }\n}\n",
+            "dart": "Future<void> collect(List<Uri> items) async {\n  Future.wait([]);\n  for (final item in items) { await http.get(item); }\n}\n",
+            "go": "func collect(items []string) {\n  var group sync.WaitGroup\n  for _, item := range items { exec.Command(item).Run() }\n}\n",
+            "rs": "async fn collect(items: Vec<String>) {\n  join_all([])\n  for item in items { fetch_one(item).await; }\n}\n",
+        },
+        "wrapper": {
+            "py": "def forward(value):\n    return inner(value)\n",
+            "js": "function forward(value) { return inner(value); }\n",
+            "ts": "function forward(value: number): number { return inner(value); }\n",
+            "swift": "func forward(_ value: Int) -> Int { return inner(value) }\n",
+            "dart": "int forward(int value) => inner(value);\n",
+            "go": "func forward(value int) int { return inner(value) }\n",
+            "rs": "fn forward(value: i32) -> i32 { inner(value) }\n",
+        },
+        "wrapper-control": {
+            "py": "def twice(value):\n    return inner(value)\ndef transform(value):\n    return inner(value + 1)\ndef use():\n    return twice(1) + twice(2) + transform(3)\n",
+            "js": "function twice(value) { return inner(value); }\nfunction transform(value) { return inner(value + 1); }\nfunction use() { return twice(1) + twice(2) + transform(3); }\n",
+            "ts": "function twice(value: number): number { return inner(value); }\nfunction transform(value: number): number { return inner(value + 1); }\nfunction use(): number { return twice(1) + twice(2) + transform(3); }\n",
+            "swift": "func twice(_ value: Int) -> Int { return inner(value) }\nfunc transform(_ value: Int) -> Int { return inner(value + 1) }\nfunc use() -> Int { return twice(1) + twice(2) + transform(3) }\n",
+            "dart": "int twice(int value) => inner(value);\nint transform(int value) => inner(value + 1);\nint use() => twice(1) + twice(2) + transform(3);\n",
+            "go": "func twice(value int) int { return inner(value) }\nfunc transform(value int) int { return inner(value + 1) }\nfunc use() int { return twice(1) + twice(2) + transform(3) }\n",
+            "rs": "fn twice(value: i32) -> i32 { inner(value) }\nfn transform(value: i32) -> i32 { inner(value + 1) }\nfn use() -> i32 { twice(1) + twice(2) + transform(3) }\n",
+        },
+    }
+
+    def sources(self, group: str) -> dict[str, str]:
+        return {
+            f"{group}/{suffix}.{suffix}": self.POSITIVE[group][suffix]
+            for suffix in self.SUFFIXES
+        }
+
+    def controls(self, group: str) -> dict[str, str]:
+        return {
+            f"{group}/{suffix}.{suffix}": self.POSITIVE[group][suffix]
+            for suffix in self.SUFFIXES
+        }
+
+    def test_loop_io_markers_and_outside_loop_controls_cover_every_language(
+        self,
+    ) -> None:
+        source = self.sources("io") | self.controls("io-control")
+        result = review_perf_facts.perf_hotspots(source)
+        markers = {
+            "py": ["subprocess.run"],
+            "js": ["await", "fetch("],
+            "ts": ["await", "fetch("],
+            "swift": ["String(contentsOf"],
+            "dart": ["readAsString"],
+            "go": ["os.ReadFile("],
+            "rs": ["fs::read_to_string("],
+        }
+        expected = [
+            {
+                "path": f"io/{suffix}.{suffix}",
+                "line": 3,
+                "loop_line": 2,
+                "call": marker,
+            }
+            for suffix in self.SUFFIXES
+            for marker in sorted(markers[suffix])
+        ]
+        self.assertEqual(
+            result["loop_io"],
+            sorted(expected, key=lambda row: (row["path"], row["line"], row["call"])),
+        )
+
+    def test_nested_loop_depth_and_sequential_controls_cover_every_language(
+        self,
+    ) -> None:
+        source = self.sources("nested") | self.controls("nested-control")
+        result = review_perf_facts.perf_hotspots(source)
+        expected = [
+            {
+                "path": f"nested/{suffix}.{suffix}",
+                "line": 2,
+                "function": "collect",
+                "depth": 2,
+            }
+            for suffix in sorted(self.SUFFIXES)
+        ]
+        self.assertEqual(result["nested_loops"], expected)
+        self.assertEqual(result["nested_loops_total"], 7)
+
+    def test_serial_external_loops_and_concurrency_controls_cover_every_language(
+        self,
+    ) -> None:
+        source = self.sources("serial") | self.controls("serial-control")
+        result = review_perf_facts.perf_hotspots(source)
+        calls = {
+            "py": ["subprocess.run"],
+            "js": ["await", "fetch("],
+            "ts": ["await", "fetch("],
+            "swift": ["URLSession", "await"],
+            "dart": ["await", "http.get("],
+            "go": ["exec.Command("],
+            "rs": [".await"],
+        }
+        expected = [
+            {
+                "path": f"serial/{suffix}.{suffix}",
+                "line": 2,
+                "function": "collect",
+                "calls": sorted(calls[suffix]),
+            }
+            for suffix in sorted(self.SUFFIXES)
+        ]
+        self.assertEqual(result["serial_external_loops"], expected)
+
+    def test_forwarders_and_transform_controls_cover_every_language(self) -> None:
+        source = self.sources("wrapper") | self.controls("wrapper-control")
+        result = review_perf_facts.perf_hotspots(source)
+        expected = [
+            {
+                "path": f"wrapper/{suffix}.{suffix}",
+                "line": 1,
+                "name": "forward",
+                "target": "inner",
+                "call_sites": 0,
+            }
+            for suffix in sorted(self.SUFFIXES)
+        ]
+        self.assertEqual(result["wrappers"], expected)
+        self.assertEqual(result["wrappers_total"], 7)
+
+    def test_empty_source_returns_exact_packet_shape(self) -> None:
+        self.assertEqual(
+            review_perf_facts.perf_hotspots({}),
+            {
+                "loop_io": [],
+                "nested_loops": [],
+                "nested_loops_total": 0,
+                "serial_external_loops": [],
+                "wrappers": [],
+                "wrappers_total": 0,
+            },
+        )
+
+    def test_python_comprehensions_iterables_and_passed_calls_are_not_loop_io(
+        self,
+    ) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "comprehension.py": (
+                    "items = [json.loads(value) for value in values]\n"
+                    "nested = [value for left in values for value in left]\n"
+                    "for item in sorted(glob()):\n    pool.submit(subprocess.run, item)\n"
+                    "while json.loads(next_value()):\n    keep()\n"
+                )
+            }
+        )
+        self.assertEqual(
+            result["loop_io"],
+            [
+                {
+                    "path": "comprehension.py",
+                    "line": 5,
+                    "loop_line": 5,
+                    "call": "json.loads",
+                }
+            ],
+        )
+        self.assertEqual(result["nested_loops"], [])
+        self.assertEqual(result["serial_external_loops"], [])
+
+    def test_nested_python_scopes_do_not_leak_into_the_parent_loop(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "scopes.py": (
+                    "def outer(items):\n"
+                    "    for item in items:\n"
+                    "        def inner(values):\n"
+                    "            for left in values:\n"
+                    "                for right in values:\n"
+                    "                    keep(left, right)\n"
+                    "        callback = lambda: open(item).read()\n"
+                    "        class Nested:\n"
+                    "            value = open('outside')\n"
+                )
+            }
+        )
+        self.assertEqual(result["loop_io"], [])
+        self.assertEqual(
+            result["nested_loops"],
+            [{"path": "scopes.py", "line": 4, "function": "inner", "depth": 2}],
+        )
+
+    def test_invalid_python_is_skipped(self) -> None:
+        self.assertEqual(
+            review_perf_facts.perf_hotspots(
+                {
+                    "broken.py": "def broken(:\n    for item in items:\n        open(item)\n"
+                }
+            ),
+            {
+                "loop_io": [],
+                "nested_loops": [],
+                "nested_loops_total": 0,
+                "serial_external_loops": [],
+                "wrappers": [],
+                "wrappers_total": 0,
+            },
+        )
+
+    def test_brace_less_do_repeat_and_callback_bodies_are_not_loops(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "callback.js": (
+                    "async function work(items) {\n"
+                    "  items.forEach(async item => { await fetch(item); });\n"
+                    "  for (const item of items) keep(item);\n"
+                    "  do { await fetch('once'); } while (ready);\n"
+                    "}\n"
+                ),
+                "callback.dart": (
+                    "void work(List<int> items) {\n"
+                    "  items.map((item) { readAsString(); return item; });\n"
+                    "  for (final item in items) keep(item);\n"
+                    "}\n"
+                ),
+                "callback.swift": (
+                    "func work(items: [Int]) {\n  repeat { fetch() } while ready\n}\n"
+                ),
+            }
+        )
+        self.assertEqual(result["loop_io"], [])
+        self.assertEqual(result["nested_loops"], [])
+        self.assertEqual(result["serial_external_loops"], [])
+
+    def test_wrapper_call_sites_ignore_definitions_and_bare_references(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "one.py": "def forward(value):\n    return inner(value)\n",
+                "two.py": (
+                    "def forward(value):\n    return inner(value)\n"
+                    "reference = forward\n"
+                ),
+                "three.py": "result = forward(1)\n",
+            }
+        )
+        self.assertEqual(
+            result["wrappers"],
+            [
+                {
+                    "path": "one.py",
+                    "line": 1,
+                    "name": "forward",
+                    "target": "inner",
+                    "call_sites": 1,
+                },
+                {
+                    "path": "two.py",
+                    "line": 1,
+                    "name": "forward",
+                    "target": "inner",
+                    "call_sites": 1,
+                },
+            ],
+        )
+
+    def test_javascript_arrow_forwarders_are_wrappers(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "arrow.js": "const forwardJs = (value) => innerJs(value);\n",
+                "arrow.ts": "const forwardTs = (value: number) => innerTs(value);\n",
+                "block.js": "const forwardBlock = (value) => { return innerBlock(value); };\n",
+            }
+        )
+        self.assertEqual(
+            result["wrappers"],
+            [
+                {
+                    "path": "arrow.js",
+                    "line": 1,
+                    "name": "forwardJs",
+                    "target": "innerJs",
+                    "call_sites": 0,
+                },
+                {
+                    "path": "arrow.ts",
+                    "line": 1,
+                    "name": "forwardTs",
+                    "target": "innerTs",
+                    "call_sites": 0,
+                },
+                {
+                    "path": "block.js",
+                    "line": 1,
+                    "name": "forwardBlock",
+                    "target": "innerBlock",
+                    "call_sites": 0,
+                },
+            ],
+        )
+
+    def test_disqualifying_python_wrapper_shapes(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "wrappers.py": (
+                    "@decorator\ndef decorated(value):\n    return inner(value)\n"
+                    "def __dunder__(value):\n    return inner(value)\n"
+                    "def main(value):\n    return inner(value)\n"
+                    "def transform(value):\n    return inner(value + 1)\n"
+                    "def reordered(left, right):\n    return inner(right, left)\n"
+                    "def multiple(value):\n    return first(value) + second(value)\n"
+                )
+            }
+        )
+        self.assertEqual(result["wrappers"], [])
+
+    def test_nested_and_wrapper_caps_keep_worst_first_totals(self) -> None:
+        files = {}
+        for depth in range(2, 53):
+            body = ["def collect(values):"]
+            body.extend(
+                "    " * (level + 1) + f"for value_{level} in values:"
+                for level in range(depth)
+            )
+            body.append("    " * (depth + 1) + "keep()")
+            files[f"nests/{depth:02}.py"] = "\n".join(body) + "\n"
+            files[f"wrappers/{depth:02}.py"] = (
+                f"def forward_{depth:02}(value):\n    return inner(value)\n"
+            )
+        result = review_perf_facts.perf_hotspots(files)
+        self.assertEqual(len(result["nested_loops"]), 50)
+        self.assertEqual(result["nested_loops_total"], 51)
+        self.assertEqual(result["nested_loops"][0]["depth"], 52)
+        self.assertEqual(result["nested_loops"][-1]["depth"], 3)
+        self.assertEqual(len(result["wrappers"]), 50)
+        self.assertEqual(result["wrappers_total"], 51)
+        self.assertEqual(result["wrappers"][0]["path"], "wrappers/02.py")
+        self.assertEqual(result["wrappers"][-1]["path"], "wrappers/51.py")
+
+    def test_packet_bytes_stay_repeatable_for_one_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = repository(
+                Path(name),
+                {
+                    "src/app.py": "def collect(items):\n    for item in items:\n        open(item)\n"
+                },
+            )
+            first = subprocess.run(
+                [sys.executable, str(TOOL), "--root", str(root)],
+                capture_output=True,
+                check=True,
+            ).stdout
+            second = subprocess.run(
+                [sys.executable, str(TOOL), "--root", str(root)],
+                capture_output=True,
+                check=True,
+            ).stdout
+        self.assertEqual(first, second)
+        self.assertIn(b"perf_hotspots", first)
+
+
+class ReviewFactsReadabilityTests(unittest.TestCase):
+    def test_fact_modules_have_no_single_letter_identifiers(self) -> None:
+        paths = (ROOT / "tools/review_facts.py", ROOT / "tools/review_perf_facts.py")
+        for path in paths:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            identifiers = {
+                node.id
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Name) and len(node.id) == 1 and node.id != "_"
+            }
+            identifiers.update(
+                node.arg
+                for node in ast.walk(tree)
+                if isinstance(node, ast.arg) and len(node.arg) == 1 and node.arg != "_"
+            )
+            identifiers.update(
+                node.asname
+                for node in ast.walk(tree)
+                if isinstance(node, ast.alias)
+                and node.asname
+                and len(node.asname) == 1
+                and node.asname != "_"
+            )
+            with self.subTest(path=path.name):
+                self.assertEqual(identifiers, set())
 
 
 class ReviewLimitTests(unittest.TestCase):

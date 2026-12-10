@@ -9,13 +9,13 @@ import re
 import subprocess
 import sys
 from graphlib import CycleError, TopologicalSorter
-from pathlib import Path, PurePosixPath as P
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import layout_census  # noqa: E402
+from tools import layout_census, review_perf_facts  # noqa: E402
 from tools.review_evidence import SOURCE_SUFFIXES  # noqa: E402
 
 TEST_LINES = 800
@@ -61,6 +61,10 @@ OPEN = re.compile(r"[^{};=]*\{")
 BRACE = re.compile(r"[{}]")
 JSX = re.compile(r"return\s*\(?\s*<")
 BOOL = re.compile(r"\b[Bb]ool(?:ean)?\b|=\s*(?:True|False)\b")
+JAVASCRIPT_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
+SPEC = re.compile(
+    r"(?:\b(?:import|export|part|require|from)\b|#\[path)[^;\n]*?['\"]([^'\"]+)['\"]"
+)
 
 
 def _text(root: Path, rel: str) -> str | None:
@@ -71,7 +75,7 @@ def _text(root: Path, rel: str) -> str | None:
 
 
 def _suffix(path: str) -> str:
-    return P(path).suffix.lower()
+    return PurePosixPath(path).suffix.lower()
 
 
 def _doc(path: str) -> bool:
@@ -79,245 +83,303 @@ def _doc(path: str) -> bool:
 
 
 def _is_test(path: str) -> bool:
-    pure = P(path)
+    pure_path = PurePosixPath(path)
     return bool(
-        TEST_DIRS & {x.lower() for x in pure.parts[:-1]} or TEST_NAME.search(pure.name)
+        TEST_DIRS & {part.lower() for part in pure_path.parts[:-1]}
+        or TEST_NAME.search(pure_path.name)
     )
 
 
 def _measures(params: str, skip: tuple[str, ...] = ()) -> tuple[int, int]:
-    parts, depth, cur = [], 0, ""
-    for ch in params:
-        if ch == "," and not depth:
-            parts.append(cur)
-            cur = ""
+    parameter_parts = []
+    nesting_depth = 0
+    current_part = ""
+    for character in params:
+        if character == "," and not nesting_depth:
+            parameter_parts.append(current_part)
+            current_part = ""
             continue
-        depth = max(0, depth + (ch in "([{<") - (ch in ")]}>"))
-        cur += ch
-    parts = [
-        y
-        for x in [*parts, cur]
-        if (y := x.strip()) and y.split(":")[0].split("=")[0].strip() not in skip
+        nesting_depth = max(
+            0,
+            nesting_depth + (character in "([{<") - (character in ")]}>"),
+        )
+        current_part += character
+    filtered_parts = [
+        part
+        for raw_part in [*parameter_parts, current_part]
+        if (part := raw_part.strip())
+        and part.split(":")[0].split("=")[0].strip() not in skip
     ]
-    return len(parts), sum(bool(BOOL.search(x)) for x in parts)
+    return len(filtered_parts), sum(bool(BOOL.search(part)) for part in filtered_parts)
 
 
 def _depth(node: ast.AST) -> int:
     return max(
         (
-            _depth(c)
-            + isinstance(c, FLOW)
+            _depth(child)
+            + isinstance(child, FLOW)
             - (
                 isinstance(node, ast.If)
-                and isinstance(c, ast.If)
-                and node.orelse == [c]
+                and isinstance(child, ast.If)
+                and node.orelse == [child]
             )
-            for c in ast.iter_child_nodes(node)
+            for child in ast.iter_child_nodes(node)
         ),
         default=0,
     )
 
 
-def _nodes(t: str) -> Any:
+def _nodes(text: str) -> Any:
     try:
-        yield from ast.walk(ast.parse(t))
+        yield from ast.walk(ast.parse(text))
     except (SyntaxError, ValueError):
         return
 
 
-def _python(t: str) -> Any:
-    for n in _nodes(t):
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            args = _measures(ast.unparse(n.args), ("self", "cls", "*", "/"))
-            span = (n.end_lineno or n.lineno) - n.lineno + 1
-            yield n.lineno, n.name, span, _depth(n), *args
+def _python(text: str) -> Any:
+    for node in _nodes(text):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = _measures(ast.unparse(node.args), ("self", "cls", "*", "/"))
+            span = (node.end_lineno or node.lineno) - node.lineno + 1
+            yield node.lineno, node.name, span, _depth(node), *args
 
 
-JS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
-SPEC = re.compile(
-    r"(?:\b(?:import|export|part|require|from)\b|#\[path)[^;\n]*?['\"]([^'\"]+)['\"]"
-)
+def _edges(
+    path: str, text: str, files: set[str], stems: dict[str, set[str]]
+) -> set[str]:
+    suffix = _suffix(path)
+    parent = PurePosixPath(path).parent
+    stem = PurePosixPath(path).stem
+    extensions = JAVASCRIPT_SUFFIXES if suffix in JAVASCRIPT_SUFFIXES else (suffix,)
+    tail = {".py": "/__init__", ".rs": "/mod"}.get(
+        suffix, "/index" if suffix in JAVASCRIPT_SUFFIXES else ""
+    )
 
+    def resolve_candidates(base_path: str) -> set[str]:
+        return {
+            base_path,
+            *(
+                base_path + directory + extension
+                for extension in extensions
+                for directory in ("", tail)
+            ),
+        } & files
 
-def _edges(path: str, t: str, files: set[str], stems: dict[str, set[str]]) -> set[str]:
-    sfx, here, stem = _suffix(path), P(path).parent, P(path).stem
-    exts = JS if sfx in JS else (sfx,)
-    tail = {".py": "/__init__", ".rs": "/mod"}.get(sfx, "/index" if sfx in JS else "")
-
-    def hits(base: str) -> set[str]:
-        return {base, *(base + d + e for e in exts for d in ("", tail))} & files
-
-    out: set[str] = set()
-    if sfx != ".py":
-        specs = SPEC.findall(t)
-        if sfx == ".go":
-            blocks = " ".join(re.findall(r"\bimport\s*\((.*?)\)", t, re.S))
-            specs += re.findall(r'"([^"]+)"', blocks)
-        if sfx == ".rs":
+    outgoing: set[str] = set()
+    if suffix != ".py":
+        import_specs = SPEC.findall(text)
+        if suffix == ".go":
+            grouped_imports = " ".join(re.findall(r"\bimport\s*\((.*?)\)", text, re.S))
+            import_specs += re.findall(r'"([^"]+)"', grouped_imports)
+        if suffix == ".rs":
             top = "" if stem in ("main", "lib", "mod") else stem
-            specs += [f"./{top}/{n}" for n in re.findall(r"\bmod\s+(\w+)\s*;", t)]
-        for spec in specs:
-            near = ":" not in spec and (spec[0] == "." or P(spec).suffix in exts)
-            if near and len(hit := hits(posixpath.normpath(f"{here}/{spec}"))) == 1:
-                out |= hit
-        return out
-    for n in _nodes(t):
-        if isinstance(n, ast.Import):
-            names = [(a.name, 1) for a in n.names]
-        elif isinstance(n, ast.ImportFrom):
-            up = here.parts[: len(here.parts) - n.level + 1] if n.level else ()
-            base = ".".join([*up, n.module or ""]).strip(".")
-            names = [(base, not n.level)]
-            names += [(f"{base}.{a.name}".strip("."), 0) for a in n.names]
+            import_specs += [
+                f"./{top}/{name}" for name in re.findall(r"\bmod\s+(\w+)\s*;", text)
+            ]
+        for import_spec in import_specs:
+            near = ":" not in import_spec and (
+                import_spec[0] == "." or PurePosixPath(import_spec).suffix in extensions
+            )
+            if near:
+                matches = resolve_candidates(
+                    posixpath.normpath(f"{parent}/{import_spec}")
+                )
+                if len(matches) == 1:
+                    outgoing |= matches
+        return outgoing
+    for node in _nodes(text):
+        if isinstance(node, ast.Import):
+            names = [(alias.name, 1) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            up = (
+                parent.parts[: len(parent.parts) - node.level + 1] if node.level else ()
+            )
+            base = ".".join([*up, node.module or ""]).strip(".")
+            names = [(base, not node.level)]
+            names += [(f"{base}.{alias.name}".strip("."), 0) for alias in node.names]
         else:
             continue
-        for name, loose in names:
-            if name in sys.stdlib_module_names and loose:
+        for import_name, loose in names:
+            if import_name in sys.stdlib_module_names and loose:
                 continue
-            stem = name.split(".")[-1]
-            hit = hits(name.replace(".", "/"))
-            if not hit and loose and "." not in name:
-                hit = hits(f"{here / stem}") or stems.get(stem, set())
-            if len(hit) == 1:
-                out |= hit
-    return out
+            imported_stem = import_name.split(".")[-1]
+            matches = resolve_candidates(import_name.replace(".", "/"))
+            if not matches and loose and "." not in import_name:
+                matches = resolve_candidates(f"{parent / imported_stem}") or stems.get(
+                    imported_stem, set()
+                )
+            if len(matches) == 1:
+                outgoing |= matches
+    return outgoing
 
 
 def _import_cycles(src: dict[str, str]) -> list[list[str]]:
     files = set(src)
     stems: dict[str, set[str]] = {}
-    for p in files:
-        if p.endswith(".py"):
-            stems.setdefault(P(p).stem, set()).add(p)
+    for source_path in files:
+        if source_path.endswith(".py"):
+            stems.setdefault(PurePosixPath(source_path).stem, set()).add(source_path)
     graph = {
-        frozenset([p]): {frozenset([q]) for q in _edges(p, t, files, stems) if q != p}
-        for p, t in src.items()
+        frozenset([source_path]): {
+            frozenset([import_path])
+            for import_path in _edges(source_path, text, files, stems)
+            if import_path != source_path
+        }
+        for source_path, text in src.items()
     }
     while True:
         try:
             TopologicalSorter(graph).prepare()
         except CycleError as error:
-            cycle = set(error.args[1])
-            head = frozenset().union(*cycle)
-            graph[head] = set().union(*(graph.pop(c) for c in cycle))
+            cycle_components = set(error.args[1])
+            merged_component = frozenset().union(*cycle_components)
+            graph[merged_component] = set().union(
+                *(graph.pop(component) for component in cycle_components)
+            )
             graph = {
-                k: {head if x in cycle else x for x in v} - {k}
-                for k, v in graph.items()
+                component: {
+                    merged_component if dependency in cycle_components else dependency
+                    for dependency in dependencies
+                }
+                - {component}
+                for component, dependencies in graph.items()
             }
         else:
-            return sorted(sorted(k) for k in graph if len(k) > 1)
+            return sorted(
+                sorted(component) for component in graph if len(component) > 1
+            )
 
 
-def _braced(path: str, t: str) -> Any:
-    for m in DECL.finditer(t):
-        n = m[m.lastindex or 0]
-        if n in KEYWORDS:
+def _braced(path: str, text: str) -> Any:
+    for match in DECL.finditer(text):
+        name = match[match.lastindex or 0]
+        if name in KEYWORDS:
             continue
-        params, at = "", m.end()
-        if m.lastindex != 3:
-            d = 1
-            while at < len(t) and d:
-                d += (t[at] == "(") - (t[at] == ")")
-                at += 1
-            params = t[m.end() : at - 1]
-            if not (opened := OPEN.match(t, at)):
+        params = ""
+        position = match.end()
+        if match.lastindex != 3:
+            depth = 1
+            while position < len(text) and depth:
+                depth += (text[position] == "(") - (text[position] == ")")
+                position += 1
+            params = text[match.end() : position - 1]
+            if not (opened := OPEN.match(text, position)):
                 continue
-            at = opened.end() - 1
-        d = peak = 0
-        end = len(t)
-        for brace in BRACE.finditer(t, at):
-            d += 1 if brace[0] == "{" else -1
-            peak = max(peak, d)
-            if not d:
+            position = opened.end() - 1
+        depth = peak_depth = 0
+        end = len(text)
+        for brace in BRACE.finditer(text, position):
+            depth += 1 if brace[0] == "{" else -1
+            peak_depth = max(peak_depth, depth)
+            if not depth:
                 end = brace.end()
                 break
-        b = n in ("body", "build") or (
-            _suffix(path) in (".jsx", ".tsx") and JSX.search(t, at, end)
+        declarative_builder = name in ("body", "build") or (
+            _suffix(path) in (".jsx", ".tsx") and JSX.search(text, position, end)
         )
         yield (
-            t.count("\n", 0, m.start()) + 1,
-            n,
-            t.count("\n", m.start(), end) + 1,
-            None if b else peak - 1,
+            text.count("\n", 0, match.start()) + 1,
+            name,
+            text.count("\n", match.start(), end) + 1,
+            None if declarative_builder else peak_depth - 1,
             *_measures(params),
         )
 
 
 def facts(root: Path, paths: list[str]) -> dict[str, Any]:
     src = {
-        p: t
-        for p in paths
-        if _suffix(p) in SOURCE_SUFFIXES
-        and not _doc(p)
-        and (t := _text(root, p)) is not None
+        relative_path: source_text
+        for relative_path in paths
+        if _suffix(relative_path) in SOURCE_SUFFIXES
+        and not _doc(relative_path)
+        and (source_text := _text(root, relative_path)) is not None
     }
-    tests = {p for p in src if _is_test(p)}
+    tests = {source_path for source_path in src if _is_test(source_path)}
     sizes: dict[str, list[Any]] = {"tests": [], "production": []}
-    for p, t in src.items():
-        n, test = len(t.splitlines()), p in tests
-        if n <= (TEST_LINES if test else PROD_LINES):
+    for source_path, source_text in src.items():
+        line_count, is_test = len(source_text.splitlines()), source_path in tests
+        if line_count <= (TEST_LINES if is_test else PROD_LINES):
             continue
-        row = {"path": p, "lines": n}
-        if not test:
+        row = {"path": source_path, "lines": line_count}
+        if not is_test:
             row.update(
                 band=f"{PROD_LINES}-{BAND_LINES}"
-                if n <= BAND_LINES
+                if line_count <= BAND_LINES
                 else f">{BAND_LINES}",
-                types=len(TYPE.findall(t)),
-                members=len(MEMBER.findall(t)),
+                types=len(TYPE.findall(source_text)),
+                members=len(MEMBER.findall(source_text)),
             )
-        sizes["tests" if test else "production"].append(row)
+        sizes["tests" if is_test else "production"].append(row)
     smells = [
-        {"path": p, "token": m[1]}
-        for p in src
-        if (m := SMELL.search(P(p).name.split(".")[0]))
+        {"path": source_path, "token": match[1]}
+        for source_path in src
+        if (match := SMELL.search(PurePosixPath(source_path).name.split(".")[0]))
     ]
     rows = [
-        dict(zip(COLS, v, strict=True), path=p, declarative_builder=v[3] is None)
-        for p, t in src.items()
-        for v in (_python(t) if _suffix(p) == ".py" else _braced(p, t))
-        if v[2] > FUNC_LINES or (v[3] or 0) > NESTING or v[4] > PARAMS or v[5]
+        dict(
+            zip(COLS, values, strict=True),
+            path=source_path,
+            declarative_builder=values[3] is None,
+        )
+        for source_path, source_text in src.items()
+        for values in (
+            _python(source_text)
+            if _suffix(source_path) == ".py"
+            else _braced(source_path, source_text)
+        )
+        if values[2] > FUNC_LINES
+        or (values[3] or 0) > NESTING
+        or values[4] > PARAMS
+        or values[5]
     ]
     rows.sort(
-        key=lambda r: (
-            -r["lines"],
-            -(r["max_nesting"] or 0),
-            *(-r[k] for k in SORT_COLUMNS),
-            *(r[k] for k in ("path", "line", "name")),
+        key=lambda row: (
+            -row["lines"],
+            -(row["max_nesting"] or 0),
+            *(-row[column] for column in SORT_COLUMNS),
+            *(row[column] for column in ("path", "line", "name")),
         )
     )
     imports = [
-        dict(path=p, line=t.count("\n", 0, m.start()) + 1, **{"import": m[1]})
-        for p, t in src.items()
-        if LAYERS & {x.lower() for x in P(p).parts[:-1]}
-        for m in UI_IMPORT.finditer(t)
+        dict(
+            path=source_path,
+            line=source_text.count("\n", 0, match.start()) + 1,
+            **{"import": match[1]},
+        )
+        for source_path, source_text in src.items()
+        if LAYERS & {part.lower() for part in PurePosixPath(source_path).parts[:-1]}
+        for match in UI_IMPORT.finditer(source_text)
     ]
     directives = [
-        dict(path=p, **c)
-        for p, t in src.items()
+        dict(path=source_path, **directive_counts)
+        for source_path, source_text in src.items()
         if any(
             (
-                c := {
-                    "if": t.count("#if "),
-                    "cfg": t.count("#[cfg("),
-                    "go_build": t.count("//go:build"),
+                directive_counts := {
+                    "if": source_text.count("#if "),
+                    "cfg": source_text.count("#[cfg("),
+                    "go_build": source_text.count("//go:build"),
                 }
             ).values()
         )
     ]
-    scripts = [x for x in paths if "scripts" in P(x).parts[:-1]]
+    scripts = [path for path in paths if "scripts" in PurePosixPath(path).parts[:-1]]
     raw = {
-        p: src.get(p) or _text(root, p) or "" for p in paths if scripts and not _doc(p)
+        source_path: src.get(source_path) or _text(root, source_path) or ""
+        for source_path in paths
+        if scripts and not _doc(source_path)
     }
-    words = [set(re.findall(r"[\w-]+", src[p])) for p in tests]
+    words = [set(re.findall(r"[\w-]+", src[source_path])) for source_path in tests]
     mentions = {
-        p: {
-            "by_stem": sum(P(p).name.split(".")[0] in seen for seen in words),
-            "by_type": sum(bool(d & seen) for seen in words),
+        source_path: {
+            "by_stem": sum(
+                PurePosixPath(source_path).name.split(".")[0] in seen for seen in words
+            ),
+            "by_type": sum(bool(type_names & seen) for seen in words),
         }
-        for p in src
-        if p not in tests
-        for d in [set(TYPE.findall(src[p]))]
+        for source_path in src
+        if source_path not in tests
+        for type_names in [set(TYPE.findall(src[source_path]))]
     }
     return {
         "layout": layout_census.census(paths),
@@ -331,18 +393,25 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
             "directives": directives,
             "scripts": [
                 {
-                    "path": s,
-                    "inbound": sum(p != s and P(s).name in t for p, t in raw.items()),
+                    "path": script,
+                    "inbound": sum(
+                        source_path != script
+                        and PurePosixPath(script).name in source_text
+                        for source_path, source_text in raw.items()
+                    ),
                 }
-                for s in scripts
+                for script in scripts
             ],
         },
         "module_test_map": {
             "mentions": mentions,
             "zero_test_mentions": [
-                p for p, r in mentions.items() if not r["by_stem"] + r["by_type"]
+                source_path
+                for source_path, mention in mentions.items()
+                if not mention["by_stem"] + mention["by_type"]
             ],
         },
+        "perf_hotspots": review_perf_facts.perf_hotspots(src),
     }
 
 
@@ -350,13 +419,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     root = parser.parse_args(argv).root
-    done = subprocess.run(
+    git_result = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z"], capture_output=True
     )
-    if done.returncode:
+    if git_result.returncode:
         print(f"review_facts: {root} is not a Git work tree", file=sys.stderr)
         return 2
-    names = {*done.stdout.decode("utf-8", "surrogateescape").split("\0")} - {""}
+    names = {*git_result.stdout.decode("utf-8", "surrogateescape").split("\0")} - {""}
     print(json.dumps(facts(root, sorted(names)), sort_keys=True, separators=(",", ":")))
     return 0
 
