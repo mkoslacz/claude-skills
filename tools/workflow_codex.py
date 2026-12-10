@@ -912,6 +912,15 @@ def stages(
     write: bool = True,
     include_launcher: bool = False,
 ) -> list[dict[str, Any]]:
+    revert_probe_rule = (
+        "The sole exception to no negative control is when a card's Definition of Done "
+        "explicitly names a `revert-probe` (a revert or mutation probe): revert its change "
+        "in a disposable copy, run its named test once, and record a `control` row with "
+        "non-zero `Exit`; `Exit` 0 means the test cannot fail on revert, misses the "
+        "expectation, and ends the return with `REMEASUREMENT=FAIL`. "
+        "Non-zero `control` `Exit` never counts against `REMEASUREMENT=PASS`; every other "
+        "card gets no probe."
+    )
     from tools import claude_models, launch_preconditions as pre, wave_driver
 
     contract = pre.read_runtime_contract(toolkit)
@@ -1026,6 +1035,8 @@ def stages(
                     "only when `.integration.md` records a `test` row with `Exit` 0 for each "
                     "such card and no row with a non-zero `Exit`; otherwise end with "
                     "`REMEASUREMENT=FAIL` — the rule `cleared()` applies. "
+                    + revert_probe_rule
+                    + "\n"
                     "Return the card commits, table path and unresolved claims.\n"
                 )
                 if _corpus_owed(spec, agent):
@@ -1379,12 +1390,17 @@ def _record_cards(record: Mapping[str, Any]) -> list[str]:
 
 
 def cleared(state: str | None, rows: object, failed: Sequence[str]) -> bool:
-    """`PASS`, no non-zero (or non-integer `test`) `Exit`, a `test` row per failed card."""
+    """`PASS`, no non-zero (or non-integer `test`) `Exit`, and a `test` per failed card.
+
+    A `control` row never fails remeasurement or stands in for a `FAILED` card's `test` row.
+    """
     if state != "PASS" or not isinstance(rows, list):
         return False
     tests = {row["card"] for row in rows if row["kind"] == "test"}
     return all(
-        row["exit"] == 0 or (row["exit"] is None and row["kind"] != "test")
+        row["kind"] == "control"
+        or row["exit"] == 0
+        or (row["exit"] is None and row["kind"] != "test")
         for row in rows
     ) and all((_normalise_card_cell(card) or card) in tests for card in failed)
 

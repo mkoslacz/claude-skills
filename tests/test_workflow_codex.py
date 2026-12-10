@@ -3755,7 +3755,7 @@ class MixedWaveEvidenceTests(DelegatedRunFixture):
 CLEAN_PAIR = {"model": "claude-sonnet-5-5", "effort": "high"}
 
 
-def _integrator_prompt_for_test() -> str:
+def _stage_briefs_for_test(*, include_launcher=False) -> dict[str, str]:
     with tempfile.TemporaryDirectory() as directory:
         run_dir = Path(directory)
         agent = SimpleNamespace(
@@ -3788,9 +3788,16 @@ def _integrator_prompt_for_test() -> str:
             model_evidence=integrity.model_evidence(),
             toolkit=fixtures.ROOT,
             write=True,
+            include_launcher=include_launcher,
         )
-        integrator = next(stage for stage in stages if stage["role"] == "integrator")
-        return Path(integrator["brief"]).read_text(encoding="utf-8")
+        return {
+            stage["role"]: Path(stage["brief"]).read_text(encoding="utf-8")
+            for stage in stages
+        }
+
+
+def _integrator_prompt_for_test() -> str:
+    return _stage_briefs_for_test()["integrator"]
 
 
 class CleanRemeasurementFixSkipTests(unittest.TestCase):
@@ -3960,6 +3967,94 @@ class RemeasurementPassClauseTests(unittest.TestCase):
         )
         self.assertEqual(sentences[pinned_pair_end + 1], clause + " ")
         self.assertEqual(prompt.count(clause), 1)
+
+
+class RevertProbeRuleTests(unittest.TestCase):
+    def test_integrator_rule_is_once_and_follows_the_pass_clause(self):
+        prompt = _integrator_prompt_for_test()
+        clause = (
+            "`REMEASUREMENT=PASS` after an executor-declared `FAILED` card is legal "
+            "only when `.integration.md` records a `test` row with `Exit` 0 for each "
+            "such card and no row with a non-zero `Exit`; otherwise end with "
+            "`REMEASUREMENT=FAIL` — the rule `cleared()` applies."
+        )
+        rule = (
+            "The sole exception to no negative control is when a card's Definition of Done "
+            "explicitly names a `revert-probe` (a revert or mutation probe): revert its change "
+            "in a disposable copy, run its named test once, and record a `control` row with "
+            "non-zero `Exit`; `Exit` 0 means the test cannot fail on revert, misses the "
+            "expectation, and ends the return with `REMEASUREMENT=FAIL`. "
+            "Non-zero `control` `Exit` never counts against `REMEASUREMENT=PASS`; every other "
+            "card gets no probe."
+        )
+        self.assertEqual(prompt.count("`revert-probe`"), 1)
+        self.assertEqual(
+            prompt.count(
+                clause
+                + " "
+                + rule
+                + "\nReturn the card commits, table path and unresolved claims."
+            ),
+            1,
+        )
+
+    def test_only_integrator_brief_has_rule_and_copy_instructions_stay_once(self):
+        briefs = _stage_briefs_for_test(include_launcher=True)
+        self.assertEqual(
+            {
+                role: briefs[role].count("`revert-probe`")
+                for role in ("launcher", "integrator", "fix")
+            },
+            {"launcher": 0, "integrator": 1, "fix": 0},
+        )
+        instructions = (
+            "git clone --shared",
+            "never copy",
+            "vendor",
+            "remove every disposable",
+        )
+        self.assertEqual(
+            [
+                briefs["integrator"].lower().count(instruction)
+                for instruction in instructions
+            ],
+            [1, 1, 1, 1],
+        )
+
+    def test_op_05_reading_finds_the_rule_in_stages_source(self):
+        reading = (
+            "import pathlib as P,sys;sys.path.insert(0,'.');from markdown_it import "
+            "MarkdownIt;from tools import workflow_codex as WC;import inspect;"
+            "src=inspect.getsource(WC.stages);C={c.content for t in MarkdownIt().parse(src) "
+            "if t.type=='inline' and t.children for c in t.children if c.type=='code_inline'};"
+            "print({'revert-probe'}.issubset(C))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", reading],
+            cwd=fixtures.ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "True")
+
+    def test_cleared_ignores_control_exit_but_still_requires_failed_card_tests(self):
+        def row(card, kind, exit_code):
+            return {"card": card, "kind": kind, "exit": exit_code}
+
+        self.assertEqual(
+            [
+                subject.cleared(
+                    "PASS",
+                    [row("IMPL-1", "test", 0), row("IMPL-2", "control", 1)],
+                    ["IMPL-1"],
+                ),
+                subject.cleared("PASS", [row("IMPL-1", "test", 1)], ["IMPL-1"]),
+                subject.cleared("PASS", [row("IMPL-1", "control", 1)], ["IMPL-1"]),
+                subject.cleared("FAIL", [row("IMPL-1", "test", 0)], ["IMPL-1"]),
+            ],
+            [True, False, False, False],
+        )
 
 
 if __name__ == "__main__":
