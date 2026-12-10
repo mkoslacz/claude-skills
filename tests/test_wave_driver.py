@@ -755,12 +755,14 @@ class MixedTierWaveTests(GitFixture):
         for flags, expected, route in (
             (
                 ("--operator-pair", "claude-haiku-5-5:low=cheaper"),
-                "--operator-pair claude-haiku-5-5:low would launch Agent 1 — "
-                "Workstream A: alpha below its standard/default rung",
+                "claude-haiku-5-5:low is no combination the advisory Claude "
+                "column lists",
                 subject._driver(
                     "prepare",
-                    *prepare,
-                    "--operator-pair <a MODEL:EFFORT at or above standard/default>"
+                    "<guide>",
+                    "<wave>",
+                    "<base>",
+                    "--operator-pair <a MODEL:EFFORT the advisory Claude column lists>"
                     "=REASON --routing-override <path#decision-id>",
                 ),
             ),
@@ -935,12 +937,12 @@ class EconomyCardWaveTests(GitFixture):
         prepared = json.loads(out)
         self.assertEqual(0, prepared["tier_resolution_exit"])
         self.assertEqual(
-            [(self.HAIKU, "low", self.HAIKU)] * 2,
+            [(self.HAIKU, "high", self.HAIKU)] * 2,
             [(a["model"], a["effort"], a["model"]) for a in prepared["agents"]],
         )
         calls = json.loads(Path(prepared["calls"]).read_text(encoding="utf-8"))
         self.assertEqual(
-            [{"model": self.HAIKU, "effort": "low"}] * 2,
+            [{"model": self.HAIKU, "effort": "high"}] * 2,
             [
                 {key: call["arguments"][key] for key in ("model", "effort")}
                 for call in calls
@@ -949,7 +951,7 @@ class EconomyCardWaveTests(GitFixture):
         script = Path(prepared["launch_script"]).read_text(encoding="utf-8")
         entries = json.loads(script.split("const AGENTS = ", 1)[1].split(";\n\n", 1)[0])
         self.assertEqual(
-            [{"model": self.HAIKU, "effort": "low"}] * 2,
+            [{"model": self.HAIKU, "effort": "high"}] * 2,
             [
                 {key: entry[key] for key in entry if key in ("model", "effort")}
                 for entry in entries
@@ -959,13 +961,13 @@ class EconomyCardWaveTests(GitFixture):
             Path(prepared["tier_resolution"]).read_text(encoding="utf-8")
         )["agents"]
         self.assertEqual(
-            [(self.HAIKU, "low")] * 2,
+            [(self.HAIKU, "high")] * 2,
             [(entry["declared_model"], entry["declared_effort"]) for entry in declared],
         )
         # The launch record states the explicit Haiku pair.
         self.assertEqual(
             (tier_honouring.EXIT_OK, [tier_honouring.AGREE] * 2),
-            self.honoured(prepared, self.HAIKU, "low"),
+            self.honoured(prepared, self.HAIKU, "high"),
         )
         # An effort the runtime did apply to it is a mismatch, never agreement.
         self.assertEqual(
@@ -1097,11 +1099,11 @@ class EconomyCardWaveTests(GitFixture):
             str(refusal.exception),
         )
         self.assertEqual(
-            (self.HAIKU, "low"),
+            (self.HAIKU, "high"),
             round_evidence.writer_launch_pair(
                 {
                     "runtime": "claude-code",
-                    "arguments": {"model": self.HAIKU, "effort": "low"},
+                    "arguments": {"model": self.HAIKU, "effort": "high"},
                 }
             ),
         )
@@ -1806,7 +1808,7 @@ class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
             subject.resolve_launch_pair("standard", "promoted", toolkit=ROOT),
         )
         self.assertEqual(
-            ("claude-haiku-5-5", "low"),
+            ("claude-haiku-5-5", "high"),
             subject.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
         self.assertEqual(

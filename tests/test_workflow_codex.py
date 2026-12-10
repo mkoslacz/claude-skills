@@ -246,7 +246,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
         self.assertEqual(
             [(s["role"], s["model"], s["effort"]) for s in stage],
             [
-                ("launcher", "claude-haiku-5-5", "low"),
+                ("launcher", "claude-haiku-5-5", "high"),
                 ("integrator", "claude-sonnet-5-5", "high"),
                 ("fix", "claude-sonnet-5-5", "high"),
             ],
@@ -1581,7 +1581,7 @@ class WorkflowCodexTests(DelegatedRunFixture):
                 (stage["model"], stage["effort"])
                 for stage in second["agents"][0]["stages"]
             ],
-            [("claude-haiku-5-5", "low"), *([("claude-opus-5-5", "high")] * 2)],
+            [("claude-haiku-5-5", "high"), *([("claude-opus-5-5", "high")] * 2)],
         )
         with self.assertRaisesRegex(ValueError, "EXECUTOR_INVOCATION_MISMATCH"):
             self.prepare(run_id="foreign", invocation=CYCLE_B)
@@ -2482,7 +2482,7 @@ class DelegatedStageTests(DelegatedRunFixture):
                 self.assertEqual(
                     [(s["role"], s["model"], s["effort"]) for s in stages],
                     [
-                        ("launcher", "claude-haiku-5-5", "low"),
+                        ("launcher", "claude-haiku-5-5", "high"),
                         ("integrator", *pair),
                         ("fix", *pair),
                     ],

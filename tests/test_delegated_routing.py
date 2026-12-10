@@ -60,7 +60,7 @@ class DelegatedRoutingTests(unittest.TestCase):
             }
             for i, (model, effort) in enumerate(
                 [
-                    ("claude-haiku-5-5", "low"),
+                    ("claude-haiku-5-5", "high"),
                     ("claude-sonnet-5-5", "high"),
                     ("claude-opus-5-5", "high"),
                 ],
@@ -202,14 +202,15 @@ class DelegatedRoutingTests(unittest.TestCase):
         ]
         self.assertEqual(
             [(a["requested_model"], a["requested_effort"]) for a in declared],
-            [("claude-haiku-5-5", "low")] * 2,
+            [("claude-haiku-5-5", "high")] * 2,
         )
         self.assertEqual(declared[0], declared[1])
 
     def test_normal_routes_keep_explicit_coordinates_and_newest_haiku(self) -> None:
         result = self.declare(self.calls)
         self.assertEqual(
-            ["low", "high", "high"], [a["requested_effort"] for a in result["agents"]]
+            ["high", "high", "high"],
+            [a["requested_effort"] for a in result["agents"]],
         )
         self.assertEqual("claude-haiku-5-5", result["agents"][0]["requested_model"])
 

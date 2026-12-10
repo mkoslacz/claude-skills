@@ -1048,7 +1048,7 @@ class CardlessRungTests(unittest.TestCase):
     ) -> None:
         record = self.resolve(EVIDENCE_CLASS, "model,effort")
         self.assertEqual(
-            record["arguments"], {"model": "claude-haiku-5-5", "effort": "low"}
+            record["arguments"], {"model": "claude-haiku-5-5", "effort": "high"}
         )
         self.assertEqual(record["resolved"], record["arguments"])
         self.assertEqual(record["model_evidence"]["kind"], "cache")
@@ -2136,7 +2136,7 @@ class CardlessRungTests(unittest.TestCase):
         unmarked = _with_claude_cell(
             contract,
             "economy",
-            f"{effortless.replace(' at `low`', '')} — or {effortful}",
+            f"{effortless.replace(' at `high`', '')} — or {effortful}",
         )
         self.assertNotEqual(unmarked, contract)
         model, effort = _claude_combination(swapped, "economy")
@@ -2356,7 +2356,7 @@ class CardlessRungTests(unittest.TestCase):
             _claude_combination(contract, "economy"),
             wave_driver.resolve_launch_pair("economy", "default", toolkit=ROOT),
         )
-        self.assertEqual(_claude_combination(contract, "economy")[1], "low")
+        self.assertEqual(_claude_combination(contract, "economy")[1], "high")
         with self.assertRaises(wave_driver.WaveDriverError) as missing:
             wave_driver.advisory_claude_routes(
                 contract.replace("## Advisory calibration", "## Advisory notes", 1)
@@ -2408,7 +2408,7 @@ class CardlessRungTests(unittest.TestCase):
                 "cardless-rung-v1",
                 {
                     "model": _claude_combination(_live_contract(), "economy")[0],
-                    "effort": "low",
+                    "effort": "high",
                 },
             ),
         )

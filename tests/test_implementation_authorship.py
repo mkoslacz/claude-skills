@@ -149,7 +149,7 @@ class ImplementationAuthorshipTests(unittest.TestCase):
         base.mkdir()
         three = signed_authorship(report, base)
         for tier, profile, model, effort in [
-            ("economy", "default", "claude-haiku-5-5", "low"),
+            ("economy", "default", "claude-haiku-5-5", "high"),
         ]:
             with self.subTest(tier=tier, profile=profile):
                 record = copy.deepcopy(three)

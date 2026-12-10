@@ -7229,7 +7229,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         collapsed_body = " ".join(body.split())
         self.assertIn("Claude family", body)
         self.assertIn("GPT-6 family", body)
-        self.assertIn("Haiku 5.5 at `low` (`claude-haiku-5-5`)", body)
+        self.assertIn("Haiku 5.5 at `high` (`claude-haiku-5-5`)", body)
         header, rows = markdown_table(body, "Tier")
         self.assertEqual(len(rows), 3, rows)
         standard = next(row for row in rows if row[0] == "`standard`")
@@ -7279,7 +7279,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         codex = economy[header.index("GPT-6 family ($/MTok in/out)")]
         self.assertEqual(
             claude,
-            "Haiku 5.5 at `low` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
+            "Haiku 5.5 at `high` (`claude-haiku-5-5`) or Sonnet 5.5 at `low` (`claude-sonnet-5-5`; report drafter effort `medium`)",
         )
         self.assertEqual(
             codex,
