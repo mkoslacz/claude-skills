@@ -70,7 +70,7 @@ whole project as its subject: C1's brief carries it, and a sequential review of 
 source files applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once beside `<resolved-toolkit>/tools/review_route_plan.py`.
 Area 2 records its `layout` section; each cluster brief carries its `layout`, `file_sizes`, `naming_smells`,
 `readability_outliers`, `layer_imports`, `conditional_and_scripts` and `module_test_map` sections as mechanical
-evidence that never replaces the checklist.
+evidence that never replaces the checklist; C1's brief also carries `import_cycles` beside `layout` and `file_sizes`.
 
 **Pragmatic pillar (optional, off by default):** Ponytail covers code simplification; the broader
 cost/justification review remains opt-in. When the operator asks the subtractive question — is
@@ -102,8 +102,7 @@ to `/tests-review`, which owns this lens and its report.
 - **Projects with >10 source files:** launch one protected semantic
   agent per canonical cluster the plan populates and give each its cluster's source set plus its
   cluster checklist (with the AI cluster explicitly N/A when absent). Each launched agent receives:
-    - first, the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix
-      --toolkit-root <resolved-toolkit>`, validated before any volatile field;
+    - first, `<full-prefix-file>` — the path to the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>`; the orchestrator runs the command once, validates its stdout, and saves those bytes outside the target's tracked tree. Read that file in full before anything else;
     - then the expected base, full codebase source set, its checklist sections,
       `references/untrusted-content.md`, and requested findings table, never a protocol copy.
   When agents launch, resolve every semantic agent at the resolved judgment floor through
@@ -124,7 +123,7 @@ hotspots and owns deduplication, semantic findings, clean/security meaning, and 
 
 ### Root-cause consolidation
 
-Between steps 1 and 2, before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
+Between steps 1 and 2, before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. Record one row per systemic root in `## Root-cause clusters`: name it `RC1`, `RC2`, …, list each `CR-nn` row it explains, order `/impl-guide` to fix roots before symptoms, and state the blast radius. If no shared root exists, write one `No shared root` row saying so. Cluster IDs use the `RC1` form, never a finding-shaped identity. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
 
 ---
 
@@ -171,6 +170,12 @@ recorded as `unavailable`.
 | CR-01 | ... | ❌ crit. | file:line | First found by: review. Class: checkout lacks logs; sweep: `grep -rn "console.log(" src`; instances: 3 | ... |
 | CR-02 | ... | ⚠️ med. | file:line | First found by: review. Class: legacy DB has no imports; sweep: `grep -rl "legacy/db" src`; instances: 3 | ... |
 | CR-03 | ... | 💡 low | file:line | First found by: review. Class: raw day-length values absent; sweep: `grep -rn "86400" src`; instances: 3 | ... |
+
+## Root-cause clusters
+
+| Cluster | Root cause | Findings | Fix-first order | Blast radius |
+|---|---|---|---|---|
+| RC1 | {systemic root} | `CR-nn`, `CR-nn` | Fix root before symptoms | {files, modules, areas} |
 
 ## Expected effects
 

@@ -60,7 +60,7 @@ the launch with the canonical pre-admission handoff and a non-closing `not check
 
 1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
-3. When code exists, apply `references/convention-fit.md` with the whole tree as its subject: C1's brief carries it, and a sequential review applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once, current tree only: area 2 gets `layout`, briefs `file_sizes naming_smells readability_outliers layer_imports conditional_and_scripts module_test_map`.
+3. When code exists, apply `references/convention-fit.md` with the whole tree as its subject: C1's brief carries it, and a sequential review applies it itself. Run `python3 <resolved-toolkit>/tools/review_facts.py --root .` once, current tree only: area 2 gets `layout`, briefs `file_sizes naming_smells readability_outliers layer_imports conditional_and_scripts module_test_map`; C1's brief also gets `import_cycles` beside `layout` and `file_sizes`.
 4. Audit the head of the branch that receives this report; committed onto another head, the report records `git diff --shortstat <audited commit> <that head>` as **Unreviewed range**.
 
 ### Step 3: Load the review areas checklist
@@ -101,8 +101,7 @@ ten-status taxonomy.
 **Execution strategy** — for projects with >10 source files, the pre-admission full route launches
 one protected semantic agent per canonical cluster with the full codebase source set and that
 cluster's checklist (the AI cluster records N/A when absent). Each launched agent receives:
-- first, the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix
-  --toolkit-root <resolved-toolkit>`, validated before any volatile field;
+- first, `<full-prefix-file>` — the path to the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>`; the orchestrator runs the command once, validates its stdout, and saves those bytes outside the target's tracked tree. Read that file in full before anything else;
 - then the expected base, full current-tree source set, checklist sections,
   `references/untrusted-content.md`, and requested finding shape, never a protocol copy.
 
@@ -125,7 +124,7 @@ If quality scripts exist — follow the Fallback Hierarchy in `references/qualit
 
 ### Root-cause consolidation
 
-Before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
+Before sorting, cluster two or more symptoms, across files or across clusters, that share one broken invariant or one missing shared mechanism into one structural finding that targets the source (a shared owner, type, guard or lint rule) and lists every symptom location as an instance of its `Class:` sweep, never N point-patch findings; symptoms that share no broken invariant stay separate findings. Record one row per systemic root in `## Root-cause clusters`: name it `RC1`, `RC2`, …, list each `CR-nn` row it explains, order `/impl-guide` to fix roots before symptoms, and state the blast radius. If no shared root exists, write one `No shared root` row saying so. Cluster IDs use the `RC1` form, never a finding-shaped identity. When writing each `CR-nn` row, follow `references/finding-class.md`: its `Class:` clause names the invariant it breaks and its full-repository sweep, and `Class: singular — {reason}` is reserved for a subject with no sibling the sweep can find.
 
 ### Step 4b: Freeze fresh findings before prior-audit access
 
@@ -224,6 +223,12 @@ Only current actionable rows: Improved but still open, Persists, Worsened, Regre
 | CR-01 | ... | Critical | {status from taxonomy} | file:line | First found by: review. Class: payment TODOs gone; sweep: `grep -rn "TODO" src/payments`; instances: 4 | ... |
 
 Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
+
+## Root-cause clusters
+
+| Cluster | Root cause | Findings | Fix-first order | Blast radius |
+|---|---|---|---|---|
+| RC1 | {systemic root} | `CR-nn`, `CR-nn` | Fix root before symptoms | {files, modules, areas} |
 
 ## Expected effects
 

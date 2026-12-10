@@ -62,6 +62,8 @@ from tests.support import GUARD_SOURCE, load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
 from tests.test_review_cycle_phase_contract import CONTRACT as PHASE_CONTRACT
 from tests.test_skill_behaviour import (
+    FULL_PREFIX_COMMAND,
+    agent_launch_briefs,
     findings_emitters,
     invocation_text,
     load_fixture,
@@ -6692,6 +6694,228 @@ class ReviewFactsWiringContractTests(unittest.TestCase):
                     self.reading(tuple(mutated)),
                     tuple(position != index for position in range(9)),
                 )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class RootCauseClusterContractTests(unittest.TestCase):
+    """OP-04: both full reviews report root clusters and pass saved protocol prefixes."""
+
+    SKILLS = ("extended-code-review", "redo-code-review")
+    HEADER = "| Cluster | Root cause | Findings | Fix-first order | Blast radius |"
+    PREFIX_PATH = "<full-prefix-file>"
+
+    def shipped(self) -> tuple[str, str]:
+        return tuple(
+            (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+            for skill in self.SKILLS
+        )
+
+    def report_template(self, text: str) -> str:
+        return next(
+            (
+                token.content
+                for token in MarkdownIt().parse(text)
+                if token.type == "fence"
+                and "## Findings (sorted by severity)" in token.content
+            ),
+            "",
+        )
+
+    def template_reading(self, text: str) -> bool:
+        template = self.report_template(text)
+        lines = [line.strip() for line in template.splitlines()]
+        try:
+            findings = lines.index("## Findings (sorted by severity)")
+            clusters = lines.index("## Root-cause clusters")
+            header = lines.index(self.HEADER)
+            expected = lines.index("## Expected effects")
+        except ValueError:
+            return False
+        return findings < clusters < header < expected
+
+    def root_guidance(self, text: str) -> bool:
+        tokens = MarkdownIt().parse(text)
+        section = []
+        active = False
+        for index, token in enumerate(tokens):
+            if token.type == "heading_open":
+                heading = tokens[index + 1].content.strip()
+                if active:
+                    break
+                active = heading == "Root-cause consolidation"
+            elif active and token.type == "inline":
+                section.append(token.content)
+        prose = " ".join(section)
+        return all(
+            phrase in prose
+            for phrase in (
+                "one row per systemic root",
+                "RC1",
+                "CR-nn",
+                "/impl-guide",
+                "blast radius",
+                "No shared root",
+                "never a finding-shaped identity",
+            )
+        )
+
+    def facts_reading(self, text: str) -> bool:
+        return any(
+            token.type == "inline"
+            and "review_facts.py" in token.content
+            and "C1's brief also" in token.content
+            and "import_cycles"
+            in {
+                word
+                for child in token.children or []
+                if child.type == "code_inline"
+                for word in re.split(r"[,\s]+", child.content)
+            }
+            for token in MarkdownIt().parse(text)
+        )
+
+    def launch_reading(self, text: str) -> bool:
+        briefs = agent_launch_briefs(text)
+        if len(briefs) != 1:
+            return False
+        block = " ".join(briefs[0][1].split())
+        path = block.find(f"`{self.PREFIX_PATH}`")
+        command = block.find(f"python3 {FULL_PREFIX_COMMAND}")
+        volatile = block.find("expected base")
+        return (
+            path >= 0
+            and command > path
+            and volatile > command
+            and "references/untrusted-content.md" in block
+            and "Read that file in full before anything else" in block
+            and "runs the command once" in block
+            and "validates its stdout" in block
+            and "saves those bytes outside the target's tracked tree" in block
+        )
+
+    def mutate_brief(self, text: str, old: str, new: str) -> str:
+        briefs = agent_launch_briefs(text)
+        if len(briefs) != 1:
+            return text
+        block = briefs[0][1]
+        return text.replace(block, block.replace(old, new, 1), 1)
+
+    def mutate_root_guidance(self, text: str, old: str, new: str) -> str:
+        heading = "### Root-cause consolidation\n\n"
+        before, marker, after = text.partition(heading)
+        if not marker:
+            return text
+        paragraph, separator, rest = after.partition("\n\n")
+        return before + marker + paragraph.replace(old, new) + separator + rest
+
+    def reading(self, texts: tuple[str, str]) -> tuple[bool, ...]:
+        return tuple(
+            result
+            for text in texts
+            for result in (
+                self.template_reading(text),
+                self.root_guidance(text),
+                self.facts_reading(text),
+                self.launch_reading(text),
+            )
+        )
+
+    def test_both_skills_bind_root_clusters_facts_and_saved_prefix(self) -> None:
+        self.assertEqual(self.reading(self.shipped()), (True,) * 8)
+
+    def test_each_requirement_reddens_its_own_reading_when_removed(self) -> None:
+        texts = self.shipped()
+        mutations = (
+            (0, 0, "## Root-cause clusters", "## Clusters"),
+            (
+                0,
+                0,
+                self.HEADER,
+                "| Cluster | Root | Findings | Fix-first order | Blast radius |",
+            ),
+            (0, 1, "one row per systemic root", "one systemic root row"),
+            (0, 1, "RC1", "RX1"),
+            (0, 1, "CR-nn", "CR-xx"),
+            (0, 1, "/impl-guide", "/guide"),
+            (0, 1, "blast radius", "impact"),
+            (0, 1, "No shared root", "No root"),
+            (0, 1, "never a finding-shaped identity", "never a finding ID"),
+            (0, 2, "import_cycles", "import_cycle"),
+            (0, 2, "C1's brief also carries", "C2's brief carries"),
+            (0, 3, f"`{self.PREFIX_PATH}`", "`<prefix-path>`"),
+            (
+                0,
+                3,
+                f"`{self.PREFIX_PATH}` — the path to the exact stdout of `python3 {FULL_PREFIX_COMMAND}`",
+                f"`python3 {FULL_PREFIX_COMMAND}` saved at `{self.PREFIX_PATH}`",
+            ),
+            (0, 3, f"python3 {FULL_PREFIX_COMMAND}", "python3 nonexistent-command"),
+            (0, 3, "expected base", "base anchor"),
+            (0, 3, "references/untrusted-content.md", "references/other.md"),
+            (0, 3, "Read that file in full before anything else", "Read the file"),
+            (0, 3, "runs the command once", "runs the command"),
+            (0, 3, "validates its stdout", "checks the output"),
+            (
+                0,
+                3,
+                "saves those bytes outside the target's tracked tree",
+                "saves those bytes",
+            ),
+            (1, 0, "## Root-cause clusters", "## Clusters"),
+            (
+                1,
+                0,
+                self.HEADER,
+                "| Cluster | Root | Findings | Fix-first order | Blast radius |",
+            ),
+            (1, 1, "one row per systemic root", "one systemic root row"),
+            (1, 1, "RC1", "RX1"),
+            (1, 1, "CR-nn", "CR-xx"),
+            (1, 1, "/impl-guide", "/guide"),
+            (1, 1, "blast radius", "impact"),
+            (1, 1, "No shared root", "No root"),
+            (1, 1, "never a finding-shaped identity", "never a finding ID"),
+            (1, 2, "import_cycles", "import_cycle"),
+            (1, 2, "C1's brief also gets", "C2's brief gets"),
+            (1, 3, f"`{self.PREFIX_PATH}`", "`<prefix-path>`"),
+            (
+                1,
+                3,
+                f"`{self.PREFIX_PATH}` — the path to the exact stdout of `python3 {FULL_PREFIX_COMMAND}`",
+                f"`python3 {FULL_PREFIX_COMMAND}` saved at `{self.PREFIX_PATH}`",
+            ),
+            (1, 3, f"python3 {FULL_PREFIX_COMMAND}", "python3 nonexistent-command"),
+            (1, 3, "expected base", "base anchor"),
+            (1, 3, "references/untrusted-content.md", "references/other.md"),
+            (1, 3, "Read that file in full before anything else", "Read the file"),
+            (1, 3, "runs the command once", "runs the command"),
+            (1, 3, "validates its stdout", "checks the output"),
+            (
+                1,
+                3,
+                "saves those bytes outside the target's tracked tree",
+                "saves those bytes",
+            ),
+        )
+        for position, requirement, old, new in mutations:
+            with self.subTest(skill=self.SKILLS[position], requirement=old):
+                mutated = list(texts)
+                if requirement == 0 and old in {"## Root-cause clusters", self.HEADER}:
+                    template = self.report_template(texts[position])
+                    changed = template.replace(old, new, 1)
+                    mutated[position] = texts[position].replace(template, changed, 1)
+                elif requirement == 1:
+                    mutated[position] = self.mutate_root_guidance(
+                        texts[position], old, new
+                    )
+                elif requirement == 3:
+                    mutated[position] = self.mutate_brief(texts[position], old, new)
+                else:
+                    mutated[position] = texts[position].replace(old, new, 1)
+                self.assertNotEqual(mutated[position], texts[position])
+                expected = [True] * 8
+                expected[position * 4 + requirement] = False
+                self.assertEqual(self.reading(tuple(mutated)), tuple(expected))
 
 
 class ProseAssertionSubjectTests(unittest.TestCase):
