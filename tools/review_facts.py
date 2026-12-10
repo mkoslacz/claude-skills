@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print one deterministic JSON facts packet for a code review."""
+"""Print one JSON facts packet for a code review."""
 
 import argparse
 import ast
@@ -28,7 +28,7 @@ DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "e2e"}
 FLOW = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)
 LAYERS = {"core", "domain", "service", "model", "services", "models", "domains"}
-OUTLIER_CAP = 50
+COLS = ("line", "name", "lines", "max_nesting", "param_count", "bool_flags")
 KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "else", "guard"}
 TEST_NAME = re.compile(
     r"^test(?:_|[A-Z])|(?:[_.-]t|[a-z0-9]T)ests?\.|(?:[_.-]s|[a-z0-9]S)pec\."
@@ -116,12 +116,15 @@ def _depth(node: ast.AST) -> int:
     )
 
 
-def _python(t: str) -> Any:
+def _nodes(t: str) -> Any:
     try:
-        nodes = ast.walk(ast.parse(t))
+        yield from ast.walk(ast.parse(t))
     except (SyntaxError, ValueError):
         return
-    for n in nodes:
+
+
+def _python(t: str) -> Any:
+    for n in _nodes(t):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = _measures(ast.unparse(n.args), ("self", "cls", "*", "/"))
             span = (n.end_lineno or n.lineno) - n.lineno + 1
@@ -146,29 +149,22 @@ def _edges(path: str, t: str, files: set[str], stems: dict[str, set[str]]) -> se
     if sfx != ".py":
         specs = SPEC.findall(t)
         if sfx == ".go":
-            specs += [
-                s
-                for block in re.findall(r"\bimport\s*\((.*?)\)", t, re.S)
-                for s in re.findall(r'"([^"]+)"', block)
-            ]
+            blocks = " ".join(re.findall(r"\bimport\s*\((.*?)\)", t, re.S))
+            specs += re.findall(r'"([^"]+)"', blocks)
         if sfx == ".rs":
-            module = "" if stem in ("main", "lib", "mod") else stem
-            specs += [f"./{module}/{n}" for n in re.findall(r"\bmod\s+(\w+)\s*;", t)]
+            top = "" if stem in ("main", "lib", "mod") else stem
+            specs += [f"./{top}/{n}" for n in re.findall(r"\bmod\s+(\w+)\s*;", t)]
         for spec in specs:
             near = ":" not in spec and (spec[0] == "." or P(spec).suffix in exts)
             if near and len(hit := hits(posixpath.normpath(f"{here}/{spec}"))) == 1:
                 out |= hit
         return out
-    try:
-        nodes = ast.walk(ast.parse(t))
-    except (SyntaxError, ValueError):
-        return out
-    for n in nodes:
+    for n in _nodes(t):
         if isinstance(n, ast.Import):
             names = [(a.name, 1) for a in n.names]
         elif isinstance(n, ast.ImportFrom):
             up = here.parts[: len(here.parts) - n.level + 1] if n.level else ()
-            base = ".".join((*up, *(n.module.split(".") if n.module else ())))
+            base = ".".join([*up, n.module or ""]).strip(".")
             names = [(base, not n.level)]
             names += [(f"{base}.{a.name}".strip("."), 0) for a in n.names]
         else:
@@ -250,17 +246,16 @@ def _braced(path: str, t: str) -> Any:
 
 def facts(root: Path, paths: list[str]) -> dict[str, Any]:
     src = {
-        path: t
-        for path in paths
-        if _suffix(path) in SOURCE_SUFFIXES
-        and not _doc(path)
-        and (t := _text(root, path)) is not None
+        p: t
+        for p in paths
+        if _suffix(p) in SOURCE_SUFFIXES
+        and not _doc(p)
+        and (t := _text(root, p)) is not None
     }
-    tests = {path for path in src if _is_test(path)}
-    count = {p: len(t.splitlines()) for p, t in src.items()}
-    sizes = {"tests": [], "production": []}
-    for p, n in count.items():
-        test = p in tests
+    tests = {p for p in src if _is_test(p)}
+    sizes: dict[str, list[Any]] = {"tests": [], "production": []}
+    for p, t in src.items():
+        n, test = len(t.splitlines()), p in tests
         if n <= (TEST_LINES if test else PROD_LINES):
             continue
         row = {"path": p, "lines": n}
@@ -269,8 +264,8 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
                 band=f"{PROD_LINES}-{BAND_LINES}"
                 if n <= BAND_LINES
                 else f">{BAND_LINES}",
-                types=len(TYPE.findall(src[p])),
-                members=len(MEMBER.findall(src[p])),
+                types=len(TYPE.findall(t)),
+                members=len(MEMBER.findall(t)),
             )
         sizes["tests" if test else "production"].append(row)
     smells = [
@@ -279,27 +274,16 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
         if (m := SMELL.search(P(p).name.split(".")[0]))
     ]
     rows = [
-        {
-            "path": p,
-            "line": line,
-            "name": name,
-            "lines": length,
-            "max_nesting": nest,
-            "param_count": count,
-            "bool_flags": flags,
-            "declarative_builder": nest is None,
-        }
+        dict(zip(COLS, v, strict=True), path=p, declarative_builder=v[3] is None)
         for p, t in src.items()
-        for line, name, length, nest, count, flags in (
-            _python(t) if _suffix(p) == ".py" else _braced(p, t)
-        )
-        if length > FUNC_LINES or (nest or 0) > NESTING or count > PARAMS or flags
+        for v in (_python(t) if _suffix(p) == ".py" else _braced(p, t))
+        if v[2] > FUNC_LINES or (v[3] or 0) > NESTING or v[4] > PARAMS or v[5]
     ]
     rows.sort(
         key=lambda r: (
             -r["lines"],
             -(r["max_nesting"] or 0),
-            *(-r[k] for k in ("param_count", "bool_flags")),
+            *(-r[k] for k in COLS[4:]),
             *(r[k] for k in ("path", "line", "name")),
         )
     )
@@ -310,11 +294,11 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
         for m in UI_IMPORT.finditer(t)
     ]
     directives = [
-        dict(path=p, **counts)
+        dict(path=p, **c)
         for p, t in src.items()
         if any(
             (
-                counts := {
+                c := {
                     "if": t.count("#if "),
                     "cfg": t.count("#[cfg("),
                     "go_build": t.count("//go:build"),
@@ -341,7 +325,7 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
         "import_cycles": _import_cycles(src),
         "file_sizes": sizes,
         "naming_smells": smells,
-        "readability_outliers": rows[:OUTLIER_CAP],
+        "readability_outliers": rows[:50],
         "readability_outliers_total": len(rows),
         "layer_imports": imports,
         "conditional_and_scripts": {
@@ -373,14 +357,8 @@ def main(argv: list[str] | None = None) -> int:
     if done.returncode:
         print(f"review_facts: {root} is not a Git work tree", file=sys.stderr)
         return 2
-    names = done.stdout.decode("utf-8", "surrogateescape").split("\0")
-    print(
-        json.dumps(
-            facts(root, sorted({*names} - {""})),
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-    )
+    names = {*done.stdout.decode("utf-8", "surrogateescape").split("\0")} - {""}
+    print(json.dumps(facts(root, sorted(names)), sort_keys=True, separators=(",", ":")))
     return 0
 
 
