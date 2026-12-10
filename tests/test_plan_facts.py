@@ -267,6 +267,33 @@ class PlanFactsTests(unittest.TestCase):
             self.assertIsNone(budgets["orchestration_code_cap_bytes"])
             self.assertIsNone(budgets["orchestration_headroom_bytes"])
 
+    def test_unparseable_budget_source_keeps_packet_with_null_caps(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            write_file(root, "tools/skill_payload_budget.py", "x = (\n")
+            write_file(root, "demo/SKILL.md", "# Demo\n")
+            write_file(root, "docs/source.md", "source\n")
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with (
+                contextlib.redirect_stdout(stdout),
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(
+                    plan_facts.main(
+                        ["--root", str(root), "--source", "docs/source.md"]
+                    ),
+                    0,
+                )
+            budgets = json.loads(stdout.getvalue())["budgets"]
+
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertIsNone(budgets["orchestration_code_cap_bytes"])
+            self.assertIsNone(budgets["orchestration_headroom_bytes"])
+            self.assertIsNone(budgets["skill_target_bytes"])
+            self.assertIsNone(budgets["skill_headroom_bytes"])
+
     def test_repeat_runs_are_byte_identical(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
