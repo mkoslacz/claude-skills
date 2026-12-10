@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.84] - 2026-12-10
+
+Package B-9 — orchestration-code and `review`-window headroom, `review_facts` import cycles, root-cause review clusters, EFF subset preflight, and `close-round` / `report-kit` ergonomics — delivered through one bounded Review Cycle with Codex `gpt-6-luna` writers for every card (executor act X-12): round 1 verified IMPL-1, IMPL-2 and IMPL-4..IMPL-8 (`f5da0f09`); IMPL-3 stayed `partial` through rounds 2 and 3 and the cycle ended BLOCKED on its stall terminator (terminal `fd1049e8`). On the operator's walkthrough answer `D1-A`, Package B-9b carried OP-03 and IV-01 in one card to `cycle_complete` in 1 of 5 rounds (verification `ad2feea2`, IMPL-1 verified, closing B-9b OP-01, B-9 OP-03 and IV-01; closing outcome `4edfb0de`, OP-01 achieved; terminal `d3086874`). Verified on the full published local quality gate (7126/7126 tests across 192 modules, coverage floors, guard, payload budget, ruff, mypy, shellcheck).
+
+### Added
+- **`import_cycles`** in the `tools/review_facts.py` facts packet: sorted strongly connected components over tracked files. Python edges resolve by dotted path, a bare name by its stem in the importer's directory, else by the unique tracked stem; standard-library, third-party, unresolvable and ambiguous imports add no edge, and a dotted absolute name that names no tracked file never falls back to a stem guess (a `src/`-layout dotted import is therefore unresolved). JS/TS/Swift/Dart edges come from relative or path-like specifiers, Go from grouped and single imports, Rust from `mod` declarations. The file stays standard-library-only at 11,973 B under its 12,000 B bound, with `OUTLIER_CAP` and `SORT_COLUMNS` named (`docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-03`, `docs/audits/operator-findings-20261210-1600-b9b-import-cycles-dotted-names.md#OP-01`).
+- **`## Root-cause clusters`** in `extended-code-review` and `redo-code-review`, `import_cycles` routed to cluster C1, and the `context_packet.py full-prefix` read from a saved file (`#OP-04`).
+- **`report_kit.verify_collections_cover_runs`**: `report-kit generate` refuses a run directory whose declared or required-reading cards no passed collection covers (`#OP-07`).
+
+### Changed
+- **Headroom reclaimed**: historical comments and docstrings in `references/finding_guard.py`, `tools/round_close.py`, `tools/probe_runner.py` and `tools/skill_payload_budget.py` compacted with the AST unchanged (orchestration code 4,321,559 → 4,286,397 B under the unchanged 4,324,000 B cap, `#OP-01`); non-normative prose trimmed from the `redo-code-review` mandatory path (`review` family 194,524 → 188,939 B under the unchanged 214,000 B ceiling, `#OP-02`).
+- **Negative-control key coverage** accepts a strict subset of emission keys when the rest are named `unreached`, and refuses an empty `unreached: {}` prospectively (`#OP-05`).
+- **`close-round --final`'s `## Post-close sequence`** now continues past `launch-verify`: the verification commit, `observe`/`resume`, and `launch-outcome` (`#OP-06`).
+- **Writer checks** give each worktree its own external `TMPDIR` subdirectory, and the integrator brief states the `REMEASUREMENT=PASS` `test`-row clause (`#OP-08`).
+
+### Known
+- Orchestration code is 4,286,397 B against the 4,324,000 B cap; the review context family is at 188,939 B against its 214,000 B ceiling; the largest skill is `impl-verify/SKILL.md` at 46,173 B.
+- The full gate ran 7,126 tests in 456.8 s.
+- `CLAUDE.md`'s Gotchas still say `writer_checks.py` puts `TMPDIR` inside the writer's worktree, which `#OP-08` made stale.
+
 ## [16.12.83] - 2026-12-10
 
 Package B-8 — Codex Luna sandbox fixes and Review Cycle repairs — delivered through one bounded Review Cycle with Codex `gpt-6-luna` writers for every economy and standard card (executor act X-11) to `cycle_complete` in 2 of 5 rounds (round 1 verification `d00475d1`, IMPL-1..IMPL-7 verified, emitting the low `IV-01`..`IV-03`; the target-IV replan's verification `aa85022a` closed all three; closing outcome `80314cc3`, OP-01..OP-03 and OP-05..OP-07 achieved; `EFF-01` on OP-04's defective source reading closed by the operator decision `a850ea87`; terminal ledger `e3a1ae18`). Verified on the full published local quality gate (7091/7091 tests across 192 modules, coverage floors, guard, payload budget, ruff, mypy, shellcheck).
