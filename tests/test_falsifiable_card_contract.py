@@ -90,14 +90,20 @@ from tools.pre_admission_report import (
 from tools.report_preflight import (  # noqa: F401
     FENCE_OPENER,
     INLINE_CODE_SPAN,
+    NEGATIVE_CONTROL_CLAUSE,
     PROXY_COMMAND_HEADS,
     PROXY_DECLARATION,
     PROXY_ORDINAL_METHODS,
     PROXY_SUBSTRING_METHODS,
     READ_HOW_COMMAND_HEADS,
+    UNREACHED_KEYS_CLAUSE,
+    _BALANCED_DICT_LITERAL,
     _dash_c_payload,
+    _literal_dicts,
     expected_effect_rows,
     fenced_line_indices,
+    negative_control_key_coverage_defect,
+    negative_control_key_coverage_defects,
     proxy_declaration_defect,
     proxy_reading_defects,
     proxy_reading_reasons,
@@ -640,135 +646,6 @@ SUBJECT_FIXTURE_IV02_READ_HOW = (
     "sorted(c for c,p in cats.items() if re.search(p,para)));"
     "print('required counted:',sorted(cats))\""
 )
-
-
-# `IV-01` (`docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-
-# impl-guide-20260906-0836-verify-report-20260906-0948.md`): a declared negative
-# control can be vacuous the same way a proxy reading can. That row substituted
-# `tests/test_goal_loop_contract.py` "in place of the module" against a two-key
-# reading, but only one key's expression ever read the substituted module at all —
-# the other was a hard-coded structural call unrelated to it — so the substitution
-# necessarily left that key's value unchanged while the row's own DoD line called the
-# control unchanged. Nothing read for that: two dicts differing on fewer keys than
-# either carries is a control that never reached the rest, and this reader is what
-# review-lifecycle.md's own new sentence now obliges a row to admit.
-NEGATIVE_CONTROL_CLAUSE = re.compile(r"(?i)negative control:\s*(.*)", re.DOTALL)
-UNREACHED_KEYS_CLAUSE = re.compile(r"(?i)unreached\s*(?:keys)?\s*:\s*([^;]*)")
-_BALANCED_DICT_LITERAL = re.compile(r"\{[^{}]*\}")
-
-
-def expected_effect_full_rows(text: str) -> list[tuple[str, str, str]]:
-    """(`Finding`, `Read how`, `Value at emission`) for every unfenced
-    `## Expected effects` row. `expected_effect_rows` above answers most
-    callers with two cells; this one exists because the check below compares a
-    row's own `Read how` and `Value at emission` cells against each other, so
-    both are needed at once.
-    """
-    lines = text.splitlines()
-    fenced = fenced_line_indices(lines)
-    rows: list[tuple[str, str, str]] = []
-    finding: int | None = None
-    reading: int | None = None
-    value: int | None = None
-    width = 0
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if index in fenced or not (
-            stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
-        ):
-            finding = reading = value = None
-            continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        if "Read how" in cells and "Finding" in cells and "Value at emission" in cells:
-            finding = cells.index("Finding")
-            reading = cells.index("Read how")
-            value = cells.index("Value at emission")
-            width = len(cells)
-            continue
-        if finding is None or reading is None or value is None or len(cells) != width:
-            continue
-        read_cell = cells[reading]
-        if not read_cell or set(read_cell) <= set("-: "):
-            continue
-        rows.append((cells[finding], read_cell, cells[value]))
-    return rows
-
-
-def _literal_dicts(text: str) -> list[dict[str, object]]:
-    """Every balanced, non-nested `{...}` substring of *text* that evaluates as a
-    literal dict — a printed reading's own recorded values, never its code: a
-    command's `print({...})` argument contains calls and names, which
-    `ast.literal_eval` refuses, so only an actually-printed result ever
-    survives this filter.
-    """
-    dicts: list[dict[str, object]] = []
-    for match in _BALANCED_DICT_LITERAL.finditer(text):
-        try:
-            value = ast.literal_eval(match.group(0))
-        except (ValueError, SyntaxError):
-            continue
-        if isinstance(value, dict):
-            dicts.append(value)
-    return dicts
-
-
-def negative_control_key_coverage_defect(
-    read_how: str, value_at_emission: str
-) -> str | None:
-    """Why *read_how*'s declared negative control does not reach every printed
-    key, given the row's own *value_at_emission* cell — or None when the row
-    is out of this check's subject (no declared control, not exactly one
-    literal dict on each side, one printed key, or a mismatched key set) or
-    every unreached key is already named.
-
-    A printed key whose control-substitution value equals its value at
-    emission never moved under that substitution: it read something the
-    substitution did not touch. That is not itself forbidden — a control need
-    only be *honest* about it — so a row naming the keys it does not reach as
-    `unreached: {key1, key2}` in the same clause passes.
-    """
-    match = NEGATIVE_CONTROL_CLAUSE.search(read_how)
-    if match is None:
-        return None
-    control_dicts = _literal_dicts(match.group(1))
-    emission_dicts = _literal_dicts(value_at_emission)
-    if len(control_dicts) != 1 or len(emission_dicts) != 1:
-        return None
-    control_dict, emission_dict = control_dicts[0], emission_dicts[0]
-    if len(emission_dict) < 2 or set(control_dict) != set(emission_dict):
-        return None
-    unreached = sorted(
-        key for key in emission_dict if control_dict[key] == emission_dict[key]
-    )
-    if not unreached:
-        return None
-    named_match = UNREACHED_KEYS_CLAUSE.search(read_how)
-    named: set[str] = set()
-    if named_match:
-        named = {
-            token.strip(" `'\"")
-            for token in named_match.group(1).split(",")
-            if token.strip(" `'\"")
-        }
-    remaining = [key for key in unreached if key not in named]
-    if not remaining:
-        return None
-    return "declared negative control never moved " + ", ".join(
-        f"`{key}`" for key in remaining
-    )
-
-
-def negative_control_key_coverage_defects(text: str) -> list[str]:
-    """`{finding}: {defect}` for every `## Expected effects` row of *text* whose
-    declared negative control reaches fewer printed keys than the reading
-    prints, and does not name the rest.
-    """
-    defects: list[str] = []
-    for finding, read_how, value_at_emission in expected_effect_full_rows(text):
-        defect = negative_control_key_coverage_defect(read_how, value_at_emission)
-        if defect is not None:
-            defects.append(f"{finding}: {defect}")
-    return defects
 
 
 def gate_documents() -> dict[str, str]:

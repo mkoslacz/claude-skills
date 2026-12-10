@@ -1745,6 +1745,84 @@ class ProspectiveProxyReadingTests(unittest.TestCase):
         self.assertEqual([], self.proxy(self.errors(bare)))
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
+class ProspectiveNegativeControlTests(unittest.TestCase):
+    PATH = "docs/audits/op.md"
+    BAD = (
+        '`python3 -c 1` — proxy: printed keys; negative control: alt → {"a": 0, "b": 1}'
+    )
+    NAMED = BAD + "; unreached: {b}"
+    GOOD = (
+        '`python3 -c 1` — proxy: printed keys; negative control: alt → {"a": 0, "b": 0}'
+    )
+    VALUE = '{"a": 1, "b": 1}'
+
+    def report(self, read_how: str) -> str:
+        return (
+            "# Operator findings\n\n"
+            "## Findings\n\n"
+            "| ID | Severity | Area | Finding |\n"
+            "|---|---|---|---|\n"
+            "| OP-01 | high | app | Gap |\n\n"
+            "## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            f"| `{self.PATH}#OP-01` | x | {read_how} | {self.VALUE} |\n\n"
+            "## Handoff\n- Source: operator\n- Scope: `OP-01`\n"
+            "- State: `reviewed`\n- Evidence: `abc`\n"
+            f"- Next: `/impl-guide {self.PATH}`\n"
+        )
+
+    @staticmethod
+    def control_errors(errors: list[str]) -> list[str]:
+        return [error for error in errors if "control" in error.split()]
+
+    def errors(self, text: str, *, role: str = "source", root: Path | None = None):
+        return subject.draft_errors(text, artifact_path=self.PATH, role=role, root=root)
+
+    def repository(self, text: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        evidence.git(root, "init", "-q")
+        evidence.git(root, "config", "user.email", "test@example.invalid")
+        evidence.git(root, "config", "user.name", "fixture")
+        path = root / self.PATH
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        evidence.git(root, "add", "-A")
+        evidence.git(root, "commit", "-qm", "fixture")
+        return root
+
+    def test_an_unmoved_control_key_is_refused(self) -> None:
+        errors = self.control_errors(self.errors(self.report(self.BAD)))
+
+        self.assertTrue(any("control" in error.split() for error in errors), errors)
+
+    def test_a_named_unreached_key_is_admitted(self) -> None:
+        errors = self.control_errors(self.errors(self.report(self.NAMED)))
+
+        self.assertEqual([], errors)
+
+    def test_a_control_reaching_every_key_is_admitted(self) -> None:
+        errors = self.control_errors(self.errors(self.report(self.GOOD)))
+
+        self.assertEqual([], errors)
+
+    def test_the_same_text_at_a_committed_path_is_history(self) -> None:
+        text = self.report(self.BAD)
+        root = self.repository(text)
+
+        self.assertEqual([], self.control_errors(self.errors(text, root=root)))
+
+    def test_a_non_source_role_is_untouched(self) -> None:
+        errors = self.control_errors(
+            self.errors(self.report(self.BAD), role="implementation")
+        )
+
+        self.assertEqual([], errors)
+
+
 class PreAdmissionPublicationTests(unittest.TestCase):
     """The public refusal route validates the form without creating a verdict."""
 

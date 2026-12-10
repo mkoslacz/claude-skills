@@ -5363,7 +5363,7 @@ def _effect_cell_count_errors(
 def _proxy_reading_errors(
     root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
 ) -> list[str]:
-    """Refuse an expected-effects row whose proxy reading declares nothing.
+    """Refuse expected-effects rows with undeclared proxies or weak negative controls.
 
     Prospective, scoped exactly as `_effect_cell_count_errors` is: a report
     active at HEAD is immutable, and committed reports carry such rows, so only
@@ -5387,11 +5387,16 @@ def _proxy_reading_errors(
     toolkit = str(Path(__file__).resolve().parents[1])
     if toolkit not in sys.path:
         sys.path.insert(0, toolkit)
-    from tools.report_preflight import proxy_reading_defects
+    from tools.report_preflight import (
+        negative_control_key_coverage_defects,
+        proxy_reading_defects,
+    )
 
     errors: list[str] = []
     for path in candidates:
-        defects = proxy_reading_defects((root / path).read_text(encoding="utf-8"))
+        text = (root / path).read_text(encoding="utf-8")
+        defects = proxy_reading_defects(text)
+        defects.extend(negative_control_key_coverage_defects(text))
         if not defects:
             continue
         history = _active_at_head(root, prefix, path)
