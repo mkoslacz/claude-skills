@@ -135,16 +135,26 @@ SPEC = re.compile(
 
 
 def _edges(path: str, t: str, files: set[str], stems: dict[str, set[str]]) -> set[str]:
-    sfx, here = _suffix(path), P(path).parent
+    sfx, here, stem = _suffix(path), P(path).parent, P(path).stem
     exts = JS if sfx in JS else (sfx,)
-    tail = "/__init__" if sfx == ".py" else "/index"
+    tail = {".py": "/__init__", ".rs": "/mod"}.get(sfx, "/index" if sfx in JS else "")
 
     def hits(base: str) -> set[str]:
-        return {base, *(f"{base}{d}{e}" for e in exts for d in ("", tail))} & files
+        return {base, *(base + d + e for e in exts for d in ("", tail))} & files
 
     out: set[str] = set()
     if sfx != ".py":
-        for spec in SPEC.findall(t):
+        specs = SPEC.findall(t)
+        if sfx == ".go":
+            specs += [
+                s
+                for block in re.findall(r"\bimport\s*\((.*?)\)", t, re.S)
+                for s in re.findall(r'"([^"]+)"', block)
+            ]
+        if sfx == ".rs":
+            module = "" if stem in ("main", "lib", "mod") else stem
+            specs += [f"./{module}/{n}" for n in re.findall(r"\bmod\s+(\w+)\s*;", t)]
+        for spec in specs:
             near = ":" not in spec and (spec[0] == "." or P(spec).suffix in exts)
             if near and len(hit := hits(posixpath.normpath(f"{here}/{spec}"))) == 1:
                 out |= hit
@@ -164,9 +174,14 @@ def _edges(path: str, t: str, files: set[str], stems: dict[str, set[str]]) -> se
         else:
             continue
         for name, loose in names:
+            if (
+                not getattr(n, "level", 0)
+                and name.split(".", 1)[0] in sys.stdlib_module_names
+            ):
+                continue
             stem = name.rsplit(".", 1)[-1]
             hit = hits(name.replace(".", "/"))
-            if not hit and loose and name.split(".")[0] not in sys.stdlib_module_names:
+            if not hit and loose:
                 hit = hits(f"{here / stem}") or stems.get(stem, set())
             if len(hit) == 1:
                 out |= hit
@@ -243,32 +258,27 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
     }
     tests = {path for path in src if _is_test(path)}
     count = {p: len(t.splitlines()) for p, t in src.items()}
-    sizes = {
-        "tests": [
-            {"path": p, "lines": n}
-            for p, n in count.items()
-            if p in tests and n > TEST_LINES
-        ],
-        "production": [
-            {
-                "path": p,
-                "lines": n,
-                "band": f"{PROD_LINES}-{BAND_LINES}"
+    sizes = {"tests": [], "production": []}
+    for p, n in count.items():
+        test = p in tests
+        if n <= (TEST_LINES if test else PROD_LINES):
+            continue
+        row = {"path": p, "lines": n}
+        if not test:
+            row.update(
+                band=f"{PROD_LINES}-{BAND_LINES}"
                 if n <= BAND_LINES
                 else f">{BAND_LINES}",
-                "types": len(TYPE.findall(src[p])),
-                "members": len(MEMBER.findall(src[p])),
-            }
-            for p, n in count.items()
-            if p not in tests and n > PROD_LINES
-        ],
-    }
+                types=len(TYPE.findall(src[p])),
+                members=len(MEMBER.findall(src[p])),
+            )
+        sizes["tests" if test else "production"].append(row)
     smells = [
         {"path": p, "token": m[1]}
         for p in src
         if (m := SMELL.search(P(p).name.split(".")[0]))
     ]
-    rows: list[dict[str, Any]] = [
+    rows = [
         {
             "path": p,
             "line": line,
@@ -289,11 +299,8 @@ def facts(root: Path, paths: list[str]) -> dict[str, Any]:
         key=lambda r: (
             -r["lines"],
             -(r["max_nesting"] or 0),
-            -r["param_count"],
-            -r["bool_flags"],
-            r["path"],
-            r["line"],
-            r["name"],
+            *(-r[k] for k in ("param_count", "bool_flags")),
+            *(r[k] for k in ("path", "line", "name")),
         )
     )
     imports = [

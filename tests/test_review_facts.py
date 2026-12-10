@@ -579,10 +579,29 @@ class ImportCycleTests(unittest.TestCase):
             ],
         )
 
+    def test_grouped_go_imports(self) -> None:
+        cycles = packet(
+            {
+                "go/a.go": 'package a\nimport (\n "fmt"\n "./b"\n)\n',
+                "go/b.go": 'package b\nimport (\n "./a"\n)\n',
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [["go/a.go", "go/b.go"]])
+
+    def test_rust_mod_declaration_resolves_module_file(self) -> None:
+        cycles = packet(
+            {
+                "rust/main.rs": "mod a;\n",
+                "rust/a.rs": '#[path = "main.rs"] mod back;\n',
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [["rust/a.rs", "rust/main.rs"]])
+
     def test_external_ambiguous_and_invalid_imports_add_no_edges(self) -> None:
         cycles = packet(
             {
-                "app/a.py": "import requests\nimport missing\nimport common\n",
+                "app/a.py": "import requests\nimport missing\nimport common\nimport json\n",
+                "json.py": "import app.a\n",
                 "one/common.py": "import app.a\n",
                 "two/common.py": "import app.a\n",
                 "app/bad.py": "def (:\n",
