@@ -531,6 +531,29 @@ class ImportCycleTests(unittest.TestCase):
         )["import_cycles"]
         self.assertEqual(cycles, [])
 
+    def test_dotted_third_party_import_adds_no_stem_edge(self) -> None:
+        cycles = packet(
+            {
+                "shop/models.py": "from django.db import models\n",
+                "shop/urls.py": "from django.urls import path\nfrom . import views\n",
+                "shop/views.py": "from django.urls import reverse\nfrom .models import Item\n",
+                "util/a.py": "import numpy.linalg\n",
+                "util/linalg.py": "import a\n",
+                "svc/db.py": "from sqlalchemy.orm import Session\n",
+                "app/orm.py": "import svc.db\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [])
+
+    def test_src_layout_dotted_import_adds_no_edge(self) -> None:
+        cycles = packet(
+            {
+                "src/pkg/mod.py": "import pkg.other\n",
+                "src/pkg/other.py": "import pkg.mod\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [])
+
     def test_relative_from_import_resolves_against_its_package(self) -> None:
         cycles = packet(
             {
