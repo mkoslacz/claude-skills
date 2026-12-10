@@ -8329,13 +8329,14 @@ def close_round(
             handed_parts.extend(("--gate-environment", str(environment)))
         handed = shlex.join(handed_parts)
         head = integrated or "<integrated head>"
+        verification_out = run_dir / "launch-verify"
         launch_verify = (
             f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-verify --root {shlex.quote(str(root))} "
             f"--guide {shlex.quote(guide)} --report <implementation report path> --head <report commit> "
             f"--wave {wave} --integration-base {head} {handed} "
             f"--required-readings {shlex.quote(str(readings_file))} "
             "--model <family alias> --effort <effort> --run-nonce <nonce> "
-            f"--target <clean checkout at the report commit> --out {shlex.quote(str(run_dir / 'launch-verify'))}"
+            f"--target <clean checkout at the report commit> --out {shlex.quote(str(verification_out))}"
         )
         # OP-03: the whole post-close route, so no coordinator re-derives it.
         round_close_tool = f"python3 {shlex.quote(str(tools / 'round_close.py'))}"
@@ -8344,44 +8345,87 @@ def close_round(
         sequence = (
             (
                 "Generate the signer's brief and launch script.",
-                f"{round_close_tool} report-kit --root {shlex.quote(str(root))} "
-                f"--guide {shlex.quote(guide)} --run-dir {shlex.quote(str(run_dir))} "
-                f"{shlex.join(collection_parts)} --runtime {shlex.quote(str(declared_runtime))} "
-                "--output-dir <report-kit directory>",
+                (
+                    f"{round_close_tool} report-kit --root {shlex.quote(str(root))} "
+                    f"--guide {shlex.quote(guide)} --run-dir {shlex.quote(str(run_dir))} "
+                    f"{shlex.join(collection_parts)} --runtime {shlex.quote(str(declared_runtime))} "
+                    "--output-dir <report-kit directory>",
+                ),
             ),
             (
                 "Launch `<report-kit directory>/signer-run/signer.workflow.js` with the "
                 'Workflow tool and args `{"launchedAt": <epoch milliseconds at launch>}`; '
                 "step 3 reads `--native` from that launch's transcript directory, "
                 "`<signer Workflow transcript directory>`.",
-                "",
+                (),
             ),
             (
                 "Record the signer's authorship.",
-                f"{round_close_tool} report-author --role signer "
-                "--resolution <report-kit directory>/signer-run/signer-route.json "
-                "--native <signer transcript in that directory> "
-                f"--root {shlex.quote(str(root))} --draft <report draft> "
-                "--artifact-path <implementation report path> --decisions <decisions.json> "
-                f"--required-readings {shlex.quote(str(readings_file))}",
+                (
+                    f"{round_close_tool} report-author --role signer "
+                    "--resolution <report-kit directory>/signer-run/signer-route.json "
+                    "--native <signer transcript in that directory> "
+                    f"--root {shlex.quote(str(root))} --draft <report draft> "
+                    "--artifact-path <implementation report path> --decisions <decisions.json> "
+                    f"--required-readings {shlex.quote(str(readings_file))}",
+                ),
             ),
             (
                 "Publish and commit the implementation report.",
-                f"{round_close_tool} report --root {shlex.quote(str(root))} "
-                f"--guide {shlex.quote(guide)} --facts <facts-signed.json> "
-                "--output <implementation report path> --message-file <report commit message> "
-                f"--capture-base {head} --capture-output <report capture.json> "
-                f"--capture-owner {shlex.quote(REPORT_CAPTURE_OWNER)}",
+                (
+                    f"{round_close_tool} report --root {shlex.quote(str(root))} "
+                    f"--guide {shlex.quote(guide)} --facts <facts-signed.json> "
+                    "--output <implementation report path> --message-file <report commit message> "
+                    f"--capture-base {head} --capture-output <report capture.json> "
+                    f"--capture-owner {shlex.quote(REPORT_CAPTURE_OWNER)}",
+                ),
             ),
-            ("Launch the verifier.", launch_verify),
+            ("Launch the verifier.", (launch_verify,)),
+            (
+                "Commit the verification report.",
+                (
+                    f"python3 {shlex.quote(str(tools / 'lifecycle_gate_dispatch.py'))} "
+                    f"--root {shlex.quote(str(root))} "
+                    "--path <verification report path> --execute --then-commit "
+                    "--message-file <verification commit message> "
+                    "--capture-base <verification capture base> "
+                    "--capture-output <verification capture.json>",
+                ),
+            ),
+            (
+                "Observe the round and replay the chain; continue only when the target subset is empty.",
+                (
+                    f"{round_close_tool} observe --root {shlex.quote(str(root))} "
+                    "--ledger <ledger> --iter <n> --delivery-round <round> --phase <phase> "
+                    f"--guide {shlex.quote(guide)} --target-subset <each open target ref> "
+                    "--round-cost <cost> --progress-render --gate <gate> "
+                    "--terminator <terminator> --previous <previous observation snapshot>",
+                    f"{round_close_tool} resume --root {shlex.quote(str(root))} "
+                    f"--guide {shlex.quote(guide)} --verification <verification report path> "
+                    "--ledger <ledger>",
+                ),
+            ),
+            (
+                "Launch the closing outcome review.",
+                (
+                    f"python3 {shlex.quote(str(tools / 'wave_driver.py'))} launch-outcome "
+                    f"--root {shlex.quote(str(root))} "
+                    f"--guide {shlex.quote(guide)} --source <source report> "
+                    "--verification <verification report path> --head <verification commit> "
+                    f"{shlex.join(collection_parts)} "
+                    f"--collection {shlex.quote(str(verification_out / 'collect-final.json'))} "
+                    "--model <family alias> --effort <effort> --run-nonce <nonce> "
+                    "--target <clean checkout at the verification commit> --out <outcome directory>",
+                ),
+            ),
         )
         post_close_section = (
             "\n## Post-close sequence\n\n"
             "Run these in order once the close is `ok`.\n\n"
             + "\n".join(
                 f"{number}. {text}\n"
-                + (f"\n   ```\n   {command}\n   ```\n" if command else "")
-                for number, (text, command) in enumerate(sequence, 1)
+                + "".join(f"\n   ```\n   {command}\n   ```\n" for command in commands)
+                for number, (text, commands) in enumerate(sequence, 1)
             )
         )
     if status in {"partial", "refused"}:
