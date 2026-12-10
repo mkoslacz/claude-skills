@@ -1,0 +1,7 @@
+# Iteration ledger — review-cycle-delivery-20261210-0820
+
+**Cycle plan:** `docs/impl-guides/review-cycle-delivery-20261210-0820.md`
+
+| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | package | `1747c5ae766069c410238563af2013b953a0a9f0db8992a87b7b249fc7f496b1` · 86 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-01`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-02`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-03`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-04`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-05`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-06`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-07`, `docs/audits/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics.md#OP-08` | `docs/impl-guides/operator-findings-20261210-0805-b9-headroom-root-cause-and-cycle-ergonomics-impl-guide-20261210-0820.md` | 0 | **ELI5:** cycle ledger opened; delivery round 1 of 5 not launched | none | none |
