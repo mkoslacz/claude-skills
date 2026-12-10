@@ -1403,6 +1403,55 @@ class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
+class ExhaustAllDefectsContractTests(unittest.TestCase):
+    RULE = re.compile(
+        r"`exhaust-all-defects`:\*{0,2} once a card is `partial` or `failed`, check every "
+        r"remaining DoD criterion, edge case and test scenario; record each defect "
+        r"so one repair round receives the complete list\. Never stop at the first defect\."
+    )
+    SPANS = {"exhaust-all-defects", "partial", "failed"}
+
+    @classmethod
+    def defects(cls, text: str) -> list[str]:
+        from markdown_it import MarkdownIt
+
+        start = text.find("### Step 2: Per-card verification")
+        if start < 0:
+            return ["Step 2 is missing"]
+        section = text[start:].split("\n### ", 1)[0]
+        spans = {
+            child.content
+            for token in MarkdownIt("commonmark").parse(section)
+            if token.type == "inline" and token.children
+            for child in token.children
+            if child.type == "code_inline"
+        }
+        defects = [f"Step 2 is missing `{span}`" for span in sorted(cls.SPANS - spans)]
+        if cls.RULE.search(normalized(section)) is None:
+            defects.append("Step 2 no longer requires collecting every defect")
+        return defects
+
+    @assertion_subject(PROSE_CONTRACT_SUBJECT)
+    def test_rule_stays_in_step_two_and_covers_every_remaining_case(self) -> None:
+        path = ROOT / "impl-verify" / "SKILL.md"
+        text = path.read_text(encoding="utf-8")
+        rule_lines = [
+            line for line in text.splitlines() if "`exhaust-all-defects`" in line
+        ]
+        self.assertEqual(len(rule_lines), 1)
+        self.assertEqual(self.defects(text), [])
+
+        deleted = text.replace(rule_lines[0], "", 1)
+        self.assertTrue(
+            self.defects(deleted), "deleting the rule must redden this reader"
+        )
+        moved = deleted.rstrip() + "\n\n" + rule_lines[0] + "\n"
+        self.assertTrue(
+            self.defects(moved), "moving the rule out of Step 2 must redden"
+        )
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
 class FalsifiabilitySampleGroupingTests(unittest.TestCase):
     """IMPL-04: verifier samples preserve identities and grouped evidence."""
 

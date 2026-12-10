@@ -268,6 +268,10 @@ pass (Step 1), where that pass's own scope decides which cards are walked and wh
 In the compact table, map `No longer needed` to `verified` only when independent evidence proves
 the relevant code/path is gone; otherwise use `partial` or `not checked`. Silence never closes it.
 
+- **`exhaust-all-defects`:** once a card is `partial` or `failed`, check every remaining DoD
+  criterion, edge case and test scenario; record each defect so one repair round receives the
+  complete list. Never stop at the first defect.
+
 #### 2b. DoD checklist
 For each point in the Definition of Done:
 - [x] met — point to where in the code

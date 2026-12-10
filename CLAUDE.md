@@ -551,7 +551,8 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
   uncommitted declared path without `--message-file`) before any step (16.12.80).
 - Both full code reviews run `tools/review_facts.py --root .` once (current tree only; stateless,
-  stdlib-only, ≤ 12,000 B, review limits as named constants); `redo-code-review` still reads no
+  stdlib-only, ≤ 16,000 B, `perf_hotspots` from `tools/review_perf_facts.py`, review limits as named
+  constants); `redo-code-review` still reads no
   prior audit. The expected-effect proxy reader lives once in `tools/report_preflight.py` and
   `finding_guard.py check` refuses an undeclared proxy in a report not active at HEAD.
   `attempt_identity.dispatch_holders(..., record=)` scopes holders to one cycle's ledger (16.12.82).
@@ -960,10 +961,13 @@ provenance resolves.
 - **A round that changes `tools/wave_driver.py` still closes with the old code.** `close-round`
   loads the module before it integrates the writers, so a fix to its own steps takes effect from
   the next invocation; a first-run failure the fix addresses is expected and a re-run passes.
-- **`writer_checks.py` puts `TMPDIR` inside the writer's worktree**, so tests that need a directory
-  outside Git (`tests.test_finding_guard`, `tests.test_round_evidence`'s `decisions.md` case) fail
-  there and pass on a plain run; treat those as harness refusals, never card failures. A whole
-  suite started inside an agent's sandbox fails ~7 modules with `Operation not permitted` (writes
+- **`writer_checks.py` normally puts `TMPDIR` outside the writer's worktree** at
+  `<temp>/plumbrule-writer/<16 hex digits of the toplevel's SHA-256>`, per worktree and outside Git.
+  It falls back to the in-worktree scratch only when that directory is unwritable or inside the
+  toplevel; tests that need a directory outside Git (`tests.test_finding_guard`,
+  `tests.test_round_evidence`'s `decisions.md` case) then fail there and pass on a plain run; treat
+  those as harness refusals, never card failures. A whole suite started inside an agent's sandbox
+  fails ~7 modules with `Operation not permitted` (writes
   to the primary checkout's `.plumbrule/tmp.noindex/scratch/`) and can leave an empty
   `.git/worktrees/<name>/index.lock` that blocks `git add`; the run of record is `close-round`'s.
 - **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
