@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools/review_facts.py"
 SECTIONS = {
     "layout",
+    "import_cycles",
     "file_sizes",
     "naming_smells",
     "readability_outliers",
@@ -29,6 +30,7 @@ SECTIONS = {
 }
 EMPTY = {
     "layout": {"flat": []},
+    "import_cycles": [],
     "file_sizes": {"production": [], "tests": []},
     "naming_smells": [],
     "readability_outliers": [],
@@ -496,6 +498,117 @@ class ReviewFactsTests(unittest.TestCase):
             json.loads(result.stdout)["naming_smells"],
             [{"path": "src/Fix7.py", "token": "Fix7"}],
         )
+
+
+class ImportCycleTests(unittest.TestCase):
+    def test_function_local_back_edge_and_acyclic_module(self) -> None:
+        cycles = packet(
+            {
+                "pkg/a.py": "import b\n",
+                "pkg/b.py": "def f():\n    import a\n",
+                "pkg/c.py": "value = 1\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [["pkg/a.py", "pkg/b.py"]])
+
+    def test_relative_from_import_resolves_against_its_package(self) -> None:
+        cycles = packet(
+            {
+                "pkg/__init__.py": "",
+                "pkg/a.py": "from . import b\n",
+                "pkg/b.py": "from . import a\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [["pkg/a.py", "pkg/b.py"]])
+
+    def test_multiple_sorted_components(self) -> None:
+        cycles = packet(
+            {
+                "pkg/a.py": "import b\n",
+                "pkg/b.py": "import c\n",
+                "pkg/c.py": "import a\n",
+                "pkg/x.py": "import y\n",
+                "pkg/y.py": "import x\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(
+            cycles,
+            [["pkg/a.py", "pkg/b.py", "pkg/c.py"], ["pkg/x.py", "pkg/y.py"]],
+        )
+
+    def test_long_cycle_does_not_use_python_recursion(self) -> None:
+        count = 1200
+        texts = {
+            f"pkg/m{i:04}.py": f"import pkg.m{(i + 1) % count:04}\n"
+            for i in range(count)
+        }
+        self.assertEqual(review_facts._import_cycles(texts), [sorted(texts)])
+
+    def test_javascript_extensionless_relative_cycle(self) -> None:
+        cycles = packet({"src/a.js": 'import "./b";\n', "src/b.js": 'import "./a";\n'})[
+            "import_cycles"
+        ]
+        self.assertEqual(cycles, [["src/a.js", "src/b.js"]])
+
+    def test_javascript_index_and_parent_relative_paths_resolve(self) -> None:
+        cycles = packet(
+            {
+                "src/a.ts": 'import "./b";\n',
+                "src/b/index.ts": 'export "../a";\n',
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [["src/a.ts", "src/b/index.ts"]])
+
+    def test_dart_go_and_rust_path_imports(self) -> None:
+        cycles = packet(
+            {
+                "dart/a.dart": "import './b.dart';\n",
+                "dart/b.dart": "export './a.dart';\n",
+                "go/a.go": 'package a\nimport "./b"\n',
+                "go/b.go": 'package b\nimport "./a"\n',
+                "rust/a.rs": '#[path = "b.rs"] mod b;\n',
+                "rust/b.rs": '#[path = "a.rs"] mod a;\n',
+            }
+        )["import_cycles"]
+        self.assertEqual(
+            cycles,
+            [
+                ["dart/a.dart", "dart/b.dart"],
+                ["go/a.go", "go/b.go"],
+                ["rust/a.rs", "rust/b.rs"],
+            ],
+        )
+
+    def test_external_ambiguous_and_invalid_imports_add_no_edges(self) -> None:
+        cycles = packet(
+            {
+                "app/a.py": "import requests\nimport missing\nimport common\n",
+                "one/common.py": "import app.a\n",
+                "two/common.py": "import app.a\n",
+                "app/bad.py": "def (:\n",
+                "solo/self.py": "import self\n",
+                "web/a.js": "import React from 'react';\nimport './missing';\n",
+                "web/React.js": "import './a';\n",
+                "swift/A.swift": "import B\n",
+                "swift/B.swift": "import A\n",
+            }
+        )["import_cycles"]
+        self.assertEqual(cycles, [])
+
+    def test_packet_bytes_are_repeatable(self) -> None:
+        files = {"pkg/a.py": "import b\n", "pkg/b.py": "import a\n"}
+        with tempfile.TemporaryDirectory() as name:
+            root = repository(Path(name), files)
+            runs = [
+                subprocess.run(
+                    [sys.executable, str(TOOL), "--root", str(root)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                for _ in range(2)
+            ]
+        self.assertEqual(runs[0].stdout, runs[1].stdout)
 
 
 class OutlierCapAndPluralLayerTests(unittest.TestCase):
