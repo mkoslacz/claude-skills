@@ -1,0 +1,30 @@
+{
+ "schema": "outcome-entering-ref-accounting-v1",
+ "rows": [
+  {
+   "ref": "docs/audits/outcome-review-operator-findings-20261209-2105-b8-luna-sandbox-and-cycle-fixes-20261210-0508.md#EFF-01",
+   "subject": "OP-04's own expected-effect reading compares the planned role with 'retained_evidence' while StagedRole.RETAINED_EVIDENCE is 'retained-evidence', so its first key can never move",
+   "prior_cycle_count": 0,
+   "current_cycle_cost": 2,
+   "provenance": [
+    {
+     "path": "docs/audits/outcome-review-operator-findings-20261209-2105-b8-luna-sandbox-and-cycle-fixes-20261210-0508.md",
+     "sha256": "f05db457ee9411d1a1aae3a973326afef231e1b8ed36be1f0b0e7358b34f9170",
+     "supports": [
+      "subject"
+     ],
+     "reason": "the closing outcome's EFF-01 row states the subject: OP-04's Read how is inadmissible (class C)"
+    },
+    {
+     "path": "docs/cycle-state/review-cycle-delivery-20261209-2225-ledger-20261209-2318.md",
+     "sha256": "fb674aaa352e95501567082ab1b7b841a6cb733e421e3dc17c53741d9c44031b",
+     "supports": [
+      "prior_cycle_count",
+      "current_cycle_cost"
+     ],
+     "reason": "the live ledger records two spent delivery rounds of this cycle and no earlier observation entering this subject"
+    }
+   ]
+  }
+ ]
+}
