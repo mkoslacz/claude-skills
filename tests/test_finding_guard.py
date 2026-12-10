@@ -6918,9 +6918,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         nested_path = "docs/cycle-state/evidence/topic/x.json"
         nested = self.staged_plan({nested_path: "{}\n"})
         self.assertEqual(nested.evidence[0].role, GUARD._fallback_role(nested_path))
-        self.assertNotEqual(
-            nested.evidence[0].role, GUARD.StagedRole.RETAINED_EVIDENCE
-        )
+        self.assertNotEqual(nested.evidence[0].role, GUARD.StagedRole.RETAINED_EVIDENCE)
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_retained_evidence_never_hides_executables_or_configuration(self) -> None:
