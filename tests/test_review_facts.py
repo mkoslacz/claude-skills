@@ -1207,6 +1207,324 @@ class PerfHotspotsTests(unittest.TestCase):
         self.assertEqual(result["nested_loops"], [])
         self.assertEqual(result["serial_external_loops"], [])
 
+    def test_brace_less_loops_cannot_claim_following_if_blocks(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "braceless.js": (
+                    "async function forWork(items, enabled, url) {\n"
+                    "  for (const item of items) keep(item);\n"
+                    "  if (enabled) { await fetch(url); }\n"
+                    "}\n"
+                    "async function whileWork(items, enabled, url) {\n"
+                    "  while (items.length) items.pop();\n"
+                    "  if (enabled) { await fetch(url); }\n"
+                    "}\n"
+                ),
+                "braceless.dart": (
+                    "Future<void> work(List<Uri> items, bool enabled, Uri url) { "
+                    "for(final item in items) keep(item); "
+                    "if (enabled) { await http.get(url); } }\n"
+                ),
+            }
+        )
+        self.assertEqual(result["loop_io"], [])
+        self.assertEqual(result["nested_loops"], [])
+        self.assertEqual(result["serial_external_loops"], [])
+
+    def test_braced_for_await_and_compact_dart_loops_are_detected(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "async.js": (
+                    "async function collect(stream) {\n"
+                    "  for await (const item of stream) { await fetch(item); }\n"
+                    "}\n"
+                ),
+                "compact.dart": (
+                    "void collect(List<String> items) {\n"
+                    "  for(final item in items) { File(item).readAsString(); }\n"
+                    "}\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            result["loop_io"],
+            [
+                {
+                    "path": "async.js",
+                    "line": 2,
+                    "loop_line": 2,
+                    "call": "await",
+                },
+                {
+                    "path": "async.js",
+                    "line": 2,
+                    "loop_line": 2,
+                    "call": "fetch(",
+                },
+                {
+                    "path": "compact.dart",
+                    "line": 2,
+                    "loop_line": 2,
+                    "call": "readAsString",
+                },
+            ],
+        )
+        self.assertEqual(
+            result["serial_external_loops"],
+            [
+                {
+                    "path": "async.js",
+                    "line": 2,
+                    "function": "collect",
+                    "calls": ["await", "fetch("],
+                }
+            ],
+        )
+
+    def test_generic_and_async_functions_own_loop_scopes(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "generic.js": (
+                    "const genericJs = async (items) => {\n"
+                    "  for (const item of items) { await fetch(item); }\n"
+                    "};\n"
+                    "function poolJs() { Promise.all([]); }\n"
+                ),
+                "generic.ts": (
+                    "async function genericTs<T>(items: T[]) {\n"
+                    "  for (const item of items) { await fetch(item); }\n"
+                    "}\n"
+                    "function poolTs() { Promise.allSettled([]); }\n"
+                ),
+                "generic.swift": (
+                    "func genericSwift<T>(items: [T]) async {\n"
+                    "  for item in items { await URLSession.shared.data(from: item) }\n"
+                    "}\n"
+                    "func poolSwift() { withTaskGroup(of: Void.self) { _ in } }\n"
+                ),
+                "generic.go": (
+                    "func genericGo[T any](items []string) {\n"
+                    "  for _, item := range items { exec.Command(item).Run() }\n"
+                    "}\n"
+                    "func poolGo() { go run() }\n"
+                ),
+                "generic.rs": (
+                    "async fn genericRs<T: Into<String>>(items: Vec<T>) {\n"
+                    "  for item in items {\n"
+                    "    for other in items { fetch_one(item, other).await; }\n"
+                    "  }\n"
+                    "}\n"
+                    "fn poolRs() { join_all([]); }\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            result["nested_loops"],
+            [
+                {
+                    "path": "generic.rs",
+                    "line": 2,
+                    "function": "genericRs",
+                    "depth": 2,
+                }
+            ],
+        )
+        self.assertEqual(
+            result["serial_external_loops"],
+            [
+                {
+                    "path": "generic.go",
+                    "line": 2,
+                    "function": "genericGo",
+                    "calls": ["exec.Command("],
+                },
+                {
+                    "path": "generic.js",
+                    "line": 2,
+                    "function": "genericJs",
+                    "calls": ["await", "fetch("],
+                },
+                {
+                    "path": "generic.rs",
+                    "line": 2,
+                    "function": "genericRs",
+                    "calls": [".await"],
+                },
+                {
+                    "path": "generic.rs",
+                    "line": 3,
+                    "function": "genericRs",
+                    "calls": [".await"],
+                },
+                {
+                    "path": "generic.swift",
+                    "line": 2,
+                    "function": "genericSwift",
+                    "calls": ["URLSession", "await"],
+                },
+                {
+                    "path": "generic.ts",
+                    "line": 2,
+                    "function": "genericTs",
+                    "calls": ["await", "fetch("],
+                },
+            ],
+        )
+
+    def test_dart_await_for_and_catch_share_the_enclosing_scope(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "dart-scopes.dart": (
+                    "Future<void> collect(Stream<int> source, List<int> items) async {\n"
+                    "  try {\n"
+                    "    await for (final item in source) {\n"
+                    "      for(final next in items) { await http.get(item); }\n"
+                    "    }\n"
+                    "  } on Exception catch (error) {\n"
+                    "    for(final item in items) { await http.get(item); }\n"
+                    "  }\n"
+                    "  await Future.wait([]);\n"
+                    "}\n"
+                )
+            }
+        )
+        self.assertEqual(
+            result["nested_loops"],
+            [
+                {
+                    "path": "dart-scopes.dart",
+                    "line": 3,
+                    "function": "collect",
+                    "depth": 2,
+                }
+            ],
+        )
+        self.assertEqual(result["serial_external_loops"], [])
+
+    def test_anonymous_callbacks_do_not_name_enclosing_loop_scopes(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "callbacks.js": (
+                    "items.forEach(function (value) {\n"
+                    "  for (const item of items) {\n"
+                    "    for (const other of items) { keep(item, other); }\n"
+                    "  }\n"
+                    "});\n"
+                    "describe('sample', async function () {\n"
+                    "  for (const value of items) { await fetch(value); }\n"
+                    "});\n"
+                )
+            }
+        )
+        self.assertEqual(
+            result["nested_loops"],
+            [
+                {
+                    "path": "callbacks.js",
+                    "line": 2,
+                    "function": "<module>",
+                    "depth": 2,
+                }
+            ],
+        )
+        self.assertEqual(
+            result["serial_external_loops"],
+            [
+                {
+                    "path": "callbacks.js",
+                    "line": 7,
+                    "function": "<module>",
+                    "calls": ["await", "fetch("],
+                }
+            ],
+        )
+
+    def test_python_and_rust_method_forwarders_drop_the_receiver(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "methods.py": (
+                    "class Worker:\n"
+                    "    def forward(self, value):\n"
+                    "        return self._send(value)\n"
+                    "def exists(path):\n"
+                    "    return os.path.exists(path)\n"
+                ),
+                "methods.rs": (
+                    "impl Worker {\n"
+                    "    fn forward(&self, value: i32) -> i32 { self.send(value) }\n"
+                    "}\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            result["wrappers"],
+            [
+                {
+                    "path": "methods.py",
+                    "line": 2,
+                    "name": "forward",
+                    "target": "_send",
+                    "call_sites": 0,
+                },
+                {
+                    "path": "methods.py",
+                    "line": 4,
+                    "name": "exists",
+                    "target": "exists",
+                    "call_sites": 0,
+                },
+                {
+                    "path": "methods.rs",
+                    "line": 2,
+                    "name": "forward",
+                    "target": "send",
+                    "call_sites": 0,
+                },
+            ],
+        )
+
+    def test_single_language_transforming_forwarder_is_not_a_wrapper(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "transform.js": (
+                    "function transform(value) { return inner(value + 1); }\n"
+                )
+            }
+        )
+        self.assertEqual(result["wrappers"], [])
+        self.assertEqual(result["wrappers_total"], 0)
+
+    def test_dart_and_swift_io_prefix_markers_match_longer_calls(self) -> None:
+        result = review_perf_facts.perf_hotspots(
+            {
+                "prefix.dart": (
+                    "void read(List<String> paths) { "
+                    "for(final path in paths) { File(path).readAsStringSync(); } }\n"
+                ),
+                "prefix.swift": (
+                    "func read(paths: [String]) { "
+                    "for path in paths { _ = try String(contentsOfFile: path) } }\n"
+                ),
+            }
+        )
+        self.assertEqual(
+            result["loop_io"],
+            [
+                {
+                    "path": "prefix.dart",
+                    "line": 1,
+                    "loop_line": 1,
+                    "call": "readAsString",
+                },
+                {
+                    "path": "prefix.swift",
+                    "line": 1,
+                    "loop_line": 1,
+                    "call": "String(contentsOf",
+                },
+            ],
+        )
+
     def test_wrapper_call_sites_ignore_definitions_and_bare_references(self) -> None:
         result = review_perf_facts.perf_hotspots(
             {

@@ -1,4 +1,4 @@
-"""Loop, serial-call and wrapper facts for review."""
+"""Performance facts."""
 
 import ast
 import re
@@ -16,58 +16,63 @@ def _words(text: str) -> list[str]:
     return text.split("|")
 
 
-PY_LOOP_IO = _words(
+PY_IO = _words(
     "subprocess.run|subprocess.Popen|subprocess.call|subprocess.check_call|subprocess.check_output|os.system|open|.read_text|.read_bytes|json.loads|json.load|yaml.safe_load|yaml.load|re.compile|await"
 )
-JS_LOOP_IO = _words(
+JS_IO = _words(
     "fetch(|await|readFileSync(|readFile(|execSync(|spawnSync(|JSON.parse(|new RegExp("
 )
-SWIFT_LOOP_IO = _words(
+SWIFT_IO = _words(
     "await|String(contentsOf|Data(contentsOf|FileManager|Process(|URLSession"
 )
-DART_LOOP_IO = _words(
+DART_IO = _words(
     "await|readAsString|readAsBytes|readAsLines|Process.run(|jsonDecode(|RegExp(|http.get("
 )
-GO_LOOP_IO = _words(
+GO_IO = _words(
     "os.ReadFile(|os.Open(|ioutil.ReadFile(|exec.Command(|http.Get(|http.Post(|json.Unmarshal(|regexp.MustCompile(|regexp.Compile("
 )
-RS_LOOP_IO = _words(
+RS_IO = _words(
     ".await|fs::read_to_string(|fs::read(|File::open(|Command::new(|Regex::new(|serde_json::from_str("
 )
-PY_EXTERNAL = PY_LOOP_IO[:6] + ["requests.", "urllib.request.urlopen", "await"]
-JS_EXTERNAL = JS_LOOP_IO[:2] + JS_LOOP_IO[4:6]
-SWIFT_EXTERNAL = SWIFT_LOOP_IO[:1] + SWIFT_LOOP_IO[4:6]
+PY_EXTERNAL = PY_IO[:6] + ["requests.", "urllib.request.urlopen", "await"]
+JS_EXTERNAL = JS_IO[:2] + JS_IO[4:6]
+SWIFT_EXTERNAL = SWIFT_IO[:1] + SWIFT_IO[4:6]
 DART_EXTERNAL = _words("http.get(|Process.run(|await")
-GO_EXTERNAL = GO_LOOP_IO[3:6]
-RS_EXTERNAL = [RS_LOOP_IO[0], RS_LOOP_IO[4]]
-PY_CONCURRENCY = _words(
+GO_EXTERNAL = GO_IO[3:6]
+RS_EXTERNAL = [RS_IO[0], RS_IO[4]]
+PY_PARALLEL = _words(
     "ThreadPoolExecutor|ProcessPoolExecutor|asyncio.gather|TaskGroup|as_completed"
 )
-JS_CONCURRENCY = _words("Promise.all|Promise.allSettled")
-SWIFT_CONCURRENCY = _words("withTaskGroup|withThrowingTaskGroup|async let")
-DART_CONCURRENCY = ["Future.wait"]
-GO_CONCURRENCY = _words("go |sync.WaitGroup|errgroup")
-RS_CONCURRENCY = _words("join_all|try_join_all|tokio::spawn|join!|try_join!|par_iter")
+JS_PARALLEL = _words("Promise.all|Promise.allSettled")
+SWIFT_PARALLEL = _words("withTaskGroup|withThrowingTaskGroup|async let")
+DART_PARALLEL = ["Future.wait"]
+GO_PARALLEL = _words("go |sync.WaitGroup|errgroup")
+RS_PARALLEL = _words("join_all|try_join_all|tokio::spawn|join!|try_join!|par_iter")
 JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
 
 
+def _suffix(path: str) -> str:
+    return PurePosixPath(path).suffix.lower()
+
+
 def _vocab(ext: str) -> tuple[list[str], ...]:
-    return tuple(
-        globals()[f"{'JS' if ext in JS_SUFFIXES else ext[1:].upper()}_{kind}"]
-        for kind in ("LOOP_IO", "EXTERNAL", "CONCURRENCY")
-    )
+    return {
+        ".py": (PY_IO, PY_EXTERNAL, PY_PARALLEL),
+        ".swift": (SWIFT_IO, SWIFT_EXTERNAL, SWIFT_PARALLEL),
+        ".dart": (DART_IO, DART_EXTERNAL, DART_PARALLEL),
+        ".go": (GO_IO, GO_EXTERNAL, GO_PARALLEL),
+        ".rs": (RS_IO, RS_EXTERNAL, RS_PARALLEL),
+    }.get(ext, (JS_IO, JS_EXTERNAL, JS_PARALLEL))
 
 
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 BOUNDARIES = (*DEFS, ast.Lambda, ast.ClassDef)
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
-FUNCTION = r"\b(?:function|func|fn)\s+(?:\([^)]*\)\s+)?(\w+)\s*\(([^)]*)\)[^{;]*\{"
-ARROW = r"\b(?:const|let|var)\s+(\w+)\s*=\s*\(([^)]*)\)\s*=>\s*\{?"
-DART_FUNCTION = r"\b[\w<>?, \[\]]+\s+(?!if\b)(\w+)\s*\(([^)]*)\)(?:[^{;]*\{|\s*=>)"
-JS_METHOD = r"\b(?!if\b|for\b|while\b|switch\b|catch\b|with\b)(\w+)\s*\(([^)]*)\)\s*(?::[^{};]+)?\{"
+FUNCTION = r"(?:^|[{};\n])[ \t]*(?:[\w<>?, \[\]]+[ \t]+)?(?:\([^)]*\)[ \t]+)?(?!(?:if|for|while|switch|catch|with|function|await)\b)(\w+)(?:<[^{}]*>|\[[^\[\]]*\])?\s*\(([^()]*)\)[^{;\n]*(?:\{|=>)"
+ARROW = r"\b(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(([^()]*)\)\s*=>\s*\{?"
 FORWARD = r"(?:return\s+)?([\w.$:]+)\s*\((.*?)\)\s*;?"
 LOOP = r"\b(?:for|while)\s+[^{}\n]*\{"
-JS_LOOP = r"\b(?:for|while)\s*\([^{}]*\)\s*\{"
+JS_LOOP = r"\b(?:for|while)(?:\s+await)?\s*\((?:[^(){}]|\([^(){}]*\))*\)\s*\{"
 SKIPPED = re.compile(r"main|__.*__")
 
 
@@ -81,7 +86,9 @@ def _line(text: str, at: int) -> int:
 
 def _emit(out: Out, path: str, line: int, scope: str, found: Block, depth: int) -> None:
     io_hits, calls = found
-    out["loop_io"] += [_row(path, at, loop_line=line, call=hit) for at, hit in io_hits]
+    out["loop_io"].extend(
+        _row(path, at, loop_line=line, call=hit) for at, hit in io_hits
+    )
     if calls:
         out["serial_external_loops"].append(
             _row(path, line, function=scope, calls=calls)
@@ -119,19 +126,23 @@ def _py_wrapper(node: Any) -> str | None:
     if node.decorator_list or SKIPPED.fullmatch(node.name) or len(body) != 1:
         return None
     call = body[0].value if isinstance(body[0], ast.Return | ast.Expr) else None
-    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+    if not isinstance(call, ast.Call) or not isinstance(
+        call.func, ast.Name | ast.Attribute
+    ):
         return None
     args = node.args
     names = [
         arg.arg
         for arg in args.posonlyargs + args.args
-        if arg.arg not in ("self", "cls")
+        if arg.arg not in {"self", "cls"}
     ]
     names += [f"*{args.vararg.arg}"] if args.vararg else []
     names += [f"{arg.arg}={arg.arg}" for arg in args.kwonlyargs]
     names += [f"**{args.kwarg.arg}"] if args.kwarg else []
-    target = call.func.id
-    return target if ast.unparse(call) == f"{target}({', '.join(names)})" else None
+    called = ast.unparse(call.func)
+    if ast.unparse(call) != f"{called}({', '.join(names)})":
+        return None
+    return called.rsplit(".", 1)[-1]
 
 
 def _inside(outer: Block, inner: Block) -> Any:
@@ -179,7 +190,7 @@ def _python(path: str, text: str, out: Out, defs: Any) -> None:
             calls = {word for _, word in _py_hits(loop.body, external)}
             found = (
                 list(_py_hits([*loop.body, *test], io)),
-                sorted(calls) * (not parallel),
+                sorted(calls) if not parallel else [],
             )
             _emit(out, path, loop.lineno, scope, found, depth)
 
@@ -203,6 +214,7 @@ def _params(text: str, ext: str, call: bool = False) -> list[str]:
         for part in _split(text)
         if (fields := re.findall(r"[\w$]+", re.split(r"[:=]", part)[0]))
         and fields[index] != "_"
+        and not (ext == ".rs" and fields[index] in ("self", "cls"))
     ]
 
 
@@ -216,21 +228,19 @@ def _close(text: str, brace: int) -> int:
 
 
 def _functions(text: str, ext: str) -> list[Block]:
-    patterns = [FUNCTION] + [ARROW, JS_METHOD] * (ext in JS_SUFFIXES)
-    patterns += [DART_FUNCTION] * (ext == ".dart")
+    patterns = [FUNCTION, ARROW] if ext in JS_SUFFIXES else [FUNCTION]
     found: list[Block] = []
-    matches = {
-        match.start(1): (pattern, match)
-        for pattern in patterns
-        for match in re.finditer(pattern, text)
-    }
-    for pattern, match in matches.values():
-        brace = text.find("{", match.start(), match.end())
+    for pattern, match in (
+        (candidate, found)
+        for candidate in patterns
+        for found in re.finditer(candidate, text)
+    ):
+        brace = text.find("{", match.start(1), match.end())
         end = _close(text, brace) if brace >= 0 else text.find(";", match.end()) + 1
         left = brace + 1 if brace >= 0 else match.end()
         if end > left:
             found.append(
-                (*match.groups(), match.start(), end, left, end - 1, pattern != ARROW)
+                (*match.groups(), match.start(1), end, left, end - 1, pattern != ARROW)
             )
     return found
 
@@ -266,10 +276,10 @@ def _braced(path: str, text: str, ext: str, out: Out, defs: Any) -> None:
             out["wrappers"].append(
                 _row(path, _line(text, start), name=name, target=target)
             )
+    loop_pattern = JS_LOOP if ext in JS_SUFFIXES or ext == ".dart" else LOOP
+    loop_pattern += r"|\bloop\s*\{" if ext == ".rs" else ""
     loops = []
-    pattern = JS_LOOP if ext in JS_SUFFIXES else LOOP
-    pattern += r"|\bloop\s*\{" * (ext == ".rs")
-    for match in re.finditer(pattern, text):
+    for match in re.finditer(loop_pattern, text):
         start = match.start()
         brace = text.find("{", start, match.end())
         inside = [func for func in funcs if func[2] < start < func[3]]
@@ -284,23 +294,26 @@ def _braced(path: str, text: str, ext: str, out: Out, defs: Any) -> None:
         found = (
             [(_line(text, at), word) for at, word in _hits(text, io, spans)],
             sorted({word for _, word in _hits(text, external, spans)})
-            * (not _hits(owner_text, pools, [(0, len(owner_text))])),
+            if not _hits(owner_text, pools, [(0, len(owner_text))])
+            else [],
         )
         scope = owner[0] if owner else "<module>"
         _emit(out, path, _line(text, start), scope, found, depth)
 
 
 def perf_hotspots(src: dict[str, str]) -> dict[str, Any]:
-    keys = ("loop_io", "nested_loops", "serial_external_loops", "wrappers")
-    out: Out = {key: [] for key in keys}
+    out: Out = {
+        key: []
+        for key in ("loop_io", "nested_loops", "serial_external_loops", "wrappers")
+    }
     defs: Any = Counter()
-    for path, text in sorted(src.items()):
-        ext = PurePosixPath(path).suffix.lower()
+    for path, text in src.items():
+        ext = _suffix(path)
         if ext == ".py":
             _python(path, text, out, defs)
-        elif ext in JS_SUFFIXES | {".swift", ".dart", ".go", ".rs"}:
+        elif ext in JS_SUFFIXES or ext in {".swift", ".dart", ".go", ".rs"}:
             _braced(path, text, ext, out, defs)
-    sites = Counter(re.findall(r"(?<![\w$])(\w+)\s*\(", "\0".join(src.values())))
+    sites = Counter(re.findall(r"(?<![\w$.])(\w+)\s*\(", "\0".join(src.values())))
     out["wrappers"] = [
         {**row, "call_sites": count}
         for row in out["wrappers"]
