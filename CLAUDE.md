@@ -541,19 +541,25 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `collect`/`readiness`; a resumed close re-reads them from `<run_dir>/context-committed-paths.json`.
   Its `handover.md` keeps `## Next command` and appends `## Post-close sequence` — the resolved
   `report-kit` → signer Workflow (`args.launchedAt`) → `report-author` → `round_close.py report` →
-  `launch-verify` commands; follow it rather than re-deriving them (16.12.79). In that sequence
+  `launch-verify` → verification commit → `observe`/`resume` → `launch-outcome` commands; follow it
+  rather than re-deriving them (16.12.79, extended in 16.12.84). In that sequence
   the signer's facts skeleton carries `<...>` placeholders that `round_close.py draft` refuses
   until filled; `report-author --decisions` names `signer_run_id` = the signer's Workflow agent id
   (its `agent-<id>.jsonl`); `round_close.py report --facts` takes the signed facts plus key
   `authorship` = `report-author`'s stdout JSON. `launch-outcome` needs `--collection` for every
-  close-round `collect.json` of the guide's waves plus `launch-verify/collect-final.json`, and
+  close-round `collect.json` of the guide's waves plus `launch-verify/collect-final.json`, a
+  `--head` equal to the repository's HEAD (the committed post-verification observation) and a
+  required `--target`: a clean checkout of that head outside the repository (for a Claude
+  orchestrator only the owner's `canonical_cwd`; a plain clone under the run directory works), and
   `package-preflight` runs its full check (`--ledger`/`--stages`) only after `ledger-init`.
   `close`/`close-round` refuse unpaired `--integration-path`/`--integration-repair` (or an
   uncommitted declared path without `--message-file`) before any step (16.12.80).
 - Both full code reviews run `tools/review_facts.py --root .` once (current tree only; stateless,
   stdlib-only, ≤ 16,000 B, `perf_hotspots` from `tools/review_perf_facts.py`, review limits as named
   constants); `redo-code-review` still reads no
-  prior audit. The expected-effect proxy reader lives once in `tools/report_preflight.py` and
+  prior audit. Its `import_cycles` resolves a Python import by tracked dotted path first; only a
+  bare name (`import b`) falls back to a stem match, so a stdlib, third-party or `src/`-layout
+  dotted import adds no edge — never a guess (16.12.84). The expected-effect proxy reader lives once in `tools/report_preflight.py` and
   `finding_guard.py check` refuses an undeclared proxy in a report not active at HEAD.
   `attempt_identity.dispatch_holders(..., record=)` scopes holders to one cycle's ledger (16.12.82).
   Package B-9's `OP-02` reclaimed the `review` window; before editing a review mandatory path,
@@ -958,6 +964,15 @@ provenance resolves.
   (`outcome-entering-ref-accounting-v1`, rows `ref`/`subject`/`prior_cycle_count`/
   `current_cycle_cost`/`provenance`) on `observe` and `resume`, `observe --target-subset` must list
   every still-open target ref, and after a decision row write the next `O(n)` before `resume`.
+- **An integration repair to a file the writer commit also touches cannot ride the first close.**
+  `round_close.py integrate` refuses a pending declared path any picked writer touches. Let
+  `close-round --final` integrate first, then re-run it with the `--integration-path`/
+  `--integration-repair` pairs and `--message-file` (a second full gate; B-9 round 3, `27501b78`).
+- **A stalled subject closes through a fresh one-card package**, whose card cites the stalled
+  `OP-nn` and its card-bound `IV-nn` as additional `**Source:**` refs; its verification closes them
+  (B-9b: one round after B-9's stall).
+- **Bash-tool commands run under zsh**, where `"$c:tools/x.py"` applies the `:t` modifier to `$c`;
+  write `"${c}:tools/x.py"` in `git show` paths.
 - **A round that changes `tools/wave_driver.py` still closes with the old code.** `close-round`
   loads the module before it integrates the writers, so a fix to its own steps takes effect from
   the next invocation; a first-run failure the fix addresses is expected and a re-run passes.
