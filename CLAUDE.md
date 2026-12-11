@@ -572,6 +572,12 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   `executor_choice_proof` reads the session from `executor.integrator.jsonl`; a spec without
   `runner` and a call carrying `launcher` keep the historical three-stage rules. Tests needing the
   historical shape request it with `include_launcher=True`.
+  A card the verifier keeps `partial` advances one calibrated Codex rung through `prepare
+  --routing-retries <json>` (`{"Agent 1": {"record": "<prior run>/records/agent1-….jsonl", "reason": …}}`,
+  e.g. `gpt-6-luna` max → `gpt-6.2-sol` ultra); tier honouring rechecks it against the launch record's
+  own cards (16.12.85). An executor running past the Claude model cache's freshness makes `run-wave`
+  end `CLAUDE_MODEL_EVIDENCE_REQUIRED`: `claude_models.py refresh`, then rerun `run-wave`, which picks
+  up the finished executors and renders the script.
 - `impl-guide`, `impl-verify` and `start-impl` keep static templates and checklists in on-demand
   `references/{skill}-templates.md`, cited where the text left. Keep the largest skill at or above
   45,455 B: below that, `tests.test_skill_payload_budget`'s live-tree re-derivation test fails
@@ -985,6 +991,18 @@ provenance resolves.
   fails ~7 modules with `Operation not permitted` (writes
   to the primary checkout's `.plumbrule/tmp.noindex/scratch/`) and can leave an empty
   `.git/worktrees/<name>/index.lock` that blocks `git add`; the run of record is `close-round`'s.
+- **A heuristic card under `exhaust-all-defects` does not converge on prose requirements.** B-10's
+  lexical `perf_hotspots` detector (`IMPL-1`) met all 15 readings from round 2 on, yet each verifier
+  pass found new shapes across seven languages (keyword-led `if f(x) {` read as a definition in
+  Go/Rust/Swift, Rust `impl Trait for Type` read as a loop, pooled multi-language fixtures letting
+  cross-file call sites satisfy a control) until the stall fired and OP-01 was `discharged` (G-452).
+  Plan such a card as a finite list of supported shapes, each pinned by a test, with byte room to
+  stay readable; never a byte cap within a few bytes of the delivered size.
+- **Verifier evidence spelling.** `launch-verify --gate-environment` (and `gate-reuse` v3) needs the
+  implementation report's `## Full-gate runs` to hold `full-gate-run-v1` records, not prose, or the
+  verifier reruns the whole tree. A probe row whose set difference is empty writes `none` in
+  `Reddened`; `none — <reason>` is legal only on a `refused`/`skipped`/`restore-failed` verdict.
+  `scratch_workspace.py run-probes` stops a multi-spec call at the first singleton mismatch.
 - **Anti-bloat rule for toolkit repairs and tests.** Consumer-side false refusals default to
   subtractive repair (delete the check, demote non-invariant procedural checks from `REFUSE` to
   `WARN` per `tools/refusal_route.py`, or delete the duplicate reader) rather than adding bypasses.
