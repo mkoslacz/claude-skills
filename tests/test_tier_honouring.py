@@ -1103,6 +1103,43 @@ class DeclaredResolutionTests(TierHonouringFixture):
         )
 
 
+class RetryCardScopeTests(TierHonouringFixture):
+    """A retry launched for a subset of its plan agent's cards is read by its own cards."""
+
+    def test_a_subset_retry_is_rechecked_against_the_launched_cards(self) -> None:
+        plan = [
+            TIER.PlanAgent(
+                "Agent A", 1, ("IMPL-1", "IMPL-2"), "standard", "default", "standard"
+            )
+        ]
+        resolution = TIER.DeclaredResolution(
+            "Agent A",
+            "a.jsonl",
+            self.RUNTIME,
+            "standard",
+            "default",
+            "claude-sonnet-5-5",
+            "high",
+            None,
+            {"routing_retry": {"record": "prior.jsonl", "reason": "partial"}},
+        )
+        declaration = TIER.Declaration(
+            None, datetime(2026, 10, 4, 10, tzinfo=UTC), (resolution,), self.RUNTIME
+        )
+        record = TIER.LaunchRecord(
+            Path("a.jsonl"),
+            self.RUNTIME,
+            ("IMPL-1",),
+            None,
+            "claude-sonnet-5-5",
+            "high",
+            "2026-10-04T10:05:00Z",
+        )
+        with patch.object(TIER, "_retry_directive", return_value=None) as recheck:
+            TIER.compare(plan, [record], declaration)
+        self.assertEqual(("IMPL-1",), recheck.call_args.args[3])
+
+
 class FamilyMinimumTests(TierHonouringFixture):
     """OP-01: a declared Claude model is the minimum of its family.
 

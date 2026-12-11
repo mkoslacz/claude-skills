@@ -1432,7 +1432,7 @@ def compare(
                 declared,
                 declaration,
                 guide,
-                agent.cards if agent is not None else record.cards,
+                record.cards or (agent.cards if agent is not None else ()),
             )
             if refused is None:
                 directed.add(len(rows))
