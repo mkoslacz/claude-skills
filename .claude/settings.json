@@ -126,7 +126,10 @@
       "Bash(tools/plumbrule-env python3 tools/claude_models.py refresh*)",
       "Bash(tools/plumbrule-env python3 tools/workflow_codex.py run-wave*)",
       "Bash(tools/plumbrule-env python3 tools/delegation_usage.py*)",
-      "Bash(tools/plumbrule-env python3 tools/evidence_retention.py sweep*)"
+      "Bash(tools/plumbrule-env python3 tools/evidence_retention.py sweep*)",
+      "Bash(tools/plumbrule-env python3 -m coverage report*)",
+      "Bash(tools/plumbrule-env python3 tools/concurrent_test_run.py*)",
+      "Bash(tools/plumbrule-env python3 references/learning_report_guard.py check*)"
     ]
   }
 }
