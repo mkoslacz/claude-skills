@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16.12.85] - 2026-12-11
+
+Package B-10 — performance hotspots in the review facts packet, subject-bundled review clusters, a planner pre-flight packet, `long-pole-first` packing, a scoped integrator revert probe, identical negative-control refusal, a default `launch-outcome` target with compact gate output, and the `exhaust-all-defects` verifier rule — delivered through one bounded Review Cycle with Codex writers under executor act X-13 (`gpt-6-luna`, one calibrated retry on `gpt-6.2-sol`). Rounds 1–2 verified IMPL-2..IMPL-8; IMPL-1 stayed `partial` through rounds 3 and 4 and the cycle ended BLOCKED on its stall terminator (terminal ledger `83ac3b99`). On the operator's decisions (`docs/audits/operator-decisions-20261211-0800-b10-closure.md`, G-452..G-455) OP-01 was `discharged`, IV-03..IV-06 `landed` and IV-02 `rejected`; no B-10 ref remains open.
+
+### Added
+- **`perf_hotspots`** in the `tools/review_facts.py` facts packet, from the new stdlib-only `tools/review_perf_facts.py` (≤ 12,000 B): `loop_io`, `nested_loops`, `serial_external_loops` and `wrappers` over Python (AST) and JS/TS, Swift, Dart, Go and Rust (lexical brace scan), capped worst-first with totals; `review_facts.py` is de-golfed to readable names within 16,000 B (`#OP-01`).
+- **`tools/plan_facts.py`**: one deterministic `files`/`test_reach`/`budgets`/`test_classes` pre-flight packet that `impl-guide` Step 1 runs before any file read (`#OP-03`).
+- **`exhaust-all-defects`** in `impl-verify/SKILL.md` Step 2 for `partial` and `failed` cards (`#OP-08`).
+
+### Changed
+- **Review clusters re-bundled by subject** (`C1` 1, 2, 3, 9, 16; `C2` 5, 7, 8, 14, 15; `C3` 4, 6, 17; `C4` 10–13; `C5` 18–24); Area 6 reads `perf_hotspots`, and the three code reviews route the facts packet per cluster (`#OP-02`).
+- **`long-pole-first`** in `impl-guide` Step 4 and one `Critical path` line per round and terminator in `review-cycle` (`#OP-04`).
+- **Integrator brief** carries a scoped `revert-probe` recorded as a `control` row that `cleared()` never counts (`#OP-05`).
+- **A newly authored negative control identical to its value at emission** is refused by `draft_errors` and `finding_guard.py check`; committed history is exempt (`#OP-06`).
+- **`launch-outcome`** defaults and provisions `--target` outside the repository; green `lifecycle_gate_dispatch.py --execute` runs print one summary line per gate while a red run replays every captured failure byte (`#OP-07`).
+
+### Fixed
+- **Tier honouring** rechecks a calibrated routing retry against the cards its launch carried, not the plan agent's whole card list, so a retry of one card of a multi-card agent is no longer refused at `close:honouring`.
+
+### Known
+- `perf_hotspots` is a heuristic candidate list: lexical shapes recorded in `…-verify-report-20261211-0419.md` (for example a Rust `impl Trait for Type` read as a loop) remain accepted limits (G-452).
+- `report_preflight`'s literal readers still raise `TypeError` on a hand-written literal with an unhashable key (IV-02, rejected under G-453).
+- A gate timeout no longer replays the earlier gates' green summaries (G-454).
+- Orchestration code is 4,314,060 B against the 4,324,000 B cap; the `review` family is at 190,217 B against 214,000 B; the largest skill is `impl-verify/SKILL.md` at 46,410 B. The round-4 full gate ran 7,214 tests.
+
 ## [16.12.84] - 2026-12-10
 
 Package B-9 — orchestration-code and `review`-window headroom, `review_facts` import cycles, root-cause review clusters, EFF subset preflight, and `close-round` / `report-kit` ergonomics — delivered through one bounded Review Cycle with Codex `gpt-6-luna` writers for every card (executor act X-12): round 1 verified IMPL-1, IMPL-2 and IMPL-4..IMPL-8 (`f5da0f09`); IMPL-3 stayed `partial` through rounds 2 and 3 and the cycle ended BLOCKED on its stall terminator (terminal `fd1049e8`). On the operator's walkthrough answer `D1-A`, Package B-9b carried OP-03 and IV-01 in one card to `cycle_complete` in 1 of 5 rounds (verification `ad2feea2`, IMPL-1 verified, closing B-9b OP-01, B-9 OP-03 and IV-01; closing outcome `4edfb0de`, OP-01 achieved; terminal `d3086874`). Verified on the full published local quality gate (7126/7126 tests across 192 modules, coverage floors, guard, payload budget, ruff, mypy, shellcheck).
