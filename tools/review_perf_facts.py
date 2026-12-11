@@ -34,37 +34,28 @@ GO_IO = _words(
 RS_IO = _words(
     ".await|fs::read_to_string(|fs::read(|File::open(|Command::new(|Regex::new(|serde_json::from_str("
 )
-VOCABULARY = {
-    ".py": (
-        PY_IO,
-        PY_IO[:6] + ["requests.", "urllib.request.urlopen", "await"],
-        _words(
-            "ThreadPoolExecutor|ProcessPoolExecutor|asyncio.gather|TaskGroup|as_completed"
-        ),
-    ),
-    ".js": (
-        JS_IO,
-        JS_IO[:2] + JS_IO[4:6],
-        _words("Promise.all|Promise.allSettled"),
-    ),
-    ".swift": (
-        SWIFT_IO,
-        SWIFT_IO[:1] + SWIFT_IO[4:6],
-        _words("withTaskGroup|withThrowingTaskGroup|async let"),
-    ),
-    ".dart": (DART_IO, _words("http.get(|Process.run(|await"), ["Future.wait"]),
-    ".go": (GO_IO, GO_IO[3:6], _words("go |sync.WaitGroup|errgroup")),
-    ".rs": (
-        RS_IO,
-        [RS_IO[0], RS_IO[4]],
-        _words("join_all|try_join_all|tokio::spawn|join!|try_join!|par_iter"),
-    ),
-}
+PY_EXTERNAL = PY_IO[:6] + ["requests.", "urllib.request.urlopen", "await"]
+JS_EXTERNAL = JS_IO[:2] + JS_IO[4:6]
+SWIFT_EXTERNAL = SWIFT_IO[:1] + SWIFT_IO[4:6]
+DART_EXTERNAL = _words("http.get(|Process.run(|await")
+GO_EXTERNAL = GO_IO[3:6]
+RS_EXTERNAL = [RS_IO[0], RS_IO[4]]
+PY_PARALLEL = _words(
+    "ThreadPoolExecutor|ProcessPoolExecutor|asyncio.gather|TaskGroup|as_completed"
+)
+JS_PARALLEL = _words("Promise.all|Promise.allSettled")
+SWIFT_PARALLEL = _words("withTaskGroup|withThrowingTaskGroup|async let")
+DART_PARALLEL = ["Future.wait"]
+GO_PARALLEL = _words("go |sync.WaitGroup|errgroup")
+RS_PARALLEL = _words("join_all|try_join_all|tokio::spawn|join!|try_join!|par_iter")
 JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
 
 
-def _suffix(path: str) -> str:
-    return PurePosixPath(path).suffix.lower()
+def _vocab(ext: str) -> tuple[list[str], ...]:
+    family = "JS" if ext in JS_SUFFIXES else ext[1:].upper()
+    return tuple(
+        globals()[f"{family}_{kind}"] for kind in ("IO", "EXTERNAL", "PARALLEL")
+    )
 
 
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -168,7 +159,7 @@ def _python(path: str, text: str, out: Out, defs: Any) -> None:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return
-    io, external, pools = VOCABULARY[".py"]
+    io, external, pools = _vocab(".py")
     scopes = [("<module>", tree.body)]
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef):
@@ -265,7 +256,7 @@ def _hits(text: str, markers: list[str], spans: Any) -> Any:
 
 
 def _braced(path: str, text: str, ext: str, out: Out, defs: Any) -> None:
-    io, external, pools = VOCABULARY.get(ext, VOCABULARY[".js"])
+    io, external, pools = _vocab(ext)
     funcs = _functions(text, ext)
     for name, params, start, _end, left, right, is_def in funcs:
         defs[name] += is_def
@@ -310,7 +301,7 @@ def perf_hotspots(src: dict[str, str]) -> dict[str, Any]:
     }
     defs: Any = Counter()
     for path, text in src.items():
-        ext = _suffix(path)
+        ext = PurePosixPath(path).suffix.lower()
         if ext == ".py":
             _python(path, text, out, defs)
         elif ext in JS_SUFFIXES or ext in {".swift", ".dart", ".go", ".rs"}:
