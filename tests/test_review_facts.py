@@ -1483,6 +1483,237 @@ class PerfHotspotsTests(unittest.TestCase):
             ],
         )
 
+    def test_keyword_led_blocks_preserve_nested_loop_owners(self) -> None:
+        cases = {
+            "condition.go": (
+                "func collect(items []int) {\n"
+                "  for _, item := range items {\n"
+                "    if valid(item) { for _, other := range items { keep(other) } }\n"
+                "  }\n}"
+            ),
+            "condition.rs": (
+                "fn collect(items: Vec<i32>) {\n"
+                "  for item in items {\n"
+                "    if is_ok(item) { for other in items { keep(other); } }\n"
+                "  }\n}"
+            ),
+            "condition.swift": (
+                "func collect(items: [Int]) {\n"
+                "  for item in items {\n"
+                "    if isValid(item) { for other in items { keep(other) } }\n"
+                "  }\n}"
+            ),
+            "while-let.rs": (
+                "fn collect(stack: Vec<Vec<i32>>) {\n"
+                "  while let Some(items) = stack.pop() {\n"
+                "    for item in items { keep(item); }\n"
+                "  }\n}"
+            ),
+            "match-arm.rs": (
+                "fn collect(items: Vec<i32>) {\n"
+                "  for item in items {\n"
+                "    match item { Ok(value) => { for other in value { keep(other); } } }\n"
+                "  }\n}"
+            ),
+            "stride.swift": (
+                "func collect(limit: Int) {\n"
+                "  for item in stride(from: 0, to: limit, by: 1) {\n"
+                "    for other in 0..<limit { keep(other) }\n"
+                "  }\n}"
+            ),
+            "goroutine.go": (
+                "func collect(items []int) {\n"
+                "  for _, item := range items {\n"
+                "    go func() { for _, other := range items { keep(other) } }()\n"
+                "  }\n}"
+            ),
+        }
+        for path, source in cases.items():
+            with self.subTest(path=path):
+                self.assertEqual(
+                    review_perf_facts.perf_hotspots({path: source})["nested_loops"],
+                    [{"path": path, "line": 2, "function": "collect", "depth": 2}],
+                )
+
+    def test_keyword_led_blocks_share_enclosing_concurrency_primitives(self) -> None:
+        cases = {
+            "task-group.swift": (
+                "func collect(urls: [URL]) async {\n"
+                "  await withTaskGroup(of: Void.self) { group in\n"
+                "    for url in urls { group.addTask { await load(url) } }\n"
+                "  }\n}"
+            ),
+            "if-let.rs": (
+                "async fn collect(urls: Option<Vec<URL>>) {\n"
+                "  if let Some(list) = urls {\n"
+                "    for url in list { fetch_one(url).await; }\n"
+                "  }\n  join_all([]).await;\n}"
+            ),
+            "ready.go": (
+                "func collect(cmds []string) {\n"
+                "  if ready(cmds) {\n"
+                "    for _, cmd := range cmds { exec.Command(cmd).Run() }\n"
+                "  }\n  var group sync.WaitGroup\n}"
+            ),
+        }
+        for path, source in cases.items():
+            with self.subTest(path=path):
+                result = review_perf_facts.perf_hotspots({path: source})
+                self.assertEqual(result["serial_external_loops"], [])
+                self.assertEqual({row["line"] for row in result["loop_io"]}, {3})
+        for path, primitive in [
+            ("if-let.rs", "join_all([]).await;"),
+            ("ready.go", "var group sync.WaitGroup"),
+        ]:
+            with self.subTest(path=path):
+                calls = [".await"] if path.endswith(".rs") else ["exec.Command("]
+                self.assertEqual(
+                    review_perf_facts.perf_hotspots(
+                        {path: cases[path].replace(primitive, "")}
+                    )["serial_external_loops"],
+                    [{"path": path, "line": 3, "function": "collect", "calls": calls}],
+                )
+
+    def test_wrappers_count_receiver_and_module_qualified_calls(self) -> None:
+        cases = {
+            "receiver.py": (
+                "class Worker:\n"
+                "    def forward(self, value):\n"
+                "        return self.send(value)\n",
+                "self.forward",
+            ),
+            "receiver.js": (
+                "class Worker { forward(value) { return this.send(value); } }",
+                "this.forward",
+            ),
+            "module.py": (
+                "def forward(value):\n    return inner(value)\n",
+                "helpers.forward",
+            ),
+            "receiver.go": (
+                "func (s *S) forward(value int) int { return inner(value) }",
+                "s.forward",
+            ),
+            "namespace.rs": (
+                "fn forward(value: i32) -> i32 { inner(value) }",
+                "Worker::forward",
+            ),
+            "same-name.py": (
+                "def forward(value):\n    return helpers.forward(value)\n",
+                "worker.forward",
+            ),
+        }
+        for path, (source, called) in cases.items():
+            caller = f"caller.{path.rsplit('.', 1)[-1]}"
+            with self.subTest(path=path):
+                one = review_perf_facts.perf_hotspots(
+                    {path: source, caller: f"{called}(1)"}
+                )
+                self.assertEqual([row["call_sites"] for row in one["wrappers"]], [1])
+                self.assertEqual(
+                    review_perf_facts.perf_hotspots(
+                        {path: source, caller: f"{called}(1) + {called}(2)"}
+                    )["wrappers"],
+                    [],
+                )
+
+    def test_conditional_calls_are_not_forwarder_definitions(self) -> None:
+        self.assertEqual(
+            review_perf_facts.perf_hotspots(
+                {
+                    "guard.go": (
+                        "func valid(item int) bool { return check(item) }\n"
+                        "func collect(first int, second int) {\n"
+                        "  if valid(first) { use(first) }\n"
+                        "  if valid(second) { use(second) }\n"
+                        "}"
+                    )
+                }
+            )["wrappers"],
+            [],
+        )
+
+    def test_typed_arrow_and_function_expression_own_their_loop_scopes(self) -> None:
+        for declaration in (
+            "const collect = async (urls: string[]): Promise<void> => {",
+            "const collect = async function (urls) {",
+        ):
+            with self.subTest(declaration=declaration):
+                result = review_perf_facts.perf_hotspots(
+                    {
+                        "assigned.ts": (
+                            declaration + "\n"
+                            "  for (const url of urls) { await fetch(url); }\n"
+                            "};\n"
+                            "async function other() { await Promise.all([]); }"
+                        )
+                    }
+                )
+                self.assertEqual(
+                    result["serial_external_loops"],
+                    [
+                        {
+                            "path": "assigned.ts",
+                            "line": 2,
+                            "function": "collect",
+                            "calls": ["await", "fetch("],
+                        }
+                    ],
+                )
+
+    def test_nested_closure_uses_outer_block_for_concurrency(self) -> None:
+        source = (
+            "async function outer(urls) {\n"
+            "  const run = async () => {\n"
+            "    for (const url of urls) {\n"
+            "      for (const other of urls) { await fetch(url); }\n"
+            "    }\n"
+            "  };\n"
+            "  await Promise.all([run(), run()]);\n"
+            "}"
+        )
+        result = review_perf_facts.perf_hotspots({"closure.js": source})
+        self.assertEqual(
+            result["nested_loops"],
+            [{"path": "closure.js", "line": 3, "function": "run", "depth": 2}],
+        )
+        self.assertEqual(result["serial_external_loops"], [])
+        self.assertEqual(
+            review_perf_facts.perf_hotspots(
+                {"closure.js": source.replace("await Promise.all([run(), run()]);", "")}
+            )["serial_external_loops"],
+            [
+                {
+                    "path": "closure.js",
+                    "line": line,
+                    "function": "run",
+                    "calls": ["await", "fetch("],
+                }
+                for line in (3, 4)
+            ],
+        )
+
+    def test_nested_depth_resumes_the_outer_function_after_a_closure(self) -> None:
+        source = (
+            "function outer(items) {\n"
+            "  for (const item of items) {\n"
+            "    const inner = () => {\n"
+            "      for (const value of items) {\n"
+            "        for (const other of items) { keep(other); }\n"
+            "      }\n"
+            "    };\n"
+            "    for (const other of items) { keep(other); }\n"
+            "  }\n"
+            "}"
+        )
+        self.assertEqual(
+            review_perf_facts.perf_hotspots({"closure.js": source})["nested_loops"],
+            [
+                {"path": "closure.js", "line": 2, "function": "outer", "depth": 2},
+                {"path": "closure.js", "line": 4, "function": "inner", "depth": 2},
+            ],
+        )
+
     def test_single_language_transforming_forwarder_is_not_a_wrapper(self) -> None:
         result = review_perf_facts.perf_hotspots(
             {
