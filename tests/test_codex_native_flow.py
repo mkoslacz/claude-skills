@@ -1122,6 +1122,55 @@ class NativeFlowTests(unittest.TestCase):
             ),
         )
 
+    def test_native_collection_replays_the_bound_toolkit_contract(self) -> None:
+        import shutil
+
+        toolkit = self.directory / "historical-toolkit"
+        source = Path(wave_driver.__file__).resolve().parents[1]
+        for part in ("tools", "references"):
+            shutil.copytree(source / part, toolkit / part, symlinks=True)
+        contract = toolkit / "references/runtime-execution.md"
+        live = contract.read_text(encoding="utf-8")
+        historical = live.replace(
+            "| Terra at `low` (`gpt-6.1-terra`, 6.1) |", "| Sol at `low` |"
+        )
+        self.assertNotEqual(live, historical)
+        contract.write_text(historical, encoding="utf-8")
+        git(toolkit, "init", "-q")
+        git(
+            toolkit,
+            "add",
+            "references/runtime-execution.md",
+            "references/worker-execution-protocol.md",
+        )
+        git(
+            toolkit,
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "historical calibration",
+        )
+
+        self.fixture_toolkit = toolkit
+        self.setup_guide(["economy"])
+        self.prepare(extra=("--toolkit", str(toolkit)))
+        call = self.calls[0]
+        self.assertEqual(call["arguments"]["model"], "gpt-6.2-sol")
+        child = self.fake_spawn(call)
+        self.bind(call, child)
+        snapshot = self.capture(call)
+        contract.write_text(live, encoding="utf-8")
+
+        self.assertEqual(
+            (snapshot["expected_base"], snapshot["expected_base"]),
+            round_evidence.native_producing_interval(
+                self.root, snapshot, snapshot["expected_base"], ["IMPL-1"]
+            ),
+        )
+
     def test_a_hunt_then_repair_keeps_cost_and_launch_base(self) -> None:
         from tools import codex_wave
 

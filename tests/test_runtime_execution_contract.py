@@ -5725,7 +5725,10 @@ class ProtectedLaunchDocumentationTests(unittest.TestCase):
             "round_evidence.py gate-run",
             "protected_gate_evidence.py bind",
             "protected_dispatch.envelope.same_head_gate_evidence",
-            "a prior sandbox `NOT RUN` still requires the sequence",
+            "to every B-11 verification dispatch.",
+            "For any consumer repository, apply it when the gate exercises the sandbox, "
+            "needs browser/Chrome/Playwright, SwiftPM/Xcode or an external volume, "
+            "or previously reported sandbox `NOT RUN`.",
             "fresh verifier retains its judgment and publication gate",
         ):
             with self.subTest(fragment=fragment):

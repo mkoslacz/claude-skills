@@ -389,6 +389,37 @@ def validate_call(call: Mapping[str, Any], root: Path | None = None) -> dict[str
     return data
 
 
+def native_launch_contract(entry: Mapping[str, Any], declared_at: str) -> str | None:
+    from tools import launch_preconditions as pre
+
+    dispatch = entry["native_call"].get("writer_dispatch", {})
+    digest = entry.get("native_contract_sha256")
+    if "brief" not in dispatch and digest is None:
+        return None
+    brief = Path(dispatch["brief"]).read_text(encoding="utf-8")
+    protocol = pre._PROMPT_PROTOCOL_DIGEST.match(brief)
+    if protocol is None:
+        raise refuse("native brief has no bound toolkit protocol")
+    toolkit = Path(brief.splitlines()[1].removeprefix("Resolved toolkit: "))
+    current = pre.read_runtime_contract(toolkit)
+    if digest is not None and hashlib.sha256(current.encode()).hexdigest() == digest:
+        return current
+    commits, contracts = pre.contract_candidates(
+        toolkit, protocol[1], datetime.fromisoformat(declared_at)
+    )
+    if digest is None:
+        if (base := dispatch.get("base")) in commits:
+            return pre._toolkit_git(
+                toolkit, "show", f"{base}:{pre.RUNTIME_CONTRACT_PATH}"
+            ).decode()
+        if len(contracts) == 1:
+            return next(iter(contracts.values()))
+    for text in contracts.values():
+        if hashlib.sha256(text.encode()).hexdigest() == digest:
+            return text
+    raise refuse("no unambiguous toolkit calibration for the native launch")
+
+
 def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Prove declaration → actual parent call → unique child → accepted pair/end."""
     from tools.protected_runtime_record import ADAPTERS
@@ -404,9 +435,7 @@ def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
         call = entry["native_call"]
         data = validate_call(call)
         args = call["arguments"]
-        resolved = resolve_codex_pair(
-            entry["assigned_tier"], entry["start_profile"], data, transport="native"
-        )
+        contract = native_launch_contract(entry, declaration.get("declared_at", ""))
         retry = call.get("routing_retry")
         if retry is not None:
             from tools.delegated_routing import RoutingRefusal, codex_retry
@@ -420,10 +449,19 @@ def binding_records(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
                     cards=cards,
                     retry=retry,
                     catalogue=data,
+                    contract=contract,
                 )
             except RoutingRefusal as error:
                 raise refuse(str(error)) from error
             resolved = (retry_model, retry_effort)
+        else:
+            resolved = resolve_codex_pair(
+                entry["assigned_tier"],
+                entry["start_profile"],
+                data,
+                transport="native",
+                contract=contract,
+            )
         if resolved != (
             entry["declared_model"],
             entry["declared_effort"],

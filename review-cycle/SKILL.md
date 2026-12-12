@@ -156,15 +156,15 @@ contract; its `## Full-gate evidence` alone admits reusing the whole-tree suite 
 whole-set acceptance sweep has one owner per round, only as `references/full-measurements.md` names. Every verifier
 still stages only its own report and independently runs its report-staged Markdown-reader gate.
 
-For every B-11 verify dispatch, apply `same-head-gate-before-verify` when a gate exercises the
-sandbox or needs browser/Chrome/Playwright, SwiftPM/Xcode, or an external volume. After the
-implementation report and staged-role commits, snapshot that exact HEAD with
+Apply `same-head-gate-before-verify` to every B-11 verification dispatch. For any consumer
+repository, apply it when the gate exercises the sandbox, needs browser/Chrome/Playwright,
+SwiftPM/Xcode or an external volume, or previously reported sandbox `NOT RUN`.
+After the implementation report and staged-role commits, snapshot that exact HEAD with
 `protected_gate_evidence.py snapshot`, run the published full gate on the ordinary host with
 `round_evidence.py gate-run`, and bind the record and complete log with `protected_gate_evidence.py
 bind`. Put the resulting descriptor in the existing protected dispatch envelope before launch. A
-changed HEAD or failed binding requires a fresh snapshot, host gate and bind; a prior sandbox
-`NOT RUN` still requires this sequence. The verifier retains its own independent judgment and
-publication gate.
+changed HEAD or failed binding requires a fresh snapshot, host gate and bind. The verifier
+retains its own independent judgment and publication gate.
 
 ### `capability` — reference-backed change to a standard delivery entry
 

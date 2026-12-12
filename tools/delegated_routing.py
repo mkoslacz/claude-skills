@@ -832,15 +832,16 @@ def codex_retry(
     catalogue: Mapping[str, Any],
     contract: str | None = None,
 ) -> tuple[str, str, str, str]:
-    """The one rung a failed Codex starting-rung launch admits: tier, profile, pair.
+    """Resolve the next calibrated pair for the failed card scope.
 
-    The `routing_retry` schema `validate_request` reads for Claude: the failed
-    record must be this card's own starting-rung launch. Codex advances to the
-    next calibrated rung; failed high/promoted may use the catalogue's retry-only
-    `max` effort while keeping its assigned tier and profile.
+    The retry-only `max` pair retains the predecessor's high/promoted metadata.
     """
     from tools import tier_honouring as tiers
-    from tools.launch_preconditions import resolve_codex_pair
+    from tools.launch_preconditions import (
+        _advisory_codex_routes,
+        read_runtime_contract,
+        resolve_codex_pair,
+    )
 
     if (
         not isinstance(retry, Mapping)
@@ -852,6 +853,8 @@ def codex_retry(
     transport = (
         "native" if catalogue.get("schema") == "codex-native-capabilities-v1" else "cli"
     )
+
+    contract = contract if contract is not None else read_runtime_contract()
 
     def pair(rung_tier: str, rung_profile: str) -> tuple[str, str] | None:
         try:
@@ -910,16 +913,20 @@ def codex_retry(
         except ValueError as error:
             raise RoutingRefusal(f"ROUTING_RETRY_INVALID: {error}") from error
         return tier, profile, model, effort
-    ladder = [(t, p) for t in tiers.TIER_WORDS for p in tiers.PROFILE_WORDS]
+    routes = _advisory_codex_routes(contract)
+    ladder = [
+        (rung_tier, rung_profile)
+        for rung_tier in tiers.TIER_WORDS
+        for rung_profile in tiers.PROFILE_WORDS
+        if rung_profile == "default" or len(routes.get(rung_tier, ())) == 2
+    ]
     for rung in ladder[ladder.index((tier, profile)) + 1 :]:
         following = pair(*rung)
         if following is None:
-            if transport == "native":
-                raise RoutingRefusal(
-                    f"ROUTING_RETRY_INVALID: next Codex rung {rung[0]}/{rung[1]} "
-                    "is unavailable on native transport"
-                )
-            continue
+            raise RoutingRefusal(
+                f"ROUTING_RETRY_INVALID: next Codex rung {rung[0]}/{rung[1]} "
+                f"is unavailable on {transport} transport"
+            )
         if following != start:
             return (*rung, *following)
     raise RoutingRefusal(

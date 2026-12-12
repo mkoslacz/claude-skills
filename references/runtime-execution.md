@@ -364,14 +364,15 @@ a malformed inventory exits 1. Write the inventory outside the checkout, one ent
 
 ### Protected dispatch payload
 
-For every B-11 verification dispatch, apply `same-head-gate-before-verify` when its full gate
-exercises the sandbox or requires browser/Chrome/Playwright, SwiftPM/Xcode, or an external volume.
+Apply `same-head-gate-before-verify` to every B-11 verification dispatch. For any consumer
+repository, apply it when the gate exercises the sandbox, needs browser/Chrome/Playwright,
+SwiftPM/Xcode or an external volume, or previously reported sandbox `NOT RUN`.
 After the implementation report and staged-role commits, take
 `protected_gate_evidence.py snapshot` at that exact HEAD, run the published full gate on the ordinary
 host with `round_evidence.py gate-run`, then bind the record and complete log with
 `protected_gate_evidence.py bind`. Put the descriptor in the existing
 `protected_dispatch.envelope.same_head_gate_evidence` before launch. A changed HEAD or failed bind
-requires a new snapshot → host gate → bind; a prior sandbox `NOT RUN` still requires the sequence.
+requires a new snapshot → host gate → bind.
 The host record supplies mechanical evidence only; the fresh verifier retains its judgment and
 publication gate. The command shapes and reader checks remain owned by
 `references/full-measurements.md` → `### Fresh same-HEAD gate evidence when the gate exercises the sandbox`.

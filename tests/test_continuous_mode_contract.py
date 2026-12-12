@@ -858,7 +858,7 @@ class SkillPointerTests(unittest.TestCase):
         self,
     ) -> None:
         collapsed = collapse(self.text)
-        self.assertIn("For every B-11 verify dispatch", collapsed)
+        self.assertIn("to every B-11 verification dispatch.", collapsed)
         self.assertIn("same-head-gate-before-verify", collapsed)
         self.assertIn(
             "After the implementation report and staged-role commits", collapsed
@@ -866,7 +866,12 @@ class SkillPointerTests(unittest.TestCase):
         self.assertIn("protected_gate_evidence.py snapshot", collapsed)
         self.assertIn("round_evidence.py gate-run", collapsed)
         self.assertIn("protected_gate_evidence.py bind", collapsed)
-        self.assertIn("prior sandbox `NOT RUN` still requires this sequence", collapsed)
+        self.assertIn(
+            "For any consumer repository, apply it when the gate exercises the sandbox, "
+            "needs browser/Chrome/Playwright, SwiftPM/Xcode or an external volume, "
+            "or previously reported sandbox `NOT RUN`.",
+            collapsed,
+        )
         self.assertIn(
             "A changed HEAD or failed binding requires a fresh snapshot", collapsed
         )

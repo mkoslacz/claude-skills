@@ -4704,9 +4704,10 @@ def declare(
                 git(guide.parent, "rev-parse", "--show-toplevel").decode().strip()
             )
             catalogue = codex_native.validate_call(call, root)
-            resolved = resolve_codex_pair(
-                agent.assigned_tier, agent.start_profile, catalogue, transport="native"
-            )
+            contract_text = contract_text or read_runtime_contract()
+            routing["native_contract_sha256"] = hashlib.sha256(
+                contract_text.encode()
+            ).hexdigest()
             if call.get("routing_retry") is not None:
                 from tools.delegated_routing import RoutingRefusal, codex_retry
 
@@ -4721,7 +4722,7 @@ def declare(
                         cards=retry_cards,
                         retry=call["routing_retry"],
                         catalogue=catalogue,
-                        contract=contract_text or read_runtime_contract(),
+                        contract=contract_text,
                     )
                 except RoutingRefusal as error:
                     detail, next_route = untail(error, ROUTE_DECLARE)
@@ -4740,11 +4741,18 @@ def declare(
                     f"a failed {agent.assigned_tier}/{agent.start_profile} launch"
                 )
             else:
-                resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
-            if (model, effort) != resolved and call.get("routing_retry") is None:
-                raise RoundEvidenceError(
-                    f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}; {next_step(ROUTE_DECLARE)}"
+                resolved = resolve_codex_pair(
+                    agent.assigned_tier,
+                    agent.start_profile,
+                    catalogue,
+                    transport="native",
+                    contract=contract_text,
                 )
+                if (model, effort) != resolved:
+                    raise RoundEvidenceError(
+                        f"NATIVE_PAIR_DISAGREES: {model}/{effort} differs from {resolved}; {next_step(ROUTE_DECLARE)}"
+                    )
+                resolution_reason = f"resolved native: {model}/{effort} from {agent.assigned_tier}/{agent.start_profile}"
         elif entry.catalogue_probe is not None and entry.pair_source != "swarm":
             if effort is None:
                 raise RoundEvidenceError(

@@ -1290,6 +1290,55 @@ class DelegatedRoutingTests(unittest.TestCase):
                 catalogue=catalogue,
             )
 
+    def test_cli_codex_retry_refuses_an_unavailable_next_rung(self) -> None:
+        record = self.root / "failed-native.jsonl"
+        previous = tier.LaunchRecord(
+            path=record,
+            runtime="codex",
+            cards=("IMPL-1",),
+            description="IMPL-1",
+            model="gpt-6.2-sol",
+            effort="low",
+            issued_at=None,
+            card_statuses={"IMPL-1": "FAILED"},
+        )
+        catalogue = {
+            "schema": "codex-native-capabilities-v1",
+            "models": {
+                "gpt-6.1-terra": ["low"],
+                "gpt-6.2-sol": ["low"],
+                "gpt-6.3-astra": ["high", "xhigh"],
+            },
+        }
+        cli_catalogue = {
+            "result": {
+                "data": [
+                    {
+                        "model": model,
+                        "supportedReasoningEfforts": [
+                            {"reasoningEffort": effort} for effort in efforts
+                        ],
+                    }
+                    for model, efforts in catalogue["models"].items()
+                ],
+                "nextCursor": None,
+            }
+        }
+        with (
+            patch.object(tier, "read_record", return_value=previous),
+            self.assertRaisesRegex(
+                RoutingRefusal,
+                "next Codex rung standard/promoted is unavailable on cli transport",
+            ),
+        ):
+            codex_retry(
+                tier="standard",
+                profile="default",
+                cards=["IMPL-1"],
+                retry={"record": str(record), "reason": "targeted failure"},
+                catalogue=cli_catalogue,
+            )
+
     def test_codex_retry_accepts_only_failed_or_unreported_subset_cards(self) -> None:
         record = self.root / "failed-batch.jsonl"
         retry = {"record": str(record), "reason": "targeted failure"}
